@@ -645,5 +645,7 @@
   "npm is unavailable to Papilot.": "Papilot から npm を利用できません。",
   "too large": "サイズが大きすぎます",
   "unsupported index": "サポートされていないインデックスです",
-  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "「{file}」にヌルバイトが含まれています。テキストエディターで文字コードと内容を確認してください。"
+  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "「{file}」にヌルバイトが含まれています。テキストエディターで文字コードと内容を確認してください。",
+  "\"worktrees\" must be a string.": "「worktrees」は文字列である必要があります。",
+  "\"worktrees\" must be no longer than 4000 characters.": "「worktrees」は 4000 文字以内である必要があります。"
 }

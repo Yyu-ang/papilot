@@ -20,6 +20,7 @@ import type { ServerResponse } from 'node:http';
 import { registerFrontend } from './frontend.ts';
 import type { Store } from './store.ts';
 import type { TaskNoteContext, Workspace } from './workspace.ts';
+import { readWorkspacePath, writeWorkspacePath } from './workspace-path.ts';
 import { WriterAgent } from './writer/agent.ts';
 import { AGENT_TURN, reviewClient, retryReviewRead, allowedReviewRoute, rewriteReviewHtml, rewriteReviewJson, confirmedReviewResponse, annotateReviewState, taskRoute } from './review.ts';
 import { fullPaperPdf, fullPaperSource, nextPaperPass, paperBuildPdf, paperPassPdf, retainedPaperBuild, retainedPaperPdf } from './pdf.ts';
@@ -814,6 +815,11 @@ export async function buildApp(options: AppOptions) {
   app.post<{ Params: { id: string } }>('/api/imports/:id/repair', request => { requireMultiPaper(); return imports!.build(request.params.id, (request.body || {}) as any, (root, error) => workspace.repairImport(root, error, { agent: agent((request.body as any)?.agent) })); });
   app.post<{ Params: { id: string } }>('/api/imports/:id/finish', request => { requireMultiPaper(); return imports!.finish(request.params.id, (root, name) => workspace.addProject(root, name)); });
   app.post<{ Params: { id: string } }>('/api/projects/:id/rename', project(), request => workspace.renameProject(request.params.id, string((request.body as any).name, 'Paper name', 120)));
+  // The folder new task worktrees are created in. Existing tasks keep the
+  // working copies they already have, so nothing has to be idle for this.
+  app.get<{ Params: { id: string } }>('/api/projects/:id/workspace', project(), async request => readWorkspacePath(store.project(request.params.id).path));
+  app.post<{ Params: { id: string } }>('/api/projects/:id/workspace', project(), async request =>
+    writeWorkspacePath(store.project(request.params.id).path, (request.body as any)?.worktrees));
   const paperIdle = (id: string) => { if (manuscripts.busyForProject(id) || changes.busyForProject(id)) throw Object.assign(new Error('Wait for this paper’s PDF build to finish before changing its path or removing it.'), { statusCode: 409 }); };
   const forgetPaper = (id: string) => { manuscripts.forgetProject(id); changes.forgetProject(id); documentSync.unwatch(id); };
   app.post<{ Params: { id: string } }>('/api/projects/:id/path', async request => {

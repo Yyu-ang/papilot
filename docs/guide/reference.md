@@ -34,7 +34,7 @@ Open **Settings → Statistics** to inspect local activity across all papers or 
 | --- | --- | --- |
 | `PAPILOT_PORT` | `7274` | Local HTTP port (`127.0.0.1` only). |
 | `PAPILOT_DATA` | `~/.papilot` (CLI) / `.papilot` (checkout) | SQLite database, uploads, updates and imported copies (Desktop uses OS app-data; override for testing with `PAPILOT_DESKTOP_DATA`). |
-| `PAPILOT_WORKTREES` | `~/.papilot/worktrees` | Default root folder for new task Git worktrees (per-paper override: `worktrees` in `.git/papilot/settings.json`). |
+| `PAPILOT_WORKTREES` | `~/.papilot/worktrees` | Default root folder for new task Git worktrees (per-document override: **Edit document → Task worktrees folder**, saved as `worktrees` in `.git/papilot/settings.json`). |
 | `PAPILOT_MEMORY` | `~/.papilot/memory.md` | Custom path for the global **All papers** writing memory file. |
 | `PAPILOT_PUBLIC_ORIGIN` | Unset | Exact Tailscale URL (`scheme://host:port`) allowed for remote browser access. |
 | `PAPILOT_TAILSCALE_LOGIN` | Unset | Tailscale account login permitted to open the remote workspace. |

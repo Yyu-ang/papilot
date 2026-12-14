@@ -645,5 +645,7 @@
   "npm is unavailable to Papilot.": "npm ist für Papilot nicht verfügbar.",
   "too large": "zu groß",
   "unsupported index": "nicht unterstützter Index",
-  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "„{file}“ enthält Nullbytes. Prüfe die Kodierung und den Inhalt in einem Texteditor."
+  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "„{file}“ enthält Nullbytes. Prüfe die Kodierung und den Inhalt in einem Texteditor.",
+  "\"worktrees\" must be a string.": "\"worktrees\" muss eine Zeichenkette sein.",
+  "\"worktrees\" must be no longer than 4000 characters.": "\"worktrees\" darf nicht länger als 4000 Zeichen sein."
 }

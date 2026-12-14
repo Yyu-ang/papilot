@@ -355,6 +355,28 @@ export function hasUnicodeEngineHint(text: string): boolean {
   return /\\(?:usepackage(?:\[[^\]]*\])?\{[^}]*\b(?:fontspec|xeCJK|unicode-math|polyglossia)\b|documentclass(?:\[[^\]]*\])?\{ctex)/.test(commands);
 }
 
+/** Where a repository keeps its tasks' working copies: the author's
+ *  "worktrees" setting when it has one, else a stable folder named after the
+ *  repository under PAPILOT_WORKTREES or ~/.papilot/worktrees. It is never
+ *  inside the repository, whose own files a checkout would then commit. */
+export function workspaceRoot(root: string, configured?: string): string {
+  // Leave room for the suffix even when the checkout name uses four-byte characters.
+  const name = [...path.basename(root)].slice(0, 58).join("") || "project";
+  const suffix = createHash("sha256").update(root).digest("hex").slice(0, 16);
+  const worktreeRoot = process.env.PAPILOT_WORKTREES;
+  let worktrees = configured
+    ? path.resolve(root, configured)
+    : path.resolve(worktreeRoot || path.join(os.homedir(), ".papilot", "worktrees"), `${name}-${suffix}`);
+  if (directoryWithin(root, worktrees)) {
+    if (configured || worktreeRoot)
+      throw new Error('"worktrees" must be outside the repository.');
+    worktrees = path.join(path.dirname(root), `${name}-${suffix}-tasks`);
+    if (directoryWithin(root, worktrees))
+      throw new Error('"worktrees" must be outside the repository.');
+  }
+  return worktrees;
+}
+
 /** The paper's build settings, for its current root document or for `document`. */
 export function loadProject(root: string, overrides?: BuildOverrides, document?: string): Project {
   root = realPath(root);
@@ -459,20 +481,7 @@ export function loadProject(root: string, overrides?: BuildOverrides, document?:
           fs.existsSync(path.join(root, n)) &&
           fs.statSync(path.join(root, n)).isDirectory(),
       );
-  // Leave room for the suffix even when the checkout name uses four-byte characters.
-  const name = [...path.basename(root)].slice(0, 58).join("") || "project";
-  const suffix = createHash("sha256").update(root).digest("hex").slice(0, 16);
-  const worktreeRoot = process.env.PAPILOT_WORKTREES;
-  let worktrees = settings.worktrees
-    ? path.resolve(root, settings.worktrees)
-    : path.resolve(worktreeRoot || path.join(os.homedir(), ".papilot", "worktrees"), `${name}-${suffix}`);
-  if (directoryWithin(root, worktrees)) {
-    if (settings.worktrees || worktreeRoot)
-      throw new Error('"worktrees" must be outside the repository.');
-    worktrees = path.join(path.dirname(root), `${name}-${suffix}-tasks`);
-    if (directoryWithin(root, worktrees))
-      throw new Error('"worktrees" must be outside the repository.');
-  }
+  const worktrees = workspaceRoot(root, settings.worktrees);
   const build_workers = buildWorkers(settings);
   return {
     root,
