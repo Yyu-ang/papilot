@@ -123,6 +123,18 @@ export const ACP_PROFILES = {
     },
     env: () => ({ ...process.env, CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS: '1' }),
     setup: 'Install CodeBuddy Code (npm install -g @tencent-ai/codebuddy-code) and sign in by running codebuddy on this host, then select Reconnect. Set PAPILOT_CODEBUDDY_BIN if the CLI is not on PATH.' },
+  // Hermes 0.23 advertises native approval modes (Default / Accept Edits /
+  // Don't Ask) and also mirrors them as an edit_approval_policy config option.
+  // Papilot maps the modes; no read-only option exists, so restricted tasks are rejected.
+  hermes: { id: 'hermes', name: 'Hermes', bin: 'hermes', binEnv: 'PAPILOT_HERMES_BIN', args: ['acp'], modes: ['default', 'accept_edits', 'dont_ask'], readOnly: false,
+    permissionModes: {
+      default: permissionModes.default,
+      accept_edits: { label: 'Accept edits', detail: 'Approve edits' },
+      // Native Don't Ask only auto-allows non-sensitive file edits; command
+      // approvals remain independent, so do not promise unrestricted tools.
+      dont_ask: { value: 'full', label: "Don't ask", detail: 'Auto-allow file edits; command approvals still apply' },
+    },
+    setup: 'Install Hermes Agent from https://github.com/NousResearch/hermes-agent and configure its model provider with hermes setup on this host, then select Reconnect. Set PAPILOT_HERMES_BIN if hermes is not on PATH.' },
   // Papilot adds a per-session permission config option to DSH's ACP adapter.
   // Read-only remains available for restricted task sessions, while the picker
   // offers sandboxed editing and full access.

@@ -44,10 +44,11 @@ Leave the key blank to reuse it for the saved endpoint. Retyping the same addres
 | **Pi** | Install Pi `1.5.1+` (`npm install -g @earendil-works/pi-coding-agent`), run `pi` and `/login`, then **Reconnect**. | `PAPILOT_PI_BIN` | Uses your own Pi CLI providers, skills and trusted-project settings via RPC. |
 | **Qoder** | Install [Qoder CLI](https://docs.qoder.com/cli/acp) (separate from the Qoder IDE launcher) and run `qoder login`. | `PAPILOT_QODER_BIN` | ACP editing tasks only; **no read-only mode** (see note below). |
 | **CodeBuddy** | Install `@tencent-ai/codebuddy-code` and run `codebuddy` to sign in. | `PAPILOT_CODEBUDDY_BIN` | ACP editing tasks only; **no read-only mode** (see note below). |
+| **Hermes** | Install [Hermes Agent](https://github.com/NousResearch/hermes-agent) and configure its model provider with `hermes setup`. | `PAPILOT_HERMES_BIN` | Runs `hermes acp` (`Default`, `Accept edits` or `Don't ask`). `Don't ask` auto-allows non-sensitive file edits; command approvals still apply. No read-only mode (see note below). |
 | **WorkBuddy** | Configure a compatible ACP launcher via `PAPILOT_WORKBUDDY_BIN` ([Windows example](../windows.md)) and sign in to that runtime. | `PAPILOT_WORKBUDDY_BIN` | ACP editing tasks only; **no read-only mode** (see note below). |
 
 - **Check available Antigravity models.** In the same environment as Papilot, run `agy models` to see the models available to your account, or `agy --output-format json models` for JSON. On versions 1.5.28 and later, `agy login --status` checks whether you are signed in.
-- **Read-only helper limitation (`Qoder`, `CodeBuddy`, `WorkBuddy`, `ZCode`)**: these CLIs do not provide a verified read-only sandbox, so Papilot refuses `/ai-review` and read-only build diagnoses on them, and uses another connected read-only-capable agent (such as Papilot Writer, Codex or Claude) to generate task titles and `✨` commit messages.
+- **Read-only helper limitation (`Qoder`, `CodeBuddy`, `Hermes`, `WorkBuddy`, `ZCode`)**: these CLIs do not provide a verified read-only sandbox, so Papilot refuses `/ai-review` and read-only build diagnoses on them, and uses another connected read-only-capable agent (such as Papilot Writer, Codex or Claude) to generate task titles and `✨` commit messages.
 - **Shared agent tools**: every editing task exposes local tools for searching/reading the manuscript PDF, managing annotations, inspecting cited PDFs in the Library, recording citation checks and updating writing memory ([Agent tools](../agent-tools.md)).
 
 ## Task permissions

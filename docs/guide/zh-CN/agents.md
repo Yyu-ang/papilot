@@ -44,10 +44,11 @@
 | **Pi** | 安装 Pi `1.5.1+`（`npm install -g @earendil-works/pi-coding-agent`），运行 `pi` 并执行 `/login`，再点击 **Reconnect**。 | `PAPILOT_PI_BIN` | 通过 RPC 复用你本机的 Pi 供应商、技能与项目信任设置。 |
 | **Qoder** | 安装独立的 [Qoder CLI](https://docs.qoder.com/cli/acp)（非 IDE 启动器）并运行 `qoder login`。 | `PAPILOT_QODER_BIN` | 仅限编辑任务；**不支持只读模式**（见下）。 |
 | **CodeBuddy** | 安装 `@tencent-ai/codebuddy-code` 并运行 `codebuddy` 完成登录。 | `PAPILOT_CODEBUDDY_BIN` | 仅限编辑任务；**不支持只读模式**（见下）。 |
+| **Hermes** | 安装 [Hermes Agent](https://github.com/NousResearch/hermes-agent) 并通过 `hermes setup` 配置模型供应商。 | `PAPILOT_HERMES_BIN` | 通过 `hermes acp` 运行（支持 `Default`、`Accept edits` 与 `Don't ask`）。`Don't ask` 会自动允许非敏感文件编辑，命令审批仍然有效；**不支持只读模式**（见下）。 |
 | **WorkBuddy** | 通过 `PAPILOT_WORKBUDDY_BIN` 指定兼容的 ACP 启动器（[Windows 示例](../../windows.md)）并完成该运行时的登录配置。 | `PAPILOT_WORKBUDDY_BIN` | 仅限编辑任务；**不支持只读模式**（见下）。 |
 
 - **查看 Antigravity 可用模型。** 在运行 Papilot 的同一环境中执行 `agy models` 查看当前账号可用的模型，或用 `agy --output-format json models` 获取 JSON。1.5.28 及以上版本可用 `agy login --status` 检查登录状态。
-- **只读任务限制（`Qoder`、`CodeBuddy`、`WorkBuddy`、`ZCode`）**：这几个 CLI 暂未提供经验证的只读沙盒，因此无法直接执行 `/ai-review` 或只读编译诊断；任务标题与 `✨` 提交说明会自动改用已连接的其他支持只读的智能体生成。
+- **只读任务限制（`Qoder`、`CodeBuddy`、`Hermes`、`WorkBuddy`、`ZCode`）**：这几个 CLI 暂未提供经验证的只读沙盒，因此无法直接执行 `/ai-review` 或只读编译诊断；任务标题与 `✨` 提交说明会自动改用已连接的其他支持只读的智能体生成。
 - **统一的论文工具集**：每个编辑任务都会向智能体提供本地工具，用于检索和阅读原稿 PDF、读写批注、查阅文献库中的引用 PDF、记录引用核验结论以及维护写作记忆（详见 [Agent 工具接口](../../agent-tools.md)）。
 
 ## 任务权限

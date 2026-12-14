@@ -313,7 +313,7 @@ try {
   await page.screenshot({ animations: 'disabled', path: 'test-results/task-permissions-dark.png' });
   // Use the adapters' actual descriptions: unknown runtime copy must not turn
   // into an empty tooltip, accessible description, or selected-mode hint.
-  const profiles = [ACP_PROFILES.qoder, ACP_PROFILES.codebuddy, WORKBUDDY_PROFILE];
+  const profiles = [ACP_PROFILES.qoder, ACP_PROFILES.codebuddy, ACP_PROFILES.hermes, WORKBUDDY_PROFILE];
   for (const profile of profiles) snapshot.runtimes[profile.id] = { ...runtime, permissionOptions:
     Object.entries(profile.permissionModes).map(([mode, option]) => ({ ...option,
       value: mode === 'default' ? 'workspace' : option.value || (mode === 'yolo' ? 'full' : mode) })) };

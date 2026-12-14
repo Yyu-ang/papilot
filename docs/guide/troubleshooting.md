@@ -19,10 +19,10 @@ None of the steps below delete manuscript files, task worktrees or unsent chat d
 ### An agent is unavailable, signed out or fails to connect
 
 1. Open **Settings → Agents** and select the agent's card to see the exact detection result.
-2. For CLI agents (`codex`, `claude`, `copilot`, `grok`, `agy`, `kimi`, `dsh`, `qwen`, `opencode`, `pi`, `qoder`, `codebuddy`), run the CLI's login command in a terminal on the Papilot host, then click **Reconnect** (or **Refresh**). Note that IDE launchers (Cursor app, Qoder IDE, CodeBuddy IDE, Antigravity IDE) are separate from their headless agent CLIs.
+2. For CLI agents (`codex`, `claude`, `copilot`, `grok`, `agy`, `kimi`, `dsh`, `qwen`, `opencode`, `pi`, `qoder`, `codebuddy`, `hermes`), run the CLI's login command in a terminal on the Papilot host, then click **Reconnect** (or **Refresh**). Note that IDE launchers (Cursor app, Qoder IDE, CodeBuddy IDE, Antigravity IDE) are separate from their headless agent CLIs.
 3. For environment-variable keys (`ANTHROPIC_API_KEY`, `CURSOR_API_KEY`, `ZHIPU_API_KEY` / `ZAI_API_KEY`, `XAI_API_KEY`) or custom binary paths (`PAPILOT_*_BIN`), set them in the environment that launches Papilot and **restart Papilot** — clicking **Reconnect** cannot read variables from a different terminal session.
 4. **Proxies**: if your network requires an HTTP proxy, start Papilot with `HTTP_PROXY` and `HTTPS_PROXY` set and include `NO_PROXY=localhost,127.0.0.1,::1` so local review-engine traffic stays direct (`PAPILOT_AGY_PROXY` sets a proxy for Antigravity only).
-5. **AI review or commit-message helper refused**: `Qoder`, `CodeBuddy` and `WorkBuddy` do not offer a verified read-only mode; connect another agent (such as Papilot Writer, Codex or Claude) for `/ai-review`, compilation diagnosis and `✨` commit messages.
+5. **AI review or commit-message helper refused**: `Qoder`, `CodeBuddy`, `Hermes` and `WorkBuddy` do not offer a verified read-only mode; connect another agent (such as Papilot Writer, Codex or Claude) for `/ai-review`, compilation diagnosis and `✨` commit messages.
 
 ### A review will not open or shows Check status
 

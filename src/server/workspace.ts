@@ -600,7 +600,7 @@ export class Workspace extends EventEmitter {
     this.agents = { papilot: others.papilot || new WriterAgent(), pi: others.pi || new PiAgent(), codex, claude: others.claude || new ClaudeAgent(), cursor: others.cursor || new CursorAgent(), copilot: others.copilot || new AcpAgent(ACP_PROFILES.copilot), grok: others.grok || new GrokAgent(), antigravity: others.antigravity || new AntigravityAgent(),
       kimi: others.kimi || new AcpAgent(ACP_PROFILES.kimi), glm: others.glm || new GlmAgent(), zcode: others.zcode || new ZCodeAgent(), deepseek: others.deepseek || new AcpAgent(ACP_PROFILES.deepseek),
       qwen: others.qwen || new AcpAgent(ACP_PROFILES.qwen), opencode: others.opencode || new AcpAgent(ACP_PROFILES.opencode),
-      qoder: others.qoder || new AcpAgent(ACP_PROFILES.qoder), codebuddy: others.codebuddy || new CodeBuddyAgent(), workbuddy: others.workbuddy || new WorkBuddyAgent(),
+      qoder: others.qoder || new AcpAgent(ACP_PROFILES.qoder), codebuddy: others.codebuddy || new CodeBuddyAgent(), hermes: others.hermes || new AcpAgent(ACP_PROFILES.hermes), workbuddy: others.workbuddy || new WorkBuddyAgent(),
       collaboration: others.collaboration || new CollaborationRuntime(this.collaborationHost()),
       chatgpt: others.chatgpt || new ManualAgent() };
     this.runtimes.collaboration.hidden = !this.collaborationEnabled;

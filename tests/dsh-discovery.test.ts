@@ -89,6 +89,20 @@ test('non-Windows executable lookup does not query the Windows registry', { skip
   assert.equal(query.mock.callCount(), 0);
 });
 
+test('Hermes is found in its default per-user install folder', { skip: WINDOWS }, t => {
+  const f = fixture(t), cli = path.join(f.root, '.hermes/bin/hermes');
+  fs.mkdirSync(path.dirname(cli), { recursive: true });
+  fs.writeFileSync(cli, '#!/bin/sh\n'); fs.chmodSync(cli, 0o755);
+  assert.equal(findExecutable('hermes', f.env), cli);
+});
+
+test('Windows finds Hermes in its default LocalAppData install folder', { skip: !WINDOWS }, t => {
+  const f = fixture(t), cli = path.join(f.root, 'Local/hermes/bin/hermes.cmd');
+  fs.mkdirSync(path.dirname(cli), { recursive: true });
+  fs.writeFileSync(cli, '@echo off\r\n');
+  assert.equal(path.relative(findExecutable('hermes', f.env)!, cli), '');
+});
+
 test('the dsh command inside the DeepSeek Harness app for macOS is found after the usual places', () => {
   const home = path.join(os.tmpdir(), 'papilot-dsh-home');
   const dirs = agentDirs({ HOME: home, USERPROFILE: home });

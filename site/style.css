@@ -500,6 +500,7 @@ html:is([lang=zh-CN],[lang=zh-Hant]) .hero .review-page :is(del,ins){white-space
 .agent.opencode{--logo:url("assets/agents/opencode.svg")}
 .agent.qoder{--logo:url("assets/agents/qoder.svg")}
 .agent.codebuddy{--logo:url("assets/agents/codebuddy.svg")}
+.agent.hermes{--logo:url("assets/agents/hermes.svg")}
 .agent.workbuddy{--logo:url("assets/agents/workbuddy.svg")}
 
 /* Every supported agent, listed under Any Agent, Any Model. The first time
