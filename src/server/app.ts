@@ -68,6 +68,8 @@ import { OverleafService } from './overleaf/service.ts';
 import { registerOverleafRoutes } from './overleaf/routes.ts';
 import { resolveHostChrome, type HostChromeConfig } from './host-chrome.ts';
 import type { ConnectService } from './connect/service.ts';
+import { RemoteMcpService } from './remote-mcp.ts';
+import { RemoteSessionStore } from './remote-session-store.ts';
 import { isRemoteProxiedRequest, registerConnectRoutes } from './connect/routes.ts';
 import { isConnectTunnelRequest } from './security.ts';
 
@@ -214,6 +216,7 @@ export interface AppOptions {
   singlePaper?: boolean;
   hostChrome?: HostChromeConfig | null;
   connect?: ConnectService;
+  remoteMcp?: RemoteMcpService;
 }
 
 // Serve the local workspace, including authenticated personal Tailscale access.
@@ -291,6 +294,10 @@ export async function buildApp(options: AppOptions) {
   manuscripts.on('build-settings', buildSettingsChanged);
   app.addHook('onClose', async () => { manuscripts.off('build-settings', buildSettingsChanged); });
   guard(app, { listener, csrf: options.csrf, connect: options.connect });
+  // Remote MCP sessions outlive one task turn, so a cloud model can work on a
+  // paper across requests. Each token is scoped to one project.
+  const remoteSessions = new RemoteSessionStore(DATA);
+  const remoteMcp = options.remoteMcp ?? new RemoteMcpService({ store, workspace, manuscripts, serialGit, sessions: remoteSessions, version: options.version });
   const updateRequests = new WeakMap<object, () => void>();
   app.addHook('onRequest', async (request, reply) => {
     if (!options.updates || !/^\/(api|review)\//.test(request.url) || /^\/api\/(?:updates(?:\/|$)|health(?:\?|$)|events(?:\?|$)|state(?:\?|$))/.test(request.url)) return;
@@ -357,6 +364,26 @@ export async function buildApp(options: AppOptions) {
     });
     await registerConnectRoutes(app, options.connect, options.csrf, () => listener.port);
   }
+  // The remote MCP endpoint. It is stateless JSON-RPC over POST, like the
+  // streamable HTTP transport, and authenticates a long-lived bearer token
+  // rather than a task turn or a browser session.
+  app.post('/mcp', { config: { csrf: false }, bodyLimit: 16 * 1024 * 1024 }, async (request, reply) => {
+    const token = /^Bearer\s+(.+)$/i.exec(String(request.headers.authorization || ''))?.[1];
+    const session = token ? remoteSessions.authenticate(token) : null;
+    if (!session) {
+      reply.header('WWW-Authenticate', 'Bearer');
+      return reply.code(401).send({ error: 'A valid remote MCP token is required.' });
+    }
+    remoteSessions.touch(session);
+    let message: unknown = request.body;
+    if (typeof request.body === 'string') {
+      try { message = JSON.parse(request.body); } catch { return reply.code(400).send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error.' } }); }
+    }
+    const handled = await remoteMcp.handle(session, message);
+    return reply.code(handled.status).send(handled.body);
+  });
+  app.get('/mcp', { config: { csrf: false } }, async (_request, reply) =>
+    reply.code(405).header('Allow', 'POST').send({ error: 'This MCP endpoint serves stateless JSON-RPC over POST.' }));
   app.register(async uploads => {
     uploads.addContentTypeParser('application/octet-stream', (_request, payload, done) => done(null, payload));
     uploads.post<{ Params: { id: string } }>('/api/projects/:id/attachments', project(), async (request, reply) => {
