@@ -33,6 +33,7 @@ const PUBLIC_CONNECT_TUNNEL_ROUTES = new Set([
   'POST /api/connect/remote-auth/poll',
   'POST /api/connect/remote-auth/cancel',
   'POST /oauth/token',
+  'POST /mcp',
 ]);
 
 function isPublicTunnelAssetOrShell(method: string, pathname: string, matchedRoute: string | undefined, is404: boolean): boolean {

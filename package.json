@@ -61,6 +61,7 @@
   "scripts": {
     "dev": "tsx watch src/server/main.ts",
     "start": "tsx src/server/main.ts",
+    "mcp": "tsx bin/papilot-remote-mcp.ts",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit && tsc -p desktop/tsconfig.json --noEmit",
     "test": "node scripts/with-test-worktrees.mjs test:unit",
