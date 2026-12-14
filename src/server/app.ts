@@ -297,7 +297,11 @@ export async function buildApp(options: AppOptions) {
   // Remote MCP sessions outlive one task turn, so a cloud model can work on a
   // paper across requests. Each token is scoped to one project.
   const remoteSessions = new RemoteSessionStore(DATA);
-  const remoteMcp = options.remoteMcp ?? new RemoteMcpService({ store, workspace, manuscripts, serialGit, sessions: remoteSessions, version: options.version });
+  const remoteMcp = options.remoteMcp ?? new RemoteMcpService({
+    store, workspace, manuscripts, serialGit, sessions: remoteSessions, version: options.version,
+    readOnly: process.env.PAPILOT_MCP_READONLY === '1',
+    auditLog: `${DATA}/remote-mcp-audit.jsonl`,
+  });
   const updateRequests = new WeakMap<object, () => void>();
   app.addHook('onRequest', async (request, reply) => {
     if (!options.updates || !/^\/(api|review)\//.test(request.url) || /^\/api\/(?:updates(?:\/|$)|health(?:\?|$)|events(?:\?|$)|state(?:\?|$))/.test(request.url)) return;

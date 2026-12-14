@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import type { Store } from './store.ts';
 import type { Workspace } from './workspace.ts';
@@ -24,6 +25,10 @@ export interface RemoteMcpDeps {
   serialGit: SerialGit;
   sessions: RemoteSessionStore;
   version: string;
+  /** Refuses source writes, for a read-only connector. */
+  readOnly?: boolean;
+  /** Append-only JSONL trail of every mutation, for review and forensics. */
+  auditLog?: string;
 }
 
 export class RemoteToolError extends Error {}
@@ -55,6 +60,7 @@ export const REMOTE_MCP_TOOLS: ToolDef[] = [
   { name: 'paper_search', description: 'Search the compiled manuscript PDF for literal text (case insensitive, across line breaks). Returns small excerpts with page and line anchors; pass the returned cursor to continue.', inputSchema: object({ projectId: string, query: string, document: string, cursor: integer, page: { ...integer, minimum: 1 } }, ['projectId', 'query']) },
   { name: 'source_read', description: 'Read a LaTeX or Markdown source file of the paper as it is on disk now, with its revision hash for a safe later write.', inputSchema: object({ projectId: string, file: string }, ['projectId', 'file']) },
   { name: 'source_write', description: 'Replace a whole source file, which must still be at the given revision. Gives the paper one Git write at a time and keeps a draft on conflict. Repeat the same id to retry safely.', inputSchema: object({ projectId: string, file: string, text: string, revision: string, id: string }, ['projectId', 'file', 'text', 'revision', 'id']) },
+  { name: 'source_replace', description: 'Replace the zero-based line range [start, end) of a source file with newText while it is still at the given revision. This is the surgical edit for a few lines; it takes the same Git write and retry ledger as source_write.', inputSchema: object({ projectId: string, file: string, start: integer, end: integer, newText: string, revision: string, id: string }, ['projectId', 'file', 'start', 'end', 'newText', 'revision', 'id']) },
   { name: 'source_locate', description: 'Find the source lines a passage of the compiled PDF came from, as they are on disk now. Needs the build key from compile and the page (0-based) and box fractions of the passage.', inputSchema: object({ projectId: string, key: string, page: integer, rect, rects: { type: 'array', items: rect }, quote: string }, ['projectId', 'key', 'page', 'rect']) },
   { name: 'source_place', description: 'Find where a range of source lines is printed in the compiled PDF, as a page and box for a mark or annotation.', inputSchema: object({ projectId: string, key: string, file: string, start: integer, end: integer, near: integer }, ['projectId', 'key', 'file', 'start', 'end']) },
   { name: 'annotations_list', description: 'List the paper\'s saved manuscript notes with their current revisions, newest changes first.', inputSchema: object({ projectId: string, includeDeleted: { type: 'boolean' } }, ['projectId']) },
@@ -70,7 +76,18 @@ export class RemoteMcpService {
     return REMOTE_MCP_TOOLS;
   }
 
+  /** Records a mutation so a remote editor's writes can be audited later. */
+  private audit(session: RemoteSession, tool: string, detail: Record<string, unknown>) {
+    if (!this.deps.auditLog) return;
+    try {
+      fs.appendFileSync(this.deps.auditLog, `${JSON.stringify({ at: new Date().toISOString(), session: session.id, label: session.label, tool, ...detail })}\n`);
+    } catch { /* Auditing must never break a write. */ }
+  }
+
   async call(session: RemoteSession, name: string, raw: unknown): Promise<unknown> {
+    if (this.deps.readOnly && (name === 'source_write' || name === 'source_replace')) {
+      throw new RemoteToolError('Remote writing is disabled on this server.');
+    }
     const args = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
     switch (name) {
       case 'project_list': {
@@ -101,10 +118,27 @@ export class RemoteMcpService {
         const revision = str(args.revision, 'revision', 64);
         if (!/^[A-Za-z0-9-]{1,80}$/.test(id)) throw new RemoteToolError('Give the edit id as letters, digits and dashes.');
         if (!/^[0-9a-f]{64}$/.test(revision)) throw new RemoteToolError('Give the current source revision from source_read.');
-        return await this.deps.serialGit(project.id, () => this.deps.workspace.exclusiveCommit(project.id, async () => {
-          const saved = await saveSource(project.id, project.path, { id, file, text, revision });
-          return { file: saved.source.file, revision: saved.source.revision, changed: saved.changed, focus: saved.source.focus, drifted: saved.source.drifted };
-        }));
+        const saved = await this.deps.serialGit(project.id, () => this.deps.workspace.exclusiveCommit(project.id, async () =>
+          saveSource(project.id, project.path, { id, file, text, revision })));
+        this.audit(session, 'source_write', { projectId: project.id, file, id, changed: saved.changed });
+        return { file: saved.source.file, revision: saved.source.revision, changed: saved.changed, focus: saved.source.focus, drifted: saved.source.drifted };
+      }
+      case 'source_replace': {
+        const project = projectOf(this.deps, session, args.projectId), file = str(args.file, 'file'), id = str(args.id, 'id', 80);
+        const revision = str(args.revision, 'revision', 64), newText = typeof args.newText === 'string' ? args.newText : '';
+        const start = number(args.start), end = number(args.end);
+        if (!/^[A-Za-z0-9-]{1,80}$/.test(id)) throw new RemoteToolError('Give the edit id as letters, digits and dashes.');
+        if (!/^[0-9a-f]{64}$/.test(revision)) throw new RemoteToolError('Give the current source revision from source_read.');
+        if (start === undefined || end === undefined || end < start) throw new RemoteToolError('Give a zero-based line range [start, end).');
+        const current = await readFile(project.path, file);
+        if (current.revision !== revision) throw new RemoteToolError('The source changed while you were editing. Your draft is kept.');
+        const eol = current.text.includes('\r\n') ? '\r\n' : '\n';
+        const lines = current.text.replace(/\r\n/g, '\n').split('\n');
+        const text = [...lines.slice(0, start), ...newText.replace(/\r\n/g, '\n').split('\n'), ...lines.slice(end)].join(eol);
+        const saved = await this.deps.serialGit(project.id, () => this.deps.workspace.exclusiveCommit(project.id, async () =>
+          saveSource(project.id, project.path, { id, file, text, revision })));
+        this.audit(session, 'source_replace', { projectId: project.id, file, id, start, end, changed: saved.changed });
+        return { file: saved.source.file, revision: saved.source.revision, changed: saved.changed, focus: saved.source.focus, drifted: saved.source.drifted };
       }
       case 'source_locate': {
         const project = projectOf(this.deps, session, args.projectId);
