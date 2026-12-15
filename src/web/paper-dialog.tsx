@@ -43,6 +43,10 @@ export function PaperDialog({ paper, save, remove, onClose, singlePaper = false,
     return () => { live = false; };
   }, [paper.id, singlePaper]);
   useEffect(() => { if (confirming) dialog.current?.querySelector<HTMLButtonElement>('[data-cancel]')?.focus(); }, [confirming]);
+  const worktreeHint = workspace && !singlePaper
+    // i18n: Explains how a relative task-worktrees path is resolved for this repository.
+    ? t('A relative path is resolved from the repository folder and must stay outside it.')
+    : '';
   function cancel() {
     if (busy) return;
     if (confirming) { setConfirming(false); setError(''); requestAnimationFrame(() => dialog.current?.querySelector<HTMLButtonElement>('[data-remove]')?.focus()); }
@@ -101,6 +105,7 @@ export function PaperDialog({ paper, save, remove, onClose, singlePaper = false,
               // i18n: Explains that an empty task-worktree field keeps the default folder.
               t('Leave empty to use the default folder.')
             }</p>
+            {worktreeHint && <p className="modal-description">{worktreeHint}</p>}
           </div>}
         </> : <>
           <label>{t('Repository path')}<input name="path" value={form.path} onChange={event => setForm({ ...form, path: event.target.value })} required maxLength={4000} disabled={busy} spellCheck={false} autoComplete="off"/></label>
@@ -110,6 +115,7 @@ export function PaperDialog({ paper, save, remove, onClose, singlePaper = false,
             // i18n: Explains that an empty task-worktree field keeps the default folder.
             t('Leave empty to use the default folder.')
           }</p>}
+          {worktreeHint && <p className="modal-description">{worktreeHint}</p>}
         </>)}
         {error && <p className="inline-error" role="alert">{error}</p>}
         <div className="button-row paper-dialog-actions">

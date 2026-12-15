@@ -649,5 +649,6 @@
   "\"worktrees\" must be a string.": "「worktrees」は文字列である必要があります。",
   "\"worktrees\" must be no longer than 4000 characters.": "「worktrees」は 4000 文字以内である必要があります。",
   "The default task worktrees folder must be a string.": "「既定のタスク作業ツリーフォルダー」は文字列である必要があります。",
-  "The default task worktrees folder must be no longer than 4000 characters.": "「既定のタスク作業ツリーフォルダー」は 4000 文字以内である必要があります。"
+  "The default task worktrees folder must be no longer than 4000 characters.": "「既定のタスク作業ツリーフォルダー」は 4000 文字以内である必要があります。",
+  "The default task worktrees folder cannot contain control characters.": "デフォルトのタスクワークツリーフォルダーには制御文字を含められません。"
 }

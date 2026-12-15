@@ -649,5 +649,6 @@
   "\"worktrees\" must be a string.": "\"worktrees\" måste vara en sträng.",
   "\"worktrees\" must be no longer than 4000 characters.": "\"worktrees\" får inte vara längre än 4000 tecken.",
   "The default task worktrees folder must be a string.": "\"Default task worktrees folder\" måste vara en sträng.",
-  "The default task worktrees folder must be no longer than 4000 characters.": "\"Default task worktrees folder\" får inte vara längre än 4000 tecken."
+  "The default task worktrees folder must be no longer than 4000 characters.": "\"Default task worktrees folder\" får inte vara längre än 4000 tecken.",
+  "The default task worktrees folder cannot contain control characters.": "Standardmappen för worktrees får inte innehålla kontrolltecken."
 }

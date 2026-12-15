@@ -17,10 +17,15 @@ export interface WorkspacePath {
 export const WORKSPACE_DEFAULT_KEY = 'worktrees-root';
 type PreferenceStore = { preference<T>(key: string): T | undefined; savePreference(key: string, value: unknown): void };
 
+/** Control characters can never appear in a real folder path and some would
+ *  break the git command lines the engine builds around them. */
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
+
 function normalizeFolder(value: unknown): string {
   if (value !== undefined && value !== null && typeof value !== 'string') throw new Error('The default task worktrees folder must be a string.');
   const folder = (typeof value === 'string' ? value : '').trim();
   if (folder.length > 4000) throw new Error('The default task worktrees folder must be no longer than 4000 characters.');
+  if (CONTROL_CHARACTERS.test(folder)) throw new Error('The default task worktrees folder cannot contain control characters.');
   return folder;
 }
 
@@ -32,7 +37,9 @@ export interface WorkspaceDefault {
 }
 
 /** Reads the shared fallback: the stored global folder wins over an inherited
- *  PAPILOT_WORKTREES, and ~/.papilot/worktrees is used when neither is set. */
+ *  PAPILOT_WORKTREES, and ~/.papilot/worktrees is used when neither is set.
+ *  A relative value is kept as written; the engine resolves it against each
+ *  repository's parent directory. */
 export function readWorkspaceDefault(store: Pick<PreferenceStore, 'preference'>): WorkspaceDefault {
   const saved = store.preference<string>(WORKSPACE_DEFAULT_KEY);
   const inherited = typeof process.env.PAPILOT_WORKTREES === 'string' ? process.env.PAPILOT_WORKTREES.trim() : '';

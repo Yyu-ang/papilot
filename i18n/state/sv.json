@@ -49,6 +49,18 @@
     "textHash": "7329b3596782e1ec505f615c0b4fc9a5bf33364a1e237dcdb36434d3dd7bfd7a",
     "model": "gemini-4-argon-medium"
   },
+  "A relative path is resolved from the repository folder and must stay outside it.": {
+    "model": "",
+    "prompt": "",
+    "textHash": "56018f219c48a015ee822e13f896e9451aa856f52d0161b244639db99eaeee19",
+    "revision": "d9f161f5f96b58bbca47ae16b4ead6b0c98d3b72cea3a9b671883b68a31d5268"
+  },
+  "A relative path such as ../papilot-worktrees resolves beside each project repository.": {
+    "model": "",
+    "prompt": "",
+    "textHash": "6c86baa6e5fba3be9040256b32ea6119879c4cfdae274b9325a6cdea0d047855",
+    "revision": "59531e75a9f52803f884bb9e17da4133d0d7ed175a95b257e9e716bbe47f331a"
+  },
   "A skill with the same ID takes priority here: this document, then global, then built-in.": {
     "revision": "bd7f1f72de65dde050ef0c090fd346ce3c119e6d3ffe24b0385607dcd59d3d95",
     "textHash": "c766ee0706eaa7c282c0bb5cdd0d7846558fda02647401f119e404d3a2618132",

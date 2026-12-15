@@ -649,5 +649,6 @@
   "\"worktrees\" must be a string.": "“worktrees”必须是字符串。",
   "\"worktrees\" must be no longer than 4000 characters.": "“worktrees”不能超过 4000 个字符。",
   "The default task worktrees folder must be a string.": "“默认任务工作树文件夹”必须是字符串。",
-  "The default task worktrees folder must be no longer than 4000 characters.": "“默认任务工作树文件夹”不能超过 4000 个字符。"
+  "The default task worktrees folder must be no longer than 4000 characters.": "“默认任务工作树文件夹”不能超过 4000 个字符。",
+  "The default task worktrees folder cannot contain control characters.": "默认任务工作树文件夹不能包含控制字符。"
 }

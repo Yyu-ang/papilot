@@ -10,6 +10,8 @@
   "A connected local agent applies ChatGPT Pro’s suggestions to your manuscript.": "已連線的本機智慧代理會將 ChatGPT Pro 的建議套用至您的論文原稿。",
   "A few tools are needed before you can work on documents.": "需要幾項工具才能處理文件。",
   "A package, font or source file may be missing. Check the details below, restore the missing file or ask for help.": "可能缺少套件、字型或原始檔。請查看下方詳細資訊、還原缺少的檔案或尋求協助。",
+  "A relative path is resolved from the repository folder and must stay outside it.": "相對路徑會根據倉庫資料夾解析，且必須位於倉庫之外。",
+  "A relative path such as ../papilot-worktrees resolves beside each project repository.": "相對路徑（例如 ../papilot-worktrees）會解析到每個專案倉庫的同級目錄。",
   "A skill with the same ID takes priority here: this document, then global, then built-in.": "相同 ID 的技能在此的優先順序為：此文件、全域、內建。",
   "A skill with this ID already exists in this location.": "此位置已存在具有相同 ID 的技能。",
   "A target range, excluding the main proposal. The AI may return fewer or more useful choices. More choices take longer to prepare.": "不含首選方案。這是目標範圍，AI 會依內容調整實際數量；更多備選需要更長的準備時間。",

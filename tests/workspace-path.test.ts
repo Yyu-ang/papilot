@@ -191,6 +191,10 @@ test('the shared default task worktrees folder applies to documents without thei
     assert.match(refused.json().error, /must be a string/);
     assert.equal(process.env.PAPILOT_WORKTREES, chosen, 'a refused value leaves the default alone');
 
+    const controlled = await app.inject({ url: '/api/workspace-default', method: 'POST', headers: as, payload: { path: 'bad\u0001' } });
+    assert.equal(controlled.statusCode, 400);
+    assert.match(controlled.json().error, /control characters/);
+
     const cleared = (await app.inject({ url: '/api/workspace-default', method: 'POST', headers: as, payload: { path: '' } })).json();
     assert.equal(cleared.configured, null);
     assert.equal(cleared.path, path.join(os.homedir(), '.papilot', 'worktrees'));
@@ -201,5 +205,27 @@ test('the shared default task worktrees folder applies to documents without thei
     fs.rmSync(base, { recursive: true, force: true });
     if (original === undefined) delete process.env.PAPILOT_WORKTREES;
     else process.env.PAPILOT_WORKTREES = original;
+  }
+});
+
+test('a relative shared task folder resolves beside each repository', async () => {
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-workspace-relative-')));
+  const original = process.env.PAPILOT_WORKTREES;
+  process.env.PAPILOT_WORKTREES = '../papilot-tasks';
+  try {
+    const first = await readWorkspacePath(repository(base));
+    assert.equal(first.configured, null);
+    assert.equal(path.dirname(first.path), path.join(base, 'papilot-tasks'));
+    assert.match(path.basename(first.path), /^paper-.+-[a-f0-9]{16}$/);
+
+    // One relative value follows every repository: each gets its own subfolder
+    // beside that repository, never inside it.
+    const second = await readWorkspacePath(repository(base));
+    assert.equal(path.dirname(second.path), path.join(base, 'papilot-tasks'));
+    assert.notEqual(second.path, first.path);
+  } finally {
+    if (original === undefined) delete process.env.PAPILOT_WORKTREES;
+    else process.env.PAPILOT_WORKTREES = original;
+    fs.rmSync(base, { recursive: true, force: true });
   }
 });

@@ -10,6 +10,8 @@
   "A connected local agent applies ChatGPT Pro’s suggestions to your manuscript.": "Ein verbundener lokaler Agent wendet die Vorschläge von ChatGPT Pro auf Ihr Manuskript an.",
   "A few tools are needed before you can work on documents.": "Einige Tools werden benötigt, bevor Sie an Dokumenten arbeiten können.",
   "A package, font or source file may be missing. Check the details below, restore the missing file or ask for help.": "Möglicherweise fehlt ein Paket, eine Schriftart oder eine Quelldatei. Prüfen Sie die Details unten, stellen Sie die fehlende Datei wieder her oder bitten Sie um Hilfe.",
+  "A relative path is resolved from the repository folder and must stay outside it.": "Relative Pfade werden ab dem Repository-Ordner aufgelöst und müssen außerhalb liegen.",
+  "A relative path such as ../papilot-worktrees resolves beside each project repository.": "Ein relativer Pfad wie ../papilot-worktrees wird neben jedem Projekt-Repository aufgelöst.",
   "A skill with the same ID takes priority here: this document, then global, then built-in.": "Ein Skill mit derselben ID hat hier Vorrang: dieses Dokument, dann global, dann integriert.",
   "A skill with this ID already exists in this location.": "An diesem Speicherort existiert bereits ein Skill mit dieser ID.",
   "A target range, excluding the main proposal. The AI may return fewer or more useful choices. More choices take longer to prepare.": "Ein Zielbereich ohne den Hauptvorschlag. Die KI kann weniger oder mehr sinnvolle Alternativen liefern. Mehr Alternativen benötigen mehr Vorbereitungszeit.",

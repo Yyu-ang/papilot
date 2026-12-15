@@ -649,5 +649,6 @@
   "\"worktrees\" must be a string.": "「worktrees」必須是字串。",
   "\"worktrees\" must be no longer than 4000 characters.": "「worktrees」不能超過 4000 個字元。",
   "The default task worktrees folder must be a string.": "「預設任務工作樹資料夾」必須是字串。",
-  "The default task worktrees folder must be no longer than 4000 characters.": "「預設任務工作樹資料夾」不能超過 4000 個字元。"
+  "The default task worktrees folder must be no longer than 4000 characters.": "「預設任務工作樹資料夾」不能超過 4000 個字元。",
+  "The default task worktrees folder cannot contain control characters.": "預設任務工作樹資料夾不能包含控制字元。"
 }

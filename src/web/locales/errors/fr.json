@@ -649,5 +649,6 @@
   "\"worktrees\" must be a string.": "\"worktrees\" doit être une chaîne.",
   "\"worktrees\" must be no longer than 4000 characters.": "\"worktrees\" ne doit pas dépasser 4000 caractères.",
   "The default task worktrees folder must be a string.": "\"Default task worktrees folder\" doit être une chaîne.",
-  "The default task worktrees folder must be no longer than 4000 characters.": "\"Default task worktrees folder\" ne doit pas dépasser 4000 caractères."
+  "The default task worktrees folder must be no longer than 4000 characters.": "\"Default task worktrees folder\" ne doit pas dépasser 4000 caractères.",
+  "The default task worktrees folder cannot contain control characters.": "Le dossier de worktrees par défaut ne peut pas contenir de caractères de contrôle."
 }

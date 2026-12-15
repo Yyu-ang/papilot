@@ -41,7 +41,11 @@ export function WorkspaceSettings({ api }: WorkspaceSettingsOptions) {
       <div className="settings-text">
         <span className="settings-name">{t('Default task worktrees folder')}</span>
         <p>{t('Where new task working copies go for documents that do not set their own folder. Existing tasks keep the folders they already have.')}</p>
-        {error && <p className="settings-warning" role="alert">{error}</p>}
+        <p>{
+          // i18n: Explains that the global folder may be relative to each project's parent directory.
+          t('A relative path such as ../papilot-worktrees resolves beside each project repository.')
+        }</p>
+            {error && <p className="settings-warning" role="alert">{error}</p>}
       </div>
       {nativeFolders && <button type="button" className="button secondary compact" disabled={busy || !loaded} onClick={() => void choose()}>{t('Change…')}</button>}
     </div>

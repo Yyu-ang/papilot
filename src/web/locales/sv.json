@@ -10,6 +10,8 @@
   "A connected local agent applies ChatGPT Pro’s suggestions to your manuscript.": "En ansluten lokal agent tillämpar ChatGPT Pros förslag på ditt manuskript.",
   "A few tools are needed before you can work on documents.": "Några verktyg behövs innan du kan arbeta med dokument.",
   "A package, font or source file may be missing. Check the details below, restore the missing file or ask for help.": "Ett paket, ett typsnitt eller en källfil kan saknas. Kontrollera detaljerna nedan, återställ den saknade filen eller be om hjälp.",
+  "A relative path is resolved from the repository folder and must stay outside it.": "Relativa sökvägar löses upp från förrådsmappen och måste ligga utanför den.",
+  "A relative path such as ../papilot-worktrees resolves beside each project repository.": "En relativ sökväg som ../papilot-worktrees löses upp bredvid varje projektförråd.",
   "A skill with the same ID takes priority here: this document, then global, then built-in.": "En färdighet med samma ID har företräde här: det här dokumentet, sedan global, sedan inbyggd.",
   "A skill with this ID already exists in this location.": "En färdighet med detta ID finns redan på den här platsen.",
   "A target range, excluding the main proposal. The AI may return fewer or more useful choices. More choices take longer to prepare.": "Ett riktmärke som inte räknar med huvudförslaget. AI:n kan ge färre eller fler användbara alternativ. Fler alternativ tar längre tid att förbereda.",

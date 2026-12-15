@@ -10,6 +10,8 @@
   "A connected local agent applies ChatGPT Pro’s suggestions to your manuscript.": "接続済みのローカルエージェントが ChatGPT Pro の提案を原稿に適用します。",
   "A few tools are needed before you can work on documents.": "文書の作業を始める前に、いくつかのツールが必要です。",
   "A package, font or source file may be missing. Check the details below, restore the missing file or ask for help.": "パッケージ、フォント、またはソースファイルが不足している可能性があります。以下の詳細を確認し、不足しているファイルを復元するか、サポートを依頼してください。",
+  "A relative path is resolved from the repository folder and must stay outside it.": "相対パスはリポジトリフォルダー基準で解決され、リポジトリの外にある必要があります。",
+  "A relative path such as ../papilot-worktrees resolves beside each project repository.": "../papilot-worktrees のような相対パスは、各プロジェクトリポジトリの隣に解決されます。",
   "A skill with the same ID takes priority here: this document, then global, then built-in.": "同じ ID のスキルは次の優先順で適用されます: このドキュメント、グローバル、組み込み。",
   "A skill with this ID already exists in this location.": "この場所には同じIDのスキルがすでに存在します。",
   "A target range, excluding the main proposal. The AI may return fewer or more useful choices. More choices take longer to prepare.": "主案を除いた目安です。AI が返す有用な案の数は前後することがあります。案が多いほど準備に時間がかかります。",
