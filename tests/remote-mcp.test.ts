@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import type { Store } from '../src/server/store.ts';
 import type { Workspace } from '../src/server/workspace.ts';
 import type { Manuscripts } from '../src/server/manuscript.ts';
@@ -31,6 +32,41 @@ test('remote sessions authenticate only with the one-time token and expire', () 
   assert.deepEqual(store.list(), []);
 });
 
+// `papilot mcp revoke` runs in another process while the server keeps serving.
+test('a session revoked by another process stops authenticating at once', () => {
+  const dir = tempData(), server = new RemoteSessionStore(dir), cli = new RemoteSessionStore(dir);
+  const created = server.create({ projectId: 'paper-1' });
+  assert.ok(server.authenticate(created.token), 'the running server accepts the token it minted');
+  assert.equal(cli.revoke(created.session.id), true);
+  assert.equal(server.authenticate(created.token), null, 'a revocation applies to the server that already loaded the file');
+  server.touch(created.session);
+  assert.equal(new RemoteSessionStore(dir).authenticate(created.token), null, 'recording use must not write the revoked session back');
+});
+
+test('the session file keeps only live sessions, and rewrites it sparingly', () => {
+  const dir = tempData(), store = new RemoteSessionStore(dir), file = path.join(dir, 'remote-mcp-sessions.json');
+  const created = store.create({ projectId: 'paper-1' });
+  store.touch(created.session);
+  assert.ok(store.list()[0].lastUsedAt !== null);
+  const stamped = fs.statSync(file, { bigint: true }).mtimeNs;
+  store.touch(created.session);
+  assert.equal(fs.statSync(file, { bigint: true }).mtimeNs, stamped, 'a request within the minute leaves the file alone');
+  // A session that expires while the server runs leaves the file on the next read.
+  const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+  stored.sessions.push({ ...created.session, id: 'expired', expiresAt: Date.now() - 1, lastUsedAt: null, tokenHash: createHash('sha256').update('expired-token').digest('hex') });
+  fs.writeFileSync(file, JSON.stringify(stored));
+  assert.deepEqual(store.list().map(session => session.id), [created.session.id]);
+  assert.equal(store.authenticate('expired-token'), null);
+});
+
+test('the session file is bounded, keeping the most recently used sessions', () => {
+  const dir = tempData(), store = new RemoteSessionStore(dir);
+  const first = store.create({ projectId: 'paper-1' });
+  for (let index = 0; index < 205; index += 1) store.create({ projectId: 'paper-1' });
+  assert.equal(store.list().length, 200, 'the file holds at most 200 sessions');
+  assert.equal(new RemoteSessionStore(dir).authenticate(first.token), null, 'the oldest session is dropped from disk, not only from memory');
+});
+
 test('the MCP protocol initializes, lists tools and reports tool failures as results', async () => {
   const service = new RemoteMcpService({
     store: { projects: () => [{ id: 'paper-1', name: 'Paper', path: '/tmp/paper' }], project: (id: string) => {
@@ -57,3 +93,4 @@ test('the MCP protocol initializes, lists tools and reports tool failures as res
   const noted = await service.handle(session, { jsonrpc: '2.0', method: 'notifications/initialized' });
   assert.equal(noted.status, 202);
 });
+
