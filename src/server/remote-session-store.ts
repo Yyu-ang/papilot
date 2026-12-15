@@ -18,25 +18,57 @@ interface StoredSession extends RemoteSession { tokenHash: string }
 interface FileShape { version: 1; sessions: StoredSession[] }
 
 const DEFAULT_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+// One session per connector and paper is plenty; the bound only stops a
+// long-lived server from growing the file without limit.
+const MAX_SESSIONS = 200;
+// Use is recorded at most once a minute per session, so an authorized request
+// does not rewrite the whole file.
+const TOUCH_INTERVAL_MS = 60_000;
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 
 /** Reads, creates, lists and revokes remote MCP sessions in one JSON file. */
 export class RemoteSessionStore {
   private file: string;
-  private cache: FileShape | null = null;
+  // `papilot mcp revoke` rewrites this file from another process while the
+  // server runs, so the version behind `cache` is checked before every use
+  // rather than trusting one parse for the life of the process.
+  private version: string | null = null;
+  private cache: FileShape = { version: 1, sessions: [] };
   constructor(dataDir: string) {
     this.file = path.join(dataDir, 'remote-mcp-sessions.json');
   }
 
+  /** The file's modification time and size, which change whenever anyone rewrites it. */
+  private stamp(): string | null {
+    try {
+      const stat = fs.statSync(this.file, { bigint: true });
+      return `${stat.mtimeNs}:${stat.size}`;
+    } catch { return null; } // Missing yet: an empty file and an empty cache agree.
+  }
+
   private read(): FileShape {
-    if (this.cache) return this.cache;
+    const stamp = this.stamp();
+    if (stamp === this.version) return this.cache;
     let parsed: unknown = null;
     try { parsed = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch { /* missing or unreadable */ }
     const sessions = parsed && typeof parsed === 'object' && Array.isArray((parsed as FileShape).sessions)
       ? ((parsed as FileShape).sessions.filter(item => item && typeof item === 'object' && typeof item.tokenHash === 'string') as StoredSession[])
       : [];
-    this.cache = { version: 1, sessions };
+    this.version = stamp;
+    this.cache = this.live(sessions);
     return this.cache;
+  }
+
+  /** Drops expired sessions and keeps the most recently used ones only. */
+  private live(sessions: StoredSession[]): FileShape {
+    const now = Date.now();
+    return {
+      version: 1,
+      sessions: sessions
+        .filter(item => item.expiresAt > now)
+        .sort((a, b) => (b.lastUsedAt ?? b.createdAt) - (a.lastUsedAt ?? a.createdAt))
+        .slice(0, MAX_SESSIONS),
+    };
   }
 
   private write(value: FileShape) {
@@ -45,6 +77,7 @@ export class RemoteSessionStore {
     const temporary = `${this.file}.${randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(temporary, JSON.stringify(value), { mode: 0o600 });
     fs.renameSync(temporary, this.file);
+    this.version = this.stamp();
     try { fs.chmodSync(this.file, 0o600); } catch { /* Windows has no POSIX mode bits */ }
   }
 
@@ -62,7 +95,7 @@ export class RemoteSessionStore {
     };
     const value = this.read();
     value.sessions.push(session);
-    this.write(value);
+    this.write(this.live(value.sessions));
     const { tokenHash: _tokenHash, ...publicSession } = session;
     return { session: publicSession, token };
   }
@@ -76,18 +109,17 @@ export class RemoteSessionStore {
     return session;
   }
 
-  /** Records use without rewriting the file on every request. */
+  /** Records use at most once a minute, so a request does not rewrite the file. */
   touch(session: RemoteSession) {
-    const stored = this.read().sessions.find(item => item.id === session.id);
-    if (!stored) return;
+    const value = this.read(), stored = value.sessions.find(item => item.id === session.id);
+    if (!stored || (stored.lastUsedAt !== null && Date.now() - stored.lastUsedAt < TOUCH_INTERVAL_MS)) return;
     stored.lastUsedAt = Date.now();
-    this.write(this.read());
+    this.write(value);
   }
 
   list(projectId?: string): RemoteSession[] {
-    const now = Date.now();
     return this.read().sessions
-      .filter(item => item.expiresAt > now && (projectId === undefined || item.projectId === projectId))
+      .filter(item => projectId === undefined || item.projectId === projectId)
       .map(({ tokenHash: _tokenHash, ...session }) => session)
       .sort((a, b) => b.createdAt - a.createdAt);
   }
