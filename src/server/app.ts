@@ -820,13 +820,14 @@ export async function buildApp(options: AppOptions) {
   app.post<{ Params: { id: string } }>('/api/projects/:id/rename', project(), request => workspace.renameProject(request.params.id, string((request.body as any).name, 'Paper name', 120)));
   // The folder new task worktrees are created in. Existing tasks keep the
   // working copies they already have, so nothing has to be idle for this.
-  app.get<{ Params: { id: string } }>('/api/projects/:id/workspace', project(), async request => readWorkspacePath(store.project(request.params.id).path));
+  const repositories = () => store.projects().map(project => project.path);
+  app.get<{ Params: { id: string } }>('/api/projects/:id/workspace', project(), async request => readWorkspacePath(store.project(request.params.id).path, repositories()));
   app.post<{ Params: { id: string } }>('/api/projects/:id/workspace', project(), async request =>
-    writeWorkspacePath(store.project(request.params.id).path, (request.body as any)?.worktrees));
+    writeWorkspacePath(store.project(request.params.id).path, (request.body as any)?.worktrees, repositories()));
   // The shared fallback for repositories without their own "worktrees"
   // setting. It applies to later tasks only; existing ones keep their folders.
   app.get('/api/workspace-default', () => readWorkspaceDefault(store));
-  app.post('/api/workspace-default', request => writeWorkspaceDefault(store, (request.body as any)?.path));
+  app.post('/api/workspace-default', async request => writeWorkspaceDefault(store, (request.body as any)?.path));
   const paperIdle = (id: string) => { if (manuscripts.busyForProject(id) || changes.busyForProject(id)) throw Object.assign(new Error('Wait for this paper’s PDF build to finish before changing its path or removing it.'), { statusCode: 409 }); };
   const forgetPaper = (id: string) => { manuscripts.forgetProject(id); changes.forgetProject(id); documentSync.unwatch(id); };
   app.post<{ Params: { id: string } }>('/api/projects/:id/path', async request => {

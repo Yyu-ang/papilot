@@ -650,5 +650,10 @@
   "\"worktrees\" must be no longer than 4000 characters.": "\"worktrees\" não deve exceder 4000 caracteres.",
   "The default task worktrees folder must be a string.": "\"Default task worktrees folder\" deve ser uma string.",
   "The default task worktrees folder must be no longer than 4000 characters.": "\"Default task worktrees folder\" não deve exceder 4000 caracteres.",
-  "The default task worktrees folder cannot contain control characters.": "A pasta padrão de worktrees não pode conter caracteres de controle."
+  "The default task worktrees folder cannot contain control characters.": "A pasta padrão de worktrees não pode conter caracteres de controle.",
+  "\"worktrees\" cannot contain control characters.": "\"worktrees\" não pode conter caracteres de controle.",
+  "\"worktrees\" must be outside the repository.": "\"worktrees\" deve ficar fora do repositório.",
+  "\"worktrees\" must not be another Git repository.": "\"worktrees\" não pode ser outro repositório Git.",
+  "The default task worktrees folder must be outside the repository of every document.": "A pasta padrão de worktrees deve ficar fora do repositório de cada documento.",
+  "The default task worktrees folder must not be another Git repository.": "A pasta padrão de worktrees não pode ser outro repositório Git."
 }

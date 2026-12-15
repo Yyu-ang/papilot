@@ -650,5 +650,10 @@
   "\"worktrees\" must be no longer than 4000 characters.": "\"worktrees\" får inte vara längre än 4000 tecken.",
   "The default task worktrees folder must be a string.": "\"Default task worktrees folder\" måste vara en sträng.",
   "The default task worktrees folder must be no longer than 4000 characters.": "\"Default task worktrees folder\" får inte vara längre än 4000 tecken.",
-  "The default task worktrees folder cannot contain control characters.": "Standardmappen för worktrees får inte innehålla kontrolltecken."
+  "The default task worktrees folder cannot contain control characters.": "Standardmappen för worktrees får inte innehålla kontrolltecken.",
+  "\"worktrees\" cannot contain control characters.": "\"worktrees\" får inte innehålla kontrolltecken.",
+  "\"worktrees\" must be outside the repository.": "\"worktrees\" måste ligga utanför arkivet.",
+  "\"worktrees\" must not be another Git repository.": "\"worktrees\" får inte vara ett eget Git-arkiv.",
+  "The default task worktrees folder must be outside the repository of every document.": "Standardmappen för worktrees måste ligga utanför varje dokuments arkiv.",
+  "The default task worktrees folder must not be another Git repository.": "Standardmappen för worktrees får inte vara ett eget Git-arkiv."
 }

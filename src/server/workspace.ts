@@ -41,6 +41,7 @@ import { pageViewDir, ROOT, VERSION } from './paths.ts';
 import { prepareRepository } from './imports.ts';
 import { moveLegacyStates } from './state.ts';
 import { REFS } from '../../engine/src/core/git.ts';
+import { expandHome } from '../../engine/src/core/config.ts';
 import { pathIdentity, realPath } from './real-path.ts';
 import { findSkill, type SkillFile } from './skills.ts';
 import { buildFixPrompt, reviewInstructions, skillPrompt, summarizeFeedback } from '../conversation.ts';
@@ -875,16 +876,14 @@ export class Workspace extends EventEmitter {
     this.emit('change');
   }
   async projectRoot(input: string) {
-    const expanded = input.startsWith('~/') ? path.join(process.env.HOME!, input.slice(2)) : input;
-    const root = realPath(expanded);
+    const root = realPath(expandHome(input));
     const git = await execute('git', ['-C', root, 'rev-parse', '--show-toplevel']);
     if (realPath(git.stdout.trim()) !== root) throw new Error('Select the root directory of the Git repository.');
     await execute('git', ['-C', root, 'rev-parse', '--verify', 'HEAD']);
     return root;
   }
   async addProject(input: string, name?: string) {
-    const expanded = input.startsWith('~/') ? path.join(process.env.HOME!, input.slice(2)) : input;
-    await prepareRepository(realPath(expanded));
+    await prepareRepository(realPath(expandHome(input)));
     const root = await this.projectRoot(input);
     await moveLegacyStates([root]);
     const existing = this.projectByPath(root); if (existing) return existing;

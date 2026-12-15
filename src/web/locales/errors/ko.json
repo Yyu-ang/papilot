@@ -650,5 +650,10 @@
   "\"worktrees\" must be no longer than 4000 characters.": "\"worktrees\"는 4000자를 넘을 수 없습니다.",
   "The default task worktrees folder must be a string.": "\"기본 작업 워크트리 폴더\"는 문자열이어야 합니다.",
   "The default task worktrees folder must be no longer than 4000 characters.": "\"기본 작업 워크트리 폴더\"는 4000자를 넘을 수 없습니다.",
-  "The default task worktrees folder cannot contain control characters.": "기본 작업 워크트리 폴더에는 제어 문자를 포함할 수 없습니다."
+  "The default task worktrees folder cannot contain control characters.": "기본 작업 워크트리 폴더에는 제어 문자를 포함할 수 없습니다.",
+  "\"worktrees\" cannot contain control characters.": "\"worktrees\"에는 제어 문자를 포함할 수 없습니다.",
+  "\"worktrees\" must be outside the repository.": "\"worktrees\"는 저장소 밖에 있어야 합니다.",
+  "\"worktrees\" must not be another Git repository.": "\"worktrees\"는 다른 Git 저장소가 될 수 없습니다.",
+  "The default task worktrees folder must be outside the repository of every document.": "기본 작업 워크트리 폴더는 각 문서의 저장소 밖에 있어야 합니다.",
+  "The default task worktrees folder must not be another Git repository.": "기본 작업 워크트리 폴더는 다른 Git 저장소가 될 수 없습니다."
 }

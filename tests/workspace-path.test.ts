@@ -128,8 +128,29 @@ test('the workspace folder routes read, set and clear the setting over HTTP', as
     assert.match(inside.json().error, /outside the repository/);
     assert.equal((await read()).path, tasks, 'a refused folder keeps the previous setting');
 
+    // A folder in another paper's repository is refused too: its checkout would
+    // be committed into that paper instead of this one.
+    const other = repository(base);
+    store.saveProject({ id: 'other', name: 'Other paper', path: other, createdAt: 2 });
+    const inOther = await app.inject({ url: '/api/projects/paper/workspace', method: 'POST', headers: as, payload: { worktrees: `../${path.basename(other)}/tasks` } });
+    assert.equal(inOther.statusCode, 400);
+    assert.match(inOther.json().error, /outside the repository/);
+    assert.equal((await read()).path, tasks, 'a refused folder in another paper changes nothing');
+
+    // A folder stored before this check existed is reported instead of failing
+    // the read, so the editor can still show and clear it.
+    const settings = settingsFile(root);
+    fs.mkdirSync(path.dirname(settings), { recursive: true });
+    fs.writeFileSync(settings, JSON.stringify({ main: 'main.tex', worktrees: 'tasks' }));
+    const unusable = await read();
+    assert.equal(unusable.configured, 'tasks');
+    assert.equal(unusable.path, null, 'no folder is offered while the setting cannot be used');
+    assert.match(unusable.error, /outside the repository/);
+    assert.equal(loadProject(root).main, 'main.tex', 'the paper still loads');
+
     const cleared = (await app.inject({ url: '/api/projects/paper/workspace', method: 'POST', headers: as, payload: { worktrees: '' } })).json();
     assert.equal(cleared.configured, null);
+    assert.equal(cleared.error, undefined);
     assert.equal((await read()).path, initial.path);
   } finally {
     updates.close(); await app.close(); workspace.close(); store.close();
@@ -195,6 +216,13 @@ test('the shared default task worktrees folder applies to documents without thei
     assert.equal(controlled.statusCode, 400);
     assert.match(controlled.json().error, /control characters/);
 
+    // A relative value like "tasks" resolves inside this paper's repository, so
+    // it is refused here instead of closing every paper that later resolves it.
+    const inside = await app.inject({ url: '/api/workspace-default', method: 'POST', headers: as, payload: { path: 'tasks' } });
+    assert.equal(inside.statusCode, 400);
+    assert.match(inside.json().error, /outside the repository/);
+    assert.equal(process.env.PAPILOT_WORKTREES, chosen, 'a refused folder leaves the default alone');
+
     const cleared = (await app.inject({ url: '/api/workspace-default', method: 'POST', headers: as, payload: { path: '' } })).json();
     assert.equal(cleared.configured, null);
     assert.equal(cleared.path, path.join(os.homedir(), '.papilot', 'worktrees'));
@@ -215,14 +243,121 @@ test('a relative shared task folder resolves beside each repository', async () =
   try {
     const first = await readWorkspacePath(repository(base));
     assert.equal(first.configured, null);
+    assert.ok(first.path, 'the default folder resolves');
     assert.equal(path.dirname(first.path), path.join(base, 'papilot-tasks'));
     assert.match(path.basename(first.path), /^paper-.+-[a-f0-9]{16}$/);
 
     // One relative value follows every repository: each gets its own subfolder
     // beside that repository, never inside it.
     const second = await readWorkspacePath(repository(base));
+    assert.ok(second.path);
     assert.equal(path.dirname(second.path), path.join(base, 'papilot-tasks'));
     assert.notEqual(second.path, first.path);
+  } finally {
+    if (original === undefined) delete process.env.PAPILOT_WORKTREES;
+    else process.env.PAPILOT_WORKTREES = original;
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('a stored shared folder inside a repository still opens the paper', async () => {
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-workspace-bad-default-')));
+  const original = process.env.PAPILOT_WORKTREES, store = new Store(':memory:');
+  const warn = console.warn, warnings: string[] = [];
+  console.warn = (...args: unknown[]) => { warnings.push(args.join(' ')); };
+  try {
+    const root = repository(base);
+    // A value like "tasks" is resolved from every repository, so it points at a
+    // folder inside each one. It must not keep the paper from loading.
+    store.savePreference('worktrees-root', 'tasks');
+    applyWorkspaceDefault(store);
+    assert.equal(process.env.PAPILOT_WORKTREES, 'tasks');
+
+    const project = loadProject(root);
+    assert.equal(project.main, 'main.tex');
+    assert.equal(path.dirname(project.worktrees), path.dirname(root), 'the folder falls back beside the repository');
+    assert.ok(warnings.some(line => /PAPILOT_WORKTREES/.test(line)), 'the ignored default is reported');
+
+    const workspace = await readWorkspacePath(root);
+    assert.equal(workspace.configured, null);
+    assert.equal(workspace.path, project.worktrees);
+  } finally {
+    console.warn = warn;
+    store.close();
+    if (original === undefined) delete process.env.PAPILOT_WORKTREES;
+    else process.env.PAPILOT_WORKTREES = original;
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('a stored folder that cannot be used is reported and cleared from the editor', async () => {
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-workspace-bad-setting-')));
+  const original = process.env.PAPILOT_WORKTREES, warn = console.warn;
+  delete process.env.PAPILOT_WORKTREES;
+  console.warn = () => {};
+  try {
+    const root = repository(base), settings = settingsFile(root);
+    fs.mkdirSync(path.dirname(settings), { recursive: true });
+    fs.writeFileSync(settings, JSON.stringify({ worktrees: 'tasks' }));
+
+    // Reading reports the setting instead of failing, so the field stays usable.
+    const workspace = await readWorkspacePath(root);
+    assert.equal(workspace.configured, 'tasks');
+    assert.equal(workspace.path, null);
+    assert.ok(workspace.error, 'the refusal is reported');
+    assert.match(workspace.error, /outside the repository/);
+    const loaded = loadProject(root);
+    assert.ok(loaded.worktrees, 'the paper still resolves a folder');
+    assert.equal(path.dirname(loaded.worktrees), path.dirname(root), 'the folder falls back beside the repository');
+
+    const cleared = await writeWorkspacePath(root, '');
+    assert.equal(cleared.configured, null);
+    assert.equal(cleared.error, undefined);
+    assert.ok(cleared.path);
+    assert.equal(path.dirname(cleared.path), path.join(os.homedir(), '.papilot', 'worktrees'), 'clearing returns to the built-in default');
+    assert.equal(JSON.parse(fs.readFileSync(settings, 'utf8')).worktrees, undefined);
+  } finally {
+    console.warn = warn;
+    if (original === undefined) delete process.env.PAPILOT_WORKTREES;
+    else process.env.PAPILOT_WORKTREES = original;
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('a task workspace folder with control characters or inside another paper is refused', async () => {
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-workspace-refuse-more-')));
+  const original = process.env.PAPILOT_WORKTREES;
+  delete process.env.PAPILOT_WORKTREES;
+  try {
+    const root = repository(base), other = repository(base), settings = settingsFile(root);
+    fs.mkdirSync(path.dirname(settings), { recursive: true });
+    const before = JSON.stringify({ main: 'main.tex' });
+    fs.writeFileSync(settings, before);
+
+    // Control characters would break the git command the checkout is built from.
+    await assert.rejects(writeWorkspacePath(root, 'bad\u0001'), /control characters/);
+    await assert.rejects(writeWorkspacePath(root, 'bad\nfolder'), /control characters/);
+    // Another paper's repository would commit this paper's tasks into it.
+    await assert.rejects(writeWorkspacePath(root, `../${path.basename(other)}`, [root, other]), /outside the repository/);
+    await assert.rejects(writeWorkspacePath(root, `../${path.basename(other)}`), /must not be another Git repository/);
+    assert.equal(fs.readFileSync(settings, 'utf8'), before, 'a refused folder leaves the settings as they were');
+  } finally {
+    if (original === undefined) delete process.env.PAPILOT_WORKTREES;
+    else process.env.PAPILOT_WORKTREES = original;
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('a ~ folder names the home directory, as adding a repository does', async () => {
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-workspace-home-')));
+  const original = process.env.PAPILOT_WORKTREES;
+  delete process.env.PAPILOT_WORKTREES;
+  try {
+    const root = repository(base), home = path.join(os.homedir(), 'papilot-tasks');
+    const saved = await writeWorkspacePath(root, '~/papilot-tasks');
+    assert.equal(saved.configured, '~/papilot-tasks');
+    assert.equal(saved.path, home);
+    assert.equal(loadProject(root).worktrees, home);
   } finally {
     if (original === undefined) delete process.env.PAPILOT_WORKTREES;
     else process.env.PAPILOT_WORKTREES = original;

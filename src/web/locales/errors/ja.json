@@ -650,5 +650,10 @@
   "\"worktrees\" must be no longer than 4000 characters.": "「worktrees」は 4000 文字以内である必要があります。",
   "The default task worktrees folder must be a string.": "「既定のタスク作業ツリーフォルダー」は文字列である必要があります。",
   "The default task worktrees folder must be no longer than 4000 characters.": "「既定のタスク作業ツリーフォルダー」は 4000 文字以内である必要があります。",
-  "The default task worktrees folder cannot contain control characters.": "デフォルトのタスクワークツリーフォルダーには制御文字を含められません。"
+  "The default task worktrees folder cannot contain control characters.": "デフォルトのタスクワークツリーフォルダーには制御文字を含められません。",
+  "\"worktrees\" cannot contain control characters.": "「worktrees」に制御文字は使用できません。",
+  "\"worktrees\" must be outside the repository.": "「worktrees」はリポジトリの外側にある必要があります。",
+  "\"worktrees\" must not be another Git repository.": "「worktrees」を別の Git リポジトリにすることはできません。",
+  "The default task worktrees folder must be outside the repository of every document.": "既定のタスク作業ツリーフォルダーは、各ドキュメントのリポジトリの外側にある必要があります。",
+  "The default task worktrees folder must not be another Git repository.": "既定のタスク作業ツリーフォルダーを別の Git リポジトリにすることはできません。"
 }
