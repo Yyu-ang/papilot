@@ -130,9 +130,12 @@ export const ACP_PROFILES = {
     permissionModes: {
       default: permissionModes.default,
       accept_edits: { label: 'Accept edits', detail: 'Approve edits' },
-      // Native Don't Ask only auto-allows non-sensitive file edits; command
-      // approvals remain independent, so do not promise unrestricted tools.
-      dont_ask: { value: 'full', label: "Don't ask", detail: 'Auto-allow file edits; command approvals still apply' },
+      // Native Don't Ask only auto-allows non-sensitive file edits and command
+      // approvals stay independent, so it is not Papilot's full access: keeping
+      // its own value leaves new tasks on Default (workspace), like the other
+      // agents. Full access stays for genuine bypass modes (Qoder YOLO,
+      // CodeBuddy bypassPermissions, DSH danger-full-access).
+      dont_ask: { label: "Don't ask", detail: 'Auto-allow file edits; command approvals still apply' },
     },
     setup: 'Install Hermes Agent from https://github.com/NousResearch/hermes-agent and configure its model provider with hermes setup on this host, then select Reconnect. Set PAPILOT_HERMES_BIN if hermes is not on PATH.' },
   // Papilot adds a per-session permission config option to DSH's ACP adapter.

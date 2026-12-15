@@ -13,6 +13,7 @@ import { findExecutable } from '../src/server/agents.ts';
 import { GrokAgent } from '../src/server/grok.ts';
 import { CodeBuddyAgent } from '../src/server/codebuddy.ts';
 import { RpcResponseError } from '../src/server/codex.ts';
+import { defaultTaskPermissions } from '../src/shared.ts';
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 const configOptions = [
@@ -1379,12 +1380,15 @@ test('Hermes pins native approval modes, forwards approvals and rejects read-onl
     await f.agent.start();
     assert.deepEqual(f.launches[0].args, ['acp']);
     assert.equal(f.calls.some(call => call.method === 'authenticate' || call.method === 'session/prompt'), false);
-    assert.deepEqual(f.agent.permissionOptions().map(option => option.value), ['workspace', 'accept_edits', 'full']);
-    assert.deepEqual(f.agent.permissionOptions().at(-1), { value: 'full', label: "Don't ask", detail: 'Auto-allow file edits; command approvals still apply' });
+    assert.deepEqual(f.agent.permissionOptions().map(option => option.value), ['workspace', 'accept_edits', 'dont_ask']);
+    assert.deepEqual(f.agent.permissionOptions().at(-1), { value: 'dont_ask', label: "Don't ask", detail: 'Auto-allow file edits; command approvals still apply' });
+    // Don't ask only auto-allows edits, so a new Hermes task starts on Default
+    // instead of inheriting full access from a broader native mode.
+    assert.equal(defaultTaskPermissions(f.agent.permissionOptions()), 'workspace');
     assert.equal((await f.agent.request('model/list')).data[0].model, 'nous/hermes-4');
     // Connecting only reads the modes; nothing is rewritten until a task selects one.
     assert.equal(f.calls.some(call => call.method === 'session/set_mode'), false);
-    const { thread } = await f.agent.request('thread/start', { cwd: '/paper', taskPermissions: 'full' });
+    const { thread } = await f.agent.request('thread/start', { cwd: '/paper', taskPermissions: 'dont_ask' });
     assert.equal(f.calls.filter(call => call.method === 'session/set_mode').at(-1)?.params.modeId, 'dont_ask');
     await f.agent.request('thread/resume', { threadId: thread.id, cwd: '/paper', taskPermissions: 'workspace' });
     assert.equal(f.calls.filter(call => call.method === 'session/set_mode').at(-1)?.params.modeId, 'default');
