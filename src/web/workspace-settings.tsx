@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { t } from './i18n.ts';
+import { errorText, t } from './i18n.ts';
 import { chooseDirectory, nativeFolders } from './desktop-chrome.tsx';
 
 type API = <T>(route: string, body?: unknown) => Promise<T>;
@@ -28,13 +28,13 @@ export function WorkspaceSettings({ api }: WorkspaceSettingsOptions) {
       const info = await api<WorkspaceDefault>('/workspace-default', { path: value });
       setConfigured(info.configured); setFallback(info.path); setValue(info.configured ?? '');
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setError(errorText(failure instanceof Error ? failure.message : String(failure)));
     } finally { setBusy(false); }
   };
   const choose = async () => {
     setError('');
     try { const folder = await chooseDirectory(); if (folder) setValue(folder); }
-    catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
+    catch (failure) { setError(errorText(failure instanceof Error ? failure.message : String(failure))); }
   };
   return <section className="settings-card" aria-label={t('Default task worktrees folder')}>
     <div className="settings-row settings-choice">

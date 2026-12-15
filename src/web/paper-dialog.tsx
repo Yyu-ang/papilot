@@ -2,10 +2,10 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { Project } from '../shared.ts';
 import { Icon } from './icons.tsx';
 import { keepDialogFocus } from './focus.ts';
-import { t } from './i18n.ts';
+import { errorText, t } from './i18n.ts';
 import { chooseDirectory, nativeFolders } from './desktop-chrome.tsx';
 
-export interface WorkspaceFolder { configured: string | null; path: string }
+export interface WorkspaceFolder { configured: string | null; path: string | null; error?: string }
 
 // The location and task-worktree rows both open the system folder picker, so
 // they share one button and one label in the message catalog.
@@ -21,7 +21,7 @@ export function PaperDialog({ paper, save, remove, onClose, singlePaper = false,
   const [form, setForm] = useState({ name: paper.name, path: paper.path }), [confirming, setConfirming] = useState(false);
   // Null until the repository's own setting is known; the empty text then
   // stands for the default folder, which the hint names.
-  const [worktrees, setWorktrees] = useState<string | null>(null), loaded = useRef<string | null>(null), [fallback, setFallback] = useState('');
+  const [worktrees, setWorktrees] = useState<string | null>(null), loaded = useRef<string | null>(null), [fallback, setFallback] = useState(''), [folderError, setFolderError] = useState('');
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   // The folder's name stays visible, with its slash, while a long parent path is cut short.
   const locationId = useId(), worktreeId = useId();
@@ -39,7 +39,16 @@ export function PaperDialog({ paper, save, remove, onClose, singlePaper = false,
     // A single-paper instance shows no folder fields at all.
     if (!workspace || singlePaper) return;
     let live = true;
-    workspace.load().then(info => { if (!live) return; loaded.current = info.configured ?? ''; setWorktrees(info.configured ?? ''); setFallback(info.path); }).catch(() => undefined);
+    workspace.load().then(info => {
+      if (!live) return;
+      loaded.current = info.configured ?? ''; setWorktrees(info.configured ?? ''); setFallback(info.path ?? '');
+      setFolderError(info.error ? errorText(info.error) : '');
+    }).catch(failure => {
+      // A failed read leaves the field empty but editable, so the author can
+      // still clear or replace a folder the server cannot resolve.
+      if (!live) return;
+      loaded.current = ''; setWorktrees(''); setFolderError(errorText(failure instanceof Error ? failure.message : String(failure)));
+    });
     return () => { live = false; };
   }, [paper.id, singlePaper]);
   useEffect(() => { if (confirming) dialog.current?.querySelector<HTMLButtonElement>('[data-cancel]')?.focus(); }, [confirming]);
@@ -106,6 +115,7 @@ export function PaperDialog({ paper, save, remove, onClose, singlePaper = false,
               t('Leave empty to use the default folder.')
             }</p>
             {worktreeHint && <p className="modal-description">{worktreeHint}</p>}
+            {folderError && <p className="inline-error" role="alert">{folderError}</p>}
           </div>}
         </> : <>
           <label>{t('Repository path')}<input name="path" value={form.path} onChange={event => setForm({ ...form, path: event.target.value })} required maxLength={4000} disabled={busy} spellCheck={false} autoComplete="off"/></label>
@@ -116,6 +126,7 @@ export function PaperDialog({ paper, save, remove, onClose, singlePaper = false,
             t('Leave empty to use the default folder.')
           }</p>}
           {worktreeHint && <p className="modal-description">{worktreeHint}</p>}
+          {folderError && <p className="inline-error" role="alert">{folderError}</p>}
         </>)}
         {error && <p className="inline-error" role="alert">{error}</p>}
         <div className="button-row paper-dialog-actions">
