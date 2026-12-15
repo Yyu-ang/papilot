@@ -69,7 +69,7 @@ import { registerOverleafRoutes } from './overleaf/routes.ts';
 import { resolveHostChrome, type HostChromeConfig } from './host-chrome.ts';
 import type { ConnectService } from './connect/service.ts';
 import { RemoteMcpService } from './remote-mcp.ts';
-import { RemoteSessionStore } from './remote-session-store.ts';
+import { RemoteSessionStore, type RemoteSession } from './remote-session-store.ts';
 import { isRemoteProxiedRequest, registerConnectRoutes } from './connect/routes.ts';
 import { isConnectTunnelRequest } from './security.ts';
 
@@ -298,7 +298,7 @@ export async function buildApp(options: AppOptions) {
   // paper across requests. Each token is scoped to one project.
   const remoteSessions = new RemoteSessionStore(DATA);
   const remoteMcp = options.remoteMcp ?? new RemoteMcpService({
-    store, workspace, manuscripts, serialGit, sessions: remoteSessions, version: options.version,
+    store, workspace, manuscripts, serialGit, version: options.version,
     readOnly: process.env.PAPILOT_MCP_READONLY === '1',
     auditLog: `${DATA}/remote-mcp-audit.jsonl`,
   });
@@ -370,15 +370,26 @@ export async function buildApp(options: AppOptions) {
   }
   // The remote MCP endpoint. It is stateless JSON-RPC over POST, like the
   // streamable HTTP transport, and authenticates a long-lived bearer token
-  // rather than a task turn or a browser session.
-  app.post('/mcp', { config: { csrf: false }, bodyLimit: 16 * 1024 * 1024 }, async (request, reply) => {
-    const token = /^Bearer\s+(.+)$/i.exec(String(request.headers.authorization || ''))?.[1];
-    const session = token ? remoteSessions.authenticate(token) : null;
-    if (!session) {
-      reply.header('WWW-Authenticate', 'Bearer');
-      return reply.code(401).send({ error: 'A valid remote MCP token is required.' });
-    }
-    remoteSessions.touch(session);
+  // rather than a task turn or a browser session. The token is checked in
+  // `onRequest`, which runs before the body is parsed, so a caller without a
+  // token never makes this server buffer a payload: the 16 MiB limit only
+  // applies to callers that already proved they hold a valid session.
+  const mcpSessions = new WeakMap<object, RemoteSession>();
+  app.post('/mcp', {
+    config: { csrf: false },
+    bodyLimit: 16 * 1024 * 1024,
+    onRequest: async (request, reply) => {
+      const token = /^Bearer\s+(.+)$/i.exec(String(request.headers.authorization || ''))?.[1];
+      const session = token ? remoteSessions.authenticate(token) : null;
+      if (!session) {
+        reply.header('WWW-Authenticate', 'Bearer');
+        return reply.code(401).send({ error: 'A valid remote MCP token is required.' });
+      }
+      remoteSessions.touch(session);
+      mcpSessions.set(request, session);
+    },
+  }, async (request, reply) => {
+    const session = mcpSessions.get(request)!;
     let message: unknown = request.body;
     if (typeof request.body === 'string') {
       try { message = JSON.parse(request.body); } catch { return reply.code(400).send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error.' } }); }
