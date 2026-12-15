@@ -82,7 +82,9 @@ test('doctor checks Qoder, CodeBuddy, Hermes and an explicit WorkBuddy launcher 
   const f = fixture();
   try {
     f.baseTools();
-    for (const name of ['qoder', 'codebuddy', 'hermes', 'workbuddy']) f.tool(name, 'console.log("--acp  Agent Client Protocol");');
+    for (const name of ['qoder', 'codebuddy', 'workbuddy']) f.tool(name, 'console.log("--acp  Agent Client Protocol");');
+    // Hermes names the ACP entry point in its usage line, not the protocol.
+    f.tool('hermes', 'console.log("usage: hermes acp [-h] [--accept-hooks] [--version]");');
     const unconfigured = await f.run(['--json']);
     assert.equal(item(unconfigured.report, 'agent.qoder').ok, true);
     assert.equal(item(unconfigured.report, 'agent.codebuddy').ok, true);
