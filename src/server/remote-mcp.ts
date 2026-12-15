@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import { randomUUID } from 'node:crypto';
 import type { Store } from './store.ts';
 import type { Workspace } from './workspace.ts';
 import type { Manuscripts } from './manuscript.ts';
@@ -8,7 +7,7 @@ import { locateSource, placeSource, readFile, saveSource } from './manuscript-so
 import { searchPaper } from './paper-tools.ts';
 import type { ReviewSnapshot } from './ai-review.ts';
 import type { Annotation, GitDiffScope } from '../shared.ts';
-import { RemoteSessionStore, type RemoteSession } from './remote-session-store.ts';
+import type { RemoteSession } from './remote-session-store.ts';
 
 // The remote MCP endpoint lets a cloud model work on one paper the way a local
 // agent does: read the compiled PDF and its LaTeX source, write the source with
@@ -23,7 +22,6 @@ export interface RemoteMcpDeps {
   workspace: Workspace;
   manuscripts: Manuscripts;
   serialGit: SerialGit;
-  sessions: RemoteSessionStore;
   version: string;
   /** Refuses source writes, for a read-only connector. */
   readOnly?: boolean;
@@ -34,6 +32,7 @@ export interface RemoteMcpDeps {
 export class RemoteToolError extends Error {}
 
 const BUDGET = 200_000;
+const BATCH_LIMIT = 20;
 const TEXT_LIMIT = 200_000;
 const truncated = (text: string) => text.length > TEXT_LIMIT ? { text: text.slice(0, TEXT_LIMIT), truncated: true } : { text, truncated: false };
 const str = (value: unknown, name: string, max = 4096) => {
@@ -45,6 +44,14 @@ const projectOf = (deps: RemoteMcpDeps, session: RemoteSession, value: unknown) 
   if (!id) throw new RemoteToolError('Provide the projectId.');
   if (session.projectId !== '*' && session.projectId !== id) throw new RemoteToolError(`This session is limited to project ${session.projectId}.`);
   try { return deps.store.project(id); } catch { throw new RemoteToolError(`No project has the ID ${id}.`); }
+};
+// The middleware's own messages can name absolute paths or quote raw Git output,
+// so a failure it raises reaches the model as one of these fixed sentences while
+// the cause is written to the audit trail.
+const failureText = (error: unknown) => {
+  const status = (error as { statusCode?: unknown } | null)?.statusCode;
+  if (status === 409) return 'The file changed since it was read. Run source_read again and retry with the new revision.';
+  return 'Papilot could not complete this tool call. Its audit log has the details.';
 };
 
 interface ToolDef { name: string; description: string; inputSchema: Record<string, unknown> }
@@ -182,9 +189,16 @@ export class RemoteMcpService {
     const reply = (id: unknown, result: unknown) => ({ status: 200, body: { jsonrpc: '2.0', id, result } });
     const failure = (id: unknown, code: number, message: string) => ({ status: 200, body: { jsonrpc: '2.0', id, error: { code, message } } });
     if (Array.isArray(message)) {
+      // A batch costs one authorization and can fan out, so it is bounded and
+      // may not nest; notifications contribute nothing to the answer.
+      if (message.length > BATCH_LIMIT) return failure(null, -32600, `Send at most ${BATCH_LIMIT} requests in one batch.`);
+      if (message.some(item => Array.isArray(item))) return failure(null, -32600, 'Batches cannot contain batches.');
       const handled = [] as unknown[];
-      for (const item of message) handled.push((await this.handle(session, item)).body);
-      return { status: 200, body: handled.filter(item => item !== null) };
+      for (const item of message) {
+        const answer = (await this.handle(session, item)).body;
+        if (answer !== undefined && answer !== null) handled.push(answer);
+      }
+      return handled.length ? { status: 200, body: handled } : { status: 202, body: undefined };
     }
     const request = (message && typeof message === 'object' ? message : {}) as Record<string, unknown>;
     const id = request.id ?? null, method = typeof request.method === 'string' ? request.method : '';
@@ -203,8 +217,10 @@ export class RemoteMcpService {
         const result = await this.call(session, typeof params.name === 'string' ? params.name : '', params.arguments);
         return reply(id, { content: [{ type: 'text', text: JSON.stringify(result) }], isError: false });
       } catch (error) {
-        const text = error instanceof Error ? error.message : String(error);
-        return reply(id, { content: [{ type: 'text', text }], isError: true });
+        if (error instanceof RemoteToolError) return reply(id, { content: [{ type: 'text', text: error.message }], isError: true });
+        const name = typeof params.name === 'string' ? params.name : '';
+        this.audit(session, name, { failed: true, reason: error instanceof Error ? error.message : String(error) });
+        return reply(id, { content: [{ type: 'text', text: failureText(error) }], isError: true });
       }
     }
     return failure(id, -32601, `Method ${method} not found.`);
@@ -226,4 +242,3 @@ const describeNote = (note: Annotation) => ({
   comment: note.comment.slice(0, 2000),
   deleted: note.deletedAt !== undefined,
 });
-export const remoteMcpRequestId = () => randomUUID();

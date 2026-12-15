@@ -7,7 +7,6 @@ import { execFileSync } from 'node:child_process';
 import type { Store } from '../src/server/store.ts';
 import type { Workspace } from '../src/server/workspace.ts';
 import type { Manuscripts } from '../src/server/manuscript.ts';
-import { RemoteSessionStore } from '../src/server/remote-session-store.ts';
 import { RemoteMcpService, type SerialGit } from '../src/server/remote-mcp.ts';
 
 // These run the real source writer against a real throwaway Git repository:
@@ -42,7 +41,6 @@ const serviceFor = (paper: string, root: string) => {
     workspace: { exclusiveCommit: (async (_id: string, run: () => Promise<unknown>) => run()) } as unknown as Workspace,
     manuscripts: {} as Manuscripts,
     serialGit: (async (_id: string, run: () => Promise<unknown>) => run()) as unknown as SerialGit,
-    sessions: new RemoteSessionStore(root),
     version: 'test',
   });
   return { session, service };

@@ -76,7 +76,6 @@ test('the MCP protocol initializes, lists tools and reports tool failures as res
     workspace: {} as Workspace,
     manuscripts: {} as Manuscripts,
     serialGit: (async (_projectId, run) => run()) as SerialGit,
-    sessions: new RemoteSessionStore(tempData()),
     version: 'test',
   });
   const session = { id: 's', label: 't', projectId: 'paper-1', createdAt: Date.now(), expiresAt: Date.now() + 1000, lastUsedAt: null };
@@ -94,3 +93,53 @@ test('the MCP protocol initializes, lists tools and reports tool failures as res
   assert.equal(noted.status, 202);
 });
 
+const paperStore = () => ({
+  projects: () => [{ id: 'paper-1', name: 'Paper', path: '/tmp/paper' }],
+  project: (id: string) => { if (id !== 'paper-1') throw new Error('No such project.'); return { id, name: 'Paper', path: '/tmp/paper' }; },
+  annotations: () => [],
+}) as unknown as Store;
+
+// A failing tool must never hand the middleware's own message to the model: it
+// names absolute paths and quotes raw Git output.
+test('a tool failure the middleware raised reports a fixed reason and keeps the cause', async () => {
+  const dir = tempData(), auditLog = path.join(dir, 'remote-mcp-audit.jsonl');
+  const service = new RemoteMcpService({
+    store: paperStore(),
+    workspace: {
+      exclusiveCommit: async () => { throw Object.assign(new Error('/home/owner/papers/thesis/main.tex is locked'), { statusCode: 409 }); },
+    } as unknown as Workspace,
+    manuscripts: {} as Manuscripts,
+    serialGit: (async (_projectId, run) => run()) as SerialGit,
+    version: 'test',
+    auditLog,
+  });
+  const session = { id: 's', label: 't', projectId: 'paper-1', createdAt: Date.now(), expiresAt: Date.now() + 1000, lastUsedAt: null };
+  const conflicted = await service.handle(session, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'source_write', arguments: { projectId: 'paper-1', file: 'main.tex', text: 'x', revision: 'a'.repeat(64), id: 'edit-1' } } });
+  const text = (conflicted.body as any).result.content[0].text;
+  assert.equal((conflicted.body as any).result.isError, true);
+  assert.match(text, /The file changed since it was read/);
+  assert.ok(!text.includes('/home/owner'), 'the client never sees the server’s absolute paths');
+  assert.match(fs.readFileSync(auditLog, 'utf8'), /\/home\/owner\/papers\/thesis\/main\.tex is locked/, 'the cause is kept in the audit trail');
+});
+
+test('a batch is bounded, cannot nest, and leaves notifications out of the answer', async () => {
+  const service = new RemoteMcpService({
+    store: paperStore(), workspace: {} as Workspace, manuscripts: {} as Manuscripts,
+    serialGit: (async (_projectId, run: () => Promise<unknown>) => run()) as SerialGit, version: 'test',
+  });
+  const session = { id: 's', label: 't', projectId: 'paper-1', createdAt: Date.now(), expiresAt: Date.now() + 1000, lastUsedAt: null };
+  const ping = (id: number) => ({ jsonrpc: '2.0', id, method: 'ping' });
+  const mixed = await service.handle(session, [ping(1), { jsonrpc: '2.0', method: 'notifications/initialized' }, ping(2)]);
+  assert.equal(mixed.status, 200);
+  assert.deepEqual((mixed.body as any[]).map(item => item.id), [1, 2]);
+  assert.ok(!JSON.stringify(mixed.body).includes('null'), 'a notification inside a batch leaves no hole');
+  const onlyNotifications = await service.handle(session, [{ jsonrpc: '2.0', method: 'notifications/initialized' }]);
+  assert.equal(onlyNotifications.status, 202);
+  assert.equal(onlyNotifications.body, undefined);
+  const tooMany = await service.handle(session, Array.from({ length: 21 }, (_, id) => ping(id)));
+  assert.equal((tooMany.body as any).error.code, -32600);
+  assert.match((tooMany.body as any).error.message, /at most 20 requests/);
+  const nested = await service.handle(session, [[ping(1)]]);
+  assert.equal((nested.body as any).error.code, -32600);
+  assert.match((nested.body as any).error.message, /cannot contain batches/);
+});
