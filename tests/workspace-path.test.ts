@@ -12,7 +12,7 @@ import { buildApp, gitQueue, type AppOptions } from '../src/server/app.ts';
 import { Updates } from '../src/server/updates.ts';
 import { Diagnostics } from '../src/server/diagnostics.ts';
 import { OverleafService } from '../src/server/overleaf/service.ts';
-import { readWorkspacePath, writeWorkspacePath } from '../src/server/workspace-path.ts';
+import { applyWorkspaceDefault, readWorkspacePath, writeWorkspacePath } from '../src/server/workspace-path.ts';
 import { loadProject, settingsFile } from '../engine/src/core/config.ts';
 import type { SystemRequirements } from '../src/shared.ts';
 import type { Codex } from '../src/server/codex.ts';
@@ -131,6 +131,70 @@ test('the workspace folder routes read, set and clear the setting over HTTP', as
     const cleared = (await app.inject({ url: '/api/projects/paper/workspace', method: 'POST', headers: as, payload: { worktrees: '' } })).json();
     assert.equal(cleared.configured, null);
     assert.equal((await read()).path, initial.path);
+  } finally {
+    updates.close(); await app.close(); workspace.close(); store.close();
+    fs.rmSync(dist, { recursive: true, force: true });
+    fs.rmSync(base, { recursive: true, force: true });
+    if (original === undefined) delete process.env.PAPILOT_WORKTREES;
+    else process.env.PAPILOT_WORKTREES = original;
+  }
+});
+
+test('the shared default task worktrees folder applies to documents without their own setting', async () => {
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-workspace-global-')));
+  const original = process.env.PAPILOT_WORKTREES;
+  process.env.PAPILOT_WORKTREES = path.join(base, 'inherited');
+  class FakeAgent extends EventEmitter { ready = false; async request() { return {}; } respond() {} reject() {} close() {} }
+  const store = new Store(':memory:'), dist = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-app-'));
+  fs.writeFileSync(path.join(dist, 'index.html'), '<html>app</html>');
+  const review: ReviewClient = { url: 'http://127.0.0.1:9', token: 'review-token', get: async () => ({}) as any, post: async () => ({}) as any };
+  const agents = Object.fromEntries(AGENT_IDS.filter(id => id !== 'codex').map(id => [id, new FakeAgent()]));
+  const workspace = new Workspace(store, new FakeAgent() as unknown as Codex, async () => review, agents as any);
+  const root = repository(base);
+  store.saveProject({ id: 'paper', name: 'Paper', path: root, createdAt: 1 });
+  const updates = new Updates({ root: process.cwd(), data: dist, version: '9.9.9', port: 7274, supported: true, busy: () => true, shutdown() {}, latest: async () => '10.0.0', install: async () => '/fixture-update' });
+  const diagnostics = new Diagnostics(async () => ({ version: '9.9.9', ok: false, checks: [] }));
+  const systemRequirements = async (): Promise<SystemRequirements> => ({ platform: 'linux', checks: [{ id: 'git', ok: true }] });
+  const shared = { store, workspace, updates, diagnostics, systemRequirements, latexInstallation: async () => ({ distribution: 'MacTeX', version: '2025', path: '/usr/local/texlive/2025' }), phitexVersion: async () => '1.0.4', manuscripts: new Manuscripts(), csrf: 'local-csrf', serialGit: gitQueue(), dist, version: '9.9.9', connectReview: async () => review };
+  const listener = { kind: 'local' as const, port: 7274, publicOrigin: 'https://mini.example.ts.net:8443', owner: 'owner@example' };
+  const app = await buildApp({ ...shared, listener } as AppOptions);
+  const state = (await app.inject({ url: '/api/state', headers: LOCAL })).json();
+  const as = { ...LOCAL, origin: 'http://127.0.0.1:7274', 'x-papilot-token': state.csrf };
+  try {
+    const readDefault = async () => (await app.inject({ url: '/api/workspace-default', headers: as })).json();
+    const initial = await readDefault();
+    assert.equal(initial.configured, path.join(base, 'inherited'), 'an inherited PAPILOT_WORKTREES is shown as the current default');
+    assert.equal(initial.path, path.join(base, 'inherited'));
+
+    // A stored choice is applied at once, so later tasks use it without a restart.
+    const chosen = path.join(base, 'global-tasks');
+    const saved = (await app.inject({ url: '/api/workspace-default', method: 'POST', headers: as, payload: { path: chosen } })).json();
+    assert.equal(saved.configured, chosen);
+    assert.equal(process.env.PAPILOT_WORKTREES, chosen);
+
+    // The document follows the shared default while it has no setting of its own...
+    const project = (await app.inject({ url: '/api/projects/paper/workspace', headers: as })).json();
+    assert.equal(project.configured, null);
+    assert.ok(project.path.startsWith(chosen + path.sep), `the document uses the shared default: ${project.path}`);
+    // ...and a document's own setting wins over it.
+    const local = path.join(base, 'repo-tasks');
+    await app.inject({ url: '/api/projects/paper/workspace', method: 'POST', headers: as, payload: { worktrees: local } });
+    assert.equal((await app.inject({ url: '/api/projects/paper/workspace', headers: as })).json().path, local);
+
+    // A server that starts with the stored choice applies it again.
+    process.env.PAPILOT_WORKTREES = '';
+    applyWorkspaceDefault(store);
+    assert.equal(process.env.PAPILOT_WORKTREES, chosen);
+
+    const refused = await app.inject({ url: '/api/workspace-default', method: 'POST', headers: as, payload: { path: 5 } });
+    assert.equal(refused.statusCode, 400);
+    assert.match(refused.json().error, /must be a string/);
+    assert.equal(process.env.PAPILOT_WORKTREES, chosen, 'a refused value leaves the default alone');
+
+    const cleared = (await app.inject({ url: '/api/workspace-default', method: 'POST', headers: as, payload: { path: '' } })).json();
+    assert.equal(cleared.configured, null);
+    assert.equal(cleared.path, path.join(os.homedir(), '.papilot', 'worktrees'));
+    assert.equal(process.env.PAPILOT_WORKTREES, undefined, 'clearing restores the built-in default');
   } finally {
     updates.close(); await app.close(); workspace.close(); store.close();
     fs.rmSync(dist, { recursive: true, force: true });

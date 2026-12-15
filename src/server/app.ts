@@ -20,7 +20,7 @@ import type { ServerResponse } from 'node:http';
 import { registerFrontend } from './frontend.ts';
 import type { Store } from './store.ts';
 import type { TaskNoteContext, Workspace } from './workspace.ts';
-import { readWorkspacePath, writeWorkspacePath } from './workspace-path.ts';
+import { applyWorkspaceDefault, readWorkspaceDefault, readWorkspacePath, writeWorkspaceDefault, writeWorkspacePath } from './workspace-path.ts';
 import { WriterAgent } from './writer/agent.ts';
 import { AGENT_TURN, reviewClient, retryReviewRead, allowedReviewRoute, rewriteReviewHtml, rewriteReviewJson, confirmedReviewResponse, annotateReviewState, taskRoute } from './review.ts';
 import { fullPaperPdf, fullPaperSource, nextPaperPass, paperBuildPdf, paperPassPdf, retainedPaperBuild, retainedPaperPdf } from './pdf.ts';
@@ -220,6 +220,9 @@ export interface AppOptions {
 // Serve the local workspace, including authenticated personal Tailscale access.
 export async function buildApp(options: AppOptions) {
   const { listener, store, workspace, manuscripts, serialGit } = options, connectReview = options.connectReview || reviewClient;
+  // The global default task worktrees folder chosen in Settings. Repositories
+  // with their own setting keep it; this only fills the shared fallback.
+  applyWorkspaceDefault(store);
   const changes = options.changes || new Changes(fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-changes-')));
   const diagnostics = options.diagnostics || new Diagnostics();
   let imports = importsByWorkspace.get(workspace);
@@ -820,6 +823,10 @@ export async function buildApp(options: AppOptions) {
   app.get<{ Params: { id: string } }>('/api/projects/:id/workspace', project(), async request => readWorkspacePath(store.project(request.params.id).path));
   app.post<{ Params: { id: string } }>('/api/projects/:id/workspace', project(), async request =>
     writeWorkspacePath(store.project(request.params.id).path, (request.body as any)?.worktrees));
+  // The shared fallback for repositories without their own "worktrees"
+  // setting. It applies to later tasks only; existing ones keep their folders.
+  app.get('/api/workspace-default', () => readWorkspaceDefault(store));
+  app.post('/api/workspace-default', request => writeWorkspaceDefault(store, (request.body as any)?.path));
   const paperIdle = (id: string) => { if (manuscripts.busyForProject(id) || changes.busyForProject(id)) throw Object.assign(new Error('Wait for this paper’s PDF build to finish before changing its path or removing it.'), { statusCode: 409 }); };
   const forgetPaper = (id: string) => { manuscripts.forgetProject(id); changes.forgetProject(id); documentSync.unwatch(id); };
   app.post<{ Params: { id: string } }>('/api/projects/:id/path', async request => {

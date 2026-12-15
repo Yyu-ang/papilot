@@ -647,5 +647,7 @@
   "unsupported index": "índice no compatible",
   "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "«{file}» contiene bytes nulos. Comprueba su codificación y su contenido en un editor de texto.",
   "\"worktrees\" must be a string.": "\"worktrees\" debe ser una cadena.",
-  "\"worktrees\" must be no longer than 4000 characters.": "\"worktrees\" no debe superar los 4000 caracteres."
+  "\"worktrees\" must be no longer than 4000 characters.": "\"worktrees\" no debe superar los 4000 caracteres.",
+  "The default task worktrees folder must be a string.": "\"Default task worktrees folder\" debe ser una cadena.",
+  "The default task worktrees folder must be no longer than 4000 characters.": "\"Default task worktrees folder\" no debe superar los 4000 caracteres."
 }

@@ -1,3 +1,4 @@
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ENGINE } from './paths.ts';
@@ -10,6 +11,50 @@ export interface WorkspacePath {
   configured: string | null;
   /** Where new task worktrees are created, the setting resolved if there is one. */
   path: string;
+}
+
+/** The stored global choice behind PAPILOT_WORKTREES, set from Settings. */
+export const WORKSPACE_DEFAULT_KEY = 'worktrees-root';
+type PreferenceStore = { preference<T>(key: string): T | undefined; savePreference(key: string, value: unknown): void };
+
+function normalizeFolder(value: unknown): string {
+  if (value !== undefined && value !== null && typeof value !== 'string') throw new Error('The default task worktrees folder must be a string.');
+  const folder = (typeof value === 'string' ? value : '').trim();
+  if (folder.length > 4000) throw new Error('The default task worktrees folder must be no longer than 4000 characters.');
+  return folder;
+}
+
+export interface WorkspaceDefault {
+  /** The saved global folder, else the inherited PAPILOT_WORKTREES value; null when neither is set. */
+  configured: string | null;
+  /** The root every repository without its own "worktrees" setting uses. */
+  path: string;
+}
+
+/** Reads the shared fallback: the stored global folder wins over an inherited
+ *  PAPILOT_WORKTREES, and ~/.papilot/worktrees is used when neither is set. */
+export function readWorkspaceDefault(store: Pick<PreferenceStore, 'preference'>): WorkspaceDefault {
+  const saved = store.preference<string>(WORKSPACE_DEFAULT_KEY);
+  const inherited = typeof process.env.PAPILOT_WORKTREES === 'string' ? process.env.PAPILOT_WORKTREES.trim() : '';
+  const configured = (typeof saved === 'string' && saved.trim()) || inherited || null;
+  return { configured, path: configured || path.join(os.homedir(), '.papilot', 'worktrees') };
+}
+
+/** Saves the shared fallback and applies it at once, so later tasks use it
+ *  without a restart. An empty value clears the stored folder and falls back
+ *  to the built-in ~/.papilot/worktrees. */
+export function writeWorkspaceDefault(store: PreferenceStore, value: unknown): WorkspaceDefault {
+  const folder = normalizeFolder(value);
+  if (folder) { store.savePreference(WORKSPACE_DEFAULT_KEY, folder); process.env.PAPILOT_WORKTREES = folder; }
+  else { store.savePreference(WORKSPACE_DEFAULT_KEY, undefined); delete process.env.PAPILOT_WORKTREES; }
+  return readWorkspaceDefault(store);
+}
+
+/** Applies the stored global folder when a server starts. An absent choice
+ *  leaves PAPILOT_WORKTREES exactly as the environment provided it. */
+export function applyWorkspaceDefault(store: Pick<PreferenceStore, 'preference'>): void {
+  const saved = store.preference<string>(WORKSPACE_DEFAULT_KEY);
+  if (typeof saved === 'string' && saved.trim()) process.env.PAPILOT_WORKTREES = saved.trim();
 }
 
 /** Reads the folder a repository's tasks keep their working copies in. */

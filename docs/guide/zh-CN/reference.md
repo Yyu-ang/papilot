@@ -34,7 +34,7 @@ papilot service status          # 查看后台服务状态（亦支持 restart /
 | --- | --- | --- |
 | `PAPILOT_PORT` | `7274` | 本地 HTTP 监听端口（固定仅绑定 `127.0.0.1`）。 |
 | `PAPILOT_DATA` | `~/.papilot`（CLI）/ `.papilot`（源码目录） | SQLite 数据库、上传附件、更新与导入副本目录（桌面端默认使用系统应用数据目录，测试可用 `PAPILOT_DESKTOP_DATA` 覆盖）。 |
-| `PAPILOT_WORKTREES` | `~/.papilot/worktrees` | 新建任务 Git 工作树的默认根目录（单篇文档可在「编辑文档 → 任务工作树文件夹」单独设置，保存为 `.git/papilot/settings.json` 的 `worktrees` 字段）。 |
+| `PAPILOT_WORKTREES` | `~/.papilot/worktrees` | 新建任务 Git 工作树的默认根目录（共享根目录可在「设置 → 默认任务工作树文件夹」修改；单篇文档可在「编辑文档 → 任务工作树文件夹」单独设置，保存为 `.git/papilot/settings.json` 的 `worktrees` 字段）。 |
 | `PAPILOT_MEMORY` | `~/.papilot/memory.md` | 自定义全局（**All papers**）写作记忆文件路径。 |
 | `PAPILOT_PUBLIC_ORIGIN` | 未设置 | 允许远程浏览器访问的精确 Tailscale 地址（`协议://域名:端口`）。 |
 | `PAPILOT_TAILSCALE_LOGIN` | 未设置 | 允许访问远程工作区的 Tailscale 登录账号。 |
