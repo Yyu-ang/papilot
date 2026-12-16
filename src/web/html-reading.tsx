@@ -6,9 +6,12 @@ import { browserStorage } from './storage.ts';
 import { AGENT_NAMES, isTaskReviewNote, type Annotation, type EvidenceMark, type HtmlReadingState, type InFlightMark, type MarkKind } from '../shared.ts';
 import { CitedSentence, VerdictLabel, verdictName, type EvidenceActions } from './evidence-marks.tsx';
 import type { NoteGroup } from '../note-groups.ts';
-import { PdfToolRail, TOOL_KEYS, type PdfTool } from './pdf-tool-rail.tsx';
+import { PdfToolRail, TOOL_KEYS, type PdfTool, type PdfToolRailHandle } from './pdf-tool-rail.tsx';
 import { PdfContents, PdfFind, PdfFindButton, PdfHistoryControls } from './pdf-controls.tsx';
 import { loadStamps, useStamps, type Stamp } from './stamps.ts';
+import { readPlace, savePlace } from './places.ts';
+import { pdfHistoryShortcutDirection } from './pdf-history.ts';
+import { isFindShortcut } from './find-scope.ts';
 import { StampWheel } from './stamp-wheel.tsx';
 import { changeCards, type HtmlChangeCard } from './html-change-cards.ts';
 import { groupName, GroupPicker } from './note-groups.tsx';
@@ -124,8 +127,9 @@ pre{overflow-x:auto}
 .papilot-changed{box-shadow:inset 3px 0 #d97706;padding-left:.45em}
 .papilot-annotated.papilot-changed{box-shadow:inset 3px 0 ${accent},inset 6px 0 #d97706;padding-left:.7em}
 .papilot-active{background:color-mix(in srgb,${accent} 22%,transparent)!important;outline:2px solid ${accent};outline-offset:2px}
-.papilot-find{background:color-mix(in srgb,#eab308 35%,transparent)}
-.papilot-find-current{background:color-mix(in srgb,#f97316 45%,transparent);outline:2px solid #f97316}
+mark.papilot-find{background:color-mix(in srgb,#eab308 45%,transparent);color:inherit;padding:0;border-radius:2px}
+mark.papilot-find-current{background:color-mix(in srgb,#f97316 60%,transparent);outline:2px solid #f97316}
+.papilot-jump-target{outline:2px solid ${accent};outline-offset:3px;border-radius:4px}
 .papilot-inflight{box-shadow:inset 3px 0 #9333ea;padding-left:.45em}
 .papilot-deleted{text-decoration:line-through;text-decoration-thickness:2px}
 body.papilot-hand{cursor:grab;user-select:none}
@@ -157,12 +161,24 @@ interface FrameHandlers {
   onSelection: (offer: SelectionOffer | null) => void;
   onScroll: () => void;
   tool: () => PdfTool;
+  /** A key pressed while focus is inside the frame; true when handled. */
+  onKey: (event: KeyboardEvent) => boolean;
+  onKeyUp: (event: KeyboardEvent) => boolean;
+  /** A same-document link: scroll its target into view, in the jump history. */
+  onInternalLink: (target: Element) => void;
+  /** Pointer/wheel/touch in the frame: this view owns the keyboard now. */
+  onInteract: () => void;
+  onHandDrag: () => void;
+  onSideButton: (direction: 'back' | 'forward') => void;
+  onBlur: () => void;
   /** Reference preview, as PdfPeek on the PDF: null closes, 'leave' bridges. */
   onPeek: (peek: Peek | null) => void;
   onPeekLeave: () => void;
   peekEnabled: () => boolean;
   onEvidence: (ids: string[]) => void;
 }
+interface HtmlPlace { fraction: number; anchor?: HtmlAnchor; offset?: number }
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function anchorOf(element: Element | null): HtmlAnchor | null {
   const stamped = element?.closest?.('[data-papilot-file][data-papilot-lines]');
   const file = stamped?.getAttribute('data-papilot-file'), range = stamped?.getAttribute('data-papilot-lines');
@@ -213,15 +229,40 @@ function prepareDocument(doc: Document, size: number, handlers: () => FrameHandl
   if (!doc.documentElement.dataset.papilotReading) {
     doc.documentElement.dataset.papilotReading = '1';
     doc.addEventListener('scroll', () => handlers().onScroll(), { passive: true });
+    // Focus inside the frame must not lose the parent view's shortcuts:
+    // every key is offered to the parent handler first, which decides
+    // (tool keys, find, history, anchors, Space) and says whether the
+    // frame's own default should still happen.
+    doc.addEventListener('keydown', event => {
+      if (handlers().onKey(event)) { event.preventDefault(); event.stopPropagation(); }
+    });
+    doc.addEventListener('keyup', event => {
+      if (handlers().onKeyUp(event)) { event.preventDefault(); event.stopPropagation(); }
+    });
+    doc.defaultView?.addEventListener('blur', () => handlers().onBlur());
+    doc.addEventListener('wheel', () => handlers().onInteract(), { passive: true });
+    doc.addEventListener('touchstart', () => handlers().onInteract(), { passive: true });
+    // Mouse side buttons travel the jump history, as in the PDF.
+    doc.addEventListener('mousedown', event => {
+      if (event.button === 3 || event.button === 4) event.preventDefault();
+    });
+    doc.addEventListener('mouseup', event => {
+      if (event.button === 3 || event.button === 4) {
+        event.preventDefault();
+        handlers().onSideButton(event.button === 3 ? 'back' : 'forward');
+      }
+    });
     // Hand tool: drag anywhere to move around the document, as on the PDF.
     let drag: { x: number; y: number; left: number; top: number } | null = null;
     doc.addEventListener('pointerdown', event => {
+      handlers().onInteract();
       if (handlers().tool() !== 'hand') return;
       drag = { x: event.clientX, y: event.clientY, left: doc.documentElement.scrollLeft, top: doc.documentElement.scrollTop };
       doc.body.classList.add('papilot-hand');
     });
     doc.addEventListener('pointermove', event => {
       if (!drag) return;
+      handlers().onHandDrag();
       doc.documentElement.scrollTo(drag.left - (event.clientX - drag.x), drag.top - (event.clientY - drag.y));
     });
     doc.addEventListener('pointerup', () => { drag = null; doc.body.classList.remove('papilot-hand'); });
@@ -346,16 +387,42 @@ function prepareDocument(doc: Document, size: number, handlers: () => FrameHandl
       const image = target.closest?.('img');
       const box = frame()?.getBoundingClientRect();
       const point = { x: (box?.left ?? 0) + event.clientX, y: (box?.top ?? 0) + event.clientY };
-      if (image && !anchorOf(target)) {
+      const link = target.closest?.('a[href]') as HTMLAnchorElement | null;
+      const modified = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button === 1;
+      if (image && !anchorOf(target) && !modified) {
         event.preventDefault();
         handlers().onImage((image as HTMLImageElement).currentSrc || (image as HTMLImageElement).src, (image as HTMLImageElement).alt || '');
         return;
       }
-      // References and citations stay in the document; links out open a tab
-      // instead of replacing the reading view inside the frame.
-      const link = target.closest?.('a[href]') as HTMLAnchorElement | null;
-      if (link && /^https?:\/\//i.test(link.href) && new URL(link.href).origin !== location.origin) {
+      if (link) {
+        // References and citations jump inside the document and enter the
+        // jump history, so Back returns here; anything else (another
+        // origin, another path, a modified click) opens a tab instead of
+        // replacing the reading view inside the frame.
         event.preventDefault();
+        const href = link.getAttribute('href') || '';
+        if (/^\s*javascript:/i.test(href)) return;
+        const hash = href.indexOf('#');
+        const beforeHash = hash >= 0 ? href.slice(0, hash) : href;
+        let sameDocument = !beforeHash;
+        if (!sameDocument) {
+          try {
+            const url = new URL(link.href);
+            sameDocument = url.origin === location.origin && url.pathname === doc.location.pathname;
+          } catch { sameDocument = false; }
+        }
+        if (!modified && hash >= 0 && sameDocument) {
+          let id = href.slice(hash + 1);
+          try { id = decodeURIComponent(id); } catch { /* keep the raw id */ }
+          const dest = id ? doc.getElementById(id)
+            || [...doc.querySelectorAll('a[name]')].find(item => item.getAttribute('name') === id)
+            : doc.body;
+          if (dest) { handlers().onInternalLink(dest); return; }
+          // A fragment this document does not carry goes nowhere rather
+          // than reloading the frame.
+          return;
+        }
+        if (/^(mailto|tel|sms):/i.test(href.trim())) { window.location.href = link.href; return; }
         window.open(link.href, '_blank', 'noopener');
         return;
       }
@@ -481,9 +548,25 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const [findOpen, setFindOpen] = useState(false);
   const [wide, setWide] = useState(false);
   const [query, setQuery] = useState('');
-  const [matches, setMatches] = useState<Element[]>([]);
+  const [matches, setMatches] = useState<HTMLElement[]>([]);
   const [matchIndex, setMatchIndex] = useState(0);
   const findInput = useRef<HTMLInputElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const railRef = useRef<PdfToolRailHandle>(null);
+  // Whether this view was the last one interacted with, for Ctrl/⌘+F with
+  // neutral focus; it starts owned because mounting shows the manuscript.
+  const ownedRef = useRef(true);
+  // Holding Space borrows the hand, as in the PDF; a tap still pages.
+  const [spaceHand, setSpaceHandState] = useState(false);
+  const spaceHandRef = useRef(false);
+  const setSpaceHand = (next: boolean) => { spaceHandRef.current = next; setSpaceHandState(next); };
+  const spaceUsedRef = useRef(false);
+  const spaceEndedRef = useRef(0);
+  const lastBookmarkRef = useRef<number | null>(null);
+  const restoringRef = useRef(false);
+  const restoreTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const placeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const placeKey = 'html:' + projectId;
   const bookmarkKey = 'papilot:html-anchors:' + projectId;
   const [bookmarks, setBookmarks] = useState<HtmlBookmark[]>(() => readBookmarks(bookmarkKey));
   const [anchorsOpen, setAnchorsOpen] = useState(false);
@@ -531,13 +614,79 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   }, []);
   const lockSlot = useCallback((slot: number | null) => {
     if (slot === null || !stamps[slot]) { setLocked(null); return; }
-    setTool('magic'); setLocked(slot);
+    loadStamps(); setWheel(null); setTool('magic'); setLocked(slot);
   }, [stamps]);
+  // The frame's live selection as a markable draft, read synchronously so a
+  // tool or number key pressed right after selecting still sees it.
+  const currentSelection = useCallback((): SelectionOffer | null => {
+    const doc = frame.current?.contentDocument, selection = doc?.getSelection();
+    const quote = selection?.toString().replace(/\s+/g, ' ').trim() || '';
+    if (!doc || !selection || selection.isCollapsed || !quote) return null;
+    const node = selection.anchorNode;
+    const element = node?.nodeType === 1 ? node as Element : node?.parentElement;
+    const anchor = anchorOf(element ?? null);
+    if (!anchor) return null;
+    const rect = selection.getRangeAt(0).getBoundingClientRect();
+    const box = frame.current?.getBoundingClientRect();
+    return { anchor, quote: quote.slice(0, 500),
+      x: (box?.left ?? 0) + rect.left + rect.width / 2, y: (box?.top ?? 0) + rect.top };
+  }, []);
+  const clearFrameSelection = useCallback(() => {
+    frame.current?.contentDocument?.getSelection()?.removeAllRanges();
+    setOffer(null);
+  }, []);
+  // A selection made first is marked by the tool picked next, as in the PDF:
+  // note/delete/magic/source act on it at once, the rest just switch tool.
+  const pickToolKey = useCallback((next: PdfTool) => {
+    if (next === 'source' && !onSource) return;
+    const selection = currentSelection();
+    chooseTool(next);
+    if (selection && (next === 'note' || next === 'delete' || next === 'magic' || next === 'source')) {
+      mark(selection, next, selection);
+      clearFrameSelection();
+    }
+  }, [onSource, currentSelection, chooseTool, mark, clearFrameSelection]);
+  // Number keys lock a quick note on the magic pen without picking it
+  // first; 1-8 are the slots, 0 (and the locked slot again) unlocks, and a
+  // live selection is stamped at once.
+  const digitKey = useCallback((digit: number) => {
+    const slot = (digit + 9) % 10;
+    if (locked === slot || !stamps[slot]) { setLocked(null); return; }
+    const selection = currentSelection();
+    loadStamps(); setWheel(null); setTool('magic'); setLocked(slot);
+    if (selection && !markingDisabled) {
+      void saveNote(selection, stamps[slot].instruction, { stamp: stamps[slot].label });
+      clearFrameSelection();
+    }
+  }, [locked, stamps, currentSelection, markingDisabled, saveNote, clearFrameSelection]);
 
+  // Helpers defined further down (navigation, find, keys) reach the frame
+  // through this ref, refreshed every render.
+  const lateRef = useRef<{
+    handleKey: (event: KeyboardEvent, source: 'parent' | 'frame') => boolean;
+    handleKeyUp: (event: KeyboardEvent) => boolean;
+    goElement: (element: Element) => void;
+    goFraction: (fraction: number) => void;
+    travel: (direction: 'back' | 'forward') => void;
+    scheduleSavePlace: () => void;
+    cancelRestore: () => void;
+  }>(null as never);
   const handlersRef = useRef<FrameHandlers>(null as unknown as FrameHandlers);
   handlersRef.current = {
     onImage: (src, alt) => setZoom({ src, alt }),
-    tool: () => toolRef.current,
+    tool: () => spaceHandRef.current ? 'hand' : toolRef.current,
+    onKey: event => lateRef.current.handleKey(event, 'frame'),
+    onKeyUp: event => lateRef.current.handleKeyUp(event),
+    onInternalLink: target => {
+      if (target.tagName === 'BODY') { lateRef.current.goFraction(0); return; }
+      lateRef.current.goElement(target);
+      target.classList.add('papilot-jump-target');
+      setTimeout(() => target.classList.remove('papilot-jump-target'), 1600);
+    },
+    onInteract: () => { ownedRef.current = true; lateRef.current.cancelRestore(); },
+    onHandDrag: () => { spaceUsedRef.current = true; },
+    onSideButton: direction => lateRef.current.travel(direction),
+    onBlur: () => setSpaceHand(false),
     onScroll: () => {
       setPeek(current => current ? null : current);
       const doc = frame.current?.contentDocument;
@@ -550,23 +699,33 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         if (heading.getBoundingClientRect().top <= 80) current = index;
       });
       setSection(current);
+      lateRef.current.scheduleSavePlace();
     },
     onRegion: (regionDraft, point) => mark(regionDraft, 'region', point),
     onTap: tap => {
-      if (toolRef.current === 'hand') return;
+      if (toolRef.current === 'hand' || spaceHandRef.current) return;
+      // The click that ends a Space-hand drag is not a tap.
+      if (spaceUsedRef.current && Date.now() - spaceEndedRef.current < 350) return;
       if (toolRef.current === 'select' && tap.image) { setZoom(tap.image); return; }
       if (toolRef.current === 'select') {
         // The purple in-flight bar opens its task, as its PDF tag does.
         const flight = inFlightMarks.find(item => item.note.source?.file === tap.anchor.file && overlaps(item.note.source.lines, tap.anchor.lines));
         if (flight && onOpenTask) { onOpenTask(flight.taskId); return; }
-        const placed = notes.find(note => note.source?.file === tap.anchor.file && overlaps(note.source.lines, tap.anchor.lines));
-        if (placed) onSelectNote?.(placed); else onDeselect?.();
+        // Select only opens the sheet where notes already sit, listing
+        // them; a plain passage is just deselected, no sheet.
+        const placed = notes.filter(note => note.source?.file === tap.anchor.file && overlaps(note.source.lines, tap.anchor.lines));
+        const saved = savedHere.some(entry => entry.key === anchorKey(tap.anchor));
+        if (placed.length) onSelectNote?.(placed[0]!); else onDeselect?.();
+        if ((placed.length || saved) && onAnnotate) {
+          setDraft({ anchor: tap.anchor, quote: tap.quote }); setComment(''); setSaveError(''); setOffer(null);
+        }
+        return;
       }
       if (toolRef.current === 'point') { mark({ anchor: tap.anchor, quote: tap.pointQuote || tap.quote }, 'point', tap); return; }
       mark(tap, toolRef.current, tap);
     },
     onSelection: next => {
-      if (!next || !onAnnotate) { setOffer(null); return; }
+      if (!next || !onAnnotate || toolRef.current === 'hand' || spaceHandRef.current) { setOffer(null); return; }
       const chosen = toolRef.current;
       if (chosen === 'magic' || chosen === 'delete' || chosen === 'source') { mark(next, chosen, next); setOffer(null); }
       else if (chosen === 'note' && group) { mark(next, chosen, next); setOffer(null); }
@@ -743,6 +902,13 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, buildKey, retry]);
 
+  const onFrameLoad = () => {
+    applyToFrame();
+    const note = locate ? notes.find(item => item.id === locate.id) : undefined;
+    if (note) locateNote(note);
+    else restorePlace();
+    if (findOpen && query) runFind(query);
+  };
   const applyToFrame = useCallback(() => {
     const doc = frame.current?.contentDocument;
     if (doc?.body) {
@@ -763,27 +929,145 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     const max = el.scrollHeight - el.clientHeight;
     return max > 0 ? el.scrollTop / max : 0;
   };
+  // Jumps shorter than a quarter screen are not history, as in the PDF;
+  // adjacent stops within that distance coalesce, and the stack is capped.
+  const jumpThreshold = () => {
+    const el = frame.current?.contentDocument?.documentElement;
+    if (!el) return 0.01;
+    const max = el.scrollHeight - el.clientHeight;
+    return max > 0 ? (0.25 * el.clientHeight) / max : 1;
+  };
+  const pushStop = (stack: number[], stop: number) => {
+    const last = stack[stack.length - 1];
+    if (last !== undefined && Math.abs(last - stop) <= jumpThreshold()) stack[stack.length - 1] = stop;
+    else stack.push(stop);
+    if (stack.length > 50) stack.splice(0, stack.length - 50);
+  };
+  const recordJump = (from: number, to: number) => {
+    if (Math.abs(to - from) <= jumpThreshold()) return;
+    pushStop(navStack.current.back, from);
+    navStack.current.forward = [];
+    setNavTick(v => v + 1);
+  };
+  const cancelRestore = () => {
+    restoringRef.current = false;
+    restoreTimers.current.forEach(clearTimeout);
+    restoreTimers.current = [];
+  };
   const goFraction = (fraction: number, record = true) => {
     const el = frame.current?.contentDocument?.documentElement;
     if (!el) return;
-    if (record) { navStack.current.back.push(scrollFraction()); navStack.current.forward = []; setNavTick(v => v + 1); }
+    cancelRestore();
+    if (record) recordJump(scrollFraction(), fraction);
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     el.scrollTo({ top: fraction * Math.max(0, el.scrollHeight - el.clientHeight), behavior: reduced ? 'auto' : 'smooth' });
   };
   const goElement = (element: Element | null | undefined) => {
     if (!element) return;
-    navStack.current.back.push(scrollFraction()); navStack.current.forward = []; setNavTick(v => v + 1);
+    cancelRestore();
+    const el = frame.current?.contentDocument?.documentElement;
+    const max = el ? el.scrollHeight - el.clientHeight : 0;
+    if (el && max > 0) {
+      const rect = element.getBoundingClientRect();
+      const centred = (el.scrollTop + rect.top + rect.height / 2 - el.clientHeight / 2) / max;
+      recordJump(scrollFraction(), Math.min(1, Math.max(0, centred)));
+    }
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     element.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
   };
   const travel = (direction: 'back' | 'forward') => {
     const from = direction === 'back' ? navStack.current.back : navStack.current.forward;
     const to = direction === 'back' ? navStack.current.forward : navStack.current.back;
-    const target = from.pop();
+    const current = scrollFraction(), threshold = jumpThreshold();
+    let target: number | undefined;
+    while (from.length) {
+      const candidate = from.pop()!;
+      if (Math.abs(candidate - current) > threshold) { target = candidate; break; }
+    }
+    setNavTick(v => v + 1);
     if (target === undefined) return;
-    to.push(scrollFraction()); setNavTick(v => v + 1);
+    pushStop(to, current);
     goFraction(target, false);
   };
+  const pageScroll = (direction: 1 | -1) => {
+    const el = frame.current?.contentDocument?.documentElement;
+    if (!el) return;
+    cancelRestore();
+    el.scrollBy({ top: direction * 0.9 * el.clientHeight });
+  };
+  const focusFrame = () => {
+    frame.current?.contentWindow?.focus();
+    if (!frame.current?.contentWindow) frame.current?.focus();
+  };
+
+  // Reading place, kept per project like the PDF's place: the scroll
+  // fraction plus the nearest stamped passage at the top of the view, so a
+  // rebuilt document (or a return visit) lands on the same passage even
+  // when its length changed.
+  const savePlaceNow = () => {
+    if (restoringRef.current) return;
+    const doc = frame.current?.contentDocument;
+    // Never overwrite the place from the blank document shown while a
+    // rebuilt reading view loads.
+    if (!doc?.body || !doc.location.pathname.endsWith('/manuscript/html/content')) return;
+    let anchor: HtmlAnchor | undefined, offset: number | undefined;
+    for (const element of doc.querySelectorAll('[data-papilot-file][data-papilot-lines]')) {
+      const rect = element.getBoundingClientRect();
+      if (rect.top > 96) break;
+      if (rect.height > 0 && rect.bottom > 0) {
+        anchor = anchorOf(element) ?? undefined;
+        offset = Math.min(rect.height, Math.max(0, -rect.top));
+      }
+    }
+    savePlace(placeKey, { fraction: scrollFraction(), anchor, offset } satisfies HtmlPlace);
+  };
+  const scheduleSavePlace = () => {
+    clearTimeout(placeTimer.current);
+    placeTimer.current = setTimeout(savePlaceNow, 250);
+  };
+  const restorePlace = () => {
+    const saved = readPlace<HtmlPlace>(placeKey);
+    const doc = frame.current?.contentDocument;
+    if (!doc?.body || !saved || !Number.isFinite(saved.fraction) || saved.fraction <= 0) return;
+    const apply = () => {
+      const el = doc.documentElement, max = Math.max(0, el.scrollHeight - el.clientHeight);
+      let top = saved.fraction * max;
+      if (saved.anchor) {
+        const stamped = [...doc.querySelectorAll('[data-papilot-file][data-papilot-lines]')];
+        const exact = stamped.find(element => {
+          const anchor = anchorOf(element);
+          return anchor?.file === saved.anchor!.file
+            && anchor.lines[0] === saved.anchor!.lines[0] && anchor.lines[1] === saved.anchor!.lines[1];
+        });
+        const near = exact ?? stamped.find(element => {
+          const anchor = anchorOf(element);
+          return anchor && anchor.file === saved.anchor!.file && overlaps(anchor.lines, saved.anchor!.lines);
+        });
+        if (near) top = el.scrollTop + near.getBoundingClientRect().top + (saved.offset ?? 0);
+      }
+      el.scrollTop = Math.min(max, Math.max(0, top));
+    };
+    // Images and fonts can still move the text after load; re-apply a few
+    // times until the reader touches the view (which cancels the restore).
+    cancelRestore();
+    restoringRef.current = true;
+    apply();
+    for (const delay of [120, 400, 1000]) {
+      restoreTimers.current.push(setTimeout(() => { if (restoringRef.current) apply(); }, delay));
+    }
+    restoreTimers.current.push(setTimeout(() => { restoringRef.current = false; }, 1200));
+  };
+  useEffect(() => {
+    const hidden = () => { if (document.visibilityState === 'hidden') savePlaceNow(); };
+    document.addEventListener('visibilitychange', hidden);
+    return () => {
+      document.removeEventListener('visibilitychange', hidden);
+      clearTimeout(placeTimer.current);
+      savePlaceNow();
+      cancelRestore();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [placeKey]);
   // Sidebar/library click: scroll the note's passage into view and flash it.
   const locateNote = useCallback((note: Annotation) => {
     const doc = frame.current?.contentDocument;
@@ -885,21 +1169,69 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     frame.current?.contentDocument?.body?.classList.toggle('papilot-region', tool === 'region');
   }, [tool, shownKey]);
 
-  // Find in the framed document, mirroring the PDF find bar.
+  // Find in the framed document, mirroring the PDF find bar: each match is
+  // a <mark> around the matched substring of a text node, so the count is
+  // matches, not passages, and one character is a valid query. Clearing
+  // unwraps the marks and normalises, leaving stamped passages untouched.
+  const clearFindMarks = (doc: Document) => {
+    for (const mark of doc.querySelectorAll('mark.papilot-find')) {
+      const parent = mark.parentNode;
+      mark.replaceWith(doc.createTextNode(mark.textContent || ''));
+      parent?.normalize();
+    }
+  };
   const runFind = useCallback((text: string) => {
     setQuery(text);
     const doc = frame.current?.contentDocument;
-    if (!doc) { setMatches([]); return; }
-    for (const element of doc.querySelectorAll('.papilot-find,.papilot-find-current'))
-      element.classList.remove('papilot-find', 'papilot-find-current');
-    const needle = text.trim().toLowerCase();
-    if (needle.length < 2) { setMatches([]); setMatchIndex(0); return; }
-    const found = [...doc.querySelectorAll('[data-papilot-file][data-papilot-lines],p,li,td,th,h1,h2,h3,h4')]
-      .filter(element => (element.textContent || '').toLowerCase().includes(needle));
-    const leaf = found.filter(element => !found.some(other => other !== element && element.contains(other)));
-    leaf.forEach(element => element.classList.add('papilot-find'));
-    setMatches(leaf); setMatchIndex(0);
-    if (leaf[0]) { leaf[0].classList.add('papilot-find-current'); goElement(leaf[0]); }
+    if (!doc?.body) { setMatches([]); setMatchIndex(0); return; }
+    clearFindMarks(doc);
+    const needle = text.trim();
+    if (!needle) { setMatches([]); setMatchIndex(0); return; }
+    const pattern = new RegExp(needle.split(/\s+/).map(escapeRegExp).join('\\s+'), 'gi');
+    const filter = doc.defaultView?.NodeFilter ?? NodeFilter;
+    const walker = doc.createTreeWalker(doc.body, filter.SHOW_TEXT, {
+      acceptNode: node => {
+        const parent = node.parentElement;
+        if (!parent || !node.nodeValue?.trim()) return filter.FILTER_REJECT;
+        // Script/style text is not reading matter, and wrapping marks
+        // inside rendered maths or SVG would break their layout.
+        if (parent.closest('script,style,noscript,textarea,math,svg,.katex,mjx-container,mark.papilot-find'))
+          return filter.FILTER_REJECT;
+        return filter.FILTER_ACCEPT;
+      },
+    });
+    const nodes: Text[] = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+    const found: HTMLElement[] = [];
+    for (const node of nodes) {
+      const value = node.nodeValue || '';
+      pattern.lastIndex = 0;
+      let match: RegExpExecArray | null, last = 0, fragment: DocumentFragment | null = null;
+      while ((match = pattern.exec(value))) {
+        fragment ??= doc.createDocumentFragment();
+        if (match.index > last) fragment.append(doc.createTextNode(value.slice(last, match.index)));
+        const mark = doc.createElement('mark');
+        mark.className = 'papilot-find';
+        mark.textContent = match[0];
+        fragment.append(mark);
+        found.push(mark);
+        last = match.index + match[0].length;
+        if (!match[0].length) pattern.lastIndex++;
+      }
+      if (fragment) {
+        if (last < value.length) fragment.append(doc.createTextNode(value.slice(last)));
+        node.replaceWith(fragment);
+      }
+    }
+    setMatches(found);
+    if (!found.length) { setMatchIndex(0); return; }
+    // Start at the first match at or below the top of the view, wrapping
+    // to the first, as the PDF find starts from the current page.
+    let index = found.findIndex(mark => mark.getBoundingClientRect().top >= -4);
+    if (index < 0) index = 0;
+    setMatchIndex(index);
+    found[index]!.classList.add('papilot-find-current');
+    goElement(found[index]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const stepFind = (previous: boolean) => {
@@ -910,8 +1242,14 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     goElement(matches[next]);
   };
   const closeFind = () => {
-    setFindOpen(false); runFind('');
-    frame.current?.focus();
+    const doc = frame.current?.contentDocument;
+    if (doc) clearFindMarks(doc);
+    setFindOpen(false); setQuery(''); setMatches([]); setMatchIndex(0);
+    focusFrame();
+  };
+  const openFind = () => {
+    setFindOpen(true);
+    requestAnimationFrame(() => { findInput.current?.focus(); findInput.current?.select(); });
   };
 
   const saveBookmarks = useCallback((next: HtmlBookmark[]) => {
@@ -969,6 +1307,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   }));
   const jumpBookmark = (bookmark: HtmlBookmark) => {
     currentBookmark.current = bookmark.id;
+    lastBookmarkRef.current = bookmarks.findIndex(item => item.id === bookmark.id);
     const element = bookmark.source ? elementForSource(bookmark.source.file, bookmark.source.lines) : null;
     if (element) { goElement(element); flash(element); }
     else goFraction(bookmark.fraction);
@@ -990,6 +1329,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       || t('Anchors') + ' ' + (bookmarks.length + 1)).slice(0, 80);
     const bookmark: HtmlBookmark = { id: bookmarkId(), name, fraction: scrollFraction(), ...(bound ? { source: bound } : {}) };
     currentBookmark.current = bookmark.id;
+    lastBookmarkRef.current = bookmarks.length;
     saveBookmarks([...bookmarks, bookmark]);
     if (anchorsOpen) anchorsFocus.current = anchorsId + '-' + bookmark.id;
   };
@@ -1000,6 +1340,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     anchorsFocus.current = anchorsOpen ? anchorsId + '-' + (next?.id ?? 'add')
       : next ? anchorsId + '-slot-' + next.id : anchorsId + '-quick-add';
     if (currentBookmark.current === bookmark.id) currentBookmark.current = null;
+    if (lastBookmarkRef.current !== null && lastBookmarkRef.current >= index)
+      lastBookmarkRef.current = lastBookmarkRef.current === index ? null : lastBookmarkRef.current - 1;
     saveBookmarks(bookmarks.filter(item => item.id !== bookmark.id));
   };
   const finishRename = (save = true) => {
@@ -1009,11 +1351,26 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     anchorsFocus.current = anchorsId + '-' + renaming.id;
     setRenaming(null);
   };
+  // [ and ] step through the anchors in document order, wrapping, starting
+  // from the last one visited or the nearest to the current place; the jump
+  // itself is source-bound where the anchor carries a source.
   const travelBookmark = (direction: -1 | 1) => {
     if (!bookmarks.length) return;
+    const order = bookmarks.map((_, index) => index)
+      .sort((x, y) => bookmarks[x]!.fraction - bookmarks[y]!.fraction);
     const current = bookmarks.findIndex(bookmark => bookmark.id === currentBookmark.current);
-    const index = current < 0 ? direction === 1 ? 0 : bookmarks.length - 1
-      : (current + direction + bookmarks.length) % bookmarks.length;
+    const last = current >= 0 ? current : lastBookmarkRef.current;
+    let index: number;
+    if (last !== null && bookmarks[last]) {
+      const at = order.indexOf(last);
+      index = order[(at + direction + order.length) % order.length]!;
+    } else {
+      const fraction = scrollFraction();
+      const after = order.find(i => bookmarks[i]!.fraction > fraction + 0.001);
+      const before = [...order].reverse().find(i => bookmarks[i]!.fraction < fraction - 0.001);
+      index = (direction === 1 ? after ?? order[0] : before ?? order[order.length - 1])!;
+    }
+    lastBookmarkRef.current = index;
     jumpBookmark(bookmarks[index]!);
   };
   const anchorsNative = typeof HTMLElement !== 'undefined' && 'popover' in HTMLElement.prototype;
@@ -1039,6 +1396,13 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     if (anchorsNative) anchorsPanel.current?.showPopover();
     anchorsFocus.current = anchorsId + '-add';
     setAnchorsOpen(true);
+  };
+  const focusAnchors = () => {
+    if (window.matchMedia('(max-width: 680px)').matches) { showAnchors(); return; }
+    railRef.current?.expand();
+    requestAnimationFrame(() => {
+      document.getElementById(bookmarks.length ? anchorsId + '-slot-' + bookmarks[0]!.id : anchorsId + '-quick-add')?.focus();
+    });
   };
   useLayoutEffect(() => {
     if (anchorsOpen) positionAnchors();
@@ -1069,41 +1433,155 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [evidenceFocus]);
 
-  // Same single-key tool shortcuts as the PDF rail.
+  // The same keyboard as the PDF view, whether focus is in the parent page
+  // or inside the frame (whose keydown is forwarded here): tool keys,
+  // number-key magic lock, Ctrl/⌘+F find, B/Shift+B and [ ] anchors,
+  // Alt+arrows / ⌘[ ] jump history, arrows between notes of a kind, and
+  // Space borrowing the hand. Escape steps back one layer at a time:
+  // image, wheel, sheet, find, selection offer, lock, tool, note.
+  const adjacentNote = (direction: -1 | 1): boolean => {
+    const current = notes.find(note => note.id === active);
+    if (!current || !onSelectNote || noteActions?.disabled) return false;
+    const frameSelection = frame.current?.contentDocument?.getSelection();
+    if (frameSelection && !frameSelection.isCollapsed) return false;
+    if (window.getSelection() && !window.getSelection()!.isCollapsed) return false;
+    const peers = notes.filter(note => Boolean(note.aiReview) === Boolean(current.aiReview))
+      .sort((a, b) => (a.source?.file || '').localeCompare(b.source?.file || '')
+        || (a.source?.lines[0] ?? 0) - (b.source?.lines[0] ?? 0)
+        || a.page - b.page || a.rect[1] - b.rect[1] || a.createdAt - b.createdAt);
+    const next = peers[peers.findIndex(note => note.id === current.id) + direction];
+    if (!next) return false;
+    onSelectNote(next);
+    return true;
+  };
+  const handleKey = (event: KeyboardEvent, source: 'parent' | 'frame'): boolean => {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return false;
+    const target = event.target instanceof Element ? event.target : null;
+    const typing = Boolean(target?.closest(
+      'input,textarea,select,[contenteditable]:not([contenteditable="false"])'));
+    const modal = Boolean(zoom || wheel || draft || showCards || evidenceOpen);
+    if (source === 'parent') {
+      const inside = Boolean(target && rootRef.current?.contains(target));
+      const neutral = !target || target === document.body || target === document.documentElement;
+      if (!inside && !neutral && !(modal && event.key === 'Escape')) return false;
+      // Ctrl/⌘+F with neutral focus belongs to the last view touched.
+      if (neutral && !inside && !ownedRef.current && isFindShortcut(event)) return false;
+    }
+    if (isFindShortcut(event)) {
+      if (modal) return true;
+      if (typing && target !== findInput.current) return false;
+      openFind();
+      return true;
+    }
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'g'
+      && findOpen && !modal && (!typing || target === findInput.current)) {
+      stepFind(event.shiftKey);
+      return true;
+    }
+    // Undo/redo never reaches the parent from inside the frame.
+    if (source === 'frame' && (event.metaKey || event.ctrlKey) && !event.altKey && history && !typing && !modal) {
+      const key = event.key.toLowerCase();
+      if (key === 'z') { if (event.shiftKey) history.redo(); else history.undo(); return true; }
+      if (key === 'y' && event.ctrlKey && !event.metaKey) { history.redo(); return true; }
+    }
+    const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+    const direction = pdfHistoryShortcutDirection(event, mac);
+    if (direction && !typing && !modal) { travel(direction); return true; }
+    if (event.key === 'Escape') {
+      if (typing && !modal && !findOpen) return false;
+      if (zoom) { setZoom(null); focusFrame(); }
+      else if (peek) setPeek(null);
+      else if (evidenceOpen) setEvidenceOpen(null);
+      else if (anchorsOpen) closeAnchors(true);
+      else if (wheel) { setWheel(null); focusFrame(); }
+      else if (draft) { setDraft(null); focusFrame(); }
+      else if (showCards) { setShowCards(false); focusFrame(); }
+      else if (findOpen) closeFind();
+      else if (offer) setOffer(null);
+      else if (locked !== null) setLocked(null);
+      else if (tool !== 'select') chooseTool('select');
+      else if (active) onDeselect?.();
+      else return false;
+      return true;
+    }
+    if (typing) return false;
+    const key = event.key.toLowerCase();
+    const ours = event.key === ' ' || event.key === 'ArrowLeft' || event.key === 'ArrowRight'
+      || key === 'b' || key === '[' || key === ']'
+      || /^[0-9]$/.test(event.key) || Boolean(TOOL_KEYS[key]);
+    if (modal) return ours;
+    if (event.metaKey || event.ctrlKey || event.altKey) return false;
+    cancelRestore();
+    if (event.key === ' ') {
+      // Space on a button or link keeps its native meaning.
+      if (target?.closest('button,a,[role="button"]')) return false;
+      if (toolRef.current === 'hand' && !spaceHandRef.current) {
+        pageScroll(event.shiftKey ? -1 : 1);
+        return true;
+      }
+      if (!event.repeat && !spaceHandRef.current) {
+        spaceUsedRef.current = false;
+        setSpaceHand(true);
+      }
+      return true;
+    }
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      if (event.shiftKey) return false;
+      return adjacentNote(event.key === 'ArrowLeft' ? -1 : 1);
+    }
+    if (key === 'b' && onAnnotate) {
+      if (event.shiftKey) { railRef.current?.expand(); addBookmark(); } else focusAnchors();
+      return true;
+    }
+    if ((key === '[' || key === ']') && !event.shiftKey && onAnnotate) {
+      travelBookmark(key === '[' ? -1 : 1);
+      return true;
+    }
+    if (event.shiftKey || !onAnnotate) return false;
+    if (/^[0-9]$/.test(event.key)) { digitKey(Number(event.key)); return true; }
+    const next = TOOL_KEYS[key];
+    if (next) { pickToolKey(next); return true; }
+    return false;
+  };
+  const handleKeyUp = (event: KeyboardEvent): boolean => {
+    if (event.key !== ' ' || !spaceHandRef.current) return false;
+    setSpaceHand(false);
+    spaceEndedRef.current = Date.now();
+    // A tap pages 0.9 of a screen; a drag with the borrowed hand does not.
+    if (!spaceUsedRef.current && !zoom && !wheel && !draft && !showCards)
+      pageScroll(event.shiftKey ? -1 : 1);
+    return true;
+  };
+  lateRef.current = { handleKey, handleKeyUp, goElement, goFraction, travel, scheduleSavePlace, cancelRestore };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
-      const target = event.target as Element | null;
-      if (target?.closest('input,textarea,select,[contenteditable]')) return;
-      if (event.key === 'Escape') {
-        if (peek) setPeek(null);
-        else if (evidenceOpen) setEvidenceOpen(null);
-        else if (anchorsOpen) closeAnchors(true);
-        else if (locked !== null) setLocked(null);
-        else if (tool !== 'select') setTool('select');
-        return;
-      }
-      // Anchors, as on the PDF: B reaches them, Shift+B adds, [ ] travel.
-      if (event.key.toLowerCase() === 'b') {
-        event.preventDefault();
-        if (event.shiftKey) addBookmark();
-        else if (window.matchMedia('(max-width: 680px)').matches) showAnchors();
-        else document.getElementById(bookmarks.length ? anchorsId + '-slot-' + bookmarks[0]!.id : anchorsId + '-quick-add')?.focus();
-        return;
-      }
-      if (!event.shiftKey && (event.key === '[' || event.key === ']')) {
-        event.preventDefault();
-        travelBookmark(event.key === '[' ? -1 : 1);
-        return;
-      }
-      if (tool === 'magic' && /^[1-9]$/.test(event.key)) { lockSlot(Number(event.key) - 1); return; }
-      const next = TOOL_KEYS[event.key.toLowerCase()];
-      if (next) chooseTool(next);
+      if (lateRef.current.handleKey(event, 'parent')) event.preventDefault();
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (lateRef.current.handleKeyUp(event)) event.preventDefault();
+    };
+    const onBlur = () => setSpaceHand(false);
+    const remember = (event: Event) => {
+      ownedRef.current = Boolean(rootRef.current?.contains(event.target as Node));
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  });
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    document.addEventListener('pointerdown', remember, true);
+    document.addEventListener('focusin', remember, true);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+      document.removeEventListener('pointerdown', remember, true);
+      document.removeEventListener('focusin', remember, true);
+    };
+  }, []);
 
+  // The borrowed hand shows its cursor in the frame while Space is held.
+  useEffect(() => {
+    frame.current?.contentDocument?.body?.classList.toggle('papilot-hand', spaceHand);
+  }, [spaceHand, shownKey]);
   // Text size and theme reach into the frame without reloading it.
   useEffect(() => {
     const doc = frame.current?.contentDocument;
@@ -1119,13 +1597,6 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'style'] });
     return () => observer.disconnect();
   }, [applyToFrame]);
-  useEffect(() => {
-    if (!zoom) return;
-    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setZoom(null); };
-    window.addEventListener('keydown', close);
-    return () => window.removeEventListener('keydown', close);
-  }, [zoom]);
-
   const stepSize = (direction: 1 | -1) => {
     const index = SIZES.indexOf(size);
     setSize(SIZES[Math.min(SIZES.length - 1, Math.max(0, index + direction))]!);
@@ -1273,7 +1744,14 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   </div>;
   const evidenceShown = evidenceOpen ? evidence.filter(mark => evidenceOpen.includes(mark.id)) : [];
 
-  return <div className="html-reading">
+  return <div ref={rootRef} className="html-reading"
+    onMouseDown={event => { if (event.button === 3 || event.button === 4) event.preventDefault(); }}
+    onMouseUp={event => {
+      if (event.button === 3 || event.button === 4) {
+        event.preventDefault();
+        travel(event.button === 3 ? 'back' : 'forward');
+      }
+    }}>
     <div className="pdf-toolbar manuscript-lead" role="toolbar" aria-label={t('HTML reading controls')}>
       {lead}
       <PdfContents outline={outline} section={section} ready={Boolean(shownKey)}
@@ -1283,7 +1761,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       <div className="pdf-toolbar-spacer"/>
       <span className="html-reading-progress" aria-hidden="true">{Math.round(progress * 100)}%</span>
       <button type="button" className={'icon-button' + (wide ? ' active' : '')} aria-label={t('Fit width')} title={t('Fit width')} aria-pressed={wide} onClick={() => setWide(v => !v)}><Icon name="crop" size={16}/></button>
-      <PdfFindButton open={findOpen} onClick={() => { if (findOpen) closeFind(); else { setFindOpen(true); requestAnimationFrame(() => findInput.current?.focus()); } }}/>
+      <PdfFindButton open={findOpen} onClick={() => { if (findOpen) closeFind(); else openFind(); }}/>
       <div className="html-reading-size" role="group" aria-label={t('Text size')}>
         <button type="button" aria-label={t('Smaller text')} title={t('Smaller text')} disabled={size === SIZES[0]} onClick={() => stepSize(-1)}>A−</button>
         <button type="button" aria-label={t('Larger text')} title={t('Larger text')} disabled={size === SIZES[SIZES.length - 1]} onClick={() => stepSize(1)}>A+</button>
@@ -1304,7 +1782,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     </div>
     {findOpen && <PdfFind inputRef={findInput} query={query}
       matches={{ current: matches.length ? matchIndex + 1 : 0, total: matches.length }}
-      notFound={query.trim().length >= 2 && !matches.length}
+      notFound={query.trim().length >= 1 && !matches.length}
       onQuery={runFind} onNext={stepFind} onClose={closeFind}/>}
     {lockedStamp && <div className="stamp-lock html-reading-lock" role="status"><Icon name="toolMagic" size={14}/><span>{t('Magic pen: {name}', { name: lockedStamp.label })}</span><button type="button" onClick={() => setLocked(null)} title={t('Unlock (Esc)')} aria-label={t('Unlock quick note')}><Icon name="close" size={12}/></button></div>}
     {markError && <div className="pdf-suggestion-undo html-reading-toast" role="alert">{markError}<button type="button" onClick={() => setMarkError('')}>{t('Close')}</button></div>}
@@ -1314,14 +1792,14 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       {status === 'failed' && <button type="button" className="note-link" onClick={onBackToPdf}>{t('Back to PDF')}</button>}
     </div>}
     {shownKey && (!blocked || status === 'failed') ? <div className="pdf-body html-reading-body">
-        {onAnnotate && <PdfToolRail tool={tool} onTool={chooseTool} group={group} onGroup={onGroupChange}
+        {onAnnotate && <PdfToolRail controller={railRef} tool={spaceHand ? 'hand' : tool} onTool={chooseTool} group={group} onGroup={onGroupChange}
           disabled={markingDisabled} editing={Boolean(draft)} stamps={stamps} locked={locked} onLock={lockSlot}
           history={history} sourceTool={Boolean(onSource)}
           anchors={anchorsRail}/>}
         <iframe ref={frame} className="html-reading-frame" title={t('HTML reading view')}
         sandbox="allow-same-origin"
         src={`/api/projects/${encodeURIComponent(projectId)}/manuscript/html/content?key=${encodeURIComponent(shownKey)}`}
-        onLoad={applyToFrame}/>
+        onLoad={onFrameLoad}/>
       </div>
       : blocked ? <div className="review-placeholder">
           <div className="placeholder-icon"><Icon name="alert" size={22}/></div>
@@ -1464,6 +1942,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     </div>}
   </div>;
 });
+
 
 // The new-note editor, remounted per draft so Typeless dictation starts the
 // same way it does for a fresh PDF compose card. Enter saves and includes
