@@ -59,7 +59,7 @@
     "model": "gemini-4-argon-medium"
   },
   "Add anchor": {
-    "revision": "411b429e85e09c2c954f42cfa74916f23f1f770eb6263594a76523f9c3f70d49",
+    "revision": "c991a9b4640521a0b7f2ee0d3aa968ad0bbcd314a17d20363c4a11d1c4864ad2",
     "textHash": "775ec01bf44e8e4077e55dc26eeaef64ca6e43e7f72823c31402a58e88127b45",
     "model": "manual"
   },
@@ -119,7 +119,7 @@
     "model": "manual"
   },
   "Anchors": {
-    "revision": "0d106a0ecdbaa80229962141219352a68abcc8289f57805b77a9a789ad195356",
+    "revision": "7be66e2ea0feefd7250d61103652a55e38c99fedd868acf6839b514ebf6e2d3a",
     "textHash": "1821ae192b562792bc3730c127ffb7ff065aaf9f01b03796c8e4c0eff3cc1cce",
     "model": "manual"
   },

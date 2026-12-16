@@ -958,6 +958,7 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
     return own;
   }, [project.id, shownDocument]);
   const [readingNotes, setReadingNotes] = useState(false);
+  const [htmlLocate, setHtmlLocate] = useState<{ id: string; at: number } | null>(null);
   useEffect(() => { if (notesRequest) { showMode('pdf'); setReadingNotes(true); } }, [notesRequest]);
   useEffect(() => { if (returnedPlace) showMode('pdf'); }, [returnedPlace]);
   const notesPanel = useRef<NotesHandle>(null);
@@ -1031,6 +1032,13 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
   const isPhone = useMedia('(max-width: 680px)');
   const phone = () => window.matchMedia('(max-width: 680px)').matches;
   async function show(note: Annotation) {
+    if (mode === 'html' && note.source) {
+      if (!await closeReadingNotes()) return;
+      setActive(note.id);
+      setHtmlLocate({ id: note.id, at: Date.now() });
+      if (phone()) setView('pdf');
+      return;
+    }
     if (note.key !== build?.key || !await closeReadingNotes()) return;
     setMode('pdf');
     setActive(note.id);
@@ -1041,11 +1049,20 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
     if (!await closeReadingNotes()) return;
     showPanel('task', true);
   }
+  const readingNotesPanel = readingNotes && <><div aria-hidden="true" className="pdf-reading-notes-scrim" onClick={() => void closeReadingNotes()}/><aside className="pdf-reading-notes" style={libraryPlace()} aria-label={t('PDF note library')}><NotesPanel key={project.id + ':' + (manuscriptDocument(data) || '')} controller={notesPanel} notes={notes} sections={data?.noteSections} pageLayouts={data?.notePageLayouts} currentKey={build?.key} active={active} actions={actions} importNotes={!markdownDoc && build?.key ? importNotes : undefined} onShow={show} onAdded={() => void reviewAddedNotes()} onClose={() => void closeReadingNotes()}/></aside></>;
   return <>
-    {mode === 'html' && latexDoc ? <section className="manuscript-pages" aria-label={t('HTML reading view')}>
+    {mode === 'html' && latexDoc ? <section ref={pages} className="manuscript-pages" aria-label={t('HTML reading view')}>
       <HtmlReading projectId={project.id} buildKey={build?.key} lead={switcher} tools={pdfTools} onBackToPdf={() => setMode('pdf')}
-        notes={notes}
-        onAnnotate={(quote, comment, anchor, htmlKey) => actions.add(0, [0, 0, 1, 0.001], [], quote, comment, undefined, { key: build?.key || htmlKey, source: { file: anchor.file, lines: anchor.lines }, reveal: false })}
+        notes={notes} active={active} locate={htmlLocate}
+        onSelectNote={note => { void closeReadingNotes().then(ok => { if (ok) setActive(note.id); }); }}
+        onDeselect={() => setActive('')}
+        group={actions.group} onGroupChange={actions.setGroup} history={actions.history}
+        markingDisabled={actions.sending} inFlightMarks={data?.inFlightMarks}
+        noteActions={{ edit: actions.edit, remove: actions.remove, restore: actions.restore, regroup: actions.regroup,
+          has: note => actions.selection.has(note.id), toggle: note => actions.selection.set([note.id], !actions.selection.has(note.id)),
+          disabled: actions.sending }}
+        onSource={anchor => { void closeReadingNotes().then(ok => { if (!ok) return; setActive(''); source.reveal(anchor.file, anchor.lines, [anchor.lines]); showPanel('source'); }); }}
+        onAnnotate={(quote, comment, anchor, htmlKey, options) => actions.add(0, [0, 0, 1, 0.001], [], quote, comment, options?.group, { key: build?.key || htmlKey, source: { file: anchor.file, lines: anchor.lines }, reveal: false, kind: options?.kind, stamp: options?.stamp })}
         onViewInPdf={anchor => {
           // A note already placed on this passage lands on its PDF mark;
           // otherwise the PDF opens with the source at the passage's lines,
@@ -1064,6 +1081,7 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
         }}
         onOpenChanges={() => setMode('changes')}
         load={() => api<HtmlReadingState>(`/projects/${project.id}/manuscript/html${rootDocument ? `?document=${encodeURIComponent(rootDocument)}` : ''}`)}/>
+      {readingNotesPanel}
     </section> : mode === 'changes' ? <section className="manuscript-pages" aria-label={t('Uncommitted changes in the PDF')}>
       <ReviewFrame key={'changes:' + project.id} changesOf={project.id} lead={switcher} tools={<>{commitButton(false)}{pageTools}</>} completion={commitButton(true)} onDecided={reloadGit}
         sources={review} onOpenSource={request => { source.reveal(request.file, request.lines, request.marks); showPanel('source'); return true; }}
@@ -1094,7 +1112,7 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
           onSource={async (target, key) => { if (!await closeReadingNotes()) return; setActive(''); showPanel('source'); void source.open(target, key); }} passage={source.passage}/></Suspense>
         : !error && build?.status !== 'failed' && <div className="review-placeholder"><div className="placeholder-icon"><span className="spinner large"/></div><h2>{markdownDoc ? t('Loading…') : t('Compiling the PDF…')}</h2></div>}
       {returnedPlace && active === returnedPlace && notes.some(note => note.id === returnedPlace && note.key !== build?.key) && <div className="manuscript-note" role="status"><NotePlacementWarning/></div>}
-      {readingNotes && <><div aria-hidden="true" className="pdf-reading-notes-scrim" onClick={() => void closeReadingNotes()}/><aside className="pdf-reading-notes" style={libraryPlace()} aria-label={t('PDF note library')}><NotesPanel key={project.id + ':' + (manuscriptDocument(data) || '')} controller={notesPanel} notes={notes} sections={data?.noteSections} pageLayouts={data?.notePageLayouts} currentKey={build?.key} active={active} actions={actions} importNotes={!markdownDoc && build?.key ? importNotes : undefined} onShow={show} onAdded={() => void reviewAddedNotes()} onClose={() => void closeReadingNotes()}/></aside></>}
+      {readingNotesPanel}
     </section>}
     {committing && <CommitDialog branch={git?.branch ?? null} files={staged} staged remote={Boolean(git?.remote)} agent={writer && agentLabel(writer.agent)} onClose={() => setCommitting(false)}
       generate={writer && (fresh => api<{ message: string }>(`/projects/${project.id}/git/message`, { paths: staged, staged: true, ...writer, language: commitMessageLanguage(), fresh }).then(result => result.message))}
