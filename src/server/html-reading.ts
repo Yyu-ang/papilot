@@ -28,6 +28,7 @@ const KEEP_BUILDS = 4;
 // same-mtime swap of a figure is the accepted blind spot.
 const CONTENT_EXTENSIONS = new Set(['.tex', '.bib', '.sty', '.cls', '.bst', '.bbl']);
 const SKIP_DIRS = new Set(['.git', 'node_modules']);
+const BUILD_ARTIFACT = /\.(?:aux|log|out|toc|lof|lot|fls|fdb_latexmk|synctex\.gz)$/i;
 const KEY_PATTERN = /^[a-f0-9]{32}$/;
 const ASSET_MIME: Record<string, string> = {
   '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
@@ -71,7 +72,10 @@ async function sourceFiles(root: string): Promise<string[]> {
         for (const file of ignored.split('\0').filter(Boolean))
           if (CONTENT_EXTENSIONS.has(path.extname(file).toLowerCase())) files.push(file);
       } catch { /* the tracked set alone still fingerprints */ }
-      return [...new Set(files)].sort();
+      // Build artifacts never feed the conversion; the converter's own
+      // .latexml.log lands beside the source, and fingerprinting it would
+      // retrigger conversion forever.
+      return [...new Set(files)].filter(file => !BUILD_ARTIFACT.test(file)).sort();
     }
   } catch { /* not a Git repository, or no git: walk instead */ }
   const files: string[] = [];
