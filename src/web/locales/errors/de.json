@@ -658,5 +658,15 @@
   "npm is unavailable to Papilot.": "npm ist für Papilot nicht verfügbar.",
   "too large": "zu groß",
   "unsupported index": "nicht unterstützter Index",
-  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "„{file}“ enthält Nullbytes. Prüfe die Kodierung und den Inhalt in einem Texteditor."
+  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "„{file}“ enthält Nullbytes. Prüfe die Kodierung und den Inhalt in einem Texteditor.",
+  "\"worktrees\" must be a string.": "\"worktrees\" muss eine Zeichenkette sein.",
+  "\"worktrees\" must be no longer than 4000 characters.": "\"worktrees\" darf nicht länger als 4000 Zeichen sein.",
+  "The default task worktrees folder must be a string.": "\"Default task worktrees folder\" muss eine Zeichenkette sein.",
+  "The default task worktrees folder must be no longer than 4000 characters.": "\"Default task worktrees folder\" darf nicht länger als 4000 Zeichen sein.",
+  "The default task worktrees folder cannot contain control characters.": "Der Standardordner für Task-Worktrees darf keine Steuerzeichen enthalten.",
+  "\"worktrees\" cannot contain control characters.": "\"worktrees\" darf keine Steuerzeichen enthalten.",
+  "\"worktrees\" must be outside the repository.": "\"worktrees\" muss außerhalb des Repositorys liegen.",
+  "\"worktrees\" must not be another Git repository.": "\"worktrees\" darf kein eigenes Git-Repository sein.",
+  "The default task worktrees folder must be outside the repository of every document.": "Der Standardordner für Task-Worktrees muss außerhalb der Repositories aller Dokumente liegen.",
+  "The default task worktrees folder must not be another Git repository.": "Der Standardordner für Task-Worktrees darf kein eigenes Git-Repository sein."
 }

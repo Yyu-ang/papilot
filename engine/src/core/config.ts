@@ -42,7 +42,9 @@ const buildDefaults = (settings: Record<string, unknown>) => JSON.stringify([set
 function directoryWithin(project: string, folder: string) {
   let ancestor = folder;
   while (!fs.existsSync(ancestor) && path.dirname(ancestor) !== ancestor) ancestor = path.dirname(ancestor);
-  const location = path.join(realPath(ancestor), path.relative(ancestor, folder));
+  // An unreachable folder (a share that is offline) is compared as written.
+  let location = folder;
+  try { location = path.join(realPath(ancestor), path.relative(ancestor, folder)); } catch {}
   const relative = path.relative(project, location);
   return relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
 }
@@ -355,6 +357,65 @@ export function hasUnicodeEngineHint(text: string): boolean {
   return /\\(?:usepackage(?:\[[^\]]*\])?\{[^}]*\b(?:fontspec|xeCJK|unicode-math|polyglossia)\b|documentclass(?:\[[^\]]*\])?\{ctex)/.test(commands);
 }
 
+/** A leading ~ is expanded the way the server expands a project location, so
+ *  ~/papilot-worktrees names the same folder in a paper's settings, in
+ *  PAPILOT_WORKTREES and when a repository is added. */
+export function expandHome(value: string) {
+  if (value === "~") return os.homedir();
+  return /^~[\\/]/.test(value) ? path.join(os.homedir(), value.slice(1)) : value;
+}
+
+export type WorktreesConflict = "inside" | "repository";
+
+/** Why `folder` cannot hold the task working copies of the paper at `root`, or
+ *  null when it can. `repositories` names the other papers this installation
+ *  knows: a checkout under one of them would be committed into that paper, and
+ *  a folder that is a repository itself would mix two papers in one tree. */
+export function worktreesConflict(
+  root: string,
+  folder: string,
+  repositories: readonly string[] = [],
+): WorktreesConflict | null {
+  const resolved = path.resolve(root, expandHome(folder));
+  if ([root, ...repositories].some((repository) => directoryWithin(repository, resolved)))
+    return "inside";
+  if (fs.existsSync(path.join(resolved, ".git"))) return "repository";
+  return null;
+}
+
+/** Where a repository keeps its tasks' working copies: the author's
+ *  "worktrees" setting when it has one, else a stable folder named after the
+ *  repository under PAPILOT_WORKTREES or ~/.papilot/worktrees. A relative
+ *  value is resolved from the repository folder itself, so ../tasks sits
+ *  beside it and one value follows every project it manages. It is never
+ *  inside a repository, whose own files a checkout would then commit.
+ *
+ *  Loading every paper resolves this, so an unusable value is reported and
+ *  replaced by the default instead of failing: one bad PAPILOT_WORKTREES
+ *  would otherwise keep every project from opening or compiling. */
+export function workspaceRoot(root: string, configured?: string): string {
+  // Leave room for the suffix even when the checkout name uses four-byte characters.
+  const name = [...path.basename(root)].slice(0, 58).join("") || "project";
+  const suffix = createHash("sha256").update(root).digest("hex").slice(0, 16);
+  const shared = process.env.PAPILOT_WORKTREES;
+  const builtIn = path.join(os.homedir(), ".papilot", "worktrees");
+  // The shared default names one folder for every repository, so each takes a
+  // subfolder named after it; an author's own setting names the folder itself.
+  const stored = configured ?? shared;
+  const folder = configured
+    ? path.resolve(root, expandHome(configured))
+    : path.resolve(root, expandHome(shared || builtIn), `${name}-${suffix}`);
+  const conflict = worktreesConflict(root, folder);
+  if (!conflict) return folder;
+  // The built-in folder lands in the paper when the home directory is the
+  // paper itself; nothing is stored then, so there is nothing to report.
+  if (stored)
+    console.warn(`Papilot: ignoring ${configured ? 'the "worktrees" setting' : "PAPILOT_WORKTREES"} (${stored}): ${conflict === "inside" ? '"worktrees" must be outside the repository' : '"worktrees" must not be another Git repository'}.`);
+  // Beside the repository, then the built-in folder: a paper still opens.
+  const beside = path.join(path.dirname(root), `${name}-${suffix}-tasks`);
+  return worktreesConflict(root, beside) ? path.join(builtIn, `${name}-${suffix}`) : beside;
+}
+
 /** The paper's build settings, for its current root document or for `document`. */
 export function loadProject(root: string, overrides?: BuildOverrides, document?: string): Project {
   root = realPath(root);
@@ -459,20 +520,7 @@ export function loadProject(root: string, overrides?: BuildOverrides, document?:
           fs.existsSync(path.join(root, n)) &&
           fs.statSync(path.join(root, n)).isDirectory(),
       );
-  // Leave room for the suffix even when the checkout name uses four-byte characters.
-  const name = [...path.basename(root)].slice(0, 58).join("") || "project";
-  const suffix = createHash("sha256").update(root).digest("hex").slice(0, 16);
-  const worktreeRoot = process.env.PAPILOT_WORKTREES;
-  let worktrees = settings.worktrees
-    ? path.resolve(root, settings.worktrees)
-    : path.resolve(worktreeRoot || path.join(os.homedir(), ".papilot", "worktrees"), `${name}-${suffix}`);
-  if (directoryWithin(root, worktrees)) {
-    if (settings.worktrees || worktreeRoot)
-      throw new Error('"worktrees" must be outside the repository.');
-    worktrees = path.join(path.dirname(root), `${name}-${suffix}-tasks`);
-    if (directoryWithin(root, worktrees))
-      throw new Error('"worktrees" must be outside the repository.');
-  }
+  const worktrees = workspaceRoot(root, settings.worktrees);
   const build_workers = buildWorkers(settings);
   return {
     root,

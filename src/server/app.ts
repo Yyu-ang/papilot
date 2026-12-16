@@ -21,6 +21,7 @@ import type { ServerResponse } from 'node:http';
 import { registerFrontend } from './frontend.ts';
 import type { Store } from './store.ts';
 import type { TaskNoteContext, Workspace } from './workspace.ts';
+import { applyWorkspaceDefault, readWorkspaceDefault, readWorkspacePath, writeWorkspaceDefault, writeWorkspacePath } from './workspace-path.ts';
 import { WriterAgent } from './writer/agent.ts';
 import { AGENT_TURN, reviewClient, retryReviewRead, allowedReviewRoute, rewriteReviewHtml, rewriteReviewJson, confirmedReviewResponse, annotateReviewState, taskRoute } from './review.ts';
 import { cancelProjectSpeculations, cancelSpeculativePapers, cancelTaskSpeculations, fullPaperPdf, fullPaperSource, invalidateRoundInfo, nextPaperPass, paperBuildPdf, paperPassPdf, releaseRoundSpeculation, rememberRoundInfo, reserveRoundSpeculation, retainedPaperBuild, retainedPaperPdf, speculateRound, speculateRoundPapers } from './pdf.ts';
@@ -247,6 +248,9 @@ export interface AppOptions {
 // Serve the local workspace, including authenticated personal Tailscale access.
 export async function buildApp(options: AppOptions) {
   const { listener, store, workspace, manuscripts, serialGit } = options, connectReview = options.connectReview || reviewClient;
+  // The global default task worktrees folder chosen in Settings. Repositories
+  // with their own setting keep it; this only fills the shared fallback.
+  applyWorkspaceDefault(store);
   const changes = options.changes || new Changes(fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-changes-')));
   let inputHistory = inputHistoryByStore.get(store);
   if (!inputHistory) { inputHistory = new ServerInputHistory(store.file); inputHistoryByStore.set(store, inputHistory); }
@@ -956,6 +960,16 @@ export async function buildApp(options: AppOptions) {
   app.post<{ Params: { id: string } }>('/api/imports/:id/repair', request => { requireMultiPaper(); return imports!.build(request.params.id, (request.body || {}) as any, (root, error) => workspace.repairImport(root, error, { agent: agent((request.body as any)?.agent) })); });
   app.post<{ Params: { id: string } }>('/api/imports/:id/finish', request => { requireMultiPaper(); return imports!.finish(request.params.id, (root, name) => workspace.addProject(root, name)); });
   app.post<{ Params: { id: string } }>('/api/projects/:id/rename', project(), request => workspace.renameProject(request.params.id, string((request.body as any).name, 'Paper name', 120)));
+  // The folder new task worktrees are created in. Existing tasks keep the
+  // working copies they already have, so nothing has to be idle for this.
+  const repositories = () => store.projects().map(project => project.path);
+  app.get<{ Params: { id: string } }>('/api/projects/:id/workspace', project(), async request => readWorkspacePath(store.project(request.params.id).path, repositories()));
+  app.post<{ Params: { id: string } }>('/api/projects/:id/workspace', project(), async request =>
+    writeWorkspacePath(store.project(request.params.id).path, (request.body as any)?.worktrees, repositories()));
+  // The shared fallback for repositories without their own "worktrees"
+  // setting. It applies to later tasks only; existing ones keep their folders.
+  app.get('/api/workspace-default', () => readWorkspaceDefault(store));
+  app.post('/api/workspace-default', async request => writeWorkspaceDefault(store, (request.body as any)?.path));
   const paperIdle = (id: string) => { if (manuscripts.busyForProject(id) || changes.busyForProject(id)) throw Object.assign(new Error('Wait for this paper’s PDF build to finish before changing its path or removing it.'), { statusCode: 409 }); };
   const warmProjects = new Set<string>();
   const warmedRounds = new Set<string>();

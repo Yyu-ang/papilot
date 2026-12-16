@@ -658,5 +658,15 @@
   "npm is unavailable to Papilot.": "Papilot 无法使用 npm。",
   "too large": "过大",
   "unsupported index": "不支持的索引",
-  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "“{file}”含有空字节。请用文本编辑器检查文件的编码和内容。"
+  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "“{file}”含有空字节。请用文本编辑器检查文件的编码和内容。",
+  "\"worktrees\" must be a string.": "“worktrees”必须是字符串。",
+  "\"worktrees\" must be no longer than 4000 characters.": "“worktrees”不能超过 4000 个字符。",
+  "The default task worktrees folder must be a string.": "“默认任务工作树文件夹”必须是字符串。",
+  "The default task worktrees folder must be no longer than 4000 characters.": "“默认任务工作树文件夹”不能超过 4000 个字符。",
+  "The default task worktrees folder cannot contain control characters.": "默认任务工作树文件夹不能包含控制字符。",
+  "\"worktrees\" cannot contain control characters.": "“worktrees”不能包含控制字符。",
+  "\"worktrees\" must be outside the repository.": "“worktrees”必须位于仓库之外。",
+  "\"worktrees\" must not be another Git repository.": "“worktrees”不能是另一个 Git 仓库。",
+  "The default task worktrees folder must be outside the repository of every document.": "默认任务工作树文件夹必须位于每个文档仓库之外。",
+  "The default task worktrees folder must not be another Git repository.": "默认任务工作树文件夹不能是另一个 Git 仓库。"
 }

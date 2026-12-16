@@ -658,5 +658,15 @@
   "npm is unavailable to Papilot.": "npm non è disponibile per Papilot.",
   "too large": "troppo grande",
   "unsupported index": "indice non supportato",
-  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "«{file}» contiene byte nulli. Controlla la codifica e il contenuto in un editor di testo."
+  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "«{file}» contiene byte nulli. Controlla la codifica e il contenuto in un editor di testo.",
+  "\"worktrees\" must be a string.": "\"worktrees\" deve essere una stringa.",
+  "\"worktrees\" must be no longer than 4000 characters.": "\"worktrees\" non deve superare i 4000 caratteri.",
+  "The default task worktrees folder must be a string.": "\"Default task worktrees folder\" deve essere una stringa.",
+  "The default task worktrees folder must be no longer than 4000 characters.": "\"Default task worktrees folder\" non deve superare i 4000 caratteri.",
+  "The default task worktrees folder cannot contain control characters.": "La cartella predefinita dei worktree non può contenere caratteri di controllo.",
+  "\"worktrees\" cannot contain control characters.": "\"worktrees\" non può contenere caratteri di controllo.",
+  "\"worktrees\" must be outside the repository.": "\"worktrees\" deve essere fuori dal repository.",
+  "\"worktrees\" must not be another Git repository.": "\"worktrees\" non può essere un altro repository Git.",
+  "The default task worktrees folder must be outside the repository of every document.": "La cartella predefinita dei worktree deve essere fuori dal repository di ogni documento.",
+  "The default task worktrees folder must not be another Git repository.": "La cartella predefinita dei worktree non può essere un altro repository Git."
 }
