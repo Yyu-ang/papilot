@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from './icons.tsx';
-import { t } from './i18n.ts';
+import { errorText, t } from './i18n.ts';
 import { browserStorage } from './storage.ts';
+import type { HtmlReadingState } from '../shared.ts';
 import './html-reading.css';
 
 // The manuscript as a single HTML column, for reading on a phone. The server
@@ -10,17 +11,6 @@ import './html-reading.css';
 // a new one runs, and frames the result without scripts. Same-origin access
 // lets the parent set the reading size and theme inside the frame, keep wide
 // formulas and tables scrolling sideways, and open figures full-screen.
-// Mirrors HtmlReadingState in src/shared.ts; defined locally until the server
-// side lands so the two changes merge without touching the shared file.
-export interface HtmlReadingState {
-  status: 'ready' | 'building' | 'failed' | 'unsupported' | 'unavailable';
-  key?: string;
-  error?: string;
-  builtAt?: number;
-  stale?: boolean;
-  document?: string;
-}
-
 const SIZE_KEY = 'papilot:html-reading-size';
 const SIZES = [70, 80, 90, 100, 110, 125, 140, 160, 180];
 function savedSize(): number {
@@ -48,6 +38,7 @@ body{max-width:44rem;margin:0 auto;padding:1.25rem 1.1rem 4rem;background:${page
   font-size:calc(1.0625rem * var(--papilot-reading-scale,1));line-height:1.65;overflow-wrap:break-word}
 .ltx_page_main,.ltx_page_content,.ltx_document{max-width:100%!important;width:auto!important;margin-inline:auto}
 a{color:${accent}}
+.ltx_tocentry a,.ltx_ref{text-decoration:none}
 img,svg,video{max-width:100%;height:auto}
 img{cursor:zoom-in${dark ? ';background:#fff;border-radius:4px' : ''}}
 .papilot-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:1em 0}
@@ -129,7 +120,13 @@ export function HtmlReading({ projectId, buildKey, load, lead, tools, onBackToPd
         setLoadError('');
         setState(next);
         if (next.key && (next.status === 'ready' || next.status === 'building')) setShownKey(next.key);
-        if (next.status === 'building' || next.stale || (next.status === 'ready' && !next.key)) timer = setTimeout(poll, 2000);
+        // Building polls fast; a failed or unavailable conversion with an old
+        // copy showing retries slowly instead of hashing sources every 2s;
+        // ready rechecks occasionally so external source edits refresh.
+        const delay = next.status === 'building' ? 2000
+          : next.status === 'ready' ? 30_000
+          : next.stale ? 30_000 : 0;
+        if (delay) timer = setTimeout(poll, delay);
       } catch (error) {
         if (cancelled) return;
         setLoadError(error instanceof Error ? error.message : String(error));
@@ -177,7 +174,7 @@ export function HtmlReading({ projectId, buildKey, load, lead, tools, onBackToPd
     : shownKey && state?.stale
       ? t('Showing an earlier version while the reading view updates.')
       : shownKey && status === 'failed'
-        ? state?.error || t('The HTML reading view could not be built.')
+        ? (state?.error ? errorText(state.error) : t('The HTML reading view could not be built.'))
         : '';
   const blockedTitle = status === 'unsupported'
     ? t('HTML reading is not supported for this document.')
@@ -201,12 +198,12 @@ export function HtmlReading({ projectId, buildKey, load, lead, tools, onBackToPd
     </div>}
     {shownKey && (!blocked || status === 'failed') ? <iframe ref={frame} className="html-reading-frame" title={t('HTML reading view')}
         sandbox="allow-same-origin"
-        src={`/api/projects/${projectId}/manuscript/html/content?key=${encodeURIComponent(shownKey)}`}
+        src={`/api/projects/${encodeURIComponent(projectId)}/manuscript/html/content?key=${encodeURIComponent(shownKey)}`}
         onLoad={applyToFrame}/>
       : blocked ? <div className="review-placeholder">
           <div className="placeholder-icon"><Icon name="alert" size={22}/></div>
           <h2>{blockedTitle}</h2>
-          {(state?.error || loadError) && <p>{state?.error || loadError}</p>}
+          {(state?.error || loadError) && <p>{state?.error ? errorText(state.error) : loadError}</p>}
           <div className="html-reading-actions">
             <button type="button" className="button" onClick={() => { setLoadError(''); setState(null); setRetry(value => value + 1); }}>{t('Try building again')}</button>
             <button type="button" className="button" onClick={onBackToPdf}>{t('Back to PDF')}</button>

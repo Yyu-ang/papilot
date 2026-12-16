@@ -120,6 +120,22 @@ test('converted HTML is sanitized and its assets rewritten', () => {
     'inline style urls are rewritten');
 });
 
+test('sanitizer holds against parser-level bypasses', () => {
+  const assetUrl = (relpath: string) => `/asset?path=${encodeURIComponent(relpath)}`;
+  const html = sanitizeHtml(
+    '<head><meta http-equiv="ref&#114;esh" content="0;url=https://evil.example/"></head><body>' +
+    '<svg><animate/onbegin=alert(1) attributeName=x></animate></svg>' +
+    '<p title="a>b" onclick="alert(1)">text</p>' +
+    '<a href=\'fig.png#x"onclick="alert(1)\'>frag</a>' +
+    '<form action="javascript:alert(1)"><button formaction="javascript:alert(2)">go</button></form>' +
+    '<img srcset="a.png 1x, b.png 2x"></body>',
+    assetUrl);
+  assert.ok(!html.includes('refresh') && !html.includes('evil.example'), 'entity-encoded meta refresh is removed');
+  assert.ok(!/[\s/]on\w+\s*=/.test(html), 'slash-separated and quoted-> handlers are removed');
+  assert.ok(!html.includes('<form') && !html.includes('formaction'), 'forms are removed');
+  assert.ok(html.includes('srcset="/asset?path=a.png 1x, /asset?path=b.png 2x"'), 'srcset is rewritten');
+});
+
 test('stylesheet urls are rewritten, absolute ones left alone', () => {
   const css = rewriteCssUrls(
     '.a{background:url(bg.png)} .b{background:url("https://cdn.example/x.png")} .c{background:url(data:image/png;base64,AA)}',
@@ -185,7 +201,7 @@ test('conversion runs once, caches by fingerprint, and serves stale while rebuil
 
   const content = await reading.content('paper-1', ready.key!);
   assert.ok(content && !content.includes('<script') && !content.includes('onclick'));
-  assert.ok(content!.includes(`/api/projects/paper-1/manuscript/html/asset?key=${ready.key}&path=LaTeXML.css`));
+  assert.ok(content!.includes(`/api/projects/paper-1/manuscript/html/asset?key=${ready.key}&amp;path=LaTeXML.css`));
   assert.ok(content!.includes('path=figs%2Fplot%201.png'));
 
   const css = await reading.asset('paper-1', ready.key!, 'LaTeXML.css');

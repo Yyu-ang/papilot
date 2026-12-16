@@ -32,7 +32,8 @@ import { browserStorage, getActiveRemoteScope, setActiveRemoteScope, storageKey 
 import { requestId } from './request-id.ts';
 import { readPlace, savePlace } from './places.ts';
 import { ModeSwitch, type PdfMode } from './mode-switch.tsx';
-import { HtmlReading, type HtmlReadingState } from './html-reading.tsx';
+import { HtmlReading } from './html-reading.tsx';
+import type { HtmlReadingState } from '../shared.ts';
 import { ReviewFrame, type ReviewSources } from './review-frame.tsx';
 import { AiReviewView } from './ai-review.tsx';
 import { keepDialogFocus } from './focus.ts';
@@ -992,9 +993,11 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
     return saved === 'changes' || saved === 'html' ? saved : 'pdf';
   }), [committing, setCommitting] = useState(false);
   // HTML reading is built from LaTeX only; a document that stops being .tex
-  // (or never was) falls back to the PDF.
-  const latexDoc = Boolean(build?.document && /\.tex$/i.test(build.document));
-  useEffect(() => { if (mode === 'html' && build?.document && !latexDoc) showMode('pdf'); }, [mode, build?.document, latexDoc]);
+  // (or never was) falls back to the PDF. The manuscript's own document name
+  // counts too: HTML stays readable when the PDF build itself failed.
+  const rootDocument = build?.document ?? data?.document;
+  const latexDoc = Boolean(rootDocument && /\.tex$/i.test(rootDocument));
+  useEffect(() => { if (mode === 'html' && rootDocument && !latexDoc) showMode('pdf'); }, [mode, rootDocument, latexDoc]);
   const setMode = (value: PdfMode) => {
     if (isPlayground && value === 'changes') { window.dispatchEvent(new CustomEvent('papilot:playground-open', { detail: 'example-clarity' })); return; }
     showMode(value); savePlace('mode:' + project.id, value); };
@@ -1038,7 +1041,7 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
   return <>
     {mode === 'html' && latexDoc ? <section className="manuscript-pages" aria-label={t('HTML reading view')}>
       <HtmlReading projectId={project.id} buildKey={build?.key} lead={switcher} tools={pdfTools} onBackToPdf={() => setMode('pdf')}
-        load={() => api<HtmlReadingState>(`/projects/${project.id}/manuscript/html`)}/>
+        load={() => api<HtmlReadingState>(`/projects/${project.id}/manuscript/html${rootDocument ? `?document=${encodeURIComponent(rootDocument)}` : ''}`)}/>
     </section> : mode === 'changes' ? <section className="manuscript-pages" aria-label={t('Uncommitted changes in the PDF')}>
       <ReviewFrame key={'changes:' + project.id} changesOf={project.id} lead={switcher} tools={<>{commitButton(false)}{pageTools}</>} completion={commitButton(true)} onDecided={reloadGit}
         sources={review} onOpenSource={request => { source.reveal(request.file, request.lines, request.marks); showPanel('source'); return true; }}
