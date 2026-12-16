@@ -72,6 +72,8 @@ import { OverleafService } from './overleaf/service.ts';
 import { registerOverleafRoutes } from './overleaf/routes.ts';
 import { resolveHostChrome, type HostChromeConfig } from './host-chrome.ts';
 import type { ConnectService } from './connect/service.ts';
+import { RemoteMcpService } from './remote-mcp.ts';
+import { RemoteSessionStore, type RemoteSession } from './remote-session-store.ts';
 import { isRemoteProxiedRequest, registerConnectRoutes } from './connect/routes.ts';
 import { isConnectTunnelRequest } from './security.ts';
 
@@ -239,6 +241,7 @@ export interface AppOptions {
   connect?: ConnectService;
   /** Base retry backoff for transient review warm-up failures (default 15 s). */
   warmRetryMs?: number;
+  remoteMcp?: RemoteMcpService;
 }
 
 // Serve the local workspace, including authenticated personal Tailscale access.
@@ -318,6 +321,14 @@ export async function buildApp(options: AppOptions) {
   manuscripts.on('build-settings', buildSettingsChanged);
   app.addHook('onClose', async () => { manuscripts.off('build-settings', buildSettingsChanged); });
   guard(app, { listener, csrf: options.csrf, connect: options.connect });
+  // Remote MCP sessions outlive one task turn, so a cloud model can work on a
+  // paper across requests. Each token is scoped to one project.
+  const remoteSessions = new RemoteSessionStore(DATA);
+  const remoteMcp = options.remoteMcp ?? new RemoteMcpService({
+    store, workspace, manuscripts, serialGit, version: options.version,
+    readOnly: process.env.PAPILOT_MCP_READONLY === '1',
+    auditLog: `${DATA}/remote-mcp-audit.jsonl`,
+  });
   const updateRequests = new WeakMap<object, () => void>();
   app.addHook('onRequest', async (request, reply) => {
     if (!options.updates || !/^\/(api|review)\//.test(request.url) || /^\/api\/(?:updates(?:\/|$)|health(?:\?|$)|events(?:\?|$)|state(?:\?|$))/.test(request.url)) return;
@@ -384,6 +395,37 @@ export async function buildApp(options: AppOptions) {
     });
     await registerConnectRoutes(app, options.connect, options.csrf, () => listener.port);
   }
+  // The remote MCP endpoint. It is stateless JSON-RPC over POST, like the
+  // streamable HTTP transport, and authenticates a long-lived bearer token
+  // rather than a task turn or a browser session. The token is checked in
+  // `onRequest`, which runs before the body is parsed, so a caller without a
+  // token never makes this server buffer a payload: the 16 MiB limit only
+  // applies to callers that already proved they hold a valid session.
+  const mcpSessions = new WeakMap<object, RemoteSession>();
+  app.post('/mcp', {
+    config: { csrf: false },
+    bodyLimit: 16 * 1024 * 1024,
+    onRequest: async (request, reply) => {
+      const token = /^Bearer\s+(.+)$/i.exec(String(request.headers.authorization || ''))?.[1];
+      const session = token ? remoteSessions.authenticate(token) : null;
+      if (!session) {
+        reply.header('WWW-Authenticate', 'Bearer');
+        return reply.code(401).send({ error: 'A valid remote MCP token is required.' });
+      }
+      remoteSessions.touch(session);
+      mcpSessions.set(request, session);
+    },
+  }, async (request, reply) => {
+    const session = mcpSessions.get(request)!;
+    let message: unknown = request.body;
+    if (typeof request.body === 'string') {
+      try { message = JSON.parse(request.body); } catch { return reply.code(400).send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error.' } }); }
+    }
+    const handled = await remoteMcp.handle(session, message);
+    return reply.code(handled.status).send(handled.body);
+  });
+  app.get('/mcp', { config: { csrf: false } }, async (_request, reply) =>
+    reply.code(405).header('Allow', 'POST').send({ error: 'This MCP endpoint serves stateless JSON-RPC over POST.' }));
   app.register(async uploads => {
     uploads.addContentTypeParser('application/octet-stream', (_request, payload, done) => done(null, payload));
     uploads.post<{ Params: { id: string } }>('/api/projects/:id/attachments', project(), async (request, reply) => {

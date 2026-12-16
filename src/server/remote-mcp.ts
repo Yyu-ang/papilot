@@ -1,0 +1,244 @@
+import fs from 'node:fs';
+import type { Store } from './store.ts';
+import type { Workspace } from './workspace.ts';
+import type { Manuscripts } from './manuscript.ts';
+import { gitDiff, gitStatus } from './manuscript.ts';
+import { locateSource, placeSource, readFile, saveSource } from './manuscript-source.ts';
+import { searchPaper } from './paper-tools.ts';
+import type { ReviewSnapshot } from './ai-review.ts';
+import type { Annotation, GitDiffScope } from '../shared.ts';
+import type { RemoteSession } from './remote-session-store.ts';
+
+// The remote MCP endpoint lets a cloud model work on one paper the way a local
+// agent does: read the compiled PDF and its LaTeX source, write the source with
+// an optimistic revision lock, place passages back in the PDF, compile to
+// verify, and inspect Git. Capabilities belong to a long-lived bearer session
+// scoped to a project, not to one task turn like the stdio bridge.
+
+export type SerialGit = <T>(projectId: string, run: () => Promise<T>) => Promise<T>;
+
+export interface RemoteMcpDeps {
+  store: Store;
+  workspace: Workspace;
+  manuscripts: Manuscripts;
+  serialGit: SerialGit;
+  version: string;
+  /** Refuses source writes, for a read-only connector. */
+  readOnly?: boolean;
+  /** Append-only JSONL trail of every mutation, for review and forensics. */
+  auditLog?: string;
+}
+
+export class RemoteToolError extends Error {}
+
+const BUDGET = 200_000;
+const BATCH_LIMIT = 20;
+const TEXT_LIMIT = 200_000;
+const truncated = (text: string) => text.length > TEXT_LIMIT ? { text: text.slice(0, TEXT_LIMIT), truncated: true } : { text, truncated: false };
+const str = (value: unknown, name: string, max = 4096) => {
+  if (typeof value !== 'string' || !value.trim()) throw new RemoteToolError(`Provide a nonempty ${name}.`);
+  return value.slice(0, max);
+};
+const projectOf = (deps: RemoteMcpDeps, session: RemoteSession, value: unknown) => {
+  const id = typeof value === 'string' ? value : '';
+  if (!id) throw new RemoteToolError('Provide the projectId.');
+  if (session.projectId !== '*' && session.projectId !== id) throw new RemoteToolError(`This session is limited to project ${session.projectId}.`);
+  try { return deps.store.project(id); } catch { throw new RemoteToolError(`No project has the ID ${id}.`); }
+};
+// The middleware's own messages can name absolute paths or quote raw Git output,
+// so a failure it raises reaches the model as one of these fixed sentences while
+// the cause is written to the audit trail.
+const failureText = (error: unknown) => {
+  const status = (error as { statusCode?: unknown } | null)?.statusCode;
+  if (status === 409) return 'The file changed since it was read. Run source_read again and retry with the new revision.';
+  return 'Papilot could not complete this tool call. Its audit log has the details.';
+};
+
+interface ToolDef { name: string; description: string; inputSchema: Record<string, unknown> }
+
+const object = (properties: Record<string, unknown>, required: string[]) => ({ type: 'object', additionalProperties: false, properties, required });
+const string = { type: 'string' };
+const integer = { type: 'integer', minimum: 0 };
+const rect = { type: 'array', items: { type: 'number', minimum: 0, maximum: 1 }, minItems: 4, maxItems: 4 };
+
+export const REMOTE_MCP_TOOLS: ToolDef[] = [
+  { name: 'project_list', description: 'List the papers this remote session may work on.', inputSchema: object({}, []) },
+  { name: 'compile', description: 'Compile the paper (or report its current build) and return the build key, status and problems. Rebuild to verify edits. Returns a key that paper_search needs.', inputSchema: object({ projectId: string, document: string, rebuild: { type: 'boolean' } }, ['projectId']) },
+  { name: 'paper_search', description: 'Search the compiled manuscript PDF for literal text (case insensitive, across line breaks). Returns small excerpts with page and line anchors; pass the returned cursor to continue.', inputSchema: object({ projectId: string, query: string, document: string, cursor: integer, page: { ...integer, minimum: 1 } }, ['projectId', 'query']) },
+  { name: 'source_read', description: 'Read a LaTeX or Markdown source file of the paper as it is on disk now, with its revision hash for a safe later write.', inputSchema: object({ projectId: string, file: string }, ['projectId', 'file']) },
+  { name: 'source_write', description: 'Replace a whole source file, which must still be at the given revision. Gives the paper one Git write at a time and keeps a draft on conflict. Repeat the same id to retry safely.', inputSchema: object({ projectId: string, file: string, text: string, revision: string, id: string }, ['projectId', 'file', 'text', 'revision', 'id']) },
+  { name: 'source_replace', description: 'Replace the zero-based line range [start, end) of a source file with newText while it is still at the given revision. This is the surgical edit for a few lines; it takes the same Git write and retry ledger as source_write.', inputSchema: object({ projectId: string, file: string, start: integer, end: integer, newText: string, revision: string, id: string }, ['projectId', 'file', 'start', 'end', 'newText', 'revision', 'id']) },
+  { name: 'source_locate', description: 'Find the source lines a passage of the compiled PDF came from, as they are on disk now. Needs the build key from compile and the page (0-based) and box fractions of the passage.', inputSchema: object({ projectId: string, key: string, page: integer, rect, rects: { type: 'array', items: rect }, quote: string }, ['projectId', 'key', 'page', 'rect']) },
+  { name: 'source_place', description: 'Find where a range of source lines is printed in the compiled PDF, as a page and box for a mark or annotation.', inputSchema: object({ projectId: string, key: string, file: string, start: integer, end: integer, near: integer }, ['projectId', 'key', 'file', 'start', 'end']) },
+  { name: 'annotations_list', description: 'List the paper\'s saved manuscript notes with their current revisions, newest changes first.', inputSchema: object({ projectId: string, includeDeleted: { type: 'boolean' } }, ['projectId']) },
+  { name: 'git_status', description: 'Show the paper repository\'s branch, ahead/behind counts and uncommitted files.', inputSchema: object({ projectId: string }, ['projectId']) },
+  { name: 'git_diff', description: 'Show a file\'s uncommitted diff against its last commit, staged or unstaged.', inputSchema: object({ projectId: string, file: string, scope: { type: 'string', enum: ['all', 'staged', 'unstaged'] } }, ['projectId', 'file']) },
+];
+
+/** Executes remote MCP tool calls against the workspace, scoped to a session. */
+export class RemoteMcpService {
+  constructor(private deps: RemoteMcpDeps) {}
+
+  tools() {
+    return REMOTE_MCP_TOOLS;
+  }
+
+  /** Records a mutation so a remote editor's writes can be audited later. */
+  private audit(session: RemoteSession, tool: string, detail: Record<string, unknown>) {
+    if (!this.deps.auditLog) return;
+    try {
+      fs.appendFileSync(this.deps.auditLog, `${JSON.stringify({ at: new Date().toISOString(), session: session.id, label: session.label, tool, ...detail })}\n`);
+    } catch { /* Auditing must never break a write. */ }
+  }
+
+  async call(session: RemoteSession, name: string, raw: unknown): Promise<unknown> {
+    if (this.deps.readOnly && (name === 'source_write' || name === 'source_replace')) {
+      throw new RemoteToolError('Remote writing is disabled on this server.');
+    }
+    const args = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    switch (name) {
+      case 'project_list': {
+        const projects = session.projectId === '*' ? this.deps.store.projects() : [this.deps.store.project(session.projectId)];
+        return projects.map(project => ({ id: project.id, name: project.name, path: project.path }));
+      }
+      case 'compile': {
+        const project = projectOf(this.deps, session, args.projectId);
+        const built = await this.deps.manuscripts.state(this.deps.manuscripts.session(project.id, optionalString(args.document)), project.path, args.rebuild === true);
+        return { build: built.build, git: { branch: built.git.branch, upstream: built.git.upstream, ahead: built.git.ahead, behind: built.git.behind, head: built.git.head } };
+      }
+      case 'paper_search': {
+        const project = projectOf(this.deps, session, args.projectId), query = str(args.query, 'query', 4000);
+        const built = await this.deps.manuscripts.state(this.deps.manuscripts.session(project.id, optionalString(args.document)), project.path, false);
+        if (!built.build.key) throw new RemoteToolError('The paper has no compiled PDF yet. Run compile first.');
+        const snapshot: ReviewSnapshot = await this.deps.manuscripts.snapshotPdf(this.deps.manuscripts.pdf(project.id, built.build.key), built.build.key);
+        const found = searchPaper(snapshot, query, number(args.cursor) ?? 0, number(args.page) || undefined);
+        return { matches: found.matches.slice(0, 20), nextCursor: found.nextCursor };
+      }
+      case 'source_read': {
+        const project = projectOf(this.deps, session, args.projectId), file = str(args.file, 'file');
+        const source = await readFile(project.path, file);
+        return { file: source.file, revision: source.revision, passage: source.passage, focus: source.focus, drifted: source.drifted, ...truncated(source.text) };
+      }
+      case 'source_write': {
+        const project = projectOf(this.deps, session, args.projectId), file = str(args.file, 'file'), id = str(args.id, 'id', 80);
+        const text = typeof args.text === 'string' ? args.text : '';
+        const revision = str(args.revision, 'revision', 64);
+        if (!/^[A-Za-z0-9-]{1,80}$/.test(id)) throw new RemoteToolError('Give the edit id as letters, digits and dashes.');
+        if (!/^[0-9a-f]{64}$/.test(revision)) throw new RemoteToolError('Give the current source revision from source_read.');
+        const saved = await this.deps.serialGit(project.id, () => this.deps.workspace.exclusiveCommit(project.id, async () =>
+          saveSource(project.id, project.path, { id, file, text, revision })));
+        this.audit(session, 'source_write', { projectId: project.id, file, id, changed: saved.changed });
+        return { file: saved.source.file, revision: saved.source.revision, changed: saved.changed, focus: saved.source.focus, drifted: saved.source.drifted };
+      }
+      case 'source_replace': {
+        const project = projectOf(this.deps, session, args.projectId), file = str(args.file, 'file'), id = str(args.id, 'id', 80);
+        const revision = str(args.revision, 'revision', 64), newText = typeof args.newText === 'string' ? args.newText : '';
+        const start = number(args.start), end = number(args.end);
+        if (!/^[A-Za-z0-9-]{1,80}$/.test(id)) throw new RemoteToolError('Give the edit id as letters, digits and dashes.');
+        if (!/^[0-9a-f]{64}$/.test(revision)) throw new RemoteToolError('Give the current source revision from source_read.');
+        if (start === undefined || end === undefined || end < start) throw new RemoteToolError('Give a zero-based line range [start, end).');
+        const current = await readFile(project.path, file);
+        if (current.revision !== revision) throw new RemoteToolError('The source changed while you were editing. Your draft is kept.');
+        const eol = current.text.includes('\r\n') ? '\r\n' : '\n';
+        const lines = current.text.replace(/\r\n/g, '\n').split('\n');
+        const text = [...lines.slice(0, start), ...newText.replace(/\r\n/g, '\n').split('\n'), ...lines.slice(end)].join(eol);
+        const saved = await this.deps.serialGit(project.id, () => this.deps.workspace.exclusiveCommit(project.id, async () =>
+          saveSource(project.id, project.path, { id, file, text, revision })));
+        this.audit(session, 'source_replace', { projectId: project.id, file, id, start, end, changed: saved.changed });
+        return { file: saved.source.file, revision: saved.source.revision, changed: saved.changed, focus: saved.source.focus, drifted: saved.source.drifted };
+      }
+      case 'source_locate': {
+        const project = projectOf(this.deps, session, args.projectId);
+        if (!isRect(args.rect)) throw new RemoteToolError('Mark a box on the PDF page first.');
+        const key = str(args.key, 'build key', 64), page = number(args.page);
+        if (page === undefined) throw new RemoteToolError('Provide the PDF page (0-based).');
+        const rects = Array.isArray(args.rects) ? args.rects.filter(isRect).slice(0, 200) : [];
+        const found = await locateSource(this.deps.manuscripts, project.id, project.path, key, page, args.rect, rects, typeof args.quote === 'string' ? args.quote.slice(0, 20_000) : '');
+        if (!found.source) return { source: null };
+        return { source: { file: found.source.file, revision: found.source.revision, passage: found.source.passage, focus: found.source.focus, drifted: found.source.drifted, ...truncated(found.source.text) } };
+      }
+      case 'source_place': {
+        const project = projectOf(this.deps, session, args.projectId);
+        const place = await placeSource(this.deps.manuscripts, project.id, str(args.key, 'build key', 64), str(args.file, 'file'), args.start, args.end, args.near);
+        return place;
+      }
+      case 'annotations_list': {
+        const project = projectOf(this.deps, session, args.projectId);
+        const includeDeleted = args.includeDeleted === true;
+        return this.deps.store.annotations(project.id)
+          .filter(note => !note.taskId && (includeDeleted || note.deletedAt === undefined))
+          .map(describeNote).sort((a, b) => b.createdAt - a.createdAt);
+      }
+      case 'git_status': {
+        const project = projectOf(this.deps, session, args.projectId);
+        const status = await gitStatus(project.path);
+        return { ...status, files: status.files.slice(0, 200), truncated: status.files.length > 200 };
+      }
+      case 'git_diff': {
+        const project = projectOf(this.deps, session, args.projectId), file = str(args.file, 'file');
+        const scope = args.scope === 'staged' || args.scope === 'unstaged' ? args.scope : 'all';
+        return await gitDiff(project.path, file, scope as GitDiffScope);
+      }
+      default:
+        throw new RemoteToolError(`Unknown tool ${name}.`);
+    }
+  }
+
+  /** Handles one JSON-RPC message, or null for a notification the client sent. */
+  async handle(session: RemoteSession, message: unknown): Promise<{ status: number; body?: unknown }> {
+    const reply = (id: unknown, result: unknown) => ({ status: 200, body: { jsonrpc: '2.0', id, result } });
+    const failure = (id: unknown, code: number, message: string) => ({ status: 200, body: { jsonrpc: '2.0', id, error: { code, message } } });
+    if (Array.isArray(message)) {
+      // A batch costs one authorization and can fan out, so it is bounded and
+      // may not nest; notifications contribute nothing to the answer.
+      if (message.length > BATCH_LIMIT) return failure(null, -32600, `Send at most ${BATCH_LIMIT} requests in one batch.`);
+      if (message.some(item => Array.isArray(item))) return failure(null, -32600, 'Batches cannot contain batches.');
+      const handled = [] as unknown[];
+      for (const item of message) {
+        const answer = (await this.handle(session, item)).body;
+        if (answer !== undefined && answer !== null) handled.push(answer);
+      }
+      return handled.length ? { status: 200, body: handled } : { status: 202, body: undefined };
+    }
+    const request = (message && typeof message === 'object' ? message : {}) as Record<string, unknown>;
+    const id = request.id ?? null, method = typeof request.method === 'string' ? request.method : '';
+    if (!method) return failure(id, -32600, 'Invalid request.');
+    if (method === 'initialize') {
+      return reply(id, { protocolVersion: '2025-06-18', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'papilot-remote', version: this.deps.version } });
+    }
+    if (method === 'notifications/initialized' || method.startsWith('notifications/')) return { status: 202, body: undefined };
+    if (method === 'ping') return reply(id, {});
+    if (method === 'tools/list') return reply(id, { tools: this.tools() });
+    if (method === 'resources/list') return reply(id, { resources: [] });
+    if (method === 'prompts/list') return reply(id, { prompts: [] });
+    if (method === 'tools/call') {
+      const params = (request.params && typeof request.params === 'object' ? request.params : {}) as Record<string, unknown>;
+      try {
+        const result = await this.call(session, typeof params.name === 'string' ? params.name : '', params.arguments);
+        return reply(id, { content: [{ type: 'text', text: JSON.stringify(result) }], isError: false });
+      } catch (error) {
+        if (error instanceof RemoteToolError) return reply(id, { content: [{ type: 'text', text: error.message }], isError: true });
+        const name = typeof params.name === 'string' ? params.name : '';
+        this.audit(session, name, { failed: true, reason: error instanceof Error ? error.message : String(error) });
+        return reply(id, { content: [{ type: 'text', text: failureText(error) }], isError: true });
+      }
+    }
+    return failure(id, -32601, `Method ${method} not found.`);
+  }
+}
+
+const optionalString = (value: unknown) => typeof value === 'string' && value ? value : undefined;
+const number = (value: unknown) => Number.isInteger(value) && (value as number) >= 0 ? value as number : undefined;
+const isRect = (value: unknown): value is [number, number, number, number] => Array.isArray(value) && value.length === 4 && value.every(part => typeof part === 'number' && part >= 0 && part <= 1);
+const describeNote = (note: Annotation) => ({
+  id: note.id,
+  createdAt: note.createdAt,
+  key: note.key,
+  page: note.page,
+  kind: note.kind ?? 'comment',
+  group: note.group ?? null,
+  stamp: note.stamp ?? null,
+  quote: note.quote.slice(0, 1200),
+  comment: note.comment.slice(0, 2000),
+  deleted: note.deletedAt !== undefined,
+});
