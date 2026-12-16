@@ -958,5 +958,5 @@ export const zhCN: Record<string, string> = {
   'Read as a single HTML column, made for phones': '以单栏 HTML 阅读，适合手机',
   'Showing an earlier version while the reading view updates.': '阅读视图更新中，当前显示的是旧版本。',
   'The HTML reading view could not be built.': 'HTML 阅读视图构建失败。',
-  'Updating the HTML reading view…': '正在更新 HTML 阅读视图…', 'Try building again': '重新构建',
+  'Updating the HTML reading view…': '正在更新 HTML 阅读视图…', 'Try building again': '重新构建', 'This part of the HTML view cannot be annotated yet. Switch to PDF to mark it.': 'HTML 视图的这一部分还不能批注，请切到 PDF 标记。', 'Notes are being sent; wait a moment and try again.': '笔记正在发送，请稍等再试。',
 };

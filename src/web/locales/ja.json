@@ -2521,5 +2521,7 @@
   "Switch document": "ドキュメントを切り替え",
   "Switch model": "モデルを切り替え",
   "View and layout": "表示とレイアウト",
-  "Workspace navigation": "ワークスペースナビゲーション"
+  "Workspace navigation": "ワークスペースナビゲーション",
+  "This part of the HTML view cannot be annotated yet. Switch to PDF to mark it.": "HTML表示のこの部分にはまだ注釈できません。PDFに切り替えてマークしてください。",
+  "Notes are being sent; wait a moment and try again.": "ノートを送信中です。少し待ってからもう一度お試しください。"
 }

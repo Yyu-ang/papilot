@@ -972,6 +972,7 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
     if (pdf.current && !await pdf.current.save()) return false;
     if (docView.current && !await docView.current.save()) return false;
     if (notesPanel.current && !await notesPanel.current.save()) return false;
+    if (htmlView.current && !await htmlView.current.save()) return false;
     return true;
   }, show: note => void show(note) }));
   async function closeReadingNotes() {
@@ -1096,7 +1097,8 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
             diff: (await api<GitDiff>(`/projects/${project.id}/git/diff?path=${encodeURIComponent(file.path)}&scope=all`)).diff })));
         }}
         onOpenChanges={() => setMode('changes')}
-        load={() => api<HtmlReadingState>(`/projects/${project.id}/manuscript/html${rootDocument ? `?document=${encodeURIComponent(rootDocument)}` : ''}`)}/>
+        onEditing={actions.onEditing}
+        load={retry => api<HtmlReadingState>(`/projects/${project.id}/manuscript/html?${new URLSearchParams({ ...(rootDocument ? { document: rootDocument } : {}), ...(retry ? { retry: '1' } : {}) })}`)}/>
       {readingNotesPanel}
     </section> : mode === 'changes' ? <section className="manuscript-pages" aria-label={t('Uncommitted changes in the PDF')}>
       <ReviewFrame key={'changes:' + project.id} changesOf={project.id} lead={switcher} tools={<>{commitButton(false)}{pageTools}</>} completion={commitButton(true)} onDecided={reloadGit}

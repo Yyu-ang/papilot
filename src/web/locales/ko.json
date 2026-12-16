@@ -2521,5 +2521,7 @@
   "Switch document": "문서 전환",
   "Switch model": "모델 전환",
   "View and layout": "보기 및 레이아웃",
-  "Workspace navigation": "작업 공간 탐색"
+  "Workspace navigation": "작업 공간 탐색",
+  "This part of the HTML view cannot be annotated yet. Switch to PDF to mark it.": "HTML 보기의 이 부분은 아직 주석을 달 수 없습니다. PDF로 전환해 표시하세요.",
+  "Notes are being sent; wait a moment and try again.": "노트를 보내는 중입니다. 잠시 후 다시 시도하세요."
 }
