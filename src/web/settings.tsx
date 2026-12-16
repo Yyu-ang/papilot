@@ -30,6 +30,7 @@ import { MemorySettings, type MemorySettingsOptions } from './memory-settings.ts
 import type { CollaborationSettingsProps } from './collaboration-settings.tsx';
 import type { ChatgptProSettingsProps } from './chatgpt-pro-settings.tsx';
 import { ModelDefaultSettings, type ModelDefaultSettingsProps } from './model-default-settings.tsx';
+import { WorkspaceSettings, type WorkspaceSettingsOptions } from './workspace-settings.tsx';
 import { ActivitySettings, type LoadActivity } from './activity-settings.tsx';
 import { OverleafAccounts } from './overleaf.tsx';
 import { ZoteroSettings, type ZoteroApi } from './zotero-settings.tsx';
@@ -46,7 +47,7 @@ type SettingsEntry = { page: SettingsPage; label: string; icon: string; keywords
 // Shared with the review page's bibliography checks.
 const REFERENCE_CHECKS = 'papilot:review:references';
 
-export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppearance, onClose, diagnostics, requirements, skills, activity, updates, modelDefaults, workflow, chatgptPro, overleaf, zotero, connect, commitWriter, conflictWriter, refreshUsage, memory, host, singleAgent = false, initialPage = 'general', initialPageSeq = 0 }: AppearanceSettingsProps & { onClose: () => void; diagnostics?: DiagnosticsSettingsProps; requirements?: { state: RequirementsState; online: boolean } & GitRequirementActions; skills?: SkillLibraryOptions; activity?: LoadActivity; memory?: MemorySettingsOptions; updates?: UpdateApi; modelDefaults: ModelDefaultSettingsProps; commitWriter?: CommitMessageChoice; conflictWriter: CommitMessageChoice; refreshUsage?: RefreshUsage; workflow?: CollaborationSettingsProps; chatgptPro?: ChatgptProSettingsProps; overleaf?: { api: UpdateApi; state: OverleafState | undefined }; zotero?: ZoteroApi; connect?: { state: ConnectState; api: ConnectApi; onChanged: () => Promise<void> }; host?: HostChrome; singleAgent?: boolean; initialPage?: SettingsInitialPage; initialPageSeq?: number }) {
+export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppearance, onClose, diagnostics, requirements, skills, activity, updates, modelDefaults, workflow, chatgptPro, overleaf, zotero, connect, commitWriter, conflictWriter, refreshUsage, memory, host, workspace, singleAgent = false, initialPage = 'general', initialPageSeq = 0 }: AppearanceSettingsProps & { onClose: () => void; diagnostics?: DiagnosticsSettingsProps; requirements?: { state: RequirementsState; online: boolean } & GitRequirementActions; skills?: SkillLibraryOptions; activity?: LoadActivity; memory?: MemorySettingsOptions; updates?: UpdateApi; modelDefaults: ModelDefaultSettingsProps; commitWriter?: CommitMessageChoice; conflictWriter: CommitMessageChoice; refreshUsage?: RefreshUsage; workflow?: CollaborationSettingsProps; chatgptPro?: ChatgptProSettingsProps; overleaf?: { api: UpdateApi; state: OverleafState | undefined }; zotero?: ZoteroApi; connect?: { state: ConnectState; api: ConnectApi; onChanged: () => Promise<void> }; host?: HostChrome; singleAgent?: boolean; workspace?: WorkspaceSettingsOptions; initialPage?: SettingsInitialPage; initialPageSeq?: number }) {
   const hosted = Boolean(host);
   const dialog = useRef<HTMLDialogElement>(null);
   const skillControls = useRef<SkillLibraryControls>(null);
@@ -239,6 +240,7 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
               <button type="button" onClick={() => void window.papilotDesktop?.openEnvironment?.()}>{t('Change…')}</button>
             </div>}
           </section>
+          {workspace && <WorkspaceSettings {...workspace}/>}
         </div>}
         {resolvedPage === 'connect' && connect && !hosted && <ConnectSettings connect={connect.state} api={connect.api} onChanged={connect.onChanged} onOpenAccount={() => goTo('connect-account')}/>}
         {resolvedPage === 'connect-account' && connect && !hosted && <AccountSettingsPage connect={connect.state} api={connect.api} onChanged={connect.onChanged} onBack={() => goTo('connect')}/>}

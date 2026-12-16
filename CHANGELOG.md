@@ -8,6 +8,7 @@ Notable changes to Papilot, newest first. The format follows [Keep a Changelog](
 
 - Navigate back and forward across PDF jumps (internal links, Contents outline, page entry, Find matches, anchors, notes, and source-to-PDF jumps) with toolbar buttons, `⌘[` / `⌘]` (macOS), `Alt+←` / `Alt+→`, and mouse Back/Forward side buttons across all PDF viewers.
 - Import standard ISO 32000 PDF annotations (highlights, underlines, strikeouts, regions, sticky notes, free text, and `/IRT` reply threads) from annotated PDFs back onto the manuscript via **My notes → Import notes from PDF…**, with automatic quote extraction, SyncTeX source anchoring, round-trip reply updates, and duplicate/page-range reporting.
+- Choose where a document's tasks keep their working copies. **Settings → Default task worktrees folder** picks the shared root for every document that has no folder of its own — an absolute path, or a relative one such as `../papilot-worktrees` that resolves beside each project — and **Edit document → Task worktrees folder** overrides it per repository. Both replace editing `.git/papilot/settings.json` by hand, apply to later tasks at once without a restart, and leave existing tasks in the worktrees they already have.
 
 ### Changed
 
