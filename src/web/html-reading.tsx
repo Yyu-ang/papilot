@@ -1010,7 +1010,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     el.scrollTo({ top: fraction * Math.max(0, el.scrollHeight - el.clientHeight), behavior: reduced ? 'auto' : 'smooth' });
   };
-  const goElement = (element: Element | null | undefined) => {
+  const goElement = (element: Element | null | undefined, align: 'center' | 'start' = 'center') => {
     if (!element) return;
     cancelRestore();
     const el = frame.current?.contentDocument?.documentElement;
@@ -1021,7 +1021,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       recordJump(scrollFraction(), Math.min(1, Math.max(0, centred)));
     }
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    element.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
+    element.scrollIntoView({ block: align, behavior: reduced ? 'auto' : 'smooth' });
   };
   const travel = (direction: 'back' | 'forward') => {
     const from = direction === 'back' ? navStack.current.back : navStack.current.forward;
@@ -1488,7 +1488,10 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     currentBookmark.current = bookmark.id;
     lastBookmarkRef.current = bookmarks.length;
     updateBookmarks(current => [...current, bookmark]);
-    if (anchorsOpen) anchorsFocus.current = anchorsId + '-' + bookmark.id;
+    anchorsFocus.current = anchorsId + '-' + bookmark.id;
+    // The PDF opens the anchors panel on the new anchor; do the same so
+    // the tap has visible effect instead of silently filing it away.
+    showAnchors();
   };
   const removeBookmark = (bookmark: PdfAnchor) => {
     if (renaming?.id === bookmark.id) setRenaming(null);
@@ -1929,7 +1932,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     <div className="pdf-toolbar manuscript-lead" role="toolbar" aria-label={t('HTML reading controls')}>
       {lead}
       <PdfContents outline={outline} section={outline.findIndex(item => item.dest === section)} ready={Boolean(shownKey)} showPage={false}
-        onSelect={item => goElement(frame.current?.contentDocument?.querySelectorAll('h1,h2,h3,h4')[item.dest as number])}/>
+        onSelect={item => goElement(frame.current?.contentDocument?.querySelectorAll('h1,h2,h3,h4')[item.dest as number], 'start')}/>
       <PdfHistoryControls canBack={navStack.current.back.length > 0} canForward={navStack.current.forward.length > 0}
         onBack={() => travel('back')} onForward={() => travel('forward')}/>
       <div className="pdf-toolbar-spacer"/>
@@ -1992,7 +1995,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     {offer && !draft && <button type="button" className="html-reading-offer"
       style={{ left: Math.min(Math.max(offer.x, 56), window.innerWidth - 56), top: Math.max(offer.y - 44, 8) }}
       onClick={() => openDraft({ anchor: offer.anchor, quote: offer.quote, ...(tool === 'point' ? { kind: 'point' as const } : {}) })}>
-      {t('Annotate')}</button>}
+      {t('Add note')}</button>}
     {(draft || showCards) && <div className="html-reading-scrim" aria-hidden="true"
       onClick={() => { if (draft) void saveDraft('close'); else setShowCards(false); }}/>}
     {draft && <section className="html-reading-sheet" role="dialog" aria-label={t('Annotate')}>
