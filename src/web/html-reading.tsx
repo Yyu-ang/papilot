@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Icon } from './icons.tsx';
 import { errorText, t } from './i18n.ts';
 import { browserStorage } from './storage.ts';
-import { AGENT_NAMES, isTaskReviewNote, type Annotation, type HtmlReadingState, type InFlightMark, type MarkKind } from '../shared.ts';
+import { AGENT_NAMES, isTaskReviewNote, type Annotation, type EvidenceMark, type HtmlReadingState, type InFlightMark, type MarkKind } from '../shared.ts';
+import { CitedSentence, VerdictLabel, verdictName, type EvidenceActions } from './evidence-marks.tsx';
 import type { NoteGroup } from '../note-groups.ts';
 import { PdfToolRail, TOOL_KEYS, type PdfTool } from './pdf-tool-rail.tsx';
 import { PdfContents, PdfFind, PdfFindButton, PdfHistoryControls } from './pdf-controls.tsx';
@@ -15,6 +17,7 @@ import { flightStatus } from './note-marks.ts';
 import { sendsMessage } from './composer.ts';
 import { useTypelessNote } from './typeless.tsx';
 import './html-reading.css';
+import './pdf-anchors.css';
 
 // The manuscript as a single HTML column, for reading on a phone. The server
 // builds the document (LaTeXML) and serves it same-origin with its assets
@@ -41,6 +44,40 @@ export interface HtmlNoteActions {
 interface TapInfo extends Draft { x: number; y: number; image?: { src: string; alt: string }; pointQuote?: string }
 const overlaps = (a: [number, number], b: [number, number]) => a[0] <= b[1] && b[0] <= a[1];
 const anchorKey = (anchor: HtmlAnchor) => `${anchor.file}:${anchor.lines[0]}-${anchor.lines[1]}`;
+// Problem and evidence files are named from the repository root, stamped
+// passages from the source folder; either may carry the other's prefix.
+const sameFile = (a: string, b: string) => a === b || a.endsWith('/' + b) || b.endsWith('/' + a);
+
+/** What the page can ask of the reading view: show a source place in it. */
+export interface HtmlReadingHandle { showSource: (file: string, line: number, end?: number) => boolean }
+
+// A saved place, as on the PDF: a name and where it was, bound to the source
+// passage nearest the top of the view so a rebuilt document relocates it by
+// source line. The scroll fraction is the fallback when the passage is gone.
+interface HtmlBookmark { id: string; name: string; fraction: number; source?: HtmlAnchor }
+const bookmarkId = () => crypto.randomUUID?.()
+  || Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+function readBookmarks(key: string): HtmlBookmark[] {
+  try {
+    const value: unknown = JSON.parse(browserStorage.getItem(key) || '[]');
+    if (!Array.isArray(value)) return [];
+    const ids = new Set<string>();
+    return value.flatMap((item): HtmlBookmark[] => {
+      if (!item || typeof item !== 'object') return [];
+      const { id, name, fraction, source } = item as Partial<HtmlBookmark>;
+      if (typeof name !== 'string' || !name.trim() || !Number.isFinite(fraction)) return [];
+      const own = typeof id === 'string' && id && !ids.has(id) ? id : bookmarkId();
+      ids.add(own);
+      const bound = source && typeof source.file === 'string' && source.file
+        && Array.isArray(source.lines) && source.lines.length === 2
+        && source.lines.every(line => Number.isSafeInteger(line) && line > 0) && source.lines[1] >= source.lines[0]
+        ? { file: source.file, lines: source.lines as [number, number], kind: typeof source.kind === 'string' ? source.kind : 'para' }
+        : undefined;
+      return [{ id: own, name, fraction: Math.min(1, Math.max(0, fraction!)), ...(bound ? { source: bound } : {}) }];
+    });
+  } catch { return []; }
+}
+interface Peek { title: string; body: string; x: number; y: number; above: boolean }
 
 const SIZE_KEY = 'papilot:html-reading-size';
 const SIZES = [70, 80, 90, 100, 110, 125, 140, 160, 180];
@@ -99,6 +136,17 @@ body.papilot-region [data-papilot-file][data-papilot-lines]{cursor:crosshair}
 .papilot-inflight{cursor:pointer}
 [data-papilot-inflight]::before{content:attr(data-papilot-inflight);display:inline-block;margin-right:.5em;padding:.05em .45em;
   border-radius:999px;background:#9333ea;color:#fff;font-size:.72em;font-weight:600;vertical-align:super;white-space:nowrap}
+@keyframes papilot-flash{0%,60%{background:color-mix(in srgb,#eab308 45%,transparent)}100%{background:transparent}}
+.papilot-flash{animation:papilot-flash 1.6s ease-out;border-radius:4px}
+@media (prefers-reduced-motion:reduce){.papilot-flash{animation:none;outline:2px solid #eab308;outline-offset:2px}}
+.papilot-evidence-tag{display:inline-flex;gap:2px;vertical-align:super;margin-left:.45em;padding:2px 3px;border:1px solid ${line};
+  border-radius:999px;background:${page};cursor:pointer}
+.papilot-evidence-tag>span{width:7px;height:7px;border-radius:50%;background:#888}
+.papilot-evidence-tag>[data-verdict=supported]{background:#16a34a}
+.papilot-evidence-tag>[data-verdict=partial]{background:#d97706}
+.papilot-evidence-tag>[data-verdict=unsupported]{background:#dc2626}
+.papilot-evidence-tag>[data-verdict=suggested]{background:${accent}}
+.papilot-evidence-tag:focus-visible{outline:2px solid ${accent};outline-offset:1px}
 `;
 }
 
@@ -109,6 +157,11 @@ interface FrameHandlers {
   onSelection: (offer: SelectionOffer | null) => void;
   onScroll: () => void;
   tool: () => PdfTool;
+  /** Reference preview, as PdfPeek on the PDF: null closes, 'leave' bridges. */
+  onPeek: (peek: Peek | null) => void;
+  onPeekLeave: () => void;
+  peekEnabled: () => boolean;
+  onEvidence: (ids: string[]) => void;
 }
 function anchorOf(element: Element | null): HtmlAnchor | null {
   const stamped = element?.closest?.('[data-papilot-file][data-papilot-lines]');
@@ -218,8 +271,78 @@ function prepareDocument(doc: Document, size: number, handlers: () => FrameHandl
     });
     doc.addEventListener('pointerup', event => endRegion(event, true));
     doc.addEventListener('pointercancel', event => endRegion(event, false));
+    // Reference preview: hovering an internal link (or focusing it, or
+    // Alt-clicking) shows where it leads without leaving the passage, as
+    // PdfPeek does on the PDF. Marking tools own the pointer instead.
+    let peekTimer: ReturnType<typeof setTimeout> | undefined, peekLink: HTMLAnchorElement | null = null;
+    const internalTarget = (link: HTMLAnchorElement | null) => {
+      const href = link?.getAttribute('href') || '';
+      if (!link || !href.startsWith('#') || href.length < 2) return null;
+      let id = href.slice(1);
+      try { id = decodeURIComponent(id); } catch { /* keep the raw id */ }
+      const target = doc.getElementById(id);
+      return target ? { link, target } : null;
+    };
+    const showPeek = (link: HTMLAnchorElement) => {
+      const found = internalTarget(link);
+      if (!found || !handlers().peekEnabled()) return;
+      const { target } = found;
+      const heading = /^H[1-6]$/.test(target.tagName) ? target
+        : target.querySelector('h1,h2,h3,h4,h5,h6') || target.closest('section,article,div')?.querySelector(':scope > h1,:scope > h2,:scope > h3,:scope > h4');
+      const title = (heading?.textContent || link.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+      const first = [...target.querySelectorAll('p,li,td')].find(element => (element.textContent || '').trim().length > 20);
+      let body = ((first || target).textContent || '').replace(/\s+/g, ' ').trim();
+      if (title && body.startsWith(title)) body = body.slice(title.length).trim();
+      const rect = link.getBoundingClientRect(), box = frame()?.getBoundingClientRect();
+      const y = (box?.top ?? 0) + rect.bottom;
+      handlers().onPeek({ title: title || t('Preview'), body: body.slice(0, 600),
+        x: (box?.left ?? 0) + rect.left, y, above: y > window.innerHeight - 240 });
+    };
+    const schedulePeek = (link: HTMLAnchorElement | null, immediate = false) => {
+      clearTimeout(peekTimer);
+      if (!link || !internalTarget(link) || !handlers().peekEnabled()) { peekLink = null; return; }
+      peekLink = link;
+      if (immediate) showPeek(link);
+      else peekTimer = setTimeout(() => { if (peekLink === link) showPeek(link); }, 400);
+    };
+    doc.addEventListener('pointerover', event => {
+      if (event.pointerType !== 'mouse' || event.buttons) return;
+      const link = (event.target as Element).closest?.('a[href^="#"]') as HTMLAnchorElement | null;
+      if (link && link !== peekLink) schedulePeek(link);
+    });
+    doc.addEventListener('pointerout', event => {
+      if (!peekLink || !peekLink.contains(event.target as Node)) return;
+      if (event.relatedTarget instanceof Node && peekLink.contains(event.relatedTarget)) return;
+      clearTimeout(peekTimer); peekLink = null;
+      handlers().onPeekLeave();
+    });
+    doc.addEventListener('focusin', event => {
+      const link = (event.target as Element).closest?.('a[href^="#"]') as HTMLAnchorElement | null;
+      if (link?.matches(':focus-visible')) schedulePeek(link);
+    });
+    doc.addEventListener('focusout', event => {
+      if (peekLink && event.target === peekLink && !(event.relatedTarget instanceof Node && peekLink.contains(event.relatedTarget))) {
+        clearTimeout(peekTimer); peekLink = null; handlers().onPeek(null);
+      }
+    });
+    doc.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && peekLink) { clearTimeout(peekTimer); peekLink = null; handlers().onPeek(null); }
+    });
     doc.addEventListener('click', event => {
       const target = event.target as Element;
+      const evidenceTag = target.closest?.('.papilot-evidence-tag') as HTMLElement | null;
+      if (evidenceTag) {
+        event.preventDefault(); event.stopPropagation();
+        handlers().onEvidence((evidenceTag.dataset.marks || '').split(' ').filter(Boolean));
+        return;
+      }
+      const peeked = target.closest?.('a[href^="#"]') as HTMLAnchorElement | null;
+      if (peeked && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && internalTarget(peeked) && handlers().peekEnabled()) {
+        event.preventDefault(); event.stopPropagation();
+        schedulePeek(peeked, true);
+        return;
+      }
+      handlers().onPeek(null);
       const image = target.closest?.('img');
       const box = frame()?.getBoundingClientRect();
       const point = { x: (box?.left ?? 0) + event.clientX, y: (box?.top ?? 0) + event.clientY };
@@ -276,8 +399,7 @@ function prepareDocument(doc: Document, size: number, handlers: () => FrameHandl
   }
 }
 
-export function HtmlReading({ projectId, buildKey, load, lead, tools, onBackToPdf, notes = [], onAnnotate, onViewInPdf, loadDiffs, onOpenChanges,
-  active = '', locate, onSelectNote, onDeselect, group = null, onGroupChange, history, markingDisabled, onSource, noteActions, inFlightMarks = [], onOpenTask }: {
+export const HtmlReading = forwardRef<HtmlReadingHandle, {
   projectId: string;
   /** The PDF build on screen; a new build may mean a new reading view. */
   buildKey?: string;
@@ -307,7 +429,13 @@ export function HtmlReading({ projectId, buildKey, load, lead, tools, onBackToPd
   /** Working-tree diffs of the manuscript sources, for the change cards. */
   loadDiffs?: () => Promise<{ path: string; diff: string }[]>;
   onOpenChanges?: () => void;
-}) {
+  /** Citation-check marks, shared with the PDF margin (PaperEvidence). */
+  evidence?: EvidenceMark[];
+  evidenceActions?: EvidenceActions;
+  evidenceFocus?: { id: string; at: number } | null;
+}>(function HtmlReading({ projectId, buildKey, load, lead, tools, onBackToPdf, notes = [], onAnnotate, onViewInPdf, loadDiffs, onOpenChanges,
+  active = '', locate, onSelectNote, onDeselect, group = null, onGroupChange, history, markingDisabled, onSource, noteActions, inFlightMarks = [], onOpenTask,
+  evidence = [], evidenceActions, evidenceFocus }, ref) {
   const [state, setState] = useState<HtmlReadingState | null>(null);
   const [loadError, setLoadError] = useState('');
   const [shownKey, setShownKey] = useState('');
@@ -357,9 +485,17 @@ export function HtmlReading({ projectId, buildKey, load, lead, tools, onBackToPd
   const [matchIndex, setMatchIndex] = useState(0);
   const findInput = useRef<HTMLInputElement>(null);
   const bookmarkKey = 'papilot:html-anchors:' + projectId;
-  const [bookmarks, setBookmarks] = useState<{ name: string; fraction: number }[]>(() => {
-    try { return JSON.parse(browserStorage.getItem(bookmarkKey) || '[]'); } catch { return []; }
-  });
+  const [bookmarks, setBookmarks] = useState<HtmlBookmark[]>(() => readBookmarks(bookmarkKey));
+  const [anchorsOpen, setAnchorsOpen] = useState(false);
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
+  // Which saved places the current document still holds, by source line;
+  // null until the frame is read. The rest fall back to their fraction.
+  const [relocated, setRelocated] = useState<Set<string> | null>(null);
+  const anchorsId = useId(), anchorsTrigger = useRef<HTMLButtonElement>(null), anchorsPanel = useRef<HTMLDivElement>(null);
+  const anchorsFocus = useRef<string | null>(null), currentBookmark = useRef<string | null>(null);
+  const [peek, setPeek] = useState<Peek | null>(null);
+  const peekLeave = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [evidenceOpen, setEvidenceOpen] = useState<string[] | null>(null);
   const suggestions = notes.filter(note => note.aiReview);
   const lockedStamp = locked === null ? undefined : stamps[locked];
   const saveNote = useCallback(async (draft: Draft, comment: string, options?: HtmlNoteOptions) => {
@@ -403,6 +539,7 @@ export function HtmlReading({ projectId, buildKey, load, lead, tools, onBackToPd
     onImage: (src, alt) => setZoom({ src, alt }),
     tool: () => toolRef.current,
     onScroll: () => {
+      setPeek(current => current ? null : current);
       const doc = frame.current?.contentDocument;
       if (!doc?.documentElement) return;
       const el = doc.documentElement;
@@ -435,16 +572,21 @@ export function HtmlReading({ projectId, buildKey, load, lead, tools, onBackToPd
       else if (chosen === 'note' && group) { mark(next, chosen, next); setOffer(null); }
       else setOffer(next);
     },
+    onPeek: next => { clearTimeout(peekLeave.current); setPeek(next); },
+    // A short bridge lets the pointer cross from the link to the preview.
+    onPeekLeave: () => { clearTimeout(peekLeave.current); peekLeave.current = setTimeout(() => setPeek(null), 300); },
+    peekEnabled: () => toolRef.current === 'select' && !draft && !wheel,
+    onEvidence: ids => { if (ids.length) setEvidenceOpen(ids); },
   };
-  const marksRef = useRef({ notes, savedHere, cards, active, inFlightMarks });
-  marksRef.current = { notes, savedHere, cards, active, inFlightMarks };
+  const marksRef = useRef({ notes, savedHere, cards, active, inFlightMarks, evidence });
+  marksRef.current = { notes, savedHere, cards, active, inFlightMarks, evidence };
 
   // Note counts and changed passages are stamped back onto the framed
   // document: a note belongs to a passage when its source anchor overlaps.
   const syncMarks = useCallback(() => {
     const doc = frame.current?.contentDocument;
     if (!doc?.body) return;
-    const { notes: current, savedHere: local, cards: changed, active: activeId, inFlightMarks: flying } = marksRef.current;
+    const { notes: current, savedHere: local, cards: changed, active: activeId, inFlightMarks: flying, evidence: checked } = marksRef.current;
     for (const element of doc.querySelectorAll('[data-papilot-file][data-papilot-lines]')) {
       const anchor = anchorOf(element);
       if (!anchor) continue;
@@ -467,9 +609,37 @@ export function HtmlReading({ projectId, buildKey, load, lead, tools, onBackToPd
         element.removeAttribute('data-papilot-inflight');
         element.removeAttribute('title');
       }
+      // Citation-check marks beside their paragraph, as in the PDF margin:
+      // one dot per checked citation, coloured by verdict; clicking opens
+      // the same findings the PDF card shows.
+      const marks = checked.filter(mark => sameFile(mark.file, anchor.file)
+        && mark.line >= anchor.lines[0] && mark.line <= anchor.lines[1]
+        && ![...element.querySelectorAll('[data-papilot-file][data-papilot-lines]')].some(child => {
+          const inner = anchorOf(child);
+          return inner && sameFile(inner.file, anchor.file) && mark.line >= inner.lines[0] && mark.line <= inner.lines[1];
+        }));
+      let tag = element.querySelector(':scope > .papilot-evidence-tag') as HTMLButtonElement | null;
+      if (!marks.length) { tag?.remove(); continue; }
+      const ids = marks.map(mark => mark.id).join(' ');
+      if (!tag) {
+        tag = doc.createElement('button');
+        tag.type = 'button';
+        tag.className = 'papilot-evidence-tag';
+        element.append(tag);
+      }
+      if (tag.dataset.marks !== ids) {
+        tag.dataset.marks = ids;
+        tag.setAttribute('aria-label', t('Citation check: {verdicts}', {
+          verdicts: marks.flatMap(mark => mark.suggestion
+            ? [`${mark.suggestion.key} ${verdictName('suggested')}`]
+            : mark.findings.map(finding => `${finding.key} ${verdictName(finding.verdict)}`)).join(', '),
+        }));
+        tag.replaceChildren(...marks.flatMap(mark => mark.suggestion ? ['suggested'] : mark.findings.map(finding => finding.verdict))
+          .map(verdict => { const dot = doc.createElement('span'); dot.dataset.verdict = verdict; return dot; }));
+      }
     }
   }, []);
-  useEffect(() => { syncMarks(); }, [notes, savedHere, cards, shownKey, active, inFlightMarks, syncMarks]);
+  useEffect(() => { syncMarks(); }, [notes, savedHere, cards, shownKey, active, inFlightMarks, evidence, syncMarks]);
 
   const refreshCards = useCallback(async () => {
     if (!loadDiffs) return;
@@ -744,14 +914,160 @@ export function HtmlReading({ projectId, buildKey, load, lead, tools, onBackToPd
     frame.current?.focus();
   };
 
-  const saveBookmarks = (next: { name: string; fraction: number }[]) => {
+  const saveBookmarks = useCallback((next: HtmlBookmark[]) => {
     setBookmarks(next);
-    browserStorage.setItem(bookmarkKey, JSON.stringify(next));
+    if (next.length) browserStorage.setItem(bookmarkKey, JSON.stringify(next));
+    else browserStorage.removeItem(bookmarkKey);
+  }, [bookmarkKey]);
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key !== null && !event.key.endsWith(bookmarkKey)) return;
+      setBookmarks(readBookmarks(bookmarkKey));
+    };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, [bookmarkKey]);
+  // The stamped passage a source place belongs to: an overlapping one, else
+  // the nearest in the same file, so a moved paragraph still lands close.
+  const elementForSource = useCallback((file: string, lines: [number, number], nearest = false) => {
+    const doc = frame.current?.contentDocument;
+    if (!doc) return null;
+    let best: Element | null = null, bestScore = Infinity;
+    for (const element of doc.querySelectorAll('[data-papilot-file][data-papilot-lines]')) {
+      const anchor = anchorOf(element);
+      if (!anchor || !sameFile(anchor.file, file)) continue;
+      const score = overlaps(anchor.lines, lines)
+        ? (anchor.lines[1] - anchor.lines[0]) * 1000 + Math.abs(anchor.lines[0] - lines[0])
+        : nearest ? 1e9 + Math.min(Math.abs(anchor.lines[0] - lines[1]), Math.abs(lines[0] - anchor.lines[1])) : Infinity;
+      if (score < bestScore) { bestScore = score; best = element; }
+    }
+    return best;
+  }, []);
+  const refreshRelocated = useCallback(() => {
+    if (!frame.current?.contentDocument?.body) return;
+    setRelocated(new Set(readBookmarks(bookmarkKey)
+      .filter(bookmark => bookmark.source && elementForSource(bookmark.source.file, bookmark.source.lines))
+      .map(bookmark => bookmark.id)));
+  }, [bookmarkKey, elementForSource]);
+  useEffect(() => { refreshRelocated(); }, [bookmarks, shownKey, refreshRelocated]);
+  const flash = (element: Element) => {
+    element.classList.remove('papilot-flash');
+    void (element as HTMLElement).offsetWidth;
+    element.classList.add('papilot-flash');
+    setTimeout(() => element.classList.remove('papilot-flash'), 1700);
+  };
+  // A compilation problem (or any source place) shown in the reading view:
+  // scroll its passage into view and flash it, as showPlace does on the PDF.
+  useImperativeHandle(ref, () => ({
+    showSource: (file, line, end) => {
+      const element = elementForSource(file, [line, Math.max(line, end ?? line)], true);
+      if (!element) return false;
+      goElement(element);
+      flash(element);
+      return true;
+    },
+  }));
+  const jumpBookmark = (bookmark: HtmlBookmark) => {
+    currentBookmark.current = bookmark.id;
+    const element = bookmark.source ? elementForSource(bookmark.source.file, bookmark.source.lines) : null;
+    if (element) { goElement(element); flash(element); }
+    else goFraction(bookmark.fraction);
   };
   const addBookmark = () => {
-    const name = outline[section]?.title || t('Anchors') + ' ' + (bookmarks.length + 1);
-    saveBookmarks([...bookmarks, { name, fraction: scrollFraction() }]);
+    // Bind to the stamped passage at the top of the view, like the PDF
+    // anchor binds to the source under the page's top.
+    const doc = frame.current?.contentDocument;
+    let bound: HtmlAnchor | undefined, boundElement: Element | null = null, best = Infinity;
+    if (doc) for (const element of doc.querySelectorAll('[data-papilot-file][data-papilot-lines]')) {
+      const rect = element.getBoundingClientRect();
+      if (rect.bottom < 0) continue;
+      const distance = Math.abs(rect.top - 64);
+      if (distance < best) { best = distance; boundElement = element; bound = anchorOf(element) ?? undefined; }
+      if (rect.top > 64) break;
+    }
+    const heading = boundElement && /^H[1-6]$/.test(boundElement.tagName) ? quoteOf(boundElement) : '';
+    const name = (heading || outline[section]?.title || (boundElement ? quoteOf(boundElement).slice(0, 60) : '')
+      || t('Anchors') + ' ' + (bookmarks.length + 1)).slice(0, 80);
+    const bookmark: HtmlBookmark = { id: bookmarkId(), name, fraction: scrollFraction(), ...(bound ? { source: bound } : {}) };
+    currentBookmark.current = bookmark.id;
+    saveBookmarks([...bookmarks, bookmark]);
+    if (anchorsOpen) anchorsFocus.current = anchorsId + '-' + bookmark.id;
   };
+  const removeBookmark = (bookmark: HtmlBookmark) => {
+    if (renaming?.id === bookmark.id) setRenaming(null);
+    const index = bookmarks.findIndex(item => item.id === bookmark.id);
+    const next = bookmarks[index + 1] || bookmarks[index - 1];
+    anchorsFocus.current = anchorsOpen ? anchorsId + '-' + (next?.id ?? 'add')
+      : next ? anchorsId + '-slot-' + next.id : anchorsId + '-quick-add';
+    if (currentBookmark.current === bookmark.id) currentBookmark.current = null;
+    saveBookmarks(bookmarks.filter(item => item.id !== bookmark.id));
+  };
+  const finishRename = (save = true) => {
+    if (!renaming) return;
+    if (save && renaming.name.trim())
+      saveBookmarks(bookmarks.map(bookmark => bookmark.id === renaming.id ? { ...bookmark, name: renaming.name.trim() } : bookmark));
+    anchorsFocus.current = anchorsId + '-' + renaming.id;
+    setRenaming(null);
+  };
+  const travelBookmark = (direction: -1 | 1) => {
+    if (!bookmarks.length) return;
+    const current = bookmarks.findIndex(bookmark => bookmark.id === currentBookmark.current);
+    const index = current < 0 ? direction === 1 ? 0 : bookmarks.length - 1
+      : (current + direction + bookmarks.length) % bookmarks.length;
+    jumpBookmark(bookmarks[index]!);
+  };
+  const anchorsNative = typeof HTMLElement !== 'undefined' && 'popover' in HTMLElement.prototype;
+  const positionAnchors = useCallback(() => {
+    const element = anchorsPanel.current, trigger = anchorsTrigger.current;
+    if (!element || !trigger) return;
+    const viewport = window.visualViewport;
+    element.style.maxHeight = `${Math.max(0, (viewport?.height ?? window.innerHeight) - 16)}px`;
+    element.style.setProperty('--anchor-keyboard-inset', `${Math.max(0, window.innerHeight - (viewport?.height ?? window.innerHeight) - (viewport?.offsetTop ?? 0))}px`);
+    if (window.matchMedia('(max-width: 680px)').matches) { element.style.left = ''; element.style.top = ''; return; }
+    const rect = trigger.getBoundingClientRect(), right = rect.right + 6, left = rect.left - element.offsetWidth - 6;
+    element.style.left = `${right + element.offsetWidth <= window.innerWidth - 8 || left < 8 ? Math.max(8, Math.min(right, window.innerWidth - element.offsetWidth - 8)) : left}px`;
+    element.style.top = `${Math.max(8, Math.min(rect.top - 5, window.innerHeight - element.offsetHeight - 8))}px`;
+  }, []);
+  const closeAnchors = (restoreFocus = false) => {
+    if (renaming) finishRename();
+    if (restoreFocus) anchorsFocus.current = anchorsId + '-trigger';
+    if (anchorsNative && anchorsPanel.current?.matches(':popover-open')) anchorsPanel.current.hidePopover();
+    setAnchorsOpen(false);
+  };
+  const showAnchors = () => {
+    if (anchorsOpen) { positionAnchors(); return; }
+    if (anchorsNative) anchorsPanel.current?.showPopover();
+    anchorsFocus.current = anchorsId + '-add';
+    setAnchorsOpen(true);
+  };
+  useLayoutEffect(() => {
+    if (anchorsOpen) positionAnchors();
+    if (anchorsFocus.current) {
+      document.getElementById(anchorsFocus.current)?.focus();
+      anchorsFocus.current = null;
+    }
+  }, [anchorsOpen, bookmarks, renaming, positionAnchors]);
+  useEffect(() => {
+    if (!anchorsOpen) return;
+    const outside = (event: PointerEvent) => {
+      if (!anchorsNative && event.target instanceof Node
+        && !anchorsPanel.current?.contains(event.target) && !anchorsTrigger.current?.contains(event.target)) closeAnchors();
+    };
+    window.addEventListener('resize', positionAnchors);
+    document.addEventListener('pointerdown', outside);
+    return () => { window.removeEventListener('resize', positionAnchors); document.removeEventListener('pointerdown', outside); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anchorsOpen, anchorsNative, positionAnchors]);
+  // A mark shown from elsewhere: its paragraph into view, its card open.
+  useEffect(() => {
+    if (!evidenceFocus) return;
+    const mark = evidence.find(item => item.id === evidenceFocus.id);
+    if (!mark) return;
+    const element = elementForSource(mark.file, [mark.line, mark.line], true);
+    if (element) { goElement(element); flash(element); }
+    setEvidenceOpen([mark.id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [evidenceFocus]);
 
   // Same single-key tool shortcuts as the PDF rail.
   useEffect(() => {
@@ -760,8 +1076,24 @@ export function HtmlReading({ projectId, buildKey, load, lead, tools, onBackToPd
       const target = event.target as Element | null;
       if (target?.closest('input,textarea,select,[contenteditable]')) return;
       if (event.key === 'Escape') {
-        if (locked !== null) setLocked(null);
+        if (peek) setPeek(null);
+        else if (evidenceOpen) setEvidenceOpen(null);
+        else if (anchorsOpen) closeAnchors(true);
+        else if (locked !== null) setLocked(null);
         else if (tool !== 'select') setTool('select');
+        return;
+      }
+      // Anchors, as on the PDF: B reaches them, Shift+B adds, [ ] travel.
+      if (event.key.toLowerCase() === 'b') {
+        event.preventDefault();
+        if (event.shiftKey) addBookmark();
+        else if (window.matchMedia('(max-width: 680px)').matches) showAnchors();
+        else document.getElementById(bookmarks.length ? anchorsId + '-slot-' + bookmarks[0]!.id : anchorsId + '-quick-add')?.focus();
+        return;
+      }
+      if (!event.shiftKey && (event.key === '[' || event.key === ']')) {
+        event.preventDefault();
+        travelBookmark(event.key === '[' ? -1 : 1);
         return;
       }
       if (tool === 'magic' && /^[1-9]$/.test(event.key)) { lockSlot(Number(event.key) - 1); return; }
@@ -770,7 +1102,7 @@ export function HtmlReading({ projectId, buildKey, load, lead, tools, onBackToPd
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [tool, locked, chooseTool, lockSlot]);
+  });
 
   // Text size and theme reach into the frame without reloading it.
   useEffect(() => {
@@ -841,6 +1173,106 @@ export function HtmlReading({ projectId, buildKey, load, lead, tools, onBackToPd
       ? t('HTML reading is not available for this document.')
       : t('The HTML reading view could not be built.');
 
+  const bookmarkStale = (bookmark: HtmlBookmark) =>
+    Boolean(bookmark.source && relocated && !relocated.has(bookmark.id));
+  const bookmarkNote = (bookmark: HtmlBookmark) => bookmarkStale(bookmark)
+    ? t('Source unavailable') : bookmark.source?.file;
+  const anchorsPanelContent = <div ref={anchorsPanel} id={anchorsId} popover={anchorsNative ? 'auto' : undefined}
+      hidden={!anchorsNative && !anchorsOpen} role="dialog" aria-label={t('Anchors')} tabIndex={-1}
+      className="action-menu pdf-anchors-menu" data-open={anchorsOpen || undefined}
+      onToggle={event => { const shown = (event.nativeEvent as ToggleEvent).newState === 'open'; if (!shown && renaming) finishRename(); setAnchorsOpen(shown); }}
+      onKeyDown={event => {
+        event.stopPropagation();
+        if ((event.target as Element).closest('input')) return;
+        if (event.key === 'Escape' || event.key === 'ArrowLeft') { event.preventDefault(); closeAnchors(true); }
+        else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+          event.preventDefault();
+          const buttons = Array.from(anchorsPanel.current!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+          const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+          const index = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+            : (current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+          buttons[index]?.focus();
+        }
+      }}>
+      <div className="pdf-anchors-heading">{t('Anchors')}</div>
+      {bookmarks.length ? <ul className="pdf-anchor-list">{bookmarks.map((bookmark, index) => {
+        const isRenaming = renaming?.id === bookmark.id, note = bookmarkNote(bookmark);
+        return <li key={bookmark.id} className="pdf-anchor-row"
+          onBlur={event => { if (renaming?.id === bookmark.id && !event.currentTarget.contains(event.relatedTarget as Node | null)) finishRename(); }}>
+          <span className="pdf-anchor-page" aria-hidden="true">{index + 1}</span>
+          {isRenaming ? <input autoFocus className="pdf-anchor-name" aria-label={t('Edit anchor: {name}', { name: bookmark.name })} value={renaming.name}
+            onFocus={event => event.currentTarget.select()}
+            onChange={event => setRenaming({ id: bookmark.id, name: event.target.value })}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.key === 'Enter' || event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finishRename(event.key === 'Enter'); }
+            }}/>
+            : <button id={anchorsId + '-' + bookmark.id} className="pdf-anchor-jump" type="button" aria-label={bookmark.name}
+              aria-description={bookmarkStale(bookmark) ? t('Source unavailable') : undefined}
+              onClick={() => { closeAnchors(); jumpBookmark(bookmark); }}>
+              <span>{bookmark.name}</span>{note && <small>{note}</small>}
+            </button>}
+          <button type="button" className="pdf-anchor-action"
+            aria-label={isRenaming ? t('Save') : t('Edit anchor: {name}', { name: bookmark.name })}
+            title={isRenaming ? t('Save') : t('Edit anchor: {name}', { name: bookmark.name })}
+            onClick={() => { if (isRenaming) finishRename(); else setRenaming({ id: bookmark.id, name: bookmark.name }); }}>
+            <Icon name={isRenaming ? 'check' : 'pencil'} size={15}/></button>
+          <button type="button" className="pdf-anchor-action pdf-anchor-remove"
+            aria-label={t('Delete') + ': ' + bookmark.name} title={t('Delete')}
+            onClick={() => removeBookmark(bookmark)}><Icon name="trash" size={15}/></button>
+        </li>;
+      })}</ul> : <p className="pdf-anchors-empty">{t('Save a place to return to later.')}</p>}
+      <button id={anchorsId + '-add'} type="button" className="pdf-anchor-add" onClick={addBookmark}>
+        <Icon name="plus" size={16}/>{t('Add anchor')}</button>
+    </div>;
+  const anchorsRail = <div className="pdf-anchor-tools" role="group" aria-label={t('Anchors')}>
+    <span className="menu-anchor">
+      <button ref={anchorsTrigger} id={anchorsId + '-trigger'} type="button" className="rail-tool pdf-anchors-trigger"
+        aria-label={t('Anchors')} title={anchorsNative ? undefined : t('Anchors')} aria-haspopup="dialog"
+        aria-expanded={anchorsOpen} aria-controls={anchorsId} popoverTarget={anchorsNative ? anchorsId : undefined}
+        onClick={event => { event.preventDefault(); if (anchorsOpen) closeAnchors(); else showAnchors(); }}
+        onKeyDown={event => { if (['ArrowDown', 'ArrowUp', 'ArrowRight'].includes(event.key)) { event.preventDefault(); showAnchors(); } }}>
+        <Icon name="bookmark" size={18}/>
+        <span className="rail-tip" popover="manual" aria-hidden="true"><span className="rail-tip-title">{t('Anchors')}<kbd>B</kbd></span></span>
+      </button>
+      {anchorsNative ? anchorsPanelContent : createPortal(anchorsPanelContent, document.body)}
+    </span>
+    <div className="pdf-anchor-slots" role="group" aria-label={t('Saved anchors')}
+      onKeyDown={event => {
+        if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+        event.preventDefault(); event.stopPropagation();
+        const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button'));
+        const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        const index = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+          : (current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+        buttons[index]?.focus();
+      }}>
+      {bookmarks.map((bookmark, index) => {
+        const label = `${index + 1}. ${bookmark.name}`, note = bookmarkNote(bookmark);
+        return <div key={bookmark.id} className="pdf-anchor-item">
+          <button id={anchorsId + '-slot-' + bookmark.id} type="button" className="rail-tool pdf-anchor-slot"
+            aria-label={label} aria-description={bookmarkStale(bookmark) ? t('Source unavailable') : note}
+            title={anchorsNative ? undefined : label + (note ? ' · ' + note : '')}
+            onClick={() => jumpBookmark(bookmark)}>
+            <span>{index + 1}</span>
+            <span className="rail-tip" popover="manual" aria-hidden="true">
+              <span className="rail-tip-title">{bookmark.name}</span>{note && <span>{note}</span>}</span>
+          </button>
+          <button type="button" className="pdf-anchor-slot-remove"
+            aria-label={t('Delete') + ': ' + bookmark.name} title={t('Delete') + ': ' + bookmark.name}
+            onClick={() => removeBookmark(bookmark)}><Icon name="close" size={12}/></button>
+        </div>;
+      })}
+    </div>
+    <button id={anchorsId + '-quick-add'} type="button" className="rail-tool pdf-anchor-quick-add"
+      aria-label={t('Add anchor')} aria-keyshortcuts="Shift+B"
+      title={anchorsNative ? undefined : t('Add anchor') + ' (Shift+B)'} onClick={addBookmark}>
+      <Icon name="plus" size={17}/>
+      <span className="rail-tip" popover="manual" aria-hidden="true"><span className="rail-tip-title">{t('Add anchor')}<kbd>Shift+B</kbd></span></span>
+    </button>
+  </div>;
+  const evidenceShown = evidenceOpen ? evidence.filter(mark => evidenceOpen.includes(mark.id)) : [];
+
   return <div className="html-reading">
     <div className="pdf-toolbar manuscript-lead" role="toolbar" aria-label={t('HTML reading controls')}>
       {lead}
@@ -885,15 +1317,7 @@ export function HtmlReading({ projectId, buildKey, load, lead, tools, onBackToPd
         {onAnnotate && <PdfToolRail tool={tool} onTool={chooseTool} group={group} onGroup={onGroupChange}
           disabled={markingDisabled} editing={Boolean(draft)} stamps={stamps} locked={locked} onLock={lockSlot}
           history={history} sourceTool={Boolean(onSource)}
-          anchors={<div className="html-reading-anchors" role="group" aria-label={t('Anchors')}>
-            <button type="button" className="rail-tool" aria-label={t('Add anchor')} title={t('Add anchor')} onClick={addBookmark}><Icon name="bookmark" size={18}/></button>
-            {bookmarks.map((bookmark, index) => <span key={index} className="html-reading-anchor-item">
-              <button type="button" className="rail-tool" aria-label={`${index + 1}. ${bookmark.name}`} title={bookmark.name}
-                onClick={() => goFraction(bookmark.fraction)}><span>{index + 1}</span></button>
-              <button type="button" className="html-reading-anchor-remove" aria-label={t('Delete') + ': ' + bookmark.name} title={t('Delete')}
-                onClick={() => saveBookmarks(bookmarks.filter((_, i) => i !== index))}><Icon name="close" size={10}/></button>
-            </span>)}
-          </div>}/>}
+          anchors={anchorsRail}/>}
         <iframe ref={frame} className="html-reading-frame" title={t('HTML reading view')}
         sandbox="allow-same-origin"
         src={`/api/projects/${encodeURIComponent(projectId)}/manuscript/html/content?key=${encodeURIComponent(shownKey)}`}
@@ -983,6 +1407,53 @@ export function HtmlReading({ projectId, buildKey, load, lead, tools, onBackToPd
           onClick={() => { setShowCards(false); onOpenChanges?.(); }}>{t('Review in Changes')}</button>
       </div>
     </section>}
+    {peek && <div className="html-reading-peek" role="tooltip"
+      style={{ left: Math.min(Math.max(peek.x, 8), Math.max(8, window.innerWidth - 428)),
+        ...(peek.above ? { bottom: Math.max(8, window.innerHeight - peek.y + 28) } : { top: peek.y + 6 }) }}
+      onPointerEnter={() => clearTimeout(peekLeave.current)}
+      onPointerLeave={() => setPeek(null)}>
+      <div className="html-reading-peek-title">{peek.title}</div>
+      {peek.body && <p>{peek.body}</p>}
+    </div>}
+    {evidenceOpen && evidenceShown.length > 0 && <>
+      <div className="html-reading-scrim" aria-hidden="true" onClick={() => setEvidenceOpen(null)}/>
+      <section className="html-reading-sheet html-reading-evidence" role="dialog"
+        aria-label={t('Citation check: {verdicts}', { verdicts: evidenceShown.flatMap(mark => mark.suggestion
+          ? [`${mark.suggestion.key} ${verdictName('suggested')}`]
+          : mark.findings.map(finding => `${finding.key} ${verdictName(finding.verdict)}`)).join(', ') })}
+        onKeyDown={event => { if (event.key === 'Escape') setEvidenceOpen(null); }}>
+        <div className="html-reading-cards-head">
+          <strong>{t('Citation check: {verdicts}', { verdicts: evidenceShown.flatMap(mark => mark.suggestion ? [mark.suggestion.key] : mark.findings.map(finding => finding.key)).join(', ') })}</strong>
+          <button type="button" className="icon-button" aria-label={t('Close')} onClick={() => setEvidenceOpen(null)}><Icon name="close" size={16}/></button>
+        </div>
+        <ol className="evidence-list">{evidenceShown.map(mark => <li key={mark.id}>
+          <p className="evidence-sentence-text"><CitedSentence text={mark.sentence}/></p>
+          {mark.suggestion ? <div className="evidence-row" data-verdict="suggested">
+              <p className="evidence-row-head"><VerdictLabel verdict="suggested"/>
+                <span className="evidence-work">{mark.suggestion.title || mark.suggestion.key}</span></p>
+              {mark.suggestion.note && <p className="evidence-note">{mark.suggestion.note}</p>}
+              {mark.suggestion.evidence.map((item, index) => <button key={index} type="button" className="evidence-quote"
+                onClick={() => { setEvidenceOpen(null); evidenceActions?.open?.({ entry: mark.suggestion!.entry, hash: mark.suggestion!.pdf, key: mark.suggestion!.key }, item); }}>
+                <q>{item.quote}</q><span>{t('p. {page}', { page: item.page })}</span></button>)}
+              <div className="evidence-actions">
+                {evidenceActions?.cite && <button type="button" className="button secondary compact"
+                  onClick={() => { setEvidenceOpen(null); evidenceActions.cite!(mark.suggestion!); }}>{t('Ask an agent to cite it')}</button>}
+                {evidenceActions?.dismiss && <button type="button" className="button ghost compact"
+                  onClick={() => { setEvidenceOpen(null); evidenceActions.dismiss!(mark.suggestion!); }}>{t('Dismiss')}</button>}
+              </div>
+            </div>
+            : [...mark.findings].sort((a, b) => ['unsupported', 'partial', 'unclear', 'suggested', 'supported'].indexOf(a.verdict) - ['unsupported', 'partial', 'unclear', 'suggested', 'supported'].indexOf(b.verdict)).map(finding =>
+              <div key={finding.key} className="evidence-row" data-verdict={finding.verdict}>
+                <p className="evidence-row-head"><VerdictLabel verdict={finding.verdict}/>
+                  <span className="evidence-work">{finding.title || finding.key}</span></p>
+                {finding.note && <p className="evidence-note">{finding.note}</p>}
+                {finding.evidence.map((item, index) => <button key={index} type="button" className="evidence-quote"
+                  onClick={() => { setEvidenceOpen(null); evidenceActions?.open?.(finding, item); }}>
+                  <q>{item.quote}</q><span>{t('p. {page}', { page: item.page })}</span></button>)}
+              </div>)}
+        </li>)}</ol>
+      </section>
+    </>}
     {wheel && <StampWheel x={wheel.x} y={wheel.y} stamps={stamps}
       onPick={stamp => { const target = wheel.draft; setWheel(null); if (!sheetLocked) void saveNote(target, stamp.instruction, { stamp: stamp.label }); }}
       onFree={() => { const target = wheel.draft; setWheel(null); openDraft(target); }}
@@ -992,7 +1463,7 @@ export function HtmlReading({ projectId, buildKey, load, lead, tools, onBackToPd
       <button type="button" className="icon-button html-reading-zoom-close" aria-label={t('Close')} title={t('Close')} onClick={() => setZoom(null)}><Icon name="close" size={18}/></button>
     </div>}
   </div>;
-}
+});
 
 // The new-note editor, remounted per draft so Typeless dictation starts the
 // same way it does for a fresh PDF compose card. Enter saves and includes
