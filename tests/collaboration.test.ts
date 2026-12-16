@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { WORKFLOW_TOOLS, auditWorkflow, delegateWorkflow as delegateTo, sourceEvidence, workflowInstructions, workflowItem, workflowNotes, workflowRequests, workflowSnapshot, runWorkflowHelper, workflowOpenCodeConfig, workflowOpenCodeProfile, type WorkflowGenerate, type WorkflowWorker } from '../src/server/collaboration.ts';
 import { offeredAgents, noAgent, chosenAgent } from '../src/web/agent-choice.ts';
-import { AGENT_IDS, collaborationRoutes, validRoutes, type CollaborationRole, type CollaborationRoutes, type RuntimeStatus } from '../src/shared.ts';
+import { AGENT_IDS, COLLABORATION_WORKERS, collaborationRoutes, validRoute, validRoutes, type CollaborationRole, type CollaborationRoutes, type RuntimeStatus } from '../src/shared.ts';
 
 function paper() {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-workflow-test-')));
@@ -31,6 +31,12 @@ const verified: WorkflowGenerate = async (_worker, prompt) => {
   return JSON.stringify({ verified: true, outcomes: data.outcomes.map((entry: any) => ({ id: entry.id, status: entry.status, reason: 'Checked the source.' })), issues: [] });
 };
 
+test('Hermes cannot be selected as an isolated collaboration worker', () => {
+  assert.equal(AGENT_IDS.includes('hermes'), true);
+  assert.equal((COLLABORATION_WORKERS as readonly string[]).includes('hermes'), false);
+  assert.equal(validRoute({ agent: 'hermes', model: null, effort: null }), false);
+  assert.equal(collaborationRoutes({ quick: { agent: 'hermes', model: null, effort: null } }).quick, null);
+});
 test('workflow choices require explicit host enablement, even for saved selections', () => {
   const ready: RuntimeStatus = { connected: true, authenticated: true, models: [], account: null, error: null };
   assert.deepEqual(offeredAgents({ codex: ready, collaboration: ready }), ['codex']);
