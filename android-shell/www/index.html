@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Papilot</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100dvh; display: flex; align-items: center; justify-content: center;
+    background: #111318; color: #f2f3f5;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    padding: 24px;
+  }
+  main { width: 100%; max-width: 420px; }
+  h1 { font-size: 28px; margin: 0 0 8px; }
+  p { color: #a7adb8; line-height: 1.6; margin: 0 0 24px; font-size: 14px; }
+  label { display: block; font-size: 13px; color: #a7adb8; margin-bottom: 8px; }
+  input {
+    width: 100%; padding: 14px; font-size: 16px; border-radius: 12px;
+    border: 1px solid #343a45; background: #1a1e26; color: #f2f3f5; outline: none;
+  }
+  input:focus { border-color: #ff6363; }
+  button {
+    width: 100%; padding: 14px; margin-top: 16px; font-size: 16px; font-weight: 600;
+    border: 0; border-radius: 12px; background: #ff6363; color: #fff; cursor: pointer;
+  }
+  button.secondary { background: transparent; color: #a7adb8; font-weight: 400; }
+  #status { min-height: 20px; margin-top: 16px; font-size: 13px; color: #a7adb8; text-align: center; }
+  #status.error { color: #ff8a8a; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Papilot</h1>
+  <p>Enter your Papilot server address. Private-network addresses need that network connected first; Connect addresses start with https.</p>
+  <label for="server">Server address</label>
+  <input id="server" type="url" inputmode="url" autocomplete="url" autocapitalize="none"
+         spellcheck="false" placeholder="http://192.168.1.20:7275">
+  <button id="connect" type="button">Connect</button>
+  <button id="cancel-auto" class="secondary" type="button" hidden>Cancel auto-connect and edit address</button>
+  <div id="status" role="status"></div>
+</main>
+<script>
+(function () {
+  var KEY = 'papilot.serverUrl';
+  var DEFAULT_URL = 'http://192.168.1.20:7275';
+  var input = document.getElementById('server');
+  var status = document.getElementById('status');
+  var cancelBtn = document.getElementById('cancel-auto');
+  var saved = '';
+  try { saved = localStorage.getItem(KEY) || ''; } catch (e) { /* storage unavailable */ }
+  input.value = saved || DEFAULT_URL;
+
+  function normalize(raw) {
+    var value = (raw || '').trim();
+    if (!value) return '';
+    if (!/^https?:\/\//i.test(value)) value = 'http://' + value;
+    try {
+      var url = new URL(value);
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+      return url.href.replace(/\/$/, '');
+    } catch (e) { return ''; }
+  }
+
+  function connect() {
+    var url = normalize(input.value);
+    if (!url) {
+      status.textContent = 'That address does not look right. Example: http://192.168.1.20:7275';
+      status.className = 'error';
+      return;
+    }
+    input.value = url;
+    try { localStorage.setItem(KEY, url); sessionStorage.setItem(KEY + '.launched', '1'); } catch (e) { /* ignore */ }
+    status.className = '';
+    status.textContent = 'Connecting to ' + url + ' …';
+    window.location.href = url;
+  }
+
+  document.getElementById('connect').addEventListener('click', connect);
+  input.addEventListener('keydown', function (event) {
+    if (event.key === 'Enter') connect();
+  });
+
+  // Returning users go straight to their server; the cancel button (and the
+  // Android back key, which lands back on this page) keeps the address editable.
+  var alreadyLaunched = false;
+  try { alreadyLaunched = sessionStorage.getItem(KEY + '.launched') === '1'; } catch (e) { /* ignore */ }
+  if (saved && !alreadyLaunched) {
+    var seconds = 2;
+    cancelBtn.hidden = false;
+    status.textContent = 'Auto-connecting to ' + saved + ' in ' + seconds + 's …';
+    var timer = setInterval(function () {
+      seconds -= 1;
+      if (seconds <= 0) {
+        clearInterval(timer);
+        connect();
+      } else {
+        status.textContent = 'Auto-connecting to ' + saved + ' in ' + seconds + 's …';
+      }
+    }, 1000);
+    cancelBtn.addEventListener('click', function () {
+      clearInterval(timer);
+      cancelBtn.hidden = true;
+      status.textContent = '';
+      input.focus();
+      input.select();
+    });
+    input.addEventListener('input', function () {
+      clearInterval(timer);
+      cancelBtn.hidden = true;
+      status.textContent = '';
+    });
+  }
+})();
+</script>
+</body>
+</html>

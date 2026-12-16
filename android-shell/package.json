@@ -1,0 +1,17 @@
+{
+  "name": "papilot-android-shell",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Capacitor shell that loads a remote Papilot server in a WebView. The Papilot frontend itself is not bundled.",
+  "scripts": {
+    "sync": "cd .. && NODE_PATH=$PWD/android-shell/node_modules ./android-shell/node_modules/.bin/cap sync android",
+    "open": "cd .. && NODE_PATH=$PWD/android-shell/node_modules ./android-shell/node_modules/.bin/cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/core": "^9.2.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.0"
+  }
+}
