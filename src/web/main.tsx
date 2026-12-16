@@ -32,6 +32,7 @@ import { browserStorage, getActiveRemoteScope, setActiveRemoteScope, storageKey 
 import { requestId } from './request-id.ts';
 import { readPlace, savePlace } from './places.ts';
 import { ModeSwitch, type PdfMode } from './mode-switch.tsx';
+import { HtmlReading, type HtmlReadingState } from './html-reading.tsx';
 import { ReviewFrame, type ReviewSources } from './review-frame.tsx';
 import { AiReviewView } from './ai-review.tsx';
 import { keepDialogFocus } from './focus.ts';
@@ -988,8 +989,15 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
     }
     return undefined;
   }
-  // PDF or Changes stays as the author left it when they come back to the paper.
-  const [mode, showMode] = useState<PdfMode>(() => !isPlayground && readPlace('mode:' + project.id) === 'changes' ? 'changes' : 'pdf'), [committing, setCommitting] = useState(false);
+  // The mode stays as the author left it when they come back to the paper.
+  const [mode, showMode] = useState<PdfMode>(() => {
+    const saved = !isPlayground && readPlace('mode:' + project.id);
+    return saved === 'changes' || saved === 'html' ? saved : 'pdf';
+  }), [committing, setCommitting] = useState(false);
+  // HTML reading is built from LaTeX only; a document that stops being .tex
+  // (or never was) falls back to the PDF.
+  const latexDoc = Boolean(build?.document && /\.tex$/i.test(build.document));
+  useEffect(() => { if (mode === 'html' && build?.document && !latexDoc) showMode('pdf'); }, [mode, build?.document, latexDoc]);
   const setMode = (value: PdfMode) => {
     if (isPlayground && value === 'changes') { window.dispatchEvent(new CustomEvent('papilot:playground-open', { detail: 'example-clarity' })); return; }
     showMode(value); savePlace('mode:' + project.id, value); };
@@ -1014,7 +1022,7 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
     ? <><span className="commit-state">{tn(staged.length, '{n} file staged', '{n} files staged')}</span><button type="button" className="commit-button" onClick={() => setCommitting(true)}>{t('Commit…')}</button></>
     : <button type="button" className="button ghost compact commit-staged" title={t('Commit what is staged')} onClick={() => setCommitting(true)}><Icon name="commit" size={14}/><span>{t('Commit…')}</span></button>);
   const [outline, setOutline] = useState<OutlineItem[]>([]), [section, setSection] = useState(-1);
-  const switcher = <>{navigation}<ModeSwitch mode={mode} onMode={async value => { if (await closeReadingNotes()) setMode(value); }}/>
+  const switcher = <>{navigation}<ModeSwitch mode={mode} html={latexDoc && !isPlayground} onMode={async value => { if (await closeReadingNotes()) setMode(value); }}/>
   </>;
   const numbered = notes.map((note, index) => ({ note, number: index + 1 }));
   const isPhone = useMedia('(max-width: 680px)');
@@ -1031,7 +1039,10 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
     showPanel('task', true);
   }
   return <>
-    {mode === 'changes' ? <section className="manuscript-pages" aria-label={t('Uncommitted changes in the PDF')}>
+    {mode === 'html' && latexDoc ? <section className="manuscript-pages" aria-label={t('HTML reading view')}>
+      <HtmlReading projectId={project.id} buildKey={build?.key} lead={switcher} tools={pdfTools} onBackToPdf={() => setMode('pdf')}
+        load={() => api<HtmlReadingState>(`/projects/${project.id}/manuscript/html`)}/>
+    </section> : mode === 'changes' ? <section className="manuscript-pages" aria-label={t('Uncommitted changes in the PDF')}>
       <ReviewFrame key={'changes:' + project.id} changesOf={project.id} lead={switcher} tools={<>{commitButton(false)}{pageTools}</>} completion={commitButton(true)} onDecided={reloadGit}
         sources={review} onOpenSource={request => { source.reveal(request.file, request.lines, request.marks); showPanel('source'); return true; }}
         onCurrentChange={change => { if (!phone()) void source.follow(change, () => showPanel('source')); }}/>

@@ -950,4 +950,13 @@ export const zhCN: Record<string, string> = {
   "Switch model": "切换模型",
   "View and layout": "视图与布局",
   "Workspace navigation": "工作区导航",
+  'Back to PDF': '返回 PDF', 'Enlarged image': '放大的图片', 'HTML reading controls': 'HTML 阅读控件',
+  'HTML reading is not available for this document.': '此文档无法使用 HTML 阅读。',
+  'HTML reading is not supported for this document.': '此文档不支持 HTML 阅读。',
+  'HTML reading view': 'HTML 阅读视图', 'Larger text': '放大文字', 'Smaller text': '缩小文字',
+  'Preparing the HTML reading view…': '正在准备 HTML 阅读视图…',
+  'Read as a single HTML column, made for phones': '以单栏 HTML 阅读，适合手机',
+  'Showing an earlier version while the reading view updates.': '阅读视图更新中，当前显示的是旧版本。',
+  'The HTML reading view could not be built.': 'HTML 阅读视图构建失败。',
+  'Updating the HTML reading view…': '正在更新 HTML 阅读视图…', 'Try building again': '重新构建',
 };
