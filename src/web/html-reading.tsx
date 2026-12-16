@@ -748,8 +748,9 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     onSelection: next => {
       if (!next || !onAnnotate || toolRef.current === 'hand' || spaceHandRef.current) { setOffer(null); return; }
       const chosen = toolRef.current;
-      if (chosen === 'magic' || chosen === 'delete' || chosen === 'source') { mark(next, chosen, next); setOffer(null); }
-      else if (chosen === 'note' && group) { mark(next, chosen, next); setOffer(null); }
+      // A marking tool acts on the selection at once, as on the PDF;
+      // only Select leaves the Annotate offer floating over it.
+      if (chosen === 'magic' || chosen === 'delete' || chosen === 'source' || chosen === 'note' || chosen === 'point') { mark(next, chosen, next); setOffer(null); }
       else setOffer(next);
     },
     onUnanchored: () => setJumpNotice(t('This part of the HTML view cannot be annotated yet. Switch to PDF to mark it.')),
