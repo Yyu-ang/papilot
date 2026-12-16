@@ -51,3 +51,13 @@
 .html-reading-note-actions label{display:inline-flex;align-items:center;gap:3px}
 .html-reading-note-edit{display:flex;gap:6px;align-items:flex-start;width:100%}
 .html-reading-note-edit textarea{flex:1;min-width:0;padding:6px 8px;border:1px solid var(--line-strong);border-radius:8px;background:var(--bg);color:var(--text);font:inherit}
+.html-reading-note-number{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:var(--accent);color:var(--on-accent,#fff);font-size:11px;font-weight:700;flex-shrink:0}
+.html-reading-stamp{display:inline-flex;align-items:center;gap:3px;margin-right:6px;padding:1px 7px;border-radius:999px;background:var(--bg-muted);color:var(--text-2);font-size:11px;font-weight:600;vertical-align:1px}
+.html-reading-input-row{display:flex;align-items:flex-start;gap:6px}
+.html-reading-input-row .html-reading-input{flex:1;min-width:0}
+.html-reading-suggestion-head{display:flex;align-items:center;gap:8px}
+.html-reading-suggestion-agent{font-size:12px;font-weight:600;color:var(--text-2)}
+.html-reading-suggestion-text{margin:0;font-size:14px;line-height:1.55;overflow-wrap:anywhere}
+.html-reading-suggestion-nav{display:inline-flex;align-items:center;gap:2px;font-size:12px;color:var(--text-2);font-variant-numeric:tabular-nums}
+.html-reading-note-actions .note-link:disabled{opacity:.45}
+.html-reading-existing{overflow-y:auto;min-height:0}

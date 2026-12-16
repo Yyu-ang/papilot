@@ -1054,12 +1054,12 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
         onSelectNote={note => { void closeReadingNotes().then(ok => { if (ok) setActive(note.id); }); }}
         onDeselect={() => setActive('')}
         group={actions.group} onGroupChange={actions.setGroup} history={actions.history}
-        markingDisabled={actions.sending} inFlightMarks={data?.inFlightMarks}
+        markingDisabled={actions.sending} inFlightMarks={data?.inFlightMarks} onOpenTask={onOpenTask}
         noteActions={{ edit: actions.edit, remove: actions.remove, restore: actions.restore, regroup: actions.regroup,
           has: note => actions.selection.has(note.id), toggle: note => actions.selection.set([note.id], !actions.selection.has(note.id)),
           disabled: actions.sending }}
         onSource={anchor => { void closeReadingNotes().then(ok => { if (!ok) return; setActive(''); source.reveal(anchor.file, anchor.lines, [anchor.lines]); showPanel('source'); }); }}
-        onAnnotate={(quote, comment, anchor, htmlKey, options) => actions.add(0, [0, 0, 1, 0.001], [], quote, comment, options?.group, { key: build?.key || htmlKey, source: { file: anchor.file, lines: anchor.lines }, reveal: false, kind: options?.kind, stamp: options?.stamp })}
+        onAnnotate={(quote, comment, anchor, htmlKey, options) => actions.add(0, [0, 0, 1, 0.001], [], quote, comment, options?.group, { key: build?.key || htmlKey, source: { file: anchor.file, lines: anchor.lines }, reveal: false, kind: options?.kind, stamp: options?.stamp, quote: options?.quote })}
         onViewInPdf={anchor => {
           // A note already placed on this passage lands on its PDF mark;
           // otherwise the PDF opens with the source at the passage's lines,
