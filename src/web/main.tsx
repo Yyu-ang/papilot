@@ -572,7 +572,7 @@ interface NoteActions {
   instructions: ReturnType<typeof useGroupInstructions>;
   group: NoteGroup | null;
   setGroup: (group: NoteGroup | null) => void;
-  add: (page: number, rect: Rect, rects: Rect[], quote: string, comment: string, group?: NoteGroup, options?: { reveal?: boolean; quote?: boolean; kind?: MarkKind; stamp?: string; key?: string; lines?: [number, number]; comparison?: Pick<GitPdfComparison, 'currentTree' | 'document'> }) => Promise<void>;
+  add: (page: number, rect: Rect, rects: Rect[], quote: string, comment: string, group?: NoteGroup, options?: { reveal?: boolean; quote?: boolean; kind?: MarkKind; stamp?: string; key?: string; lines?: [number, number]; source?: { file: string; lines: [number, number] }; comparison?: Pick<GitPdfComparison, 'currentTree' | 'document'> }) => Promise<void>;
   edit: (note: Annotation, comment: string) => Promise<void>;
   regroup: (note: Annotation, group: NoteGroup | null) => Promise<void>;
   regroupMany: (notes: Annotation[], group: NoteGroup | null) => Promise<void>;
@@ -1041,6 +1041,25 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
   return <>
     {mode === 'html' && latexDoc ? <section className="manuscript-pages" aria-label={t('HTML reading view')}>
       <HtmlReading projectId={project.id} buildKey={build?.key} lead={switcher} tools={pdfTools} onBackToPdf={() => setMode('pdf')}
+        notes={notes}
+        onAnnotate={(quote, comment, anchor, htmlKey) => actions.add(0, [0, 0, 1, 0.001], [], quote, comment, undefined, { key: build?.key || htmlKey, source: { file: anchor.file, lines: anchor.lines }, reveal: false })}
+        onViewInPdf={anchor => {
+          // A note already placed on this passage lands on its PDF mark;
+          // otherwise the PDF opens with the source at the passage's lines,
+          // which is the closest place the HTML anchor can name.
+          const placed = notes.find(note => note.key === build?.key && note.source?.file === anchor.file
+            && note.source.lines[0] <= anchor.lines[1] && anchor.lines[0] <= note.source.lines[1]);
+          setMode('pdf');
+          if (phone()) setView('pdf');
+          if (placed) { setActive(placed.id); requestAnimationFrame(() => pdf.current?.goToNote(placed)); }
+          else { source.reveal(anchor.file, anchor.lines, [anchor.lines]); showPanel('source'); }
+        }}
+        loadDiffs={async () => {
+          const files = (git?.files || []).filter(file => /\.(tex|bib|md)$/i.test(file.path) && (file.staged || file.unstaged)).slice(0, 20);
+          return Promise.all(files.map(async file => ({ path: file.path,
+            diff: (await api<GitDiff>(`/projects/${project.id}/git/diff?path=${encodeURIComponent(file.path)}&scope=all`)).diff })));
+        }}
+        onOpenChanges={() => setMode('changes')}
         load={() => api<HtmlReadingState>(`/projects/${project.id}/manuscript/html${rootDocument ? `?document=${encodeURIComponent(rootDocument)}` : ''}`)}/>
     </section> : mode === 'changes' ? <section className="manuscript-pages" aria-label={t('Uncommitted changes in the PDF')}>
       <ReviewFrame key={'changes:' + project.id} changesOf={project.id} lead={switcher} tools={<>{commitButton(false)}{pageTools}</>} completion={commitButton(true)} onDecided={reloadGit}
@@ -2345,8 +2364,8 @@ function App() {
       setMarking(value => value + 1);
       try {
         // The pages that were marked, which a newer pass may have replaced since.
-        const kind = options?.kind, stamp = options?.stamp, binding = options?.comparison, lines = options?.lines;
-        const note = await api<Annotation>(`/projects/${project.id}/annotations`, { key, page, rect, ...(lines ? { lines, quote } : rects.length ? { rects, quote } : kind === 'point' ? { quote } : {}), comment, ...(group ? { group } : {}), ...(kind ? { kind } : {}), ...(stamp ? { stamp } : {}), ...(binding ? { comparisonTree: binding.currentTree, comparisonDocument: binding.document } : {}) });
+        const kind = options?.kind, stamp = options?.stamp, binding = options?.comparison, lines = options?.lines, sourceAnchor = options?.source;
+        const note = await api<Annotation>(`/projects/${project.id}/annotations`, { key, page, rect, ...(sourceAnchor ? { quote, source: sourceAnchor } : lines ? { lines, quote } : rects.length ? { rects, quote } : kind === 'point' ? { quote } : {}), comment, ...(group ? { group } : {}), ...(kind ? { kind } : {}), ...(stamp ? { stamp } : {}), ...(binding ? { comparisonTree: binding.currentTree, comparisonDocument: binding.document } : {}) });
         if (annotationHistory.current !== history) return;
         withNotes(list => [...list, note]);
         // A note made on earlier pages appears on the current ones once placed there.
