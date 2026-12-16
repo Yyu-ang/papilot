@@ -32,11 +32,16 @@ import './pdf-anchors.css';
 // formulas and tables scrolling sideways, and open figures full-screen.
 // A place in the source an HTML element came from, stamped by the server as
 // data-papilot-file / data-papilot-lines / data-papilot-kind. Elements
-// without the stamp are read-only: no note entry point opens for them.
-export interface HtmlAnchor { file: string; lines: [number, number]; kind: string }
+// without the stamp (bibliography, contents, page furniture, anything the
+// stamper skipped) are still annotatable: the note anchors to the nearest
+// stamped passage in document order and anchorPrecision says how exact
+// that anchor is, so the server and the agent know to locate the real
+// target from the quote instead. 'exact' is a stamped passage itself.
+export type AnchorPrecision = 'exact' | 'bib' | 'generated' | 'section' | 'quote';
+export interface HtmlAnchor { file: string; lines: [number, number]; kind: string; anchorPrecision?: AnchorPrecision }
 interface Draft { anchor: HtmlAnchor; quote: string; kind?: MarkKind; opened?: number }
 interface SelectionOffer extends Draft { x: number; y: number }
-export interface HtmlNoteOptions { group?: NoteGroup; stamp?: string; kind?: MarkKind; /** Include the new note in the task, like Enter in the PDF card. */ quote?: boolean }
+export interface HtmlNoteOptions { group?: NoteGroup; stamp?: string; kind?: MarkKind; /** Include the new note in the task, like Enter in the PDF card. */ quote?: boolean; anchorPrecision?: AnchorPrecision }
 export interface HtmlNoteActions {
   edit: (note: Annotation, comment: string) => Promise<void>;
   remove: (note: Annotation) => Promise<void>;
@@ -102,6 +107,7 @@ th,td{border-color:${line}}
   display:block;overflow-x:auto;overflow-y:hidden;padding:.35em 0;-webkit-overflow-scrolling:touch}
 pre{overflow-x:auto}
 [data-papilot-file][data-papilot-lines]{cursor:pointer;border-radius:4px}
+.ltx_bibitem,.ltx_toc li{cursor:pointer}
 [data-papilot-file][data-papilot-lines]:active{background:color-mix(in srgb,${accent} 14%,transparent)}
 .papilot-annotated{background:color-mix(in srgb,${accent} 9%,transparent);box-shadow:inset 3px 0 ${accent};padding-left:.45em}
 [data-papilot-notes]::after{content:attr(data-papilot-notes);display:inline-block;margin-left:.5em;padding:.05em .45em;
@@ -172,7 +178,7 @@ function anchorOf(element: Element | null): HtmlAnchor | null {
   const match = range && /^(\d+)(?:-(\d+))?$/.exec(range.trim());
   if (!stamped || !file || !match) return null;
   const first = Number(match[1]);
-  return { file, lines: [first, Math.max(first, Number(match[2] ?? match[1]))], kind: stamped.getAttribute('data-papilot-kind') || 'para' };
+  return { file, lines: [first, Math.max(first, Number(match[2] ?? match[1]))], kind: stamped.getAttribute('data-papilot-kind') || 'para', anchorPrecision: 'exact' };
 }
 const quoteOf = (element: Element) => (element.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 500);
 // A sticky point's quote carries the words around the tap with ‸ where the
@@ -193,6 +199,74 @@ function pointQuoteOf(doc: Document, stamped: Element, clientX: number, clientY:
     const tail = after.toString().replace(/\s+/g, ' ').trim().slice(0, 300);
     return [head, '\u2038', tail].filter(Boolean).join(' ').slice(0, 500) || fallback;
   } catch { return fallback; }
+}
+
+// --- Annotating unstamped passages ---
+// The stamper skips the bibliography, contents, page header/footer, index
+// and lists of figures/tables, and anything it could not match. A note
+// there anchors to the stamped passage nearest in document order (before
+// or after, whichever is closer; ties go to the preceding one) and carries
+// an anchorPrecision tier plus a quote that names the real target:
+//   'bib'       a bibliography entry; the quote is the whole entry, led by
+//               its citation key when the HTML carries one, so the agent
+//               can find the entry in the .bib file (no .bib path or line
+//               is available to this view: entries are never stamped and
+//               LaTeXML ids are usually just bib.bibN).
+//   'generated' contents, page furniture, index, front matter: text the
+//               build generated, quoted as clicked or selected.
+//   'section'   anything else unstamped; the quote is the selection or
+//               the clicked block's text.
+const GENERATED = '.ltx_toc,.ltx_page_header,.ltx_page_footer,.ltx_index,.ltx_lof,.ltx_lot,.ltx_title,.ltx_authors,.ltx_date,nav';
+const BLOCK = 'p,li,h1,h2,h3,h4,h5,h6,td,th,figcaption,dt,dd,blockquote,pre,figure';
+interface FallbackDraft extends Draft { element: Element }
+function bibKeyOf(item: Element): string {
+  const fromId = (value: string | null) => {
+    const key = (value || '').replace(/^bib\./, '');
+    // LaTeXML's sequential bib.bib1, bib.bib2, … ids name no source key.
+    return key && !/^bib\d+$/.test(key) && /^[\w:.-]+$/.test(key) ? key : '';
+  };
+  return item.getAttribute('data-key') || item.getAttribute('data-cite')
+    || fromId(item.id) || fromId(item.querySelector('a[name],a[id]')?.getAttribute('name') || item.querySelector('a[id]')?.id || null);
+}
+function fallbackDraft(doc: Document, element: Element, quoteOverride?: string): FallbackDraft | null {
+  const stamped = [...doc.querySelectorAll('[data-papilot-file][data-papilot-lines]')];
+  if (!stamped.length) return null;
+  const order = new Map<Element, number>();
+  doc.querySelectorAll('*').forEach((item, index) => order.set(item, index));
+  const at = order.get(element) ?? 0;
+  let nearest: Element | null = null, best = Infinity;
+  for (const candidate of stamped) {
+    const distance = Math.abs((order.get(candidate) ?? 0) - at);
+    // Strictly closer wins, so an equidistant preceding passage (seen
+    // first in document order) keeps the anchor.
+    if (distance < best) { best = distance; nearest = candidate; }
+  }
+  const anchor = nearest && anchorOf(nearest);
+  if (!nearest || !anchor) return null;
+  const bibliography = element.closest('.ltx_bibliography,.ltx_biblist');
+  const bibItem = element.closest('.ltx_bibitem') || (bibliography ? element.closest('li') : null);
+  const block = element.closest(BLOCK) || element;
+  let precision: AnchorPrecision, quote: string, quoted: Element = block;
+  if (bibItem || bibliography) {
+    precision = 'bib';
+    quoted = bibItem || block;
+    const key = bibItem ? bibKeyOf(bibItem) : '';
+    const entry = quoteOf(quoted);
+    // A selection or region spanning more than the one entry keeps its
+    // own text; otherwise the whole entry is the quote, key first so
+    // the 500-character cap cannot cut the key off.
+    const body = quoteOverride && quoteOverride.length > entry.length ? quoteOverride : entry;
+    quote = (key ? `[@${key}] ${body}` : body).slice(0, 500);
+  } else if (element.closest(GENERATED)) {
+    precision = 'generated';
+    quote = (quoteOverride || quoteOf(block)).slice(0, 500);
+  } else {
+    precision = 'section';
+    const image = element.closest('img');
+    quote = (quoteOverride || quoteOf(block) || (image as HTMLImageElement | null)?.alt || '').slice(0, 500);
+  }
+  if (!quote) quote = quoteOf(nearest);
+  return { anchor: { ...anchor, anchorPrecision: precision }, quote, element: quoted };
 }
 
 function prepareDocument(doc: Document, size: number, wide: boolean, handlers: () => FrameHandlers, frame: () => HTMLIFrameElement | null) {
@@ -272,14 +346,30 @@ function prepareDocument(doc: Document, size: number, wide: boolean, handlers: (
       });
       const leaf = hit.filter(element => !hit.some(other => other !== element && element.contains(other)));
       const anchors = leaf.map(element => anchorOf(element)).filter((anchor): anchor is HtmlAnchor => Boolean(anchor));
-      if (!leaf.length || !anchors.length) { handlers().onUnanchored(); return; }
+      const frameBox = frame()?.getBoundingClientRect();
+      const point = { x: (frameBox?.left ?? 0) + event.clientX, y: (frameBox?.top ?? 0) + event.clientY };
+      if (!leaf.length || !anchors.length) {
+        // A box over unstamped text (bibliography, contents, …) still
+        // marks: quote the blocks it covers and anchor by the fallback
+        // tiers, classified from the box's centre.
+        const blocks = [...doc.querySelectorAll(BLOCK)].filter(element => {
+          const rect = element.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0 && rect.left < right && rect.right > left && rect.top < bottom && rect.bottom > top;
+        });
+        const covered = blocks.filter(element => !blocks.some(other => other !== element && element.contains(other)));
+        const quote = covered.map(element => quoteOf(element)).filter(Boolean).join(' ').slice(0, 500);
+        const centre = doc.elementFromPoint((left + right) / 2, (top + bottom) / 2) || covered[0] || doc.body;
+        const draft = centre && fallbackDraft(doc, centre, quote || undefined);
+        if (draft) handlers().onRegion(draft, point);
+        else handlers().onUnanchored();
+        return;
+      }
       const first = anchors[0]!;
       const anchor = anchors.every(item => item.file === first.file)
         ? { ...first, lines: [Math.min(...anchors.map(item => item.lines[0])), Math.max(...anchors.map(item => item.lines[1]))] as [number, number] }
         : first;
       const quote = leaf.map(element => quoteOf(element)).filter(Boolean).join(' ').slice(0, 500);
-      const frameBox = frame()?.getBoundingClientRect();
-      handlers().onRegion({ anchor, quote }, { x: (frameBox?.left ?? 0) + event.clientX, y: (frameBox?.top ?? 0) + event.clientY });
+      handlers().onRegion({ anchor, quote }, point);
     };
     doc.addEventListener('pointerdown', event => {
       if (handlers().tool() !== 'region' || event.button !== 0) return;
@@ -430,23 +520,25 @@ function prepareDocument(doc: Document, size: number, wide: boolean, handlers: (
       // The region tool only marks by dragging a box; a plain tap is not a note.
       if (handlers().tool() === 'region') return;
       // A tap on a stamped passage opens its note sheet; a live selection is
-      // the selection flow's, and unstamped passages stay read-only.
+      // the selection flow's. An unstamped passage (bibliography, contents,
+      // page furniture, …) taps through the same flow on a fallback anchor.
       if (doc.getSelection()?.toString().trim()) return;
-      let stamped = target.closest?.('[data-papilot-file][data-papilot-lines]');
-      if (!stamped && handlers().tool() === 'point') {
-        // A sticky note lands on the nearest stamped passage.
-        let best = Infinity;
-        for (const element of doc.querySelectorAll('[data-papilot-file][data-papilot-lines]')) {
-          const rect = element.getBoundingClientRect();
-          const distance = Math.abs(rect.top + rect.height / 2 - event.clientY);
-          if (distance < best) { best = distance; stamped = element; }
-        }
-      }
+      const stamped = target.closest?.('[data-papilot-file][data-papilot-lines]');
       const anchor = stamped ? anchorOf(stamped) : null;
-      if (!stamped && handlers().tool() !== 'select' && handlers().tool() !== 'hand') handlers().onUnanchored();
-      if (stamped && anchor) handlers().onTap({ anchor, quote: quoteOf(stamped),
-        ...(handlers().tool() === 'point' ? { pointQuote: pointQuoteOf(doc, stamped, event.clientX, event.clientY) } : {}), ...point,
-        ...(image ? { image: { src: (image as HTMLImageElement).currentSrc || (image as HTMLImageElement).src, alt: (image as HTMLImageElement).alt || '' } } : {}) });
+      const imageInfo = image ? { image: { src: (image as HTMLImageElement).currentSrc || (image as HTMLImageElement).src, alt: (image as HTMLImageElement).alt || '' } } : {};
+      if (stamped && anchor) {
+        handlers().onTap({ anchor, quote: quoteOf(stamped),
+          ...(handlers().tool() === 'point' ? { pointQuote: pointQuoteOf(doc, stamped, event.clientX, event.clientY) } : {}), ...point, ...imageInfo });
+        return;
+      }
+      if (handlers().tool() === 'hand') return;
+      const draft = fallbackDraft(doc, target);
+      if (!draft) { handlers().onUnanchored(); return; }
+      handlers().onTap({ anchor: draft.anchor, quote: draft.quote,
+        // A sticky point quotes around the tap, except on a bibliography
+        // entry, whose quote stays the whole entry.
+        ...(handlers().tool() === 'point' && draft.anchor.anchorPrecision !== 'bib'
+          ? { pointQuote: pointQuoteOf(doc, draft.element, event.clientX, event.clientY) } : {}), ...point, ...imageInfo });
     });
     // Selected text offers a note on the passage it sits in. The offer is
     // placed in the parent page, so the frame's offset is added here.
@@ -455,11 +547,19 @@ function prepareDocument(doc: Document, size: number, wide: boolean, handlers: (
       const selection = doc.getSelection(), quote = selection?.toString().replace(/\s+/g, ' ').trim() || '';
       const node = selection?.anchorNode;
       const element = node instanceof Element ? node : node?.parentElement;
-      const anchor = handlers().tool() !== 'region' && quote.length >= 2 && selection && !selection.isCollapsed ? anchorOf(element ?? null) : null;
-      if (!anchor || !selection) { handlers().onSelection(null); if (quote.length >= 2 && selection && !selection.isCollapsed) handlers().onUnanchored(); return; }
+      const live = handlers().tool() !== 'region' && quote.length >= 2 && selection && !selection.isCollapsed;
+      const anchor = live ? anchorOf(element ?? null) : null;
+      // A selection in unstamped text offers the same note on a fallback
+      // anchor; a bibliography selection quotes its whole entry.
+      const draft = live && !anchor && element ? fallbackDraft(doc, element, quote.slice(0, 500)) : null;
+      if ((!anchor && !draft) || !selection) {
+        handlers().onSelection(null);
+        if (live && element && !draft) handlers().onUnanchored();
+        return;
+      }
       const rect = selection.getRangeAt(0).getBoundingClientRect();
       const box = frame()?.getBoundingClientRect();
-      handlers().onSelection({ anchor, quote: quote.slice(0, 500),
+      handlers().onSelection({ anchor: anchor || draft!.anchor, quote: anchor ? quote.slice(0, 500) : draft!.quote,
         x: (box?.left ?? 0) + rect.left + rect.width / 2, y: (box?.top ?? 0) + rect.top });
     };
     doc.addEventListener('selectionchange', () => { clearTimeout(timer); timer = setTimeout(offerSelection, 250); });
@@ -603,7 +703,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     if (!onAnnotate) return;
     setMarkError('');
     try {
-      await onAnnotate(draft.quote, comment, draft.anchor, shownKey, options);
+      await onAnnotate(draft.quote, comment, draft.anchor, shownKey,
+        { ...options, anchorPrecision: draft.anchor.anchorPrecision ?? 'exact' });
       setSavedHere(current => [...current, { key: anchorKey(draft.anchor), quote: draft.quote }]);
     } catch (error) { setMarkError(error instanceof Error ? error.message : String(error)); }
   }, [onAnnotate, shownKey]);
@@ -640,10 +741,13 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     const node = selection.anchorNode;
     const element = node?.nodeType === 1 ? node as Element : node?.parentElement;
     const anchor = anchorOf(element ?? null);
-    if (!anchor) return null;
+    // Unstamped selections mark through the fallback tiers, as in the
+    // frame's own selection offer.
+    const draft = !anchor && element ? fallbackDraft(doc, element, quote.slice(0, 500)) : null;
+    if (!anchor && !draft) return null;
     const rect = selection.getRangeAt(0).getBoundingClientRect();
     const box = frame.current?.getBoundingClientRect();
-    return { anchor, quote: quote.slice(0, 500),
+    return { anchor: anchor || draft!.anchor, quote: anchor ? quote.slice(0, 500) : draft!.quote,
       x: (box?.left ?? 0) + rect.left + rect.width / 2, y: (box?.top ?? 0) + rect.top };
   }, []);
   const clearFrameSelection = useCallback(() => {
@@ -733,9 +837,13 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       if (toolRef.current === 'select' && tap.image) { setZoom(tap.image); return; }
       if (toolRef.current === 'select') {
         // Select only opens the sheet where notes already sit, listing
-        // them; a plain passage is just deselected, no sheet.
-        const placed = notes.filter(note => note.source?.file === tap.anchor.file && overlaps(note.source.lines, tap.anchor.lines));
-        const saved = savedHere.some(entry => entry.key === anchorKey(tap.anchor));
+        // them; a plain passage is just deselected, no sheet. A fallback
+        // anchor is borrowed from a neighbour, so only notes quoting this
+        // very text count as sitting here.
+        const exact = !tap.anchor.anchorPrecision || tap.anchor.anchorPrecision === 'exact';
+        const placed = notes.filter(note => note.source?.file === tap.anchor.file && overlaps(note.source.lines, tap.anchor.lines)
+          && (exact || note.quote === tap.quote));
+        const saved = savedHere.some(entry => entry.key === anchorKey(tap.anchor) && (exact || entry.quote === tap.quote));
         if (placed.length) onSelectNote?.(placed[0]!); else onDeselect?.();
         if ((placed.length || saved) && onAnnotate) {
           setDraft({ anchor: tap.anchor, quote: tap.quote }); setComment(''); setSaveError(''); setOffer(null);
@@ -867,7 +975,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     setSaving(true); setSaveError('');
     try {
       await onAnnotate(draft.quote, text, draft.anchor, shownKey,
-        { ...(draft.kind ? { kind: draft.kind } : {}), ...(action === 'quote' ? { quote: true } : {}) });
+        { ...(draft.kind ? { kind: draft.kind } : {}), ...(action === 'quote' ? { quote: true } : {}),
+          anchorPrecision: draft.anchor.anchorPrecision ?? 'exact' });
       setSavedHere(current => [...current, { key: anchorKey(draft.anchor), quote: draft.quote }]);
       closeDraft();
     } catch (error) {
@@ -915,7 +1024,10 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     } catch (error) { setSaveError(error instanceof Error ? error.message : String(error)); }
     finally { setBusyNote(''); }
   };
-  const draftNotes = draft ? notes.filter(note => note.source?.file === draft.anchor.file && overlaps(note.source.lines, draft.anchor.lines)) : [];
+  // A fallback draft borrows its anchor, so its sheet lists only notes
+  // quoting the same text, not every note on the borrowed passage.
+  const draftNotes = draft ? notes.filter(note => note.source?.file === draft.anchor.file && overlaps(note.source.lines, draft.anchor.lines)
+    && (!draft.anchor.anchorPrecision || draft.anchor.anchorPrecision === 'exact' || note.quote === draft.quote)) : [];
 
   useEffect(() => {
     let cancelled = false, timer: ReturnType<typeof setTimeout> | undefined;
@@ -2141,7 +2253,7 @@ function HtmlNoteInput({ value, disabled, pendingRef, onChange, onEnter, onEscap
   }, [pendingRef, typeless.pending]);
   return <div className="html-reading-input-row">
     <textarea ref={input} id={typeless.inputId} className="html-reading-input" rows={3} autoFocus value={value}
-      readOnly={disabled} placeholder={t('Add a comment\u2026')} aria-label={t('Add a comment\u2026')}
+      readOnly={disabled} placeholder={t('Add a comment…')} aria-label={t('Add a comment…')}
       onChange={event => onChange(event.target.value)}
       onKeyDown={event => {
         if (event.key === 'Escape') { event.preventDefault(); if (!typeless.pending.current) onEscape(); }
