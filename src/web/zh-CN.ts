@@ -396,7 +396,7 @@ export const zhCN: Record<string, string> = {
   'Share': '分享', 'Export PDF': '导出 PDF', 'Export PDF with notes': '导出带批注的 PDF', 'No notes on this PDF yet': '此 PDF 还没有批注',
   'PDF compiled successfully.': 'PDF 编译成功。', 'Compilation failed. Click to retry.': '编译失败，点击重试。', 'Compilation status unavailable.': '暂时无法确认编译状态。',
   'Manuscript view': '稿件视图', 'Version Management, {n} changed': '版本管理，{n} 个文件有改动',
-  'Retry deletion': '重试删除', 'Pause': '暂停', 'View details': '查看详情', 'Workspace view': '工作区视图',
+  'Retry deletion': '重试删除', 'Pause': '暂停', 'View details': '查看详情', 'View in PDF': '在 PDF 中查看', 'Review in Changes': '在改动中审阅', 'Workspace view': '工作区视图',
   'Review, {n} to decide': '审阅，{n} 处待定', 'Review': '审阅', 'Chat (reply needed)': '对话（需要回复）',
   'Connection lost. Showing the last update; your draft is kept.': '连接已断开。正在显示最近一次更新，你的草稿仍然保留。', 'Retry connection': '重新连接',
   'No agent is set up on this computer yet. Add one, such as Codex or Claude Code, then select Reconnect.': '这台电脑上还没有可用的智能体。先添加一个，比如 Codex 或 Claude Code，然后点“重新连接”。',
