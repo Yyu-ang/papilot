@@ -427,6 +427,14 @@ test('an HTML note source is validated against the paper on disk', async t => {
   assert.deepEqual(resolved, { file: 'sections/intro.tex', lines: [2, 3], excerpt: 'Second line.\nThird line.' },
     'the excerpt is read from disk, never taken from the client');
 
+  // A note on a rendered reference anchors to its bibliography entry.
+  fs.writeFileSync(path.join(root, 'refs.bib'),
+    '@article{doe2020,\n  title = {Segmental lining behaviour},\n  year = {2020},\n}\n');
+  assert.deepEqual(resolveAnnotationSource(root, { file: 'refs.bib', lines: [1, 4] }), {
+    file: 'refs.bib', lines: [1, 4],
+    excerpt: '@article{doe2020,\n  title = {Segmental lining behaviour},\n  year = {2020},\n}',
+  }, 'a .bib entry anchors like any source file, excerpt read from disk');
+
   for (const bad of [
     { file: '../outside.tex', lines: [1, 1] },
     { file: 'sections/../../outside.tex', lines: [1, 1] },
