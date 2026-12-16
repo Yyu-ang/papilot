@@ -461,30 +461,21 @@ export async function buildApp(options: AppOptions) {
     return input && fs.existsSync(input) ? input : '';
   };
   // A .bib line prints nothing SyncTeX can name. The bibliography command
-  // names the References pages instead: a quote fragment searched on those
-  // pages lands on the entry itself when the bibliography spans pages,
-  // and otherwise the mark is a band across the middle of the first
-  // References page, still on the entry's page rather than on whatever
-  // passage the HTML anchor was borrowed from.
+  // names the References pages instead — its boxes span all of them — so
+  // the entry's quote fragments are searched page by page over that span
+  // and the hit is the entry itself. Nothing found falls back to a band
+  // across the middle of the first References page, still with the
+  // bibliography rather than on whatever passage the HTML anchor was
+  // borrowed from.
   async function placeBibOnPdf(build: PaperBuild, root: string | undefined, note: Annotation) {
     const command = root ? await findBibliographyCommand(root).catch(() => null) : null;
     if (!command) return null;
     const input = buildInput(build, command.file);
     if (!input) return null;
-    const request = { pdf: build.pdf, input, lines: [command.lines[0]], near: note.page || 0, root: build.root, cwd: build.cwd };
-    const baseline = await manuscripts.placePassage(request).catch(() => null);
-    if (!baseline) return null;
-    for (const fragment of bibQuoteFragments(note.quote)) {
-      const hit = await manuscripts.placePassage({ ...request, quote: fragment }).catch(() => null);
-      // On a one-page bibliography the quote is not searched and the
-      // command's own box comes back unchanged; only a different, small
-      // box is the entry found in the page text.
-      if (hit && (hit.page !== baseline.page || hit.rect.join() !== baseline.rect.join())
-        && hit.rect[3] - hit.rect[1] < 0.25) return hit;
-    }
-    const [x0, , x1] = baseline.rect;
-    const band: Annotation['rect'] = [x1 - x0 > 0.2 ? x0 : 0.08, 0.42, x1 - x0 > 0.2 ? x1 : 0.92, 0.58];
-    return { page: baseline.page, rect: band };
+    return manuscripts.placePassage({
+      pdf: build.pdf, input, lines: [command.lines[0]], near: note.page || 0,
+      fragments: bibQuoteFragments(note.quote), root: build.root, cwd: build.cwd,
+    }).catch(() => null);
   }
   async function placeNoteOnPdf(projectId: string, note: Annotation, document?: string, root?: string, bib = false): Promise<boolean> {
     const bibNote = bib || bibQuote(note);

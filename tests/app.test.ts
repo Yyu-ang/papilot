@@ -1360,15 +1360,16 @@ test('a bibliography note is anchored to its .bib entry and placed on the Refere
       '@article{barth2019tunnels,\n  author = {Barth, Adam and Doe, Jane},\n' +
       '  title = {Longitudinal stiffness of segmental tunnel rings},\n  year = {2019},\n}\n');
     f.store.saveProject({ id: 'thesis', name: 'Thesis', path: paper, createdAt: 1 });
-    const asked: { input: string; lines: number[]; quote?: string }[] = [];
+    const asked: { input: string; lines: number[]; fragments?: string[] }[] = [];
     f.manuscripts.paperBuild = () => ({ pdf: path.join(paper, 'main.pdf'), root: paper, cwd: undefined, sourceDir: '', builtAt: 1, pages: 13, key: 'build-key' });
-    // The bibliography command printed on page 12 (0-based 11); a fragment
-    // search there finds the entry itself.
+    // The bibliography command's boxes span the References pages; the
+    // entry's fragments are searched over them and find the entry itself
+    // on page 12 (0-based 11), or fall back to the first page's band.
     f.manuscripts.placePassage = async request => {
       asked.push(request);
-      return request.quote
+      return request.fragments?.includes('Longitudinal stiffness of segmental tunnel rings')
         ? { page: 11, rect: [0.1, 0.3, 0.9, 0.36] }
-        : { page: 11, rect: [0.1, 0.08, 0.9, 0.9] };
+        : { page: 11, rect: [0.1, 0.42, 0.9, 0.58] };
     };
     const post = (payload: Record<string, unknown>) =>
       f.local.inject({ method: 'POST', url: '/api/projects/thesis/annotations', headers: f.as, payload });
@@ -1389,9 +1390,9 @@ test('a bibliography note is anchored to its .bib entry and placed on the Refere
     assert.equal(stored.page, 11, 'the PDF mark lands on the References page, not the appendix table');
     assert.deepEqual(stored.rect, [0.1, 0.3, 0.9, 0.36]);
     assert.equal(stored.anchorPrecision, 'bib');
-    assert.ok(asked.length >= 2 && asked.every(request => request.input === path.join(paper, 'main.tex') && request.lines[0] === 4),
+    assert.ok(asked.length >= 1 && asked.every(request => request.input === path.join(paper, 'main.tex') && request.lines[0] === 4),
       'placement asks about the bibliography command, never the borrowed lines');
-    assert.ok(asked.some(request => request.quote === 'Longitudinal stiffness of segmental tunnel rings'),
+    assert.ok(asked.some(request => request.fragments?.includes('Longitudinal stiffness of segmental tunnel rings')),
       'the entry is searched for in the References page text');
 
     // An entry no .bib file holds keeps the borrowed anchor, lowered to
@@ -1427,9 +1428,9 @@ test('manuscript polls repair an older bibliography note on a borrowed anchor', 
     f.manuscripts.reanchor = async (_id, _root, notes) => notes;
     f.manuscripts.noteSections = async () => ({ sections: [], contexts: {}, unplaced: 0 });
     f.manuscripts.paperBuild = () => ({ pdf: path.join(paper, 'main.pdf'), root: paper, cwd: undefined, sourceDir: '', builtAt: 1, pages: 13, key: 'pdf' });
-    // A one-page bibliography: the fragment search returns the command's
-    // own box unchanged, so the mark is the middle band of that page.
-    f.manuscripts.placePassage = async () => ({ page: 11, rect: [0.1, 0.08, 0.9, 0.9] });
+    // The fragment search over the bibliography span finds nothing, so
+    // the mark is the middle band of its first page.
+    f.manuscripts.placePassage = async () => ({ page: 11, rect: [0.1, 0.42, 0.9, 0.58] });
     const old: Annotation = {
       id: 'old-bib-note', projectId: 'thesis', key: 'pdf', page: 12, rect: [0.1, 0.2, 0.9, 0.4],
       quote: '[1] Adam Barth and Jane Doe. Longitudinal stiffness of segmental tunnel rings. Cited by: §12.1.',
