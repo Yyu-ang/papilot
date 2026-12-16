@@ -886,8 +886,13 @@ export interface TaskSourceSave { source: SourceFile; state: unknown }
 // A saved file, the lines that changed, the working tree whose build shows
 // it, and when it was written, by the server's clock (as builds' `builtAt`).
 export interface SourceSave { source: SourceFile; changed: [number, number]; tree: string; at: number }
-// Where saved lines were printed in a PDF: a page (0-based) and a box as fractions of it.
-export interface SourcePlace { page: number; rect: [number, number, number, number] }
+// Where saved lines were printed in a PDF: a page (0-based) and a box as
+// fractions of it. When a word selection was narrowed to its printed words,
+// `rects` holds one box per printed line and `rect` is their bounding box;
+// `narrowed` says whether that search found the words, so a caller that
+// asked for it can lower the note's precision when it fell back to the
+// passage box.
+export interface SourcePlace { page: number; rect: [number, number, number, number]; rects?: [number, number, number, number][]; narrowed?: boolean }
 /** A 1-based inclusive range in a durable source snapshot. */
 export interface SourceAnchor { file: string; revision: string; lines: [number, number]; quote?: string }
 // Folders on the computer running Papilot, for choosing a location from a browser.
