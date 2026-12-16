@@ -178,20 +178,31 @@ export async function placeLines(index: SynctexIndex, source: string, lines: num
 export function placeSpan(boxes: SyncBox[], fragments: string[], openPage: (page: number) => (Pick<PageText, 'bounds' | 'width' | 'height'> & Partial<Pick<PageText, 'search'>>) | null) {
   const pages = [...new Set(boxes.map(box => box.page))].filter(page => page >= 0).sort((a, b) => a - b);
   if (!pages.length) return null;
-  const texts = new Map(pages.map(page => [page, openPage(page)]));
+  // SyncTeX may only box the span's last page (the bibliography line owns
+  // the final References page alone), so after the covered pages search
+  // backwards page by page — the entry sits on an earlier References page,
+  // and the nearest hit below the span beats a mention in the body text.
+  const order = [...pages];
+  for (let page = pages[0] - 1; page >= 0; page--) order.push(page);
+  for (let page = pages[pages.length - 1] + 1; openPage(page); page++) order.push(page);
+  const texts = new Map<number, ReturnType<typeof openPage>>();
+  const textOf = (page: number) => {
+    if (!texts.has(page)) texts.set(page, openPage(page));
+    return texts.get(page);
+  };
   for (const fragment of fragments) {
     if (!fragment) continue;
-    for (const page of pages) {
-      const text = texts.get(page);
+    for (const page of order) {
+      const text = textOf(page);
       if (!text?.search) continue;
       const hits = text.search(fragment).map(rect => pageFraction(rect, text))
         .sort((a, b) => a[1] - b[1] || a[0] - b[0]);
       if (hits.length) return { page, rect: hits[0] };
     }
   }
-  const first = pages.find(page => texts.get(page));
+  const first = pages.find(page => textOf(page));
   if (first === undefined) return null;
-  const text = texts.get(first)!, [x0, , x1] = pageFraction(boxRect(boxes, first, text).rect, text);
+  const text = textOf(first)!, [x0, , x1] = pageFraction(boxRect(boxes, first, text).rect, text);
   const rect: [number, number, number, number] = [x1 - x0 > 0.2 ? x0 : 0.08, 0.42, x1 - x0 > 0.2 ? x1 : 0.92, 0.58];
   return { page: first, rect };
 }
