@@ -95,6 +95,10 @@ test('source fingerprint covers untracked files in a Git paper', async t => {
   assert.equal(await sourceFingerprint(root, 'main.tex'), first, 'ignored files do not count');
   fs.writeFileSync(path.join(root, 'chapter2.tex'), 'new chapter');
   assert.notEqual(await sourceFingerprint(root, 'main.tex'), first, 'an untracked chapter counts before it is committed');
+  const withChapter = await sourceFingerprint(root, 'main.tex');
+  fs.writeFileSync(path.join(root, 'main.latexml.log'), 'converter log');
+  fs.writeFileSync(path.join(root, 'main.aux'), 'aux');
+  assert.equal(await sourceFingerprint(root, 'main.tex'), withChapter, 'build artifacts never retrigger conversion');
 });
 
 test('converted HTML is sanitized and its assets rewritten', () => {
