@@ -80,6 +80,29 @@ test('PDF notes reach the agent quoting each marked region and its source', () =
   assert.match(many, /2\. Page 4 · figures\.tex line 5\n   Marked region: a figure, equation or other non-text area\n   Note: Redraw this figure\./);
 });
 
+test('bibliography and approximate notes name their anchor without claiming SyncTeX', () => {
+  const note = (comment: string, extra: Partial<Annotation> = {}): Annotation => ({ id: comment, projectId: 'p', key: 'k', page: 11, rect: [0.08, 0.42, 0.92, 0.58], comment, quote: '[1] Adam Barth and Jane Doe. Longitudinal stiffness of segmental tunnel rings. Cited by: §12.1.', source: { file: 'refs.bib', lines: [1, 6], excerpt: '@article{barth2019tunnels,\n  author = {Barth, Adam and Doe, Jane},\n}' }, anchorPrecision: 'bib', createdAt: 1, ...extra });
+  const bib = notesInstructions([note('Fix the journal name.')]);
+  assert.match(bib, /1\. Page 12 · refs\.bib lines 1–6/);
+  assert.match(bib, /Anchor: bibliography entry — edit the \.bib entry named above/);
+  assert.match(bib, /Bibliography entry \(\.bib\) for the marked reference:\n   ```bibtex\n   @article\{barth2019tunnels,/);
+  assert.doesNotMatch(bib, /SyncTeX/, 'a bibliography anchor was not mapped by SyncTeX');
+  assert.doesNotMatch(bib, /appendix\/reference\.tex/);
+  assert.deepEqual(readNotesInstructions(bib), [{
+    context: ['Anchor: bibliography entry — edit the .bib entry named above; the quoted text is the entry as printed.'],
+    where: 'Page 12 · refs.bib lines 1–6',
+    quote: '[1] Adam Barth and Jane Doe. Longitudinal stiffness of segmental tunnel rings. Cited by: §12.1.',
+    comment: 'Fix the journal name.',
+  }], 'the message still reads back as the note');
+  for (const anchorPrecision of ['generated', 'section', 'quote'] as const) {
+    const approx = notesInstructions([note('Tighten this.', { anchorPrecision, source: { file: 'main.tex', lines: [40, 44] }, quote: 'Contents entry text.' })]);
+    assert.match(approx, /Anchor: approximate — locate the passage by the quoted text/);
+    assert.doesNotMatch(approx, /SyncTeX mapped/);
+  }
+  assert.match(notesInstructions([note('Exact.', { anchorPrecision: 'exact', source: { file: 'main.tex', lines: [4, 4] }, quote: 'A sentence.' })]),
+    /SyncTeX mapped each marked region/, 'exact notes keep the SyncTeX lead');
+});
+
 test('the chat reads PDF notes back from the message that carried them', () => {
   const note = (comment: string, extra: Partial<Annotation> = {}): Annotation => ({ id: comment, projectId: 'p', key: 'k', page: 0, rect: [0, 0, 1, 1], comment, quote: 'Small Steps, Clearer Papers', source: { file: 'main.tex', lines: [10, 10], excerpt: '\\title{Small Steps}\n```' }, createdAt: 1, ...extra });
   const notes = [note('标题改一下'), note('Redraw this.\n\n2. Keep the axes.\n   Note: the legend too.', { quote: '', source: null, page: 2 }), note('Say "why".', { quote: 'two\nlines', source: { file: 'intro.tex', lines: [3, 5] } })];

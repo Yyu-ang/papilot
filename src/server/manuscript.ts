@@ -170,10 +170,9 @@ function quoteSourceLine(line: string, file: string): string {
  *  formula, a citation number) still matches by its head. Null when the
  *  quote is too short to name a place or stands nowhere in the sources;
  *  the note itself is never dropped over it. */
-export async function findQuoteSource(root: string, quote: string): Promise<{ file: string; lines: [number, number]; excerpt?: string } | null> {
-  const needle = quoteLetters(quote);
-  if (needle.length < 8) return null;
-  const needles = needle.length > 64 ? [needle, needle.slice(0, 64)] : [needle];
+/** The paper's own files matching `wanted`, project-relative, skipping
+ *  hidden folders (.git, .papilot, caches) and build output. */
+async function listProjectFiles(root: string, wanted: RegExp): Promise<string[]> {
   const files: string[] = [];
   const walk = async (dir: string, rel: string, depth: number): Promise<void> => {
     if (depth > 12 || files.length >= 2000) return;
@@ -183,13 +182,30 @@ export async function findQuoteSource(root: string, quote: string): Promise<{ fi
       if (files.length >= 2000) return;
       const next = rel ? `${rel}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
-        // Hidden folders (.git, .papilot, caches) and build output are skipped.
         if (!entry.name.startsWith('.') && !QUOTE_SKIP_FOLDERS.has(entry.name.toLowerCase()) && !entry.name.toLowerCase().startsWith('_minted'))
           await walk(path.join(dir, entry.name), next, depth + 1);
-      } else if (entry.isFile() && QUOTE_SOURCE_FILE.test(entry.name)) files.push(next);
+      } else if (entry.isFile() && wanted.test(entry.name)) files.push(next);
     }
   };
   await walk(root, '', 0);
+  return files;
+}
+
+/** One project file's text, or null when it is missing or too large to be a
+ *  source the author edits by hand. */
+async function readProjectFile(root: string, file: string): Promise<string | null> {
+  try {
+    const abs = path.join(root, file);
+    if ((await fs.promises.stat(abs)).size > 2 * 1024 * 1024) return null;
+    return (await fs.promises.readFile(abs, 'utf8')).replace(/\r\n?/g, '\n');
+  } catch { return null; }
+}
+
+export async function findQuoteSource(root: string, quote: string): Promise<{ file: string; lines: [number, number]; excerpt?: string } | null> {
+  const needle = quoteLetters(quote);
+  if (needle.length < 8) return null;
+  const needles = needle.length > 64 ? [needle, needle.slice(0, 64)] : [needle];
+  const files = await listProjectFiles(root, QUOTE_SOURCE_FILE);
   const rank = (file: string) => (/\.tex$/i.test(file) ? 0 : /\.md$/i.test(file) ? 1 : 2);
   files.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   // Each file as one normalized stream, remembering each character's line.
@@ -223,6 +239,149 @@ export async function findQuoteSource(root: string, quote: string): Promise<{ fi
     }
   }
   return null;
+}
+
+// A bibliography note made in HTML reading quotes the entry as printed,
+// led by its citation key (`[@key]`) when the HTML carries one or by its
+// printed number (`[1]`), and sometimes tailed by the citing sections
+// (`Cited by: §12.1.`). None of that stands in the .bib file, so it is
+// stripped before the entry is looked for there.
+export function cleanBibQuote(quote: string): { key: string; text: string } {
+  let text = quote.trim(), key = '';
+  const led = text.match(/^\[@([^\]\s]+)\]\s*/);
+  if (led) { key = led[1]; text = text.slice(led[0].length); }
+  text = text.replace(/^\[\d+\]\s*/, '').replace(/\s*\bCited by:.*$/is, '').trim();
+  return { key, text };
+}
+
+/** Fragments of a bibliography quote worth searching for in the PDF text:
+ *  the longest punctuation-delimited runs (usually the title), longest
+ *  first. The printed entry's punctuation and author format differ from
+ *  the quote's, so whole-quote search would miss; a title run usually
+ *  prints as written. */
+export function bibQuoteFragments(quote: string): string[] {
+  const { text } = cleanBibQuote(quote);
+  const runs = text.split(/[.,;:()[\]]+/).map(run => run.trim()).filter(run => run.length >= 12);
+  const capped = runs.map(run => {
+    if (run.length <= 64) return run;
+    const cut = run.slice(0, 64), space = cut.lastIndexOf(' ');
+    return (space > 24 ? cut.slice(0, space) : cut).trim();
+  });
+  return [...new Set(capped)].sort((a, b) => b.length - a.length).slice(0, 4);
+}
+
+const bibWords = (value: string): string[] =>
+  (value.replace(/\\[a-zA-Z@]+\*?/g, ' ').replace(/\\(.)/g, '$1')
+    .normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+
+/** One BibTeX field's value inside an entry body, braces or quotes
+ *  unwrapped, or '' when the entry has no such field. */
+function bibField(body: string, name: string): string {
+  const head = new RegExp(`(?:^|[,{])\\s*${name}\\s*=\\s*`, 'i').exec(body);
+  if (!head) return '';
+  let at = head.index + head[0].length;
+  if (body[at] === '{') {
+    let depth = 0;
+    for (let i = at; i < body.length; i++) {
+      if (body[i] === '{' && body[i - 1] !== '\\') depth++;
+      else if (body[i] === '}' && body[i - 1] !== '\\' && --depth === 0) return body.slice(at + 1, i);
+    }
+    return body.slice(at + 1);
+  }
+  if (body[at] === '"') {
+    const end = body.indexOf('"', at + 1);
+    return end < 0 ? body.slice(at + 1) : body.slice(at + 1, end);
+  }
+  const bare = /^[^,\n}]+/.exec(body.slice(at));
+  return bare ? bare[0].trim() : '';
+}
+
+interface BibEntry { file: string; key: string; lines: [number, number]; author: string; title: string }
+
+/** The entries of one .bib file, with the lines each spans. */
+function bibEntries(file: string, text: string): BibEntry[] {
+  const entries: BibEntry[] = [], lineAt = (index: number) => text.slice(0, index).split('\n').length;
+  for (const match of text.matchAll(/@([a-zA-Z]+)\s*\{/g)) {
+    const type = match[1].toLowerCase();
+    if (type === 'string' || type === 'preamble' || type === 'comment') continue;
+    const open = match.index + match[0].length - 1;
+    let depth = 0, close = -1;
+    for (let i = open; i < text.length; i++) {
+      if (text[i] === '{' && text[i - 1] !== '\\') depth++;
+      else if (text[i] === '}' && text[i - 1] !== '\\' && --depth === 0) { close = i; break; }
+    }
+    if (close < 0) continue;
+    const body = text.slice(open + 1, close);
+    entries.push({
+      file, key: (body.split(',', 1)[0] ?? '').trim(),
+      lines: [lineAt(match.index), lineAt(close)],
+      author: bibField(body, 'author') || bibField(body, 'editor'),
+      title: bibField(body, 'title') || bibField(body, 'booktitle'),
+    });
+  }
+  return entries;
+}
+
+const BIB_TITLE_STOP = new Set(['the', 'and', 'for', 'with', 'from', 'that', 'this', 'are', 'was', 'were', 'its']);
+
+/** Where a bibliography entry stands in the project's .bib files, for a
+ *  note made on the printed entry: the citation key when the quote carries
+ *  one, else the entry whose author surnames and title words the quote
+ *  holds. Null when no entry matches clearly; the note keeps its borrowed
+ *  anchor then, at lower precision. */
+export async function findBibEntrySource(root: string, quote: string): Promise<{ file: string; lines: [number, number]; excerpt?: string } | null> {
+  const { key, text } = cleanBibQuote(quote);
+  const quoted = new Set(bibWords(text));
+  if (!key && quoted.size < 3) return null;
+  const entries: BibEntry[] = [];
+  for (const file of (await listProjectFiles(root, /\.bib$/i)).sort((a, b) => a.localeCompare(b))) {
+    const body = await readProjectFile(root, file);
+    if (body !== null) entries.push(...bibEntries(file, body));
+  }
+  const place = (entry: BibEntry) => ({ file: entry.file, lines: entry.lines, excerpt: sourceExcerpt(path.join(root, entry.file), entry.lines) });
+  if (key) {
+    const named = entries.find(entry => entry.key === key);
+    if (named) return place(named);
+  }
+  let best: BibEntry | null = null, bestScore = -1, tied = false;
+  for (const entry of entries) {
+    const surnames = new Set(entry.author.split(/\s+and\s+/i).flatMap(name => {
+      const words = bibWords(name.includes(',') ? name.slice(0, name.indexOf(',')) : name);
+      return words.length ? [words[words.length - 1]] : [];
+    }).filter(word => word.length >= 2));
+    const titleWords = [...new Set(bibWords(entry.title).filter(word => word.length >= 4 && !BIB_TITLE_STOP.has(word)))];
+    const surnameHits = [...surnames].filter(word => quoted.has(word)).length;
+    const titleHits = titleWords.filter(word => quoted.has(word)).length;
+    const qualifies = (surnameHits >= 1 && (titleHits >= 2 || (titleWords.length <= 2 && titleHits >= 1)))
+      || (!surnames.size && titleHits >= 3 && titleHits >= Math.ceil(titleWords.length * 0.6))
+      || (titleHits >= 4 && titleHits >= Math.ceil(titleWords.length * 0.8));
+    if (!qualifies) continue;
+    const score = surnameHits * 10 + titleHits;
+    if (score > bestScore) { best = entry; bestScore = score; tied = false; }
+    else if (score === bestScore) tied = true;
+  }
+  return best && !tied ? place(best) : null;
+}
+
+/** The line that prints the bibliography (`\bibliography{…}`,
+ *  `\printbibliography`, a manual `thebibliography`), preferring the root
+ *  document. A .bib line prints nothing SyncTeX can name, so this line is
+ *  what places a bibliography note on the References pages. */
+export async function findBibliographyCommand(root: string): Promise<{ file: string; lines: [number, number] } | null> {
+  const found: { file: string; line: number; rootDocument: boolean }[] = [];
+  for (const file of (await listProjectFiles(root, /\.tex$/i)).sort((a, b) => a.localeCompare(b))) {
+    const text = await readProjectFile(root, file);
+    if (text === null) continue;
+    const rootDocument = /\\documentclass\b/.test(text);
+    text.split('\n').forEach((line, index) => {
+      const printed = line.replace(/(^|[^\\])%.*$/, '$1');
+      if (/\\(?:bibliography|printbibliography)\s*(?:\[[^\]]*\])?\s*\{/.test(printed) || /\\begin\{thebibliography\}/.test(printed))
+        found.push({ file, line: index + 1, rootDocument });
+    });
+  }
+  found.sort((a, b) => Number(b.rootDocument) - Number(a.rootDocument)
+    || a.file.split('/').length - b.file.split('/').length || a.file.localeCompare(b.file) || a.line - b.line);
+  return found.length ? { file: found[0].file, lines: [found[0].line, found[0].line] } : null;
 }
 
 function relativeBuildPath(buildRoot: string, pdfPath: string): string | null {

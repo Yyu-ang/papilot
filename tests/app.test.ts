@@ -1347,6 +1347,106 @@ test('an HTML note that cannot be placed keeps its kind, or falls back to its qu
   } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
 });
 
+test('a bibliography note is anchored to its .bib entry and placed on the References page', async () => {
+  const f = await fixture();
+  const paper = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-bib-note-'));
+  try {
+    fs.mkdirSync(path.join(paper, 'appendix'), { recursive: true });
+    fs.writeFileSync(path.join(paper, 'main.tex'),
+      '\\documentclass{article}\n\\begin{document}\nText.\n\\bibliography{refs}\n\\end{document}\n');
+    fs.writeFileSync(path.join(paper, 'appendix', 'reference.tex'),
+      Array.from({ length: 60 }, (_, i) => `Appendix table row ${i + 1}.`).join('\n') + '\n');
+    fs.writeFileSync(path.join(paper, 'refs.bib'),
+      '@article{barth2019tunnels,\n  author = {Barth, Adam and Doe, Jane},\n' +
+      '  title = {Longitudinal stiffness of segmental tunnel rings},\n  year = {2019},\n}\n');
+    f.store.saveProject({ id: 'thesis', name: 'Thesis', path: paper, createdAt: 1 });
+    const asked: { input: string; lines: number[]; quote?: string }[] = [];
+    f.manuscripts.paperBuild = () => ({ pdf: path.join(paper, 'main.pdf'), root: paper, cwd: undefined, sourceDir: '', builtAt: 1, pages: 13, key: 'build-key' });
+    // The bibliography command printed on page 12 (0-based 11); a fragment
+    // search there finds the entry itself.
+    f.manuscripts.placePassage = async request => {
+      asked.push(request);
+      return request.quote
+        ? { page: 11, rect: [0.1, 0.3, 0.9, 0.36] }
+        : { page: 11, rect: [0.1, 0.08, 0.9, 0.9] };
+    };
+    const post = (payload: Record<string, unknown>) =>
+      f.local.inject({ method: 'POST', url: '/api/projects/thesis/annotations', headers: f.as, payload });
+
+    const created = await post({
+      key: 'html-key', source: { file: 'appendix/reference.tex', lines: [42, 51] },
+      quote: '[1] Adam Barth and Jane Doe. Longitudinal stiffness of segmental tunnel rings. Cited by: §12.1.',
+      comment: 'Fix this reference.', anchorPrecision: 'bib',
+    });
+    assert.equal(created.statusCode, 200, created.body);
+    assert.equal(created.json().anchorPrecision, 'bib');
+    assert.deepEqual(created.json().source, {
+      file: 'refs.bib', lines: [1, 5],
+      excerpt: '@article{barth2019tunnels,\n  author = {Barth, Adam and Doe, Jane},\n  title = {Longitudinal stiffness of segmental tunnel rings},\n  year = {2019},\n}',
+    }, 'the borrowed appendix anchor is replaced by the .bib entry at once');
+    await until(() => f.store.annotation('thesis', created.json().id).key === 'build-key');
+    const stored = f.store.annotation('thesis', created.json().id);
+    assert.equal(stored.page, 11, 'the PDF mark lands on the References page, not the appendix table');
+    assert.deepEqual(stored.rect, [0.1, 0.3, 0.9, 0.36]);
+    assert.equal(stored.anchorPrecision, 'bib');
+    assert.ok(asked.length >= 2 && asked.every(request => request.input === path.join(paper, 'main.tex') && request.lines[0] === 4),
+      'placement asks about the bibliography command, never the borrowed lines');
+    assert.ok(asked.some(request => request.quote === 'Longitudinal stiffness of segmental tunnel rings'),
+      'the entry is searched for in the References page text');
+
+    // An entry no .bib file holds keeps the borrowed anchor, lowered to
+    // quote precision, but is still placed with the bibliography.
+    const missing = await post({
+      key: 'html-key', source: { file: 'appendix/reference.tex', lines: [42, 51] },
+      quote: '[9] Nobody Here. A study of nothing in particular. Cited by: §1.',
+      comment: 'Where is this from?', anchorPrecision: 'bib',
+    });
+    assert.equal(missing.statusCode, 200, missing.body);
+    assert.equal(missing.json().anchorPrecision, 'quote');
+    assert.equal(missing.json().source.file, 'appendix/reference.tex');
+    await until(() => f.store.annotation('thesis', missing.json().id).key === 'build-key');
+    assert.equal(f.store.annotation('thesis', missing.json().id).page, 11);
+    assert.equal(f.store.annotation('thesis', missing.json().id).anchorPrecision, 'quote');
+  } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
+});
+
+test('manuscript polls repair an older bibliography note on a borrowed anchor', async () => {
+  const f = await fixture();
+  const paper = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-bib-backfill-'));
+  try {
+    fs.mkdirSync(path.join(paper, 'appendix'), { recursive: true });
+    fs.writeFileSync(path.join(paper, 'main.tex'),
+      '\\documentclass{article}\n\\begin{document}\nText.\n\\bibliography{refs}\n\\end{document}\n');
+    fs.writeFileSync(path.join(paper, 'appendix', 'reference.tex'),
+      Array.from({ length: 60 }, (_, i) => `Appendix table row ${i + 1}.`).join('\n') + '\n');
+    fs.writeFileSync(path.join(paper, 'refs.bib'),
+      '@article{barth2019tunnels,\n  author = {Barth, Adam and Doe, Jane},\n' +
+      '  title = {Longitudinal stiffness of segmental tunnel rings},\n  year = {2019},\n}\n');
+    f.store.saveProject({ id: 'thesis', name: 'Thesis', path: paper, createdAt: 1 });
+    f.manuscripts.state = async () => ({ git: { branch: 'main', upstream: null, ahead: 0, behind: 0, files: [], head: null }, build: { key: 'pdf', status: 'ready', current: true } });
+    f.manuscripts.reanchor = async (_id, _root, notes) => notes;
+    f.manuscripts.noteSections = async () => ({ sections: [], contexts: {}, unplaced: 0 });
+    f.manuscripts.paperBuild = () => ({ pdf: path.join(paper, 'main.pdf'), root: paper, cwd: undefined, sourceDir: '', builtAt: 1, pages: 13, key: 'pdf' });
+    // A one-page bibliography: the fragment search returns the command's
+    // own box unchanged, so the mark is the middle band of that page.
+    f.manuscripts.placePassage = async () => ({ page: 11, rect: [0.1, 0.08, 0.9, 0.9] });
+    const old: Annotation = {
+      id: 'old-bib-note', projectId: 'thesis', key: 'pdf', page: 12, rect: [0.1, 0.2, 0.9, 0.4],
+      quote: '[1] Adam Barth and Jane Doe. Longitudinal stiffness of segmental tunnel rings. Cited by: §12.1.',
+      comment: 'Fix this reference.', source: { file: 'appendix/reference.tex', lines: [42, 51] },
+      anchorPrecision: 'bib', createdAt: 1,
+    };
+    f.store.saveAnnotation(old);
+    assert.equal((await f.local.inject({ url: '/api/projects/thesis/manuscript', headers: LOCAL })).statusCode, 200);
+    await until(() => f.store.annotation('thesis', 'old-bib-note').source?.file === 'refs.bib');
+    const repaired = f.store.annotation('thesis', 'old-bib-note');
+    assert.deepEqual(repaired.source?.lines, [1, 5]);
+    assert.equal(repaired.page, 11, 'the mark moves off the appendix table to the References page');
+    assert.deepEqual(repaired.rect, [0.1, 0.42, 0.9, 0.58]);
+    assert.equal(repaired.anchorPrecision, 'bib');
+  } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
+});
+
 test('a PDF note SyncTeX cannot name a source for is anchored by its quote', async () => {
   const f = await fixture();
   const paper = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-pdf-quote-'));

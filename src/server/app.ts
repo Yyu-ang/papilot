@@ -34,7 +34,7 @@ import { evidenceMarks, pdfText, suggestionMarks } from './evidence-marks.ts';
 import type { ReviewSnapshot } from './ai-review.ts';
 import type { Library } from './library.ts';
 import { plain } from '../../engine/src/core/verify.ts';
-import { type Manuscripts, findQuoteSource, gitAbortMerge, gitCommit, gitDiff, gitDiscard, gitFinishMerge, gitIgnore, gitRemote, gitStage, gitStatus, gitSync } from './manuscript.ts';
+import { type Manuscripts, bibQuoteFragments, findBibEntrySource, findBibliographyCommand, findQuoteSource, gitAbortMerge, gitCommit, gitDiff, gitDiscard, gitFinishMerge, gitIgnore, gitRemote, gitStage, gitStatus, gitSync } from './manuscript.ts';
 import { gitHistory, gitVersion, gitVersionDiff, gitRestoreVersion, versionHash } from './git-history.ts';
 import { ServerInputHistory } from './input-history.ts';
 import { locateSource, placeCompiledSource, placeSource, readFile, saveSource } from './manuscript-source.ts';
@@ -447,46 +447,107 @@ export async function buildApp(options: AppOptions) {
   const isFakeRect = (rect: Annotation['rect']) => rect[0] === 0 && rect[1] === 0 && rect[2] === 1 && rect[3] === 0.001;
   const keepsPrecision = (precision?: AnchorPrecision) =>
     precision === 'bib' || precision === 'generated' || precision === 'section';
-  async function placeNoteOnPdf(projectId: string, note: Annotation, document?: string): Promise<boolean> {
-    if (!note.source) return false;
+  // A bibliography note whose entry was not found in any .bib file is
+  // lowered to `quote`, but its quote still names the printed entry
+  // (`[1] Author, Title. Cited by: §12.1.`), so it is placed with the
+  // bibliography, never on the passage its anchor was borrowed from.
+  const bibQuote = (note: Annotation) =>
+    note.anchorPrecision === 'bib' || /\.bib$/i.test(note.source?.file ?? '')
+    || (note.anchorPrecision === 'quote' && /^\s*(?:\[@[^\]]+\]|\[\d+\])/.test(note.quote) && /\bCited by:/i.test(note.quote));
+  type PaperBuild = NonNullable<ReturnType<typeof manuscripts.paperBuild>>;
+  const buildInput = (build: PaperBuild, file: string) => {
+    const relative = path.posix.relative(build.sourceDir || '.', file.split(path.sep).join('/'));
+    const input = relative && relative !== '..' && !relative.startsWith('../') ? path.join(build.root, relative) : '';
+    return input && fs.existsSync(input) ? input : '';
+  };
+  // A .bib line prints nothing SyncTeX can name. The bibliography command
+  // names the References pages instead: a quote fragment searched on those
+  // pages lands on the entry itself when the bibliography spans pages,
+  // and otherwise the mark is a band across the middle of the first
+  // References page, still on the entry's page rather than on whatever
+  // passage the HTML anchor was borrowed from.
+  async function placeBibOnPdf(build: PaperBuild, root: string | undefined, note: Annotation) {
+    const command = root ? await findBibliographyCommand(root).catch(() => null) : null;
+    if (!command) return null;
+    const input = buildInput(build, command.file);
+    if (!input) return null;
+    const request = { pdf: build.pdf, input, lines: [command.lines[0]], near: note.page || 0, root: build.root, cwd: build.cwd };
+    const baseline = await manuscripts.placePassage(request).catch(() => null);
+    if (!baseline) return null;
+    for (const fragment of bibQuoteFragments(note.quote)) {
+      const hit = await manuscripts.placePassage({ ...request, quote: fragment }).catch(() => null);
+      // On a one-page bibliography the quote is not searched and the
+      // command's own box comes back unchanged; only a different, small
+      // box is the entry found in the page text.
+      if (hit && (hit.page !== baseline.page || hit.rect.join() !== baseline.rect.join())
+        && hit.rect[3] - hit.rect[1] < 0.25) return hit;
+    }
+    const [x0, , x1] = baseline.rect;
+    const band: Annotation['rect'] = [x1 - x0 > 0.2 ? x0 : 0.08, 0.42, x1 - x0 > 0.2 ? x1 : 0.92, 0.58];
+    return { page: baseline.page, rect: band };
+  }
+  async function placeNoteOnPdf(projectId: string, note: Annotation, document?: string, root?: string, bib = false): Promise<boolean> {
+    const bibNote = bib || bibQuote(note);
+    if (!note.source && !bibNote) return false;
+    // A bibliography note's borrowed anchor is replaced by its .bib entry
+    // before it is placed; an entry found nowhere keeps the borrowed
+    // anchor at `quote` precision.
+    let source = note.source, precision = note.anchorPrecision;
+    if (bibNote && root && !/\.bib$/i.test(source?.file ?? '')) {
+      const found = await findBibEntrySource(root, note.quote).catch(() => null);
+      if (found) { source = found; precision = 'bib'; }
+      else if (precision === 'bib') precision = 'quote';
+    }
     const build = manuscripts.paperBuild(projectId, note.document ?? document);
     let place: { page: number; rect: Annotation['rect'] } | null = null;
     if (build?.pdf.endsWith('.pdf')) {
-      const relative = path.posix.relative(build.sourceDir || '.', note.source.file.split(path.sep).join('/'));
-      const input = relative && relative !== '..' && !relative.startsWith('../') ? path.join(build.root, relative) : '';
-      if (input && fs.existsSync(input)) {
-        // A long passage asks SyncTeX about a sample of its lines.
-        const [from, to] = note.source.lines, count = Math.max(1, to - from + 1), asked = Math.min(count, 6);
-        const lines = [...new Set(Array.from({ length: asked }, (_, index) =>
-          from + Math.round(index * (count - 1) / Math.max(1, asked - 1))))];
-        place = await manuscripts.placePassage({
-          pdf: build.pdf, input, lines, near: note.page || 0,
-          ...(note.quote ? { quote: note.quote } : {}), root: build.root, cwd: build.cwd,
-        }).catch(() => null);
+      if (bibNote) place = await placeBibOnPdf(build, root, note).catch(() => null);
+      else if (source) {
+        const input = buildInput(build, source.file);
+        if (input) {
+          // A long passage asks SyncTeX about a sample of its lines.
+          const [from, to] = source.lines, count = Math.max(1, to - from + 1), asked = Math.min(count, 6);
+          const lines = [...new Set(Array.from({ length: asked }, (_, index) =>
+            from + Math.round(index * (count - 1) / Math.max(1, asked - 1))))];
+          place = await manuscripts.placePassage({
+            pdf: build.pdf, input, lines, near: note.page || 0,
+            ...(note.quote ? { quote: note.quote } : {}), root: build.root, cwd: build.cwd,
+          }).catch(() => null);
+        }
       }
     }
     const current = store.findAnnotation(projectId, note.id);
     if (!current || current.deletedAt !== undefined || current.taskId || current.key !== note.key
-      || current.source?.file !== note.source.file
-      || current.source.lines[0] !== note.source.lines[0] || current.source.lines[1] !== note.source.lines[1]) return false;
+      || current.source?.file !== note.source?.file
+      || current.source?.lines[0] !== note.source?.lines[0] || current.source?.lines[1] !== note.source?.lines[1]) return false;
     if (place) {
       store.saveAnnotation({
-        ...current, ...(build?.key ? { key: build.key } : {}),
+        ...current, ...(build?.key ? { key: build.key } : {}), ...(source ? { source } : {}),
         page: place.page, rect: place.rect, rects: [place.rect],
-        anchorPrecision: keepsPrecision(current.anchorPrecision) ? current.anchorPrecision : 'exact',
+        anchorPrecision: bibNote ? precision ?? 'bib' : keepsPrecision(current.anchorPrecision) ? current.anchorPrecision : 'exact',
       });
       return true;
     }
-    const degraded: AnchorPrecision = keepsPrecision(current.anchorPrecision) ? current.anchorPrecision! : 'quote';
-    if (current.anchorPrecision !== degraded) store.saveAnnotation({ ...current, anchorPrecision: degraded });
+    // Unplaced: the .bib source found above is still saved, so the agent
+    // is sent to the entry even while the PDF mark waits for a build.
+    const degraded: AnchorPrecision = bibNote ? precision ?? 'bib'
+      : keepsPrecision(current.anchorPrecision) ? current.anchorPrecision! : 'quote';
+    const sourceChanged = Boolean(source) && (source!.file !== current.source?.file
+      || source!.lines[0] !== current.source?.lines[0] || source!.lines[1] !== current.source?.lines[1]
+      || source!.excerpt !== current.source?.excerpt);
+    if (current.anchorPrecision !== degraded || sourceChanged)
+      store.saveAnnotation({ ...current, ...(source ? { source } : {}), anchorPrecision: degraded });
     return false;
   }
   async function fillNoteSourceByQuote(projectId: string, root: string, note: Annotation): Promise<boolean> {
-    const found = note.quote ? await findQuoteSource(root, note.quote).catch(() => null) : null;
+    const bib = note.anchorPrecision === 'bib';
+    const found = note.quote
+      ? await (bib ? findBibEntrySource(root, note.quote) : findQuoteSource(root, note.quote)).catch(() => null)
+      : null;
     const current = store.findAnnotation(projectId, note.id);
     if (!current || current.deletedAt !== undefined || current.taskId || current.key !== note.key || current.source) return false;
     if (!found && current.anchorPrecision === 'quote') return false;
-    store.saveAnnotation({ ...current, ...(found ? { source: found } : {}), anchorPrecision: 'quote' });
+    store.saveAnnotation({ ...current, ...(found ? { source: found } : {}), anchorPrecision: bib && found ? 'bib' : 'quote' });
     return Boolean(found);
   }
   // Notes from before the modes shared anchors are completed when the
@@ -500,7 +561,12 @@ export async function buildApp(options: AppOptions) {
       if (started >= 20) break;
       const missingSource = !note.source;
       const fakePlace = Boolean(note.source) && note.page === 0 && isFakeRect(note.rect);
-      if (!missingSource && !fakePlace) continue;
+      // A bibliography note saved before its entry was looked up still
+      // points at the passage its HTML anchor was borrowed from, on the
+      // PDF as well as in the source; it is completed like an unplaced
+      // note even though both anchors look filled.
+      const bibMisplaced = note.anchorPrecision === 'bib' && Boolean(note.source) && !/\.bib$/i.test(note.source!.file);
+      if (!missingSource && !fakePlace && !bibMisplaced) continue;
       if (backfilling.has(note.id)) continue;
       const tried = backfillTried.get(note.id);
       if (tried && Date.now() - tried < 60_000) continue;
@@ -522,7 +588,7 @@ export async function buildApp(options: AppOptions) {
                 completed = true;
               }
             } else completed = await fillNoteSourceByQuote(projectId, root, note);
-          } else completed = await placeNoteOnPdf(projectId, note, document);
+          } else completed = await placeNoteOnPdf(projectId, note, document, root);
         } catch { /* The next poll tries again after the wait. */ }
         finally {
           backfilling.delete(note.id);
@@ -2349,20 +2415,31 @@ export async function buildApp(options: AppOptions) {
     // A note made in HTML reading names its source lines directly; they are
     // validated against the paper and the excerpt is read from disk, so the
     // stored note matches a PDF note's shape for the agent edit path.
-    const htmlSource = b.source != null ? resolveAnnotationSource(project.path, b.source) : undefined;
+    let htmlSource = b.source != null ? resolveAnnotationSource(project.path, b.source) : undefined;
     if (!isRect(b.rect) && !lines && !htmlSource) throw new Error('Select text or mark a region on the page first.');
     const initialRect: [number, number, number, number] = htmlSource ? [0, 0, 1, 0.001] : isRect(b.rect) ? b.rect : [0, 0, 1, 0.001];
     const rects = htmlSource ? [] : Array.isArray(b.rects) ? b.rects.filter(isRect) : [];
     if (b.group !== undefined && !isNoteGroup(b.group)) throw new Error('Invalid annotation group.');
     if (b.kind !== undefined && !isMarkKind(b.kind)) throw new Error('Invalid kind of mark.');
     if (b.anchorPrecision !== undefined && !isAnchorPrecision(b.anchorPrecision)) throw new Error('Invalid anchor precision.');
-    const anchorPrecision: AnchorPrecision | undefined = b.anchorPrecision;
+    let anchorPrecision: AnchorPrecision | undefined = b.anchorPrecision;
+    const bibNote = anchorPrecision === 'bib';
     // A quick note's name labels its mark; its comment is the instruction.
     const stamp = b.stamp === undefined ? '' : string(b.stamp, 'Quick note name', 40).replace(/[·\n]/g, ' ').trim();
     // A delete mark may name a replacement; with none, the text simply goes.
     const comment = b.group || b.kind === 'delete' ? optional(b.comment, 'Note') : string(b.comment, 'Note'), key = string(b.key, 'Preview key', 64), page = lines || htmlSource ? 0 : Number(b.page);
     if (!Number.isInteger(page) || page < 0) throw new Error('That page is not part of the manuscript.');
     const selected = typeof b.quote === 'string' ? b.quote : '';
+    // A bibliography entry has no stamped source lines, so the HTML note
+    // arrives anchored to a neighbouring passage. Its entry is looked up
+    // in the project's .bib files by the quoted entry, and that replaces
+    // the borrowed anchor before the note is saved; an entry found
+    // nowhere keeps the borrowed anchor at `quote` precision.
+    if (htmlSource && bibNote && !/\.bib$/i.test(htmlSource.file)) {
+      const entry = await findBibEntrySource(project.path, selected).catch(() => null);
+      if (entry) htmlSource = entry;
+      else anchorPrecision = 'quote';
+    }
     if (b.comparisonTree !== undefined || b.comparisonDocument !== undefined) {
       await manuscripts.checkComparisonNote(project.id, project.path, key, string(b.comparisonTree, 'Comparison snapshot', 64), string(b.comparisonDocument, 'Compared document', 4096), await requestedDocument(request));
     }
@@ -2396,7 +2473,7 @@ export async function buildApp(options: AppOptions) {
     // note is placed on the PDF, and a PDF note SyncTeX could not name a
     // source for is searched for by its quote instead of being left bare.
     if (htmlSource) {
-      const placing = placeNoteOnPdf(project.id, note, document)
+      const placing = placeNoteOnPdf(project.id, note, document, project.path, bibNote)
         .then(() => undefined, () => undefined)
         .finally(() => locating.delete(note.id));
       locating.set(note.id, placing);
