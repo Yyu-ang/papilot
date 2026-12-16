@@ -1734,7 +1734,9 @@ export async function buildApp(options: AppOptions) {
     if (html === null) throw Object.assign(new Error('That HTML conversion is no longer available. Refresh the paper.'), { statusCode: 404 });
     return reply.type('text/html; charset=utf-8')
       .header('X-Content-Type-Options', 'nosniff')
-      .header('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self'; sandbox")
+      // allow-same-origin (without allow-scripts) keeps the frame same-origin
+      // so the reader can style it and resize text, while scripts stay off.
+      .header('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self'; sandbox allow-same-origin")
       .header('Cache-Control', 'private, max-age=31536000, immutable')
       .send(html);
   });

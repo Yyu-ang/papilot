@@ -5,6 +5,7 @@ import { execCommand, findExecutable } from '../../bin/agent-paths.mjs';
 import type { HtmlReadingState } from '../shared.ts';
 import { DATA } from './paths.ts';
 import { documentFormat } from './paper-format.ts';
+import { parse, serialize, type DefaultTreeAdapterMap } from 'parse5';
 
 // HTML reading mode: the LaTeX manuscript converted to HTML+MathML by
 // latexml-oxide, so a phone can read it as flowing text instead of PDF
@@ -31,7 +32,7 @@ const ASSET_MIME: Record<string, string> = {
   '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
   '.gif': 'image/gif', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.avif': 'image/avif',
   '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf',
-  '.html': 'text/html; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
 };
 
 export interface Converter { command: string; args?: string[] }
@@ -60,7 +61,17 @@ async function sourceFiles(root: string): Promise<string[]> {
   try {
     const out = await execCommand('git', ['-C', root, 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], { timeout: 30_000 });
     const files = out.split('\0').filter(Boolean);
-    if (files.length) return files.sort();
+    if (files.length) {
+      // Ignored files are usually build output, but a generated .bbl or a
+      // script-written table .tex is a real conversion input: include
+      // ignored text sources so editing one still refreshes the HTML.
+      try {
+        const ignored = await execCommand('git', ['-C', root, 'ls-files', '--others', '--ignored', '--exclude-standard', '-z'], { timeout: 30_000 });
+        for (const file of ignored.split('\0').filter(Boolean))
+          if (CONTENT_EXTENSIONS.has(path.extname(file).toLowerCase())) files.push(file);
+      } catch { /* the tracked set alone still fingerprints */ }
+      return [...new Set(files)].sort();
+    }
   } catch { /* not a Git repository, or no git: walk instead */ }
   const files: string[] = [];
   const walk = (dir: string, prefix: string) => {
@@ -68,7 +79,7 @@ async function sourceFiles(root: string): Promise<string[]> {
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
     for (const entry of entries) {
       if (entry.isDirectory()) { if (!SKIP_DIRS.has(entry.name)) walk(path.join(dir, entry.name), `${prefix}${entry.name}/`); }
-      else if (entry.isFile()) files.push(`${prefix}${entry.name}`);
+      else if (entry.isFile() && !/\.(?:aux|log|out|toc|lof|lot|fls|fdb_latexmk|synctex\.gz)$/i.test(entry.name)) files.push(`${prefix}${entry.name}`);
     }
   };
   walk(root, '');
@@ -80,7 +91,7 @@ async function sourceFiles(root: string): Promise<string[]> {
  *  add/remove/resize/retime of another file, changes it. */
 export async function sourceFingerprint(root: string, document: string): Promise<string> {
   const hash = createHash('sha256');
-  hash.update(`document\0${document}\0`);
+  hash.update(`html-reading-v2\0document\0${document}\0`);
   for (const file of await sourceFiles(root)) {
     const absolute = path.join(root, file);
     let stat: fs.Stats;
@@ -111,7 +122,8 @@ function rewriteReference(value: string, assetUrl: (relpath: string) => string):
   if (!relpath) return value;
   let decoded = relpath;
   try { decoded = decodeURIComponent(relpath); } catch { /* keep as written */ }
-  return assetUrl(decoded.replace(/^\.\//, '')) + (fragment ? `#${fragment}` : '');
+  const safeFragment = fragment?.replace(/["<>\s]/g, char => encodeURIComponent(char));
+  return assetUrl(decoded.replace(/^\.\//, '')) + (safeFragment ? `#${safeFragment}` : '');
 }
 
 /** Makes converted HTML safe to serve from Papilot's own origin and points
@@ -119,23 +131,47 @@ function rewriteReference(value: string, assetUrl: (relpath: string) => string):
  *  output is derived from the author's sources, which may include raw HTML
  *  or links the author did not write, so scripts, event handlers and
  *  script URLs never reach the reader. */
+const REMOVED_ELEMENTS = new Set(['script', 'iframe', 'object', 'embed', 'base', 'form', 'button', 'input', 'isindex', 'select', 'textarea']);
+const URL_ATTRIBUTES = new Set(['href', 'src', 'xlink:href', 'action', 'formaction', 'poster']);
+
 export function sanitizeHtml(html: string, assetUrl: (relpath: string) => string): string {
-  const withoutScripts = html
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '')
-    .replace(/<\/?(?:script|iframe|object|embed|base)\b[^>]*>/gi, '')
-    .replace(/<meta\b[^>]*http-equiv\s*=\s*["']?\s*refresh\b[^>]*>/gi, '');
-  return withoutScripts.replace(/<[^>]+>/g, tag => tag
-    .replace(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/\b(href|src|xlink:href)\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/gi, (whole, name: string, _quoted: string, dq?: string, sq?: string, bare?: string) => {
-      const value = dq ?? sq ?? bare ?? '';
-      if (DANGEROUS_URL.test(value)) return `${name}="#"`;
-      const rewritten = rewriteReference(value, assetUrl);
-      return rewritten === value ? whole : `${name}="${rewritten}"`;
-    })
-    .replace(/\bstyle\s*=\s*("([^"]*)"|'([^']*)')/gi, (whole, _quoted: string, dq?: string, sq?: string) => {
-      const value = dq ?? sq ?? '', rewritten = rewriteCssUrls(value, assetUrl);
-      return rewritten === value ? whole : `style="${rewritten.replace(/"/g, '&quot;')}"`;
-    }));
+  const document = parse(html);
+  const visit = (node: DefaultTreeAdapterMap['node']) => {
+    if (!('childNodes' in node)) return;
+    node.childNodes = node.childNodes.filter(child => {
+      if (!('tagName' in child)) return true;
+      if (REMOVED_ELEMENTS.has(child.tagName)) return false;
+      // Any http-equiv meta can refresh-navigate the frame; charset and
+      // viewport metas stay.
+      if (child.tagName === 'meta' && child.attrs.some(attr => attr.name === 'http-equiv')) return false;
+      return true;
+    });
+    for (const child of node.childNodes) {
+      if ('tagName' in child) {
+        child.attrs = child.attrs.filter(attr => !/^on/i.test(attr.name));
+        for (const attr of child.attrs) {
+          if (URL_ATTRIBUTES.has(attr.name)) {
+            attr.value = DANGEROUS_URL.test(attr.value) ? '#' : rewriteReference(attr.value, assetUrl);
+          } else if (attr.name === 'srcset') {
+            attr.value = attr.value.split(',').map(part => {
+              const [url, ...rest] = part.trim().split(/\s+/);
+              if (!url || DANGEROUS_URL.test(url)) return part;
+              return [rewriteReference(url, assetUrl), ...rest].join(' ');
+            }).join(', ');
+          } else if (attr.name === 'style') {
+            attr.value = rewriteCssUrls(attr.value, assetUrl);
+          }
+        }
+        if (child.tagName === 'style') {
+          for (const text of child.childNodes)
+            if ('value' in text) text.value = rewriteCssUrls(text.value, assetUrl);
+        }
+      }
+      visit(child);
+    }
+  };
+  visit(document);
+  return serialize(document);
 }
 
 /** Points relative url(...) references in a stylesheet at the asset route,
@@ -159,13 +195,13 @@ export function assetFile(buildDir: string, relpath: string): string | null {
   if (!decoded || decoded.includes('\0') || path.isAbsolute(decoded) || /^[a-z]:[\\/]/i.test(decoded)) return null;
   const resolved = path.resolve(buildDir, decoded.replace(/\\/g, '/'));
   const inside = path.relative(buildDir, resolved);
-  if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) return null;
-  if (inside === 'meta.json') return null;
+  if (!inside || inside === '..' || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)) return null;
+  if (inside.toLowerCase() === 'meta.json') return null;
   try {
     // A symlink inside the cache must not lead out of it.
     const real = fs.realpathSync(resolved), realBase = fs.realpathSync(buildDir);
     const realInside = path.relative(realBase, real);
-    if (!realInside || realInside.startsWith('..') || path.isAbsolute(realInside)) return null;
+    if (!realInside || realInside === '..' || realInside.startsWith(`..${path.sep}`) || path.isAbsolute(realInside)) return null;
     return fs.statSync(real).isFile() ? real : null;
   } catch { return null; }
 }
@@ -206,7 +242,7 @@ export class HtmlReading {
       if (!KEY_PATTERN.test(name)) continue;
       try {
         const meta = JSON.parse(fs.readFileSync(path.join(dir, name, 'meta.json'), 'utf8')) as BuildMeta;
-        if (meta.key === name && meta.document === document && fs.existsSync(path.join(dir, name, 'index.html'))) found.push(meta);
+        if (meta.key === name && meta.projectId === projectId && meta.document === document && fs.existsSync(path.join(dir, name, 'index.html'))) found.push(meta);
       } catch { /* an interrupted or foreign entry is not a build */ }
     }
     return found.sort((a, b) => b.builtAt - a.builtAt);
@@ -266,12 +302,21 @@ export class HtmlReading {
   private async convert(projectId: string, root: string, document: string, key: string, converter: Converter) {
     const dir = this.projectDir(projectId);
     const destination = path.join(dir, key);
-    if (fs.existsSync(path.join(destination, 'index.html'))) return;
+    if (fs.existsSync(path.join(destination, 'index.html'))) {
+      // A directory without a matching meta.json is not a finished build
+      // (builds() would never list it); clear it and convert for real
+      // instead of reporting building forever.
+      try {
+        const meta = JSON.parse(fs.readFileSync(path.join(destination, 'meta.json'), 'utf8')) as BuildMeta;
+        if (meta.key === key && meta.projectId === projectId && meta.document === document) return;
+      } catch { /* fall through to reconversion */ }
+      await fs.promises.rm(destination, { recursive: true, force: true });
+    }
     await fs.promises.mkdir(dir, { recursive: true });
     const staging = path.join(dir, `.tmp-${key}-${randomUUID()}`);
     await fs.promises.mkdir(staging, { recursive: true });
     try {
-      await execCommand(converter.command, [...(converter.args ?? []), document, `--dest=${path.join(staging, 'index.html')}`],
+      await execCommand(converter.command, [...(converter.args ?? []), `./${document}`, `--dest=${path.join(staging, 'index.html')}`],
         { cwd: root, env: this.env, timeout: this.timeoutMs, killSignal: 'SIGTERM' });
     } catch (error) {
       const failure = error as Error & { stdout?: string; stderr?: string; timedOut?: boolean };
@@ -326,6 +371,9 @@ export class HtmlReading {
     if (!dir) return null;
     const file = assetFile(dir, relpath);
     if (!file) return null;
+    // latexml-oxide writes one HTML document, served sanitized by the
+    // content route; never serve raw HTML (or the index) as an asset.
+    if (/\.html?$/i.test(file)) return null;
     const mime = ASSET_MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
     let body = await fs.promises.readFile(file).catch(() => null);
     if (body === null) return null;
