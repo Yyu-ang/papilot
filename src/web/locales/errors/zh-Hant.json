@@ -668,5 +668,16 @@
   "\"worktrees\" must be outside the repository.": "「worktrees」必須位於儲存庫之外。",
   "\"worktrees\" must not be another Git repository.": "「worktrees」不能是另一個 Git 儲存庫。",
   "The default task worktrees folder must be outside the repository of every document.": "預設任務工作樹資料夾必須位於每個文件的儲存庫之外。",
-  "The default task worktrees folder must not be another Git repository.": "預設任務工作樹資料夾不能是另一個 Git 儲存庫。"
+  "The default task worktrees folder must not be another Git repository.": "預設任務工作樹資料夾不能是另一個 Git 儲存庫。",
+  "A valid remote MCP token is required.": "需要有效的遠端 MCP 權杖。",
+  "This MCP endpoint serves stateless JSON-RPC over POST.": "此 MCP 端點透過 POST 提供無狀態 JSON-RPC。",
+  "Provide the projectId.": "請提供 projectId。",
+  "Remote writing is disabled on this server.": "此伺服器已停用遠端寫入。",
+  "The paper has no compiled PDF yet. Run compile first.": "該文件還沒有編譯好的 PDF，請先執行編譯。",
+  "Give the edit id as letters, digits and dashes.": "請使用字母、數字和連字號給出編輯 ID。",
+  "Give the current source revision from source_read.": "請給出 source_read 中的目前原始碼版本。",
+  "Give a zero-based line range [start, end).": "請給出從 0 開始的行範圍 [start, end)。",
+  "The source changed while you were editing. Your draft is kept.": "編輯期間原始碼已變更，你的草稿被保留。",
+  "Mark a box on the PDF page first.": "請先在 PDF 頁面上標記一個方框。",
+  "Provide the PDF page (0-based).": "請提供 PDF 頁碼（從 0 開始）。"
 }

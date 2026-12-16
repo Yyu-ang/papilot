@@ -668,5 +668,16 @@
   "\"worktrees\" must be outside the repository.": "\"worktrees\" måste ligga utanför arkivet.",
   "\"worktrees\" must not be another Git repository.": "\"worktrees\" får inte vara ett eget Git-arkiv.",
   "The default task worktrees folder must be outside the repository of every document.": "Standardmappen för worktrees måste ligga utanför varje dokuments arkiv.",
-  "The default task worktrees folder must not be another Git repository.": "Standardmappen för worktrees får inte vara ett eget Git-arkiv."
+  "The default task worktrees folder must not be another Git repository.": "Standardmappen för worktrees får inte vara ett eget Git-arkiv.",
+  "A valid remote MCP token is required.": "En giltig fjärr-MCP-token krävs.",
+  "This MCP endpoint serves stateless JSON-RPC over POST.": "Den här MCP-endpointen betjänar tillståndslös JSON-RPC över POST.",
+  "Provide the projectId.": "Ange projectId.",
+  "Remote writing is disabled on this server.": "Fjärrskrivning är inaktiverad på den här servern.",
+  "The paper has no compiled PDF yet. Run compile first.": "Dokumentet har ingen kompilerad PDF än. Kör kompilering först.",
+  "Give the edit id as letters, digits and dashes.": "Ange redigerings-id med bokstäver, siffror och bindestreck.",
+  "Give the current source revision from source_read.": "Ange aktuell källrevision från source_read.",
+  "Give a zero-based line range [start, end).": "Ange ett nollbaserat radintervall [start, end).",
+  "The source changed while you were editing. Your draft is kept.": "Källan ändrades medan du redigerade. Utkastet sparas.",
+  "Mark a box on the PDF page first.": "Markera först en ruta på PDF-sidan.",
+  "Provide the PDF page (0-based).": "Ange PDF-sidan (nollbaserad)."
 }

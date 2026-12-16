@@ -668,5 +668,16 @@
   "\"worktrees\" must be outside the repository.": "「worktrees」はリポジトリの外側にある必要があります。",
   "\"worktrees\" must not be another Git repository.": "「worktrees」を別の Git リポジトリにすることはできません。",
   "The default task worktrees folder must be outside the repository of every document.": "既定のタスク作業ツリーフォルダーは、各ドキュメントのリポジトリの外側にある必要があります。",
-  "The default task worktrees folder must not be another Git repository.": "既定のタスク作業ツリーフォルダーを別の Git リポジトリにすることはできません。"
+  "The default task worktrees folder must not be another Git repository.": "既定のタスク作業ツリーフォルダーを別の Git リポジトリにすることはできません。",
+  "A valid remote MCP token is required.": "有効なリモートMCPトークンが必要です。",
+  "This MCP endpoint serves stateless JSON-RPC over POST.": "このMCPエンドポイントはPOST経由のステートレスJSON-RPCを提供します。",
+  "Provide the projectId.": "projectIdを指定してください。",
+  "Remote writing is disabled on this server.": "このサーバーではリモート書き込みが無効になっています。",
+  "The paper has no compiled PDF yet. Run compile first.": "この文書にはまだコンパイル済みPDFがありません。先にコンパイルを実行してください。",
+  "Give the edit id as letters, digits and dashes.": "編集IDを英字、数字、ハイフンで指定してください。",
+  "Give the current source revision from source_read.": "source_readから現在のソースリビジョンを指定してください。",
+  "Give a zero-based line range [start, end).": "ゼロベースの行範囲 [start, end) を指定してください。",
+  "The source changed while you were editing. Your draft is kept.": "編集中にソースが変更されました。下書きは保持されます。",
+  "Mark a box on the PDF page first.": "先にPDFページで枠をマークしてください。",
+  "Provide the PDF page (0-based).": "PDFページ（ゼロベース）を指定してください。"
 }

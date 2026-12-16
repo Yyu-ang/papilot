@@ -668,5 +668,16 @@
   "\"worktrees\" must be outside the repository.": "\"worktrees\" muss außerhalb des Repositorys liegen.",
   "\"worktrees\" must not be another Git repository.": "\"worktrees\" darf kein eigenes Git-Repository sein.",
   "The default task worktrees folder must be outside the repository of every document.": "Der Standardordner für Task-Worktrees muss außerhalb der Repositories aller Dokumente liegen.",
-  "The default task worktrees folder must not be another Git repository.": "Der Standardordner für Task-Worktrees darf kein eigenes Git-Repository sein."
+  "The default task worktrees folder must not be another Git repository.": "Der Standardordner für Task-Worktrees darf kein eigenes Git-Repository sein.",
+  "A valid remote MCP token is required.": "Ein gültiges Remote-MCP-Token ist erforderlich.",
+  "This MCP endpoint serves stateless JSON-RPC over POST.": "Dieser MCP-Endpunkt bedient zustandsloses JSON-RPC über POST.",
+  "Provide the projectId.": "Geben Sie die projectId an.",
+  "Remote writing is disabled on this server.": "Remotes Schreiben ist auf diesem Server deaktiviert.",
+  "The paper has no compiled PDF yet. Run compile first.": "Das Dokument hat noch kein kompiliertes PDF. Führen Sie zuerst die Kompilierung aus.",
+  "Give the edit id as letters, digits and dashes.": "Geben Sie die Edit-ID als Buchstaben, Ziffern und Bindestriche an.",
+  "Give the current source revision from source_read.": "Geben Sie die aktuelle Quellrevision aus source_read an.",
+  "Give a zero-based line range [start, end).": "Geben Sie einen Null-basierten Zeilenbereich [start, end) an.",
+  "The source changed while you were editing. Your draft is kept.": "Die Quelle hat sich während Ihrer Bearbeitung geändert. Ihr Entwurf wird behalten.",
+  "Mark a box on the PDF page first.": "Markieren Sie zuerst ein Feld auf der PDF-Seite.",
+  "Provide the PDF page (0-based).": "Geben Sie die PDF-Seite an (0-basiert)."
 }
