@@ -41,6 +41,7 @@ import { locateSource, placeCompiledSource, placeSource, readFile, saveSource } 
 import { sourceCompletions } from './manuscript-completions.ts';
 import { compileTypstPreview } from './typst-preview.ts';
 import { HtmlReading } from './html-reading.ts';
+import { resolveAnnotationSource } from './html-anchors.ts';
 import { captureAnchor, resolveAnchors, isSourceAnchor } from './manuscript-anchors.ts';
 import { gitOverview } from './git-overview.ts';
 import { findSkill, listedSkill, loadSkills } from './skills.ts';
@@ -1730,7 +1731,7 @@ export async function buildApp(options: AppOptions) {
   });
   app.get<{ Params: { id: string }; Querystring: { key?: string } }>('/api/projects/:id/manuscript/html/content', project(), async (request, reply) => {
     const current = store.project(request.params.id);
-    const html = await htmlReading.content(current.id, String(request.query.key || ''));
+    const html = await htmlReading.content(current.id, String(request.query.key || ''), current.path);
     if (html === null) throw Object.assign(new Error('That HTML conversion is no longer available. Refresh the paper.'), { statusCode: 404 });
     return reply.type('text/html; charset=utf-8')
       .header('X-Content-Type-Options', 'nosniff')
@@ -2239,15 +2240,19 @@ export async function buildApp(options: AppOptions) {
   app.post<{ Params: { id: string } }>('/api/projects/:id/annotations', project(), async request => {
     const project = store.project(request.params.id), b = request.body as any;
     const lines = isLines(b.lines) ? b.lines : undefined;
-    if (!isRect(b.rect) && !lines) throw new Error('Select text or mark a region on the page first.');
-    const initialRect: [number, number, number, number] = isRect(b.rect) ? b.rect : [0, 0, 1, 0.001];
-    const rects = Array.isArray(b.rects) ? b.rects.filter(isRect) : [];
+    // A note made in HTML reading names its source lines directly; they are
+    // validated against the paper and the excerpt is read from disk, so the
+    // stored note matches a PDF note's shape for the agent edit path.
+    const htmlSource = b.source != null ? resolveAnnotationSource(project.path, b.source) : undefined;
+    if (!isRect(b.rect) && !lines && !htmlSource) throw new Error('Select text or mark a region on the page first.');
+    const initialRect: [number, number, number, number] = htmlSource ? [0, 0, 1, 0.001] : isRect(b.rect) ? b.rect : [0, 0, 1, 0.001];
+    const rects = htmlSource ? [] : Array.isArray(b.rects) ? b.rects.filter(isRect) : [];
     if (b.group !== undefined && !isNoteGroup(b.group)) throw new Error('Invalid annotation group.');
     if (b.kind !== undefined && !isMarkKind(b.kind)) throw new Error('Invalid kind of mark.');
     // A quick note's name labels its mark; its comment is the instruction.
     const stamp = b.stamp === undefined ? '' : string(b.stamp, 'Quick note name', 40).replace(/[·\n]/g, ' ').trim();
     // A delete mark may name a replacement; with none, the text simply goes.
-    const comment = b.group || b.kind === 'delete' ? optional(b.comment, 'Note') : string(b.comment, 'Note'), key = string(b.key, 'Preview key', 64), page = lines ? 0 : Number(b.page);
+    const comment = b.group || b.kind === 'delete' ? optional(b.comment, 'Note') : string(b.comment, 'Note'), key = string(b.key, 'Preview key', 64), page = lines || htmlSource ? 0 : Number(b.page);
     if (!Number.isInteger(page) || page < 0) throw new Error('That page is not part of the manuscript.');
     const selected = typeof b.quote === 'string' ? b.quote : '';
     if (b.comparisonTree !== undefined || b.comparisonDocument !== undefined) {
@@ -2256,15 +2261,20 @@ export async function buildApp(options: AppOptions) {
     // The note is saved at once and SyncTeX finds its source afterwards: in a
     // long paper that lookup took seconds, during which the note box spun.
     // Markdown line lookups only read one text file and finish right away.
-    const located = manuscripts.locate(project.id, key, page, initialRect, rects, selected, lines);
+    const located = htmlSource ? null : manuscripts.locate(project.id, key, page, initialRect, rects, selected, lines);
     // A preview that is gone fails at once and is reported; a slow PDF lookup
-    // is not waited for.
-    const settled = lines
-      ? await located.then(value => ({ value }), (error: unknown) => ({ error }))
-      : await Promise.race([located.then(value => ({ value }), (error: unknown) => ({ error })), new Promise<null>(resolve => setImmediate(() => resolve(null)))]);
+    // is not waited for. An HTML note already knows its source.
+    const settled = htmlSource
+      ? { value: { quote: selected, source: htmlSource } }
+      : lines
+        ? await located!.then(value => ({ value }), (error: unknown) => ({ error }))
+        : await Promise.race([located!.then(value => ({ value }), (error: unknown) => ({ error })), new Promise<null>(resolve => setImmediate(() => resolve(null)))]);
     if (settled && 'error' in settled) throw settled.error;
     const settledRect = settled?.value && 'rect' in settled.value && settled.value.rect ? settled.value.rect : initialRect;
-    const document = manuscripts.documentOf(project.id, key);
+    // The key names a PDF build, or the HTML conversion when no PDF build
+    // exists; either way the document is filled when it can be known and
+    // omitted when it cannot. A source note never needs the preview itself.
+    const document = manuscripts.documentOf(project.id, key) ?? (htmlSource ? htmlReading.documentOf(project.id, key) : undefined);
     const note = store.saveAnnotation({ id: randomUUID(), projectId: project.id, ...(document ? { document } : {}), key, page, rect: settledRect, ...(b.group ? { group: b.group } : {}), ...(b.kind ? { kind: b.kind } : {}), ...(stamp ? { stamp } : {}), ...(rects.length ? { rects } : {}), comment, quote: settled?.value.quote || selected, source: settled?.value.source ?? null, createdAt: Date.now() });
     store.recordActivity({
       key: `note:${note.id}`,
@@ -2273,7 +2283,7 @@ export async function buildApp(options: AppOptions) {
       projectId: project.id,
       data: { source: 'author', ...(note.group ? { group: note.group } : {}), ...(note.kind ? { markKind: note.kind } : {}), projectName: project.name },
     });
-    if (!settled) {
+    if (!settled && located) {
       const lookup = located.then(result => {
         // Keep what the author changed meanwhile; a note moved to a newer PDF
         // was placed there with its own source.

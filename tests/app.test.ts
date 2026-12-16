@@ -1228,6 +1228,49 @@ test('a note is saved at once while SyncTeX finds its source', async () => {
   } finally { await f.close(); }
 });
 
+test('a note made in HTML reading is stored with its source lines', async () => {
+  const f = await fixture();
+  const paper = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-html-note-'));
+  try {
+    fs.mkdirSync(path.join(paper, 'sections'), { recursive: true });
+    fs.writeFileSync(path.join(paper, 'sections', 'intro.tex'),
+      '\\section{Introduction}\nRepeated passage about tunnels and segments.\nA second source line.\n');
+    f.store.saveProject({ id: 'thesis', name: 'Thesis', path: paper, createdAt: 1 });
+    const post = (payload: Record<string, unknown>) =>
+      f.local.inject({ method: 'POST', url: '/api/projects/thesis/annotations', headers: f.as, payload });
+
+    const created = await post({
+      key: 'html-build-key', page: 7, rect: [0.2, 0.2, 0.8, 0.4],
+      source: { file: 'sections/intro.tex', lines: [2, 3] },
+      quote: 'Repeated passage about tunnels and segments.', comment: 'Tighten this.',
+    });
+    assert.equal(created.statusCode, 200, created.body);
+    const note = created.json();
+    assert.equal(note.page, 0, 'an HTML note has no PDF page');
+    assert.deepEqual(note.rect, [0, 0, 1, 0.001]);
+    assert.equal(note.key, 'html-build-key');
+    assert.equal(note.quote, 'Repeated passage about tunnels and segments.');
+    assert.equal(note.comment, 'Tighten this.');
+    assert.deepEqual(note.source, {
+      file: 'sections/intro.tex', lines: [2, 3],
+      excerpt: 'Repeated passage about tunnels and segments.\nA second source line.',
+    }, 'the stored source matches the PDF note shape, excerpt read from disk');
+    assert.deepEqual(f.store.annotation('thesis', note.id).source, note.source);
+    assert.equal(note.document, undefined,
+      'an unknown conversion key saves without a document instead of failing on the missing preview');
+
+    for (const payload of [
+      { key: 'html-build-key', source: { file: '../outside.tex', lines: [1, 1] }, quote: 'x', comment: 'No.' },
+      { key: 'html-build-key', source: { file: 'sections/intro.tex', lines: [1, 999] }, quote: 'x', comment: 'No.' },
+      { key: 'html-build-key', source: { file: 'missing.tex', lines: [1, 1] }, quote: 'x', comment: 'No.' },
+      { source: { file: 'sections/intro.tex', lines: [2, 3] }, quote: 'x', comment: 'No key.' },
+    ]) {
+      const refused = await post(payload);
+      assert.equal(refused.statusCode, 400, `${JSON.stringify(payload)} is refused: ${refused.body}`);
+    }
+  } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
+});
+
 test('sending a new PDF note with a task waits for its source', async () => {
   const f = await fixture();
   let release!: () => void;

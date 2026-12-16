@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { HtmlReading, assetFile, resolveConverter, rewriteCssUrls, sanitizeHtml, sourceFingerprint } from '../src/server/html-reading.ts';
+import { buildHtmlSourceIndex, resolveAnnotationSource } from '../src/server/html-anchors.ts';
 
 // A stand-in for latexml-oxide: writes the same shape of output (HTML plus
 // css and an image beside it), or fails/sleeps when the source asks it to.
@@ -254,4 +255,190 @@ test('a conversion that runs too long times out', async t => {
   });
   const failed = await untilState(reading, root, 'main.tex', 'failed');
   assert.match(failed.error ?? '', /timed out/);
+});
+
+
+test('block elements anchor to their source lines in document order', async t => {
+  const { root } = fixture(t);
+  fs.mkdirSync(path.join(root, 'sections'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'main.tex'), [
+    '\\documentclass{article}',
+    '\\newcommand{\\sysname}{Papilot}',
+    '\\title{Anchoring \\sysname{} Notes}',
+    '\\author{A. Author}',
+    '\\begin{document}',
+    '\\maketitle',
+    '\\begin{abstract}',
+    'This abstract explains the anchoring approach in enough detail to match.',
+    '\\end{abstract}',
+    '\\input{sections/intro}',
+    '\\section{Methods}',
+    'The method uses $x^2$ inline and cites prior work \\citep{smith2020} before',
+    'describing the estimator in detail here.',
+    '\\begin{equation}',
+    '  E = m c^2',
+    '  \\label{eq:energy}',
+    '\\end{equation}',
+    '\\begin{figure}[htbp]',
+    '  \\centering',
+    '  \\includegraphics[width=0.8\\textwidth]{figs/plot.png}',
+    '  \\caption{Measured response of the segment under cyclic loading.}',
+    '  \\label{fig:response}',
+    '\\end{figure}',
+    '\\begin{table}[htbp]',
+    '  \\caption{Specimen parameters for the three test series.}',
+    '  \\begin{tabular}{lcc}',
+    '    Series & Diameter & Length \\\\',
+    '    Alpha & 6200 & 1500 \\\\',
+    '    Beta & 6700 & 1800 \\\\',
+    '  \\end{tabular}',
+    '\\end{table}',
+    'The estimator converges quickly under mild regularity conditions on the noise process and the design matrix.',
+    '\\subfile{sections/sub}',
+    '\\section{Conclusion}',
+    'The concluding paragraph wraps up the argument for the reader here.',
+    '\\begin{verbatim}',
+    '\\end{document} is only an example in this listing',
+    '\\end{verbatim}',
+    'A final paragraph after the listing still belongs to the paper.',
+    '\\end{document}',
+  ].join('\n'));
+  fs.writeFileSync(path.join(root, 'sections', 'intro.tex'), [
+    '\\section{Introduction}',
+    'Repeated passage about tunnels and segments appears in this paper twice.',
+    'Some intervening text separates the two copies of that passage clearly.',
+    'Repeated passage about tunnels and segments appears in this paper twice.',
+    '\\iffalse',
+    '\\section{Draft}',
+    'Draftonlywords that must never anchor anything in the paper.',
+    '\\fi',
+  ].join('\n'));
+  fs.writeFileSync(path.join(root, 'sections', 'sub.tex'), [
+    '\\documentclass[../main.tex]{subfiles}',
+    '\\begin{document}',
+    '\\section{Subfile Part}',
+    'A paragraph that lives in a subfile with its own preamble.',
+    '\\end{document}',
+  ].join('\n'));
+  assert.ok(!buildHtmlSourceIndex(root, 'main.tex').text.text.includes('draftonlywords'),
+    'an \\iffalse draft is not part of the manuscript stream');
+
+  const html = sanitizeHtml(`<html><body>
+    <nav class="ltx_toc"><h2>Contents</h2><ul><li><a class="ltx_ref" href="#s1">1 Introduction</a></li></ul></nav>
+    <p class="ltx_p">Front matter the converter generated from nothing at all.</p>
+    <h1 class="ltx_title">Anchoring Papilot Notes</h1>
+    <div class="ltx_abstract"><p class="ltx_p">This abstract explains the anchoring approach in enough detail to match.</p></div>
+    <section id="s1"><h2 class="ltx_title"><span class="ltx_tag ltx_tag_section">1 </span>Introduction</h2>
+    <p class="ltx_p">Repeated passage about tunnels and segments appears in this paper twice.</p>
+    <p class="ltx_p">Some intervening text separates the two copies of that passage clearly.</p>
+    <p class="ltx_p">Repeated passage about tunnels and segments appears in this paper twice.</p></section>
+    <section><h2 class="ltx_title"><span class="ltx_tag">2 </span>Methods</h2>
+    <p class="ltx_p">The method uses <math><mi>x</mi><mn>2</mn></math> inline and cites prior work <a class="ltx_ref" href="#bib">(Smith, 2020)</a> before describing the estimator in detail here.</p>
+    <table class="ltx_eqn_table"><tr><td><math display="block"><mi>E</mi><mo>=</mo><mi>m</mi><msup><mi>c</mi><mn>2</mn></msup><annotation encoding="application/x-tex">E = m c^2</annotation></math></td><td class="ltx_eqn_eqno">(1)</td></tr></table>
+    <figure class="ltx_figure"><img src="plot.png"><figcaption><span class="ltx_tag ltx_tag_figure">Figure 1: </span>Measured response of the segment under cyclic loading.</figcaption></figure>
+    <figure class="ltx_table"><figcaption><span class="ltx_tag">Table 1: </span>Specimen parameters for the three test series.</figcaption>
+    <table class="ltx_tabular"><tr><td>Series</td><td>Diameter</td><td>Length</td></tr><tr><td>Alpha</td><td>6200</td><td>1500</td></tr><tr><td>Beta</td><td>6700</td><td>1800</td></tr></table></figure>
+    <p class="ltx_p" data-papilot-file="evil.tex" data-papilot-lines="1-1" data-papilot-kind="para">Words the converter invented that appear in no source file anywhere.</p>
+    <p class="ltx_p">The estimator converges quickly under conditions the converter invented entirely on the noise process and the design matrix.</p>
+    <h2 class="ltx_title"><span class="ltx_tag">3 </span>Subfile Part</h2>
+    <p class="ltx_p">A paragraph that lives in a subfile with its own preamble.</p>
+    <h2 class="ltx_title"><span class="ltx_tag">4 </span>Conclusion</h2>
+    <p class="ltx_p">The concluding paragraph wraps up the argument for the reader here.</p>
+    <pre class="ltx_verbatim">\\end{document} is only an example in this listing</pre>
+    <p class="ltx_p">A final paragraph after the listing still belongs to the paper.</p>
+    </section>
+    <section class="ltx_bibliography"><h2>References</h2><ul><li><p>Smith, J. (2020). A cited work.</p></li></ul></section>
+    </body></html>`, relpath => `/asset?path=${relpath}`, buildHtmlSourceIndex(root, 'main.tex'));
+
+  const anchors = [...html.matchAll(/data-papilot-file="([^"]+)" data-papilot-lines="([^"]+)" data-papilot-kind="([^"]+)"/g)]
+    .map(match => [match[1], match[2], match[3]]);
+  assert.deepEqual(anchors, [
+    ['main.tex', '3-3', 'heading'],
+    ['main.tex', '8-8', 'para'],
+    ['sections/intro.tex', '1-1', 'heading'],
+    ['sections/intro.tex', '2-2', 'para'],
+    ['sections/intro.tex', '3-3', 'para'],
+    ['sections/intro.tex', '4-4', 'para'],
+    ['main.tex', '11-11', 'heading'],
+    ['main.tex', '12-13', 'para'],
+    ['main.tex', '14-17', 'math'],
+    ['main.tex', '18-23', 'figure'],
+    ['main.tex', '24-31', 'table'],
+    // Unmatched text degrades to the enclosing section heading, and a
+    // partly rewritten paragraph still anchors by its agreeing windows.
+    ['main.tex', '11-11', 'para'],
+    ['main.tex', '32-32', 'para'],
+    ['sections/sub.tex', '3-3', 'heading'],
+    ['sections/sub.tex', '4-4', 'para'],
+    ['main.tex', '34-34', 'heading'],
+    ['main.tex', '35-35', 'para'],
+    ['main.tex', '37-37', 'para'],
+    ['main.tex', '39-39', 'para'],
+  ], 'anchors follow the source, repeats advance, and spoofed attributes are replaced');
+  assert.ok(!html.includes('evil.tex'));
+  assert.ok(html.includes('<h2>Contents</h2>'), 'the table of contents stays unanchored');
+  assert.ok(html.includes('<p class="ltx_p">Front matter'), 'generated front matter before any heading stays unanchored');
+  assert.ok(html.includes('<h2>References</h2>'), 'the bibliography stays unanchored');
+});
+
+test('content anchors blocks against the paper sources', async t => {
+  const { root, reading, script } = fixture(t);
+  fs.writeFileSync(path.join(root, 'main.tex'), [
+    '\\documentclass{article}',
+    '\\begin{document}',
+    '\\section{Introduction}',
+    'A paragraph long enough to anchor against the source text here.',
+    '\\end{document}',
+  ].join('\n'));
+  fs.writeFileSync(script, `
+import fs from 'node:fs';
+import path from 'node:path';
+const dest = process.argv[3].replace(/^--dest=/, '');
+fs.mkdirSync(path.dirname(dest), { recursive: true });
+fs.writeFileSync(dest, '<html><body><h2><span class="ltx_tag">1 </span>Introduction</h2>' +
+  '<p class="ltx_p">A paragraph long enough to anchor against the source text here.</p></body></html>');
+`);
+  const ready = await untilState(reading, root, 'main.tex', 'ready');
+  const anchored = await reading.content('paper-1', ready.key!, root);
+  assert.ok(anchored!.includes('data-papilot-file="main.tex" data-papilot-lines="3-3" data-papilot-kind="heading"'));
+  assert.ok(anchored!.includes('data-papilot-file="main.tex" data-papilot-lines="4-4" data-papilot-kind="para"'));
+  const plain = await reading.content('paper-1', ready.key!);
+  assert.ok(!plain!.includes('data-papilot-'), 'without the paper root the conversion serves unanchored');
+  assert.equal(reading.documentOf('paper-1', ready.key!), 'main.tex',
+    'a note keyed by the conversion still knows its document');
+  assert.equal(reading.documentOf('paper-1', 'f'.repeat(32)), undefined);
+  assert.equal(reading.documentOf('other-paper', ready.key!), undefined);
+});
+
+test('an HTML note source is validated against the paper on disk', async t => {
+  const { base, root } = fixture(t);
+  fs.mkdirSync(path.join(root, 'sections'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'sections', 'intro.tex'), 'First line.\nSecond line.\nThird line.\n');
+  fs.writeFileSync(path.join(base, 'outside.tex'), 'Outside the paper.\n');
+
+  const resolved = resolveAnnotationSource(root, { file: 'sections/intro.tex', lines: [2, 3], excerpt: 'spoofed' });
+  assert.deepEqual(resolved, { file: 'sections/intro.tex', lines: [2, 3], excerpt: 'Second line.\nThird line.' },
+    'the excerpt is read from disk, never taken from the client');
+
+  for (const bad of [
+    { file: '../outside.tex', lines: [1, 1] },
+    { file: 'sections/../../outside.tex', lines: [1, 1] },
+    { file: '/etc/passwd', lines: [1, 1] },
+    { file: 'missing.tex', lines: [1, 1] },
+    { file: 'sections/intro.tex', lines: [0, 1] },
+    { file: 'sections/intro.tex', lines: [3, 2] },
+    { file: 'sections/intro.tex', lines: [1, 999] },
+    { file: 'sections/intro.tex', lines: [1.5, 2] },
+    { file: 42, lines: [1, 1] },
+    { lines: [1, 1] },
+    null,
+    'sections/intro.tex',
+  ]) assert.throws(() => resolveAnnotationSource(root, bad), /not part of the paper|does not name|no longer in the source/,
+    `${JSON.stringify(bad)} is refused`);
+
+  if (process.platform !== 'win32') {
+    fs.symlinkSync(path.join(base, 'outside.tex'), path.join(root, 'link.tex'));
+    assert.throws(() => resolveAnnotationSource(root, { file: 'link.tex', lines: [1, 1] }),
+      /not part of the paper/, 'a symlink out of the paper is refused');
+  }
 });
