@@ -599,7 +599,9 @@ export function annotateHtmlAnchors(document: DefaultTreeAdapterMap['document'],
 /** Validates a client-supplied HTML anchor against the paper on disk and
  *  returns it in the stored annotation shape, excerpt read from the source
  *  exactly as the PDF path reads it. Anything outside the paper, missing,
- *  or out of range is refused; a client-sent excerpt is never trusted. */
+ *  or out of range is refused; a client-sent excerpt is never trusted.
+ *  A .bib file anchors like any source file: a note on a rendered
+ *  reference names its bibliography entry's lines. */
 export function resolveAnnotationSource(root: string, value: unknown): { file: string; lines: [number, number]; excerpt?: string } {
   const fail = (message: string): never => { throw Object.assign(new Error(message), { statusCode: 400 }); };
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail('That note does not name a place in the source.');
