@@ -47,10 +47,19 @@ export function isFrontendPath(pathname: string): boolean {
 export async function registerFrontend(app: FastifyInstance, root: string) {
   // Resolve assets at request time, so a frontend build can be deployed without
   // restarting the server or interrupting active Codex turns.
-  await app.register(staticFiles, { root, prefix: '/', wildcard: true, cacheControl: false, dotfiles: 'deny' });
+  await app.register(staticFiles, {
+    root, prefix: '/', wildcard: true, cacheControl: false, dotfiles: 'deny',
+    // The shell must never be cached: a stale index.html points at asset
+    // hashes from an older build and the page comes up blank. Hashed assets
+    // are immutable, so they can be cached forever.
+    setHeaders: (reply, filePath) => {
+      if (filePath.endsWith('index.html')) reply.header('Cache-Control', 'no-cache');
+      else if (filePath.includes(`${path.sep}assets${path.sep}`)) reply.header('Cache-Control', 'public, max-age=31536000, immutable');
+    },
+  });
   app.setNotFoundHandler((request, reply) => {
     const pathname = new URL(request.url, 'http://localhost').pathname;
     if (NON_SPA_ROUTE.test(pathname)) return reply.code(404).send({ error: 'Not found' });
-    return reply.type('text/html').send(fs.readFileSync(path.join(root, 'index.html')));
+    return reply.type('text/html').header('Cache-Control', 'no-cache').send(fs.readFileSync(path.join(root, 'index.html')));
   });
 }
