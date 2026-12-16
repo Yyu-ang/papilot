@@ -167,15 +167,48 @@ export async function placeLines(index: SynctexIndex, source: string, lines: num
   return { page, rect: pageFraction(boxRect(boxes, page, text).rect, text) };
 }
 
-/** Source lines of a compiled file, `input`, to place on its PDF. */
-export interface PassageRequest { pdf: string; input: string; lines: number[]; near: number; quote?: string; root?: string; cwd?: string }
+/** Where a span printed, when one source line's boxes cover whole pages:
+ *  the `\bibliography` line owns every References page, so no single box
+ *  names an entry. The quote fragments (best first, usually the title) are
+ *  searched in each covered page's text in page order — a fragment found
+ *  on several pages takes its first hit, and a weaker fragment never
+ *  outranks a stronger one's hit on a later page. Only when nothing is
+ *  found does the mark fall back to a band across the middle of the first
+ *  covered page, never the last. */
+export function placeSpan(boxes: SyncBox[], fragments: string[], openPage: (page: number) => (Pick<PageText, 'bounds' | 'width' | 'height'> & Partial<Pick<PageText, 'search'>>) | null) {
+  const pages = [...new Set(boxes.map(box => box.page))].filter(page => page >= 0).sort((a, b) => a - b);
+  if (!pages.length) return null;
+  const texts = new Map(pages.map(page => [page, openPage(page)]));
+  for (const fragment of fragments) {
+    if (!fragment) continue;
+    for (const page of pages) {
+      const text = texts.get(page);
+      if (!text?.search) continue;
+      const hits = text.search(fragment).map(rect => pageFraction(rect, text))
+        .sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+      if (hits.length) return { page, rect: hits[0] };
+    }
+  }
+  const first = pages.find(page => texts.get(page));
+  if (first === undefined) return null;
+  const text = texts.get(first)!, [x0, , x1] = pageFraction(boxRect(boxes, first, text).rect, text);
+  const rect: [number, number, number, number] = [x1 - x0 > 0.2 ? x0 : 0.08, 0.42, x1 - x0 > 0.2 ? x1 : 0.92, 0.58];
+  return { page: first, rect };
+}
+
+/** Source lines of a compiled file, `input`, to place on its PDF. With
+ *  `fragments`, the lines print a whole span (the bibliography) and the
+ *  fragments are searched page by page over every page they cover. */
+export interface PassageRequest { pdf: string; input: string; lines: number[]; near: number; quote?: string; fragments?: string[]; root?: string; cwd?: string }
 /** Where a passage of `request.input` printed on an open PDF. */
-export function placePassage(document: PdfDocument, index: SynctexIndex, { input, lines, near, quote }: PassageRequest) {
-  return placeLines(index, input, lines, near, page => {
+export function placePassage(document: PdfDocument, index: SynctexIndex, { input, lines, near, quote, fragments }: PassageRequest) {
+  const openPage = (page: number) => {
     if (!Number.isInteger(page) || page < 0 || page >= document.length) return null;
     const loaded = document.page(page);
-    return { bounds: loaded.bounds, width: loaded.width, height: loaded.height, search: needle => passageRects(loaded, needle) };
-  }, quote);
+    return { bounds: loaded.bounds, width: loaded.width, height: loaded.height, search: (needle: string) => passageRects(loaded, needle) };
+  };
+  if (fragments) return placeSpan(lines.flatMap(line => syncViewFrom(index, input, line)), fragments, openPage);
+  return placeLines(index, input, lines, near, openPage, quote);
 }
 
 export async function locateProblems(problems: StoredProblem[], pdf: string, openPage: (page: number) => PageText | null, limit = LOCATE_LIMIT, synctexOptions?: SynctexOptions): Promise<BuildProblem[]> {
