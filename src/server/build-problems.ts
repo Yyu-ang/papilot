@@ -183,8 +183,8 @@ export function placeSpan(boxes: SyncBox[], fragments: string[], openPage: (page
   // backwards page by page — the entry sits on an earlier References page,
   // and the nearest hit below the span beats a mention in the body text.
   const order = [...pages];
-  for (let page = pages[0] - 1; page >= 0; page--) order.push(page);
-  for (let page = pages[pages.length - 1] + 1; openPage(page); page++) order.push(page);
+  for (let page = pages[0] - 1; page >= Math.max(0, pages[0] - 200); page--) order.push(page);
+  for (let page = pages[pages.length - 1] + 1; page <= pages[pages.length - 1] + 200 && openPage(page); page++) order.push(page);
   const texts = new Map<number, ReturnType<typeof openPage>>();
   const textOf = (page: number) => {
     if (!texts.has(page)) texts.set(page, openPage(page));
