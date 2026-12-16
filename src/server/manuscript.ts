@@ -143,6 +143,88 @@ function findMarkdownQuoteLines(lines: string[], quote: string): [number, number
   return hits.length === 1 ? hits[0] : null;
 }
 
+// Folders that hold build output or tooling, never the paper's own sources:
+// a quote found there would anchor the note to a generated copy.
+const QUOTE_SKIP_FOLDERS = new Set(['node_modules', '__pycache__', 'venv', 'build', 'out', 'dist', 'target', '_minted']);
+const QUOTE_SOURCE_FILE = /\.(?:tex|bib|md)$/i;
+
+/** Letters and digits only, folded: punctuation, spacing, hyphenation and
+ *  quote style differ between the printed page and the source. */
+const quoteLetters = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/** One source line with its markup removed, so its letters are the words it
+ *  prints: comments and command names go, their arguments stay. */
+function quoteSourceLine(line: string, file: string): string {
+  if (/\.md$/i.test(file)) return line.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+  return line
+    .replace(/(^|[^\\])%.*$/, '$1')
+    .replace(/\\(?:begin|end)\s*\{[^{}]*\}/g, ' ')
+    .replace(/\\[a-zA-Z@]+\*?/g, ' ')
+    .replace(/\\(.)/g, '$1');
+}
+
+/** Where a quoted passage stands in the paper's sources, for a note whose
+ *  PDF position SyncTeX could not map back: the quote is matched as
+ *  normalized text against the .tex, .md and .bib files (in that order),
+ *  skipping build output. A long quote whose tail prints differently (a
+ *  formula, a citation number) still matches by its head. Null when the
+ *  quote is too short to name a place or stands nowhere in the sources;
+ *  the note itself is never dropped over it. */
+export async function findQuoteSource(root: string, quote: string): Promise<{ file: string; lines: [number, number]; excerpt?: string } | null> {
+  const needle = quoteLetters(quote);
+  if (needle.length < 8) return null;
+  const needles = needle.length > 64 ? [needle, needle.slice(0, 64)] : [needle];
+  const files: string[] = [];
+  const walk = async (dir: string, rel: string, depth: number): Promise<void> => {
+    if (depth > 12 || files.length >= 2000) return;
+    let entries: fs.Dirent[];
+    try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (files.length >= 2000) return;
+      const next = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        // Hidden folders (.git, .papilot, caches) and build output are skipped.
+        if (!entry.name.startsWith('.') && !QUOTE_SKIP_FOLDERS.has(entry.name.toLowerCase()) && !entry.name.toLowerCase().startsWith('_minted'))
+          await walk(path.join(dir, entry.name), next, depth + 1);
+      } else if (entry.isFile() && QUOTE_SOURCE_FILE.test(entry.name)) files.push(next);
+    }
+  };
+  await walk(root, '', 0);
+  const rank = (file: string) => (/\.tex$/i.test(file) ? 0 : /\.md$/i.test(file) ? 1 : 2);
+  files.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  // Each file as one normalized stream, remembering each character's line.
+  const streams: { file: string; abs: string; stream: string; lineOf: number[] }[] = [];
+  let total = 0;
+  for (const file of files) {
+    if (total > 8 * 1024 * 1024) break;
+    const abs = path.join(root, file);
+    let text: string;
+    try {
+      if ((await fs.promises.stat(abs)).size > 2 * 1024 * 1024) continue;
+      text = await fs.promises.readFile(abs, 'utf8');
+    } catch { continue; }
+    let stream = '';
+    const lineOf: number[] = [];
+    text.replace(/\r\n?/g, '\n').split('\n').forEach((line, index) => {
+      const letters = quoteLetters(quoteSourceLine(line, file));
+      stream += letters;
+      for (let at = 0; at < letters.length; at++) lineOf.push(index + 1);
+    });
+    total += stream.length;
+    streams.push({ file, abs, stream, lineOf });
+  }
+  // The whole quote anywhere beats its head somewhere earlier in the walk.
+  for (const wanted of needles) {
+    for (const { file, abs, stream, lineOf } of streams) {
+      const at = stream.indexOf(wanted);
+      if (at < 0) continue;
+      const lines: [number, number] = [lineOf[at], lineOf[at + wanted.length - 1]];
+      return { file, lines, excerpt: sourceExcerpt(abs, lines) };
+    }
+  }
+  return null;
+}
+
 function relativeBuildPath(buildRoot: string, pdfPath: string): string | null {
   const isWin = /^[a-zA-Z]:[\\/]/.test(buildRoot) || /^[a-zA-Z]:[\\/]/.test(pdfPath);
   if (isWin) {
@@ -1508,7 +1590,7 @@ export class Manuscripts extends EventEmitter {
   paperBuild(projectId: string, document?: string) {
     const build = this.builds.get(this.existingSession(projectId, document));
     if (!build?.pdf || !build.root || !fs.existsSync(build.pdf) || (document && this.documentOf(projectId, build.key!) !== document)) return null;
-    return { pdf: build.pdf, root: build.root, cwd: build.cwd, sourceDir: build.sourceDir || '', builtAt: build.builtAt, pages: build.pages?.length };
+    return { pdf: build.pdf, root: build.root, cwd: build.cwd, sourceDir: build.sourceDir || '', builtAt: build.builtAt, pages: build.pages?.length, key: build.key };
   }
   async sourcePages(projectId: string, file: string, lines: number[], document?: string): Promise<number[] | null> {
     const build = this.builds.get(this.existingSession(projectId, document));

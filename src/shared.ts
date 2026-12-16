@@ -779,6 +779,15 @@ export interface BuildRepairResult { kind: 'settings' | 'source' | 'advice'; sum
 // name of a quick note the author picked; its comment holds the instruction.
 export type MarkKind = 'delete' | 'point';
 export const isMarkKind = (value: unknown): value is MarkKind => value === 'delete' || value === 'point';
+// How firmly a note's source anchor names the passage it was made on, so the
+// other reading mode can place it: `exact` lines (SyncTeX or an HTML block
+// match), a bibliography entry (`bib`), text the build generated with no
+// source lines of its own (`generated`), the enclosing section's heading
+// (`section`), or only the quoted text to search by (`quote`). Absent on
+// notes from before the two modes shared anchors; those read as exact.
+export type AnchorPrecision = 'exact' | 'bib' | 'generated' | 'section' | 'quote';
+export const isAnchorPrecision = (value: unknown): value is AnchorPrecision =>
+  value === 'exact' || value === 'bib' || value === 'generated' || value === 'section' || value === 'quote';
 // The magic pen's saved quick notes. A preset that is
 // unchanged stores only its id, so its name and instruction follow the
 // interface language; anything changed or added stores its own text.
@@ -812,7 +821,7 @@ export function validateQuickNotes(value: unknown): QuickNote[] | null {
   return out;
 }
 export interface AnnotationResolution { actor: string; at: number; buildKey: string | null; commit?: string; note?: string }
-export interface Annotation { returnAction?: { taskId: string; id: string; key: string; originalId: string; undone?: boolean }; returnDecisions?: string[]; returnReplay?: string; returnReplays?: string[]; agentAnnotation?: { taskId?: string; source?: 'cli'; request: string }; resolution?: AnnotationResolution; context?: string[]; groupInstruction?: string; /** The root document whose PDF it is on; absent on notes from before a paper could compile several. */ document?: string; aiReview?: { taskId: string; agent: AgentId; sourceId?: string; copiedTo?: string }; pdfImport?: { id?: string; subtype?: string; replyTo?: string }; group?: NoteGroup; kind?: MarkKind; stamp?: string; id: string; projectId: string; key: string; page: number; rect: [number, number, number, number]; rects?: [number, number, number, number][]; comment: string; quote: string; source: { file: string; lines: [number, number]; excerpt?: string } | null; createdAt: number; taskId?: string; author?: Author; deletedAt?: number; deletedBatch?: string }
+export interface Annotation { returnAction?: { taskId: string; id: string; key: string; originalId: string; undone?: boolean }; returnDecisions?: string[]; returnReplay?: string; returnReplays?: string[]; agentAnnotation?: { taskId?: string; source?: 'cli'; request: string }; resolution?: AnnotationResolution; context?: string[]; groupInstruction?: string; /** The root document whose PDF it is on; absent on notes from before a paper could compile several. */ document?: string; aiReview?: { taskId: string; agent: AgentId; sourceId?: string; copiedTo?: string }; pdfImport?: { id?: string; subtype?: string; replyTo?: string }; group?: NoteGroup; kind?: MarkKind; stamp?: string; anchorPrecision?: AnchorPrecision; id: string; projectId: string; key: string; page: number; rect: [number, number, number, number]; rects?: [number, number, number, number][]; comment: string; quote: string; source: { file: string; lines: [number, number]; excerpt?: string } | null; createdAt: number; taskId?: string; author?: Author; deletedAt?: number; deletedBatch?: string }
 // Review findings stay with their task; only explicit copies belong to the manuscript.
 export const isTaskReviewNote = (note: Annotation) => Boolean(note.aiReview && !note.aiReview.sourceId);
 export interface NoteSection { id: string; title: string; level: number; notes: string[] }
