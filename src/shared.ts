@@ -782,6 +782,24 @@ export const isMarkKind = (value: unknown): value is MarkKind => value === 'dele
 // (`section`), or only the quoted text to search by (`quote`). Absent on
 // notes from before the two modes shared anchors; those read as exact.
 export type AnchorPrecision = 'exact' | 'bib' | 'generated' | 'section' | 'quote';
+// Where a note's quote sits inside its anchored element's normalized text
+// (whitespace collapsed, trimmed): start/end offsets plus ~32 characters of
+// context on each side, so the HTML view can highlight the marked words
+// rather than the whole passage and re-find them after edits. Absent on
+// whole-passage, region and older notes; those locate by quote alone.
+export interface TextSpan { start: number; end: number; before?: string; after?: string }
+/** A client-supplied span, kept only when well-formed; anything else is
+ *  dropped rather than failing the note it rode in on. */
+export const readTextSpan = (value: unknown): TextSpan | undefined => {
+  if (!value || typeof value !== 'object') return undefined;
+  const { start, end, before, after } = value as Record<string, unknown>;
+  if (!Number.isInteger(start) || !Number.isInteger(end)) return undefined;
+  const from = start as number, to = end as number;
+  if (from < 0 || to <= from || to > 1_000_000) return undefined;
+  const context = (item: unknown) => typeof item === 'string' && item.length <= 64 ? item : undefined;
+  const head = context(before), tail = context(after);
+  return { start: from, end: to, ...(head ? { before: head } : {}), ...(tail ? { after: tail } : {}) };
+};
 export const isAnchorPrecision = (value: unknown): value is AnchorPrecision =>
   value === 'exact' || value === 'bib' || value === 'generated' || value === 'section' || value === 'quote';
 // The magic pen's saved quick notes. A preset that is
@@ -816,7 +834,7 @@ export function validateQuickNotes(value: unknown): QuickNote[] | null {
   }
   return out;
 }
-export interface Annotation { returnAction?: { taskId: string; id: string; key: string; originalId: string; undone?: boolean }; returnDecisions?: string[]; returnReplay?: string; returnReplays?: string[]; agentAnnotation?: { taskId: string; request: string }; context?: string[]; groupInstruction?: string; /** The root document whose PDF it is on; absent on notes from before a paper could compile several. */ document?: string; aiReview?: { taskId: string; agent: AgentId; sourceId?: string; copiedTo?: string }; pdfImport?: { id?: string; subtype?: string; replyTo?: string }; group?: NoteGroup; kind?: MarkKind; stamp?: string; anchorPrecision?: AnchorPrecision; id: string; projectId: string; key: string; page: number; rect: [number, number, number, number]; rects?: [number, number, number, number][]; comment: string; quote: string; source: { file: string; lines: [number, number]; excerpt?: string } | null; createdAt: number; taskId?: string; author?: Author; deletedAt?: number; deletedBatch?: string }
+export interface Annotation { returnAction?: { taskId: string; id: string; key: string; originalId: string; undone?: boolean }; returnDecisions?: string[]; returnReplay?: string; returnReplays?: string[]; agentAnnotation?: { taskId: string; request: string }; context?: string[]; groupInstruction?: string; /** The root document whose PDF it is on; absent on notes from before a paper could compile several. */ document?: string; aiReview?: { taskId: string; agent: AgentId; sourceId?: string; copiedTo?: string }; pdfImport?: { id?: string; subtype?: string; replyTo?: string }; group?: NoteGroup; kind?: MarkKind; stamp?: string; anchorPrecision?: AnchorPrecision; textSpan?: TextSpan; id: string; projectId: string; key: string; page: number; rect: [number, number, number, number]; rects?: [number, number, number, number][]; comment: string; quote: string; source: { file: string; lines: [number, number]; excerpt?: string } | null; createdAt: number; taskId?: string; author?: Author; deletedAt?: number; deletedBatch?: string }
 // Review findings stay with their task; only explicit copies belong to the manuscript.
 export const isTaskReviewNote = (note: Annotation) => Boolean(note.aiReview && !note.aiReview.sourceId);
 export interface NoteSection { id: string; title: string; level: number; notes: string[] }
