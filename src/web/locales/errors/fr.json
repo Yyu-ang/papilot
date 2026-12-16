@@ -668,5 +668,16 @@
   "\"worktrees\" must be outside the repository.": "\"worktrees\" doit être en dehors du dépôt.",
   "\"worktrees\" must not be another Git repository.": "\"worktrees\" ne peut pas être un autre dépôt Git.",
   "The default task worktrees folder must be outside the repository of every document.": "Le dossier de worktrees par défaut doit être en dehors du dépôt de chaque document.",
-  "The default task worktrees folder must not be another Git repository.": "Le dossier de worktrees par défaut ne peut pas être un autre dépôt Git."
+  "The default task worktrees folder must not be another Git repository.": "Le dossier de worktrees par défaut ne peut pas être un autre dépôt Git.",
+  "A valid remote MCP token is required.": "Un jeton MCP distant valide est requis.",
+  "This MCP endpoint serves stateless JSON-RPC over POST.": "Ce point de terminaison MCP sert du JSON-RPC sans état via POST.",
+  "Provide the projectId.": "Indiquez le projectId.",
+  "Remote writing is disabled on this server.": "L’écriture à distance est désactivée sur ce serveur.",
+  "The paper has no compiled PDF yet. Run compile first.": "Le document n’a pas encore de PDF compilé. Lancez d’abord la compilation.",
+  "Give the edit id as letters, digits and dashes.": "Indiquez l’identifiant de modification avec des lettres, chiffres et tirets.",
+  "Give the current source revision from source_read.": "Indiquez la révision actuelle de la source issue de source_read.",
+  "Give a zero-based line range [start, end).": "Indiquez une plage de lignes basée sur zéro [start, end).",
+  "The source changed while you were editing. Your draft is kept.": "La source a changé pendant votre modification. Votre brouillon est conservé.",
+  "Mark a box on the PDF page first.": "Marquez d’abord un cadre sur la page PDF.",
+  "Provide the PDF page (0-based).": "Indiquez la page PDF (basée sur zéro)."
 }

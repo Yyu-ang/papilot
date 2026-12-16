@@ -668,5 +668,16 @@
   "\"worktrees\" must be outside the repository.": "\"worktrees\" deve essere fuori dal repository.",
   "\"worktrees\" must not be another Git repository.": "\"worktrees\" non può essere un altro repository Git.",
   "The default task worktrees folder must be outside the repository of every document.": "La cartella predefinita dei worktree deve essere fuori dal repository di ogni documento.",
-  "The default task worktrees folder must not be another Git repository.": "La cartella predefinita dei worktree non può essere un altro repository Git."
+  "The default task worktrees folder must not be another Git repository.": "La cartella predefinita dei worktree non può essere un altro repository Git.",
+  "A valid remote MCP token is required.": "È richiesto un token MCP remoto valido.",
+  "This MCP endpoint serves stateless JSON-RPC over POST.": "Questo endpoint MCP fornisce JSON-RPC senza stato tramite POST.",
+  "Provide the projectId.": "Fornire il projectId.",
+  "Remote writing is disabled on this server.": "La scrittura remota è disattivata su questo server.",
+  "The paper has no compiled PDF yet. Run compile first.": "Il documento non ha ancora un PDF compilato. Eseguire prima la compilazione.",
+  "Give the edit id as letters, digits and dashes.": "Fornire l’id di modifica con lettere, cifre e trattini.",
+  "Give the current source revision from source_read.": "Fornire la revisione corrente della sorgente da source_read.",
+  "Give a zero-based line range [start, end).": "Fornire un intervallo di righe basato su zero [start, end).",
+  "The source changed while you were editing. Your draft is kept.": "La sorgente è cambiata durante la modifica. La bozza viene conservata.",
+  "Mark a box on the PDF page first.": "Contrassegnare prima un riquadro sulla pagina PDF.",
+  "Provide the PDF page (0-based).": "Fornire la pagina PDF (basata su zero)."
 }
