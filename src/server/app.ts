@@ -40,6 +40,7 @@ import { ServerInputHistory } from './input-history.ts';
 import { locateSource, placeCompiledSource, placeSource, readFile, saveSource } from './manuscript-source.ts';
 import { sourceCompletions } from './manuscript-completions.ts';
 import { compileTypstPreview } from './typst-preview.ts';
+import { HtmlReading } from './html-reading.ts';
 import { captureAnchor, resolveAnchors, isSourceAnchor } from './manuscript-anchors.ts';
 import { gitOverview } from './git-overview.ts';
 import { findSkill, listedSkill, loadSkills } from './skills.ts';
@@ -1707,6 +1708,35 @@ export async function buildApp(options: AppOptions) {
   app.get<{ Params: { id: string } }>('/api/projects/:id/manuscript', project(), async request => {
     warmProjectReviews(request.params.id);
     return manuscript(request.params.id, false, await requestedDocument(request));
+  });
+  // HTML reading mode: the manuscript converted to flowing HTML+MathML for
+  // phones. The state route starts the conversion when needed; content and
+  // assets serve one finished conversion by its source-fingerprint key.
+  const htmlReading = new HtmlReading();
+  app.get<{ Params: { id: string }; Querystring: { document?: string } }>('/api/projects/:id/manuscript/html', project(), async request => {
+    const current = store.project(request.params.id);
+    const document = await requestedDocument(request) ?? await manuscripts.document(current.id, current.path);
+    return htmlReading.state(current.id, current.path, document);
+  });
+  app.get<{ Params: { id: string }; Querystring: { key?: string } }>('/api/projects/:id/manuscript/html/content', project(), async (request, reply) => {
+    const current = store.project(request.params.id);
+    const html = await htmlReading.content(current.id, String(request.query.key || ''));
+    if (html === null) throw Object.assign(new Error('That HTML conversion is no longer available. Refresh the paper.'), { statusCode: 404 });
+    return reply.type('text/html; charset=utf-8')
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self'; sandbox")
+      .header('Cache-Control', 'private, max-age=31536000, immutable')
+      .send(html);
+  });
+  app.get<{ Params: { id: string }; Querystring: { key?: string; path?: string } }>('/api/projects/:id/manuscript/html/asset', project(), async (request, reply) => {
+    const current = store.project(request.params.id);
+    const asset = await htmlReading.asset(current.id, String(request.query.key || ''), String(request.query.path || ''));
+    if (!asset) throw Object.assign(new Error('That HTML asset is no longer available. Refresh the paper.'), { statusCode: 404 });
+    return reply.type(asset.mime)
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Content-Security-Policy', "default-src 'none'; sandbox")
+      .header('Cache-Control', 'private, max-age=31536000, immutable')
+      .send(asset.body);
   });
   app.get<{ Params: { id: string } }>('/api/projects/:id/git', project(), request => gitStatus(store.project(request.params.id).path));
   // The paper's library: every bibliography entry, its problems, its online
