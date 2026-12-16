@@ -831,6 +831,11 @@ export interface AnnotationBatch { document: string | null; batch: string; ids: 
 export interface AnnotationBatchResult { changed: string[]; restoredIds?: string[]; failed: { id: string; error: string }[]; annotations: Annotation[] }
 export interface PdfAnnotationImportResult { imported: Annotation[]; updated: Annotation[]; skippedDuplicates: number; skippedOutOfRange: number; totalFound: number }
 export interface Manuscript { git: GitStatus; build: ManuscriptBuild; document?: string; annotations: Annotation[]; inFlightMarks?: InFlightMark[]; noteSections?: NoteSection[]; unplacedSectionNotes?: number; notePageLayouts?: Record<number, PageReadingLayout> }
+// The manuscript converted to HTML for reading (mobile): `key` names the
+// converted output of one source fingerprint, served by the html/content and
+// html/asset routes. While a newer conversion runs, the previous key is
+// served with `stale` set so the reader keeps its place.
+export interface HtmlReadingState { status: 'ready' | 'building' | 'failed' | 'unsupported' | 'unavailable'; key?: string; error?: string; builtAt?: number; stale?: boolean; document?: string }
 // A source file for manual editing, as it is on disk: `revision` names its
 // bytes, so a save refuses when the file changed meanwhile, and `base` is the
 // file at the last commit (null when it has none), to show what changed.
