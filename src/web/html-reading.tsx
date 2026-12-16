@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from './icons.tsx';
 import { errorText, t } from './i18n.ts';
@@ -39,7 +39,10 @@ import './pdf-anchors.css';
 // target from the quote instead. 'exact' is a stamped passage itself.
 export type AnchorPrecision = 'exact' | 'bib' | 'generated' | 'section' | 'quote';
 export interface HtmlAnchor { file: string; lines: [number, number]; kind: string; anchorPrecision?: AnchorPrecision }
-interface Draft { anchor: HtmlAnchor; quote: string; kind?: MarkKind; opened?: number }
+interface Draft { anchor: HtmlAnchor; quote: string; kind?: MarkKind; opened?: number;
+  /** The element(s) tapped/selected/boxed, so the sheet lists the notes
+   *  the unified matcher placed there (see elementForNote). */
+  element?: Element; elements?: Element[]; noteIds?: string[] }
 interface SelectionOffer extends Draft { x: number; y: number }
 export interface HtmlNoteOptions { group?: NoteGroup; stamp?: string; kind?: MarkKind; /** Include the new note in the task, like Enter in the PDF card. */ quote?: boolean; anchorPrecision?: AnchorPrecision }
 export interface HtmlNoteActions {
@@ -107,7 +110,7 @@ th,td{border-color:${line}}
   display:block;overflow-x:auto;overflow-y:hidden;padding:.35em 0;-webkit-overflow-scrolling:touch}
 pre{overflow-x:auto}
 [data-papilot-file][data-papilot-lines]{cursor:pointer;border-radius:4px}
-.ltx_bibitem,.ltx_toc li{cursor:pointer}
+.ltx_bibitem,.ltx_toc li,[data-papilot-note-ids],[data-papilot-notes]{cursor:pointer}
 [data-papilot-file][data-papilot-lines]:active{background:color-mix(in srgb,${accent} 14%,transparent)}
 .papilot-annotated{background:color-mix(in srgb,${accent} 9%,transparent);box-shadow:inset 3px 0 ${accent};padding-left:.45em}
 [data-papilot-notes]::after{content:attr(data-papilot-notes);display:inline-block;margin-left:.5em;padding:.05em .45em;
@@ -269,6 +272,168 @@ function fallbackDraft(doc: Document, element: Element, quoteOverride?: string):
   return { anchor: { ...anchor, anchorPrecision: precision }, quote, element: quoted };
 }
 
+// --- Placing a note on an element of the framed document ---
+// One matcher for every consumer (badge counts, tapping an element, the
+// sheet's existing-notes list, locating a note from the library), so they
+// can never disagree about where a note sits. A note's source lines do
+// not always overlap the element that shows its text: a PDF region over
+// the title anchors to the \maketitle line while the HTML <h1> is stamped
+// with the \title line, and a bib/generated/section note's source is a
+// borrowed neighbour while its quote is the real target (the bibliography
+// entry itself, which is never stamped). So, in order:
+//   1. a stamped passage whose lines overlap the note's source (skipped
+//      first for bib/generated/section notes, whose anchor is borrowed);
+//   2. the element whose text best matches the quote, stamped or not;
+//   3. the stamped passage nearest the source lines in the same file,
+//      so any note with a source is visible and tappable somewhere.
+type NoteLike = Pick<Annotation, 'quote' | 'source' | 'anchorPrecision'>;
+interface Candidate { element: Element; anchor: HtmlAnchor | null; text: string; compact: string; order: number }
+const candidateCache = new WeakMap<Document, Candidate[]>();
+// Case, accents, punctuation and spacing differences (a PDF quote's
+// hyphenation, a heading's numbering) must not defeat the quote match.
+const normalizeText = (value: string) => value.toLowerCase().normalize('NFKD')
+  .replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+function candidatesFor(doc: Document): Candidate[] {
+  const cached = candidateCache.get(doc);
+  if (cached) return cached;
+  const order = new Map<Element, number>();
+  doc.querySelectorAll('*').forEach((item, index) => order.set(item, index));
+  const elements = new Set<Element>([
+    ...doc.querySelectorAll('[data-papilot-file][data-papilot-lines]'),
+    // Unstamped blocks are quote-match targets too: a bibliography entry,
+    // a contents line, the title block. Containers stay out, so a match
+    // lands on the passage itself, not the section around it.
+    ...doc.querySelectorAll(BLOCK + ',caption,.ltx_bibitem,.ltx_title,.ltx_authors,.ltx_date,.ltx_abstract'),
+  ]);
+  const candidates = [...elements].map(element => {
+    // Only the element's own stamp counts: an unstamped bibliography
+    // entry inside a stamped container is still unstamped (anchorOf
+    // would report the container's anchor for it).
+    const anchor = element.matches('[data-papilot-file][data-papilot-lines]') ? anchorOf(element) : null;
+    const raw = element.textContent || '';
+    // A huge container's text only dilutes the quote match (and costs
+    // memory); it stays a candidate for overlap/nearest placement.
+    const text = raw.length <= 6000 ? normalizeText(raw) : '';
+    return { element, anchor, text, compact: text.replace(/ /g, ''), order: order.get(element) ?? 0 };
+  }).filter(candidate => candidate.anchor || candidate.text)
+    .sort((a, b) => a.order - b.order);
+  candidateCache.set(doc, candidates);
+  return candidates;
+}
+const lineGap = (a: [number, number], b: [number, number]) =>
+  overlaps(a, b) ? 0 : Math.min(Math.abs(a[0] - b[1]), Math.abs(b[0] - a[1]));
+function overlapElement(note: NoteLike, candidates: Candidate[]): Element | null {
+  if (!note.source) return null;
+  const hits = candidates.filter(candidate => candidate.anchor
+    && sameFile(candidate.anchor.file, note.source!.file)
+    && overlaps(candidate.anchor.lines, note.source!.lines));
+  if (!hits.length) return null;
+  // A stamped container (a whole section) overlapping only because a
+  // passage inside it does is not where the note sits.
+  const leaf = hits.filter(hit => !hits.some(other => other !== hit && hit.element.contains(other.element)));
+  const pool = leaf.length ? leaf : hits;
+  pool.sort((a, b) => (a.anchor!.lines[1] - a.anchor!.lines[0]) - (b.anchor!.lines[1] - b.anchor!.lines[0])
+    || Math.abs(a.anchor!.lines[0] - note.source!.lines[0]) - Math.abs(b.anchor!.lines[0] - note.source!.lines[0])
+    || a.text.length - b.text.length || a.order - b.order);
+  return pool[0]!.element;
+}
+function quoteElement(note: NoteLike, candidates: Candidate[], preferUnstamped: boolean): Element | null {
+  // A bibliography quote leads with its citation key and a sticky point's
+  // with the tap marker; neither is in the element's text.
+  const quote = normalizeText((note.quote || '').replace(/^\[@[^\]]+\]\s*/, '').replace(/\u2038/g, ' '));
+  const compact = quote.replace(/ /g, '');
+  if (compact.length < 4) return null;
+  let best: Candidate | null = null, bestScore = 0;
+  for (const candidate of candidates) {
+    const text = candidate.compact;
+    if (text.length < 4) continue;
+    let matched = 0;
+    if (text.includes(compact)) matched = compact.length;
+    else if (compact.includes(text)) {
+      // The element's whole text (a heading, say) inside a longer quote.
+      // A short common word inside any quote is not a placement.
+      if (text.length < 8 && text.length * 2 < compact.length) continue;
+      matched = text.length;
+    } else if (compact.length >= 16 && text.includes(compact.slice(0, 24))) {
+      // The quote's opening words in the element; extend to the longest
+      // quote prefix the element carries, so a fuller match scores more.
+      let low = 24, high = compact.length;
+      while (low < high) {
+        const mid = Math.ceil((low + high) / 2);
+        if (text.includes(compact.slice(0, mid))) low = mid; else high = mid - 1;
+      }
+      matched = low;
+    } else continue;
+    if (matched < 4) continue;
+    // Longest matched text wins, weighted by how much of the element it
+    // covers: the entry/heading itself beats a container quoting it, and
+    // a contents line carrying the title loses to the title heading.
+    const coverage = matched / text.length;
+    let score = Math.min(matched, 240) * (0.5 + coverage) + (matched / compact.length) * 10;
+    if (preferUnstamped ? !candidate.anchor : candidate.anchor) score *= 1.02;
+    const gap = candidate.anchor && note.source && sameFile(candidate.anchor.file, note.source.file)
+      ? lineGap(candidate.anchor.lines, note.source.lines) : Infinity;
+    const bestGap = best?.anchor && note.source && sameFile(best.anchor.file, note.source.file)
+      ? lineGap(best.anchor.lines, note.source.lines) : Infinity;
+    if (!best || score > bestScore * 1.01
+      || (score >= bestScore * 0.99 && (gap < bestGap
+        || (gap === bestGap && (candidate.text.length < best.text.length
+          || (candidate.text.length === best.text.length && candidate.order < best.order)))))) {
+      best = candidate; bestScore = Math.max(bestScore, score);
+    }
+  }
+  return best?.element ?? null;
+}
+function elementForNote(note: NoteLike, candidates: Candidate[]): Element | null {
+  const borrowed = Boolean(note.anchorPrecision && note.anchorPrecision !== 'exact');
+  if (borrowed) {
+    // The quote names the real target; the borrowed anchor is only a
+    // fallback when the quoted text is nowhere in this document.
+    return quoteElement(note, candidates, true) ?? overlapElement(note, candidates)
+      ?? nearestElement(note, candidates);
+  }
+  const overlap = overlapElement(note, candidates);
+  if (overlap) {
+    // A container-only overlap (nothing stamped inside it overlaps too)
+    // must not hide a passage the quote names exactly, as with the
+    // title heading stamped from \title under a \maketitle anchor.
+    const containerOnly = [...overlap.querySelectorAll('[data-papilot-file][data-papilot-lines]')].length > 0;
+    if (!containerOnly) return overlap;
+    return quoteElement(note, candidates, false) ?? overlap;
+  }
+  return quoteElement(note, candidates, false) ?? nearestElement(note, candidates);
+}
+function nearestElement(note: NoteLike, candidates: Candidate[]): Element | null {
+  if (!note.source) return null;
+  let best: Candidate | null = null, bestGap = Infinity;
+  for (const candidate of candidates) {
+    if (!candidate.anchor || !sameFile(candidate.anchor.file, note.source.file)) continue;
+    const gap = lineGap(candidate.anchor.lines, note.source.lines);
+    if (gap < bestGap || (gap === bestGap && best
+      && (candidate.anchor.lines[1] - candidate.anchor.lines[0])
+        < (best.anchor!.lines[1] - best.anchor!.lines[0]))) {
+      best = candidate; bestGap = gap;
+    }
+  }
+  return best?.element ?? null;
+}
+/** Every note's element in this document, by note id. */
+function assignNotes(notes: Annotation[], candidates: Candidate[]): Map<string, Element> {
+  const assigned = new Map<string, Element>();
+  for (const note of notes) {
+    const element = elementForNote(note, candidates);
+    if (element) assigned.set(note.id, element);
+  }
+  return assigned;
+}
+/** Notes placed on an element, inside it, or on a container around it. */
+function notesAtElement(notes: Annotation[], assigned: Map<string, Element>, element: Element): Annotation[] {
+  return notes.filter(note => {
+    const placed = assigned.get(note.id);
+    return placed && (placed === element || element.contains(placed) || placed.contains(element));
+  });
+}
+
 function prepareDocument(doc: Document, size: number, wide: boolean, handlers: () => FrameHandlers, frame: () => HTMLIFrameElement | null) {
   doc.documentElement.style.setProperty('--papilot-reading-scale', String(size / 100));
   doc.documentElement.style.setProperty('--papilot-column', wide ? 'none' : '44rem');
@@ -360,7 +525,7 @@ function prepareDocument(doc: Document, size: number, wide: boolean, handlers: (
         const quote = covered.map(element => quoteOf(element)).filter(Boolean).join(' ').slice(0, 500);
         const centre = doc.elementFromPoint((left + right) / 2, (top + bottom) / 2) || covered[0] || doc.body;
         const draft = centre && fallbackDraft(doc, centre, quote || undefined);
-        if (draft) handlers().onRegion(draft, point);
+        if (draft) handlers().onRegion({ ...draft, element: draft.element, elements: covered }, point);
         else handlers().onUnanchored();
         return;
       }
@@ -369,7 +534,7 @@ function prepareDocument(doc: Document, size: number, wide: boolean, handlers: (
         ? { ...first, lines: [Math.min(...anchors.map(item => item.lines[0])), Math.max(...anchors.map(item => item.lines[1]))] as [number, number] }
         : first;
       const quote = leaf.map(element => quoteOf(element)).filter(Boolean).join(' ').slice(0, 500);
-      handlers().onRegion({ anchor, quote }, point);
+      handlers().onRegion({ anchor, quote, element: leaf[0], elements: leaf }, point);
     };
     doc.addEventListener('pointerdown', event => {
       if (handlers().tool() !== 'region' || event.button !== 0) return;
@@ -517,24 +682,40 @@ function prepareDocument(doc: Document, size: number, wide: boolean, handlers: (
       }
       // A marking tool's click on a link must not follow it either.
       if (link) event.preventDefault();
-      // The region tool only marks by dragging a box; a plain tap is not a note.
-      if (handlers().tool() === 'region') return;
       // A tap on a stamped passage opens its note sheet; a live selection is
       // the selection flow's. An unstamped passage (bibliography, contents,
       // page furniture, …) taps through the same flow on a fallback anchor.
       if (doc.getSelection()?.toString().trim()) return;
+      const imageInfo = image ? { image: { src: (image as HTMLImageElement).currentSrc || (image as HTMLImageElement).src, alt: (image as HTMLImageElement).alt || '' } } : {};
+      // An unstamped element carrying a badge (a bibliography entry a
+      // note's quote matched) opens that note's sheet; it must not fall
+      // through to a fresh note on the borrowed anchor, whatever tool is
+      // up. The parent resolves the ids against the shared notes list.
+      const badged = target.closest?.('[data-papilot-note-ids]');
+      const noteIds = badged?.getAttribute('data-papilot-note-ids')?.split(' ').filter(Boolean)
+        .map(id => { try { return decodeURIComponent(id); } catch { return id; } });
+      if (badged && noteIds?.length && !badged.matches('[data-papilot-file][data-papilot-lines]')) {
+        if (handlers().tool() === 'hand') return;
+        const draft = fallbackDraft(doc, badged);
+        if (!draft) { handlers().onUnanchored(); return; }
+        handlers().onTap({ anchor: draft.anchor, quote: draft.quote, element: badged, noteIds, ...point, ...imageInfo });
+        return;
+      }
+      // The region tool only marks by dragging a box; a plain tap is not a note.
+      if (handlers().tool() === 'region') return;
       const stamped = target.closest?.('[data-papilot-file][data-papilot-lines]');
       const anchor = stamped ? anchorOf(stamped) : null;
-      const imageInfo = image ? { image: { src: (image as HTMLImageElement).currentSrc || (image as HTMLImageElement).src, alt: (image as HTMLImageElement).alt || '' } } : {};
       if (stamped && anchor) {
-        handlers().onTap({ anchor, quote: quoteOf(stamped),
+        handlers().onTap({ anchor, quote: quoteOf(stamped), element: stamped,
+          ...(badged === stamped && noteIds?.length ? { noteIds } : {}),
           ...(handlers().tool() === 'point' ? { pointQuote: pointQuoteOf(doc, stamped, event.clientX, event.clientY) } : {}), ...point, ...imageInfo });
         return;
       }
       if (handlers().tool() === 'hand') return;
       const draft = fallbackDraft(doc, target);
       if (!draft) { handlers().onUnanchored(); return; }
-      handlers().onTap({ anchor: draft.anchor, quote: draft.quote,
+      handlers().onTap({ anchor: draft.anchor, quote: draft.quote, element: draft.element,
+        ...(badged === draft.element && noteIds?.length ? { noteIds } : {}),
         // A sticky point quotes around the tap, except on a bibliography
         // entry, whose quote stays the whole entry.
         ...(handlers().tool() === 'point' && draft.anchor.anchorPrecision !== 'bib'
@@ -560,6 +741,7 @@ function prepareDocument(doc: Document, size: number, wide: boolean, handlers: (
       const rect = selection.getRangeAt(0).getBoundingClientRect();
       const box = frame()?.getBoundingClientRect();
       handlers().onSelection({ anchor: anchor || draft!.anchor, quote: anchor ? quote.slice(0, 500) : draft!.quote,
+        element: draft?.element || element?.closest('[data-papilot-file][data-papilot-lines]') || undefined,
         x: (box?.left ?? 0) + rect.left + rect.width / 2, y: (box?.top ?? 0) + rect.top });
     };
     doc.addEventListener('selectionchange', () => { clearTimeout(timer); timer = setTimeout(offerSelection, 250); });
@@ -630,7 +812,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const [showCards, setShowCards] = useState(false);
   // Notes saved here mark their passage at once, before the shared notes
   // list comes back with the source anchor on the saved note.
-  const [savedHere, setSavedHere] = useState<{ key: string; quote: string }[]>([]);
+  const [savedHere, setSavedHere] = useState<{ key: string; quote: string; element?: Element }[]>([]);
   // The same marking tools as the PDF rail, adapted to stamped passages.
   const [tool, setTool] = useState<PdfTool>('select');
   const toolRef = useRef(tool); toolRef.current = tool;
@@ -705,7 +887,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     try {
       await onAnnotate(draft.quote, comment, draft.anchor, shownKey,
         { ...options, anchorPrecision: draft.anchor.anchorPrecision ?? 'exact' });
-      setSavedHere(current => [...current, { key: anchorKey(draft.anchor), quote: draft.quote }]);
+      setSavedHere(current => [...current, { key: anchorKey(draft.anchor), quote: draft.quote, element: draft.element }]);
     } catch (error) { setMarkError(error instanceof Error ? error.message : String(error)); }
   }, [onAnnotate, shownKey]);
   const openDraft = useCallback((next: Draft) => {
@@ -748,6 +930,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     const rect = selection.getRangeAt(0).getBoundingClientRect();
     const box = frame.current?.getBoundingClientRect();
     return { anchor: anchor || draft!.anchor, quote: anchor ? quote.slice(0, 500) : draft!.quote,
+      element: draft?.element || element?.closest('[data-papilot-file][data-papilot-lines]') || undefined,
       x: (box?.left ?? 0) + rect.left + rect.width / 2, y: (box?.top ?? 0) + rect.top };
   }, []);
   const clearFrameSelection = useCallback(() => {
@@ -835,22 +1018,38 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       // The click that ends a Space-hand drag is not a tap.
       if (spaceUsedRef.current && Date.now() - spaceEndedRef.current < 350) return;
       if (toolRef.current === 'select' && tap.image) { setZoom(tap.image); return; }
-      if (toolRef.current === 'select') {
+      // Where notes sit is the unified matcher's call (elementForNote):
+      // the badge's own ids, plus any note it placed on/inside/around
+      // the tapped element.
+      const doc = frame.current?.contentDocument;
+      const at = tap.element && doc && (toolRef.current === 'select' || tap.noteIds?.length)
+        ? notesAtElement(notes, assignNotes(notes, candidatesFor(doc)), tap.element) : [];
+      const placed = notes.filter(note => tap.noteIds?.includes(note.id) || at.includes(note));
+      const unstampedBadged = Boolean(tap.noteIds?.length
+        && tap.anchor.anchorPrecision && tap.anchor.anchorPrecision !== 'exact');
+      if (toolRef.current === 'select' || unstampedBadged) {
         // Select only opens the sheet where notes already sit, listing
-        // them; a plain passage is just deselected, no sheet. A fallback
-        // anchor is borrowed from a neighbour, so only notes quoting this
-        // very text count as sitting here.
+        // them; a plain passage is just deselected, no sheet. An
+        // unstamped badged element (a bibliography entry, say) opens its
+        // note's sheet under any tool instead of starting a new note on
+        // the borrowed anchor.
         const exact = !tap.anchor.anchorPrecision || tap.anchor.anchorPrecision === 'exact';
-        const placed = notes.filter(note => note.source?.file === tap.anchor.file && overlaps(note.source.lines, tap.anchor.lines)
-          && (exact || note.quote === tap.quote));
-        const saved = savedHere.some(entry => entry.key === anchorKey(tap.anchor) && (exact || entry.quote === tap.quote));
+        const saved = savedHere.some(entry => (entry.element && tap.element
+          ? entry.element === tap.element
+          : entry.key === anchorKey(tap.anchor) && (exact || entry.quote === tap.quote)));
         if (placed.length) onSelectNote?.(placed[0]!); else onDeselect?.();
         if ((placed.length || saved) && onAnnotate) {
-          setDraft({ anchor: tap.anchor, quote: tap.quote }); setComment(''); setSaveError(''); setOffer(null);
+          const first = placed[0];
+          setDraft(unstampedBadged && first?.source
+            ? { anchor: { file: first.source.file, lines: first.source.lines, kind: tap.anchor.kind,
+                anchorPrecision: first.anchorPrecision ?? tap.anchor.anchorPrecision },
+              quote: first.quote, element: tap.element, noteIds: tap.noteIds }
+            : { anchor: tap.anchor, quote: tap.quote, element: tap.element, noteIds: tap.noteIds });
+          setComment(''); setSaveError(''); setOffer(null);
         }
         return;
       }
-      if (toolRef.current === 'point') { mark({ anchor: tap.anchor, quote: tap.pointQuote || tap.quote }, 'point', tap); return; }
+      if (toolRef.current === 'point') { mark({ ...tap, quote: tap.pointQuote || tap.quote }, 'point', tap); return; }
       mark(tap, toolRef.current, tap);
     },
     onSelection: next => {
@@ -873,42 +1072,65 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   marksRef.current = { notes, savedHere, cards, active, inFlightMarks, evidence };
 
   // Note counts and changed passages are stamped back onto the framed
-  // document: a note belongs to a passage when its source anchor overlaps.
+  // document. Where each note sits is the unified matcher's call
+  // (elementForNote): overlap, then quote, then nearest stamped passage,
+  // with bib/generated/section notes placed by quote first -- so a
+  // bibliography entry carries its badge even though it is unstamped.
   const syncMarks = useCallback(() => {
     const doc = frame.current?.contentDocument;
     if (!doc?.body) return;
     const { notes: current, savedHere: local, cards: changed, active: activeId, inFlightMarks: flying, evidence: checked } = marksRef.current;
-    for (const element of doc.querySelectorAll('[data-papilot-file][data-papilot-lines]')) {
-      const anchor = anchorOf(element);
-      if (!anchor) continue;
-      const placed = current.filter(note => note.source?.file === anchor.file && overlaps(note.source.lines, anchor.lines));
-      const extra = local.filter(entry => entry.key === anchorKey(anchor) && !placed.some(note => note.quote === entry.quote)).length;
+    const candidates = candidatesFor(doc);
+    const byElement = new Map<Element, Annotation[]>();
+    for (const [id, element] of assignNotes(current, candidates)) {
+      const note = current.find(item => item.id === id)!;
+      byElement.set(element, [...(byElement.get(element) || []), note]);
+    }
+    const flightByElement = new Map<Element, InFlightMark>();
+    for (const mark of flying) {
+      const element = elementForNote(mark.note, candidates);
+      if (element && !flightByElement.has(element)) flightByElement.set(element, mark);
+    }
+    const applyBadge = (element: Element, placed: Annotation[], anchor: HtmlAnchor | null) => {
+      const extra = local.filter(entry => (entry.element && doc.contains(entry.element)
+        ? entry.element === element
+        : anchor !== null && entry.key === anchorKey(anchor))
+        && !placed.some(note => note.quote === entry.quote)).length;
       const count = placed.length + extra;
       element.classList.toggle('papilot-annotated', count > 0);
       if (count > 0) element.setAttribute('data-papilot-notes', `\u270e ${count}`);
       else element.removeAttribute('data-papilot-notes');
-      element.classList.toggle('papilot-changed',
-        changed.some(card => card.file === anchor.file && overlaps(card.lines, anchor.lines)));
+      if (placed.length) element.setAttribute('data-papilot-note-ids',
+        placed.map(note => encodeURIComponent(note.id)).join(' '));
+      else element.removeAttribute('data-papilot-note-ids');
       element.classList.toggle('papilot-active', placed.some(note => note.id === activeId));
       element.classList.toggle('papilot-deleted', placed.some(note => note.kind === 'delete'));
-      const flight = flying.find(mark => mark.note.source?.file === anchor.file && overlaps(mark.note.source.lines, anchor.lines));
+    };
+    const applyFlight = (element: Element) => {
+      const flight = flightByElement.get(element);
       element.classList.toggle('papilot-inflight', Boolean(flight));
       // The pill is a real button so only it opens the task; its label is
       // CSS content, keeping the passage's quoted text clean.
       let pill = element.querySelector(':scope > .papilot-inflight-tag') as HTMLButtonElement | null;
-      if (!flight) pill?.remove();
-      else {
-        if (!pill) {
-          pill = doc.createElement('button');
-          pill.type = 'button';
-          pill.className = 'papilot-inflight-tag';
-          element.prepend(pill);
-        }
-        pill.dataset.task = flight.taskId;
-        pill.dataset.label = '\u25b6 ' + t('Review');
-        pill.title = `${flight.title} \u00b7 ${flightStatus(flight)}`;
-        pill.setAttribute('aria-label', `${t('Review')} \u00b7 ${flight.title} \u00b7 ${flightStatus(flight)}`);
+      if (!flight) { pill?.remove(); return; }
+      if (!pill) {
+        pill = doc.createElement('button');
+        pill.type = 'button';
+        pill.className = 'papilot-inflight-tag';
+        element.prepend(pill);
       }
+      pill.dataset.task = flight.taskId;
+      pill.dataset.label = '\u25b6 ' + t('Review');
+      pill.title = `${flight.title} \u00b7 ${flightStatus(flight)}`;
+      pill.setAttribute('aria-label', `${t('Review')} \u00b7 ${flight.title} \u00b7 ${flightStatus(flight)}`);
+    };
+    for (const element of doc.querySelectorAll('[data-papilot-file][data-papilot-lines]')) {
+      const anchor = anchorOf(element);
+      if (!anchor) continue;
+      applyBadge(element, byElement.get(element) || [], anchor);
+      element.classList.toggle('papilot-changed',
+        changed.some(card => card.file === anchor.file && overlaps(card.lines, anchor.lines)));
+      applyFlight(element);
       // Citation-check marks beside their paragraph, as in the PDF margin:
       // one dot per checked citation, coloured by verdict; clicking opens
       // the same findings the PDF card shows.
@@ -937,6 +1159,20 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         tag.replaceChildren(...marks.flatMap(mark => mark.suggestion ? ['suggested'] : mark.findings.map(finding => finding.verdict))
           .map(verdict => { const dot = doc.createElement('span'); dot.dataset.verdict = verdict; return dot; }));
       }
+    }
+    // Unstamped elements the matcher placed notes on (bibliography
+    // entries, contents lines, the title block) get the same badge and
+    // highlight; ones it no longer places anything on are cleared.
+    const unstamped = new Set<Element>([
+      ...byElement.keys(), ...flightByElement.keys(),
+      ...local.map(entry => entry.element).filter((element): element is Element => Boolean(element && doc.contains(element))),
+      ...doc.querySelectorAll('[data-papilot-note-ids],[data-papilot-notes],.papilot-inflight-tag'),
+    ]);
+    for (const element of unstamped) {
+      const target = element.classList.contains('papilot-inflight-tag') ? element.parentElement : element;
+      if (!target || target.matches('[data-papilot-file][data-papilot-lines]')) continue;
+      applyBadge(target, byElement.get(target) || [], null);
+      applyFlight(target);
     }
   }, []);
   useEffect(() => { syncMarks(); }, [notes, savedHere, cards, shownKey, active, inFlightMarks, evidence, syncMarks]);
@@ -977,7 +1213,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       await onAnnotate(draft.quote, text, draft.anchor, shownKey,
         { ...(draft.kind ? { kind: draft.kind } : {}), ...(action === 'quote' ? { quote: true } : {}),
           anchorPrecision: draft.anchor.anchorPrecision ?? 'exact' });
-      setSavedHere(current => [...current, { key: anchorKey(draft.anchor), quote: draft.quote }]);
+      setSavedHere(current => [...current, { key: anchorKey(draft.anchor), quote: draft.quote, element: draft.element }]);
       closeDraft();
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : String(error));
@@ -1024,10 +1260,27 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     } catch (error) { setSaveError(error instanceof Error ? error.message : String(error)); }
     finally { setBusyNote(''); }
   };
-  // A fallback draft borrows its anchor, so its sheet lists only notes
-  // quoting the same text, not every note on the borrowed passage.
-  const draftNotes = draft ? notes.filter(note => note.source?.file === draft.anchor.file && overlaps(note.source.lines, draft.anchor.lines)
-    && (!draft.anchor.anchorPrecision || draft.anchor.anchorPrecision === 'exact' || note.quote === draft.quote)) : [];
+  // The sheet lists the notes the unified matcher placed on the draft's
+  // element(s) -- not every note overlapping a borrowed anchor, and
+  // including a note placed here by quote or nearest-passage fallback.
+  const draftNotes = useMemo(() => {
+    if (!draft) return [];
+    const doc = frame.current?.contentDocument;
+    if (!doc?.body) return notes.filter(note => draft.noteIds?.includes(note.id));
+    const candidates = candidatesFor(doc);
+    const assigned = assignNotes(notes, candidates);
+    const targets = (draft.elements?.length ? draft.elements : draft.element ? [draft.element] : [])
+      .filter(element => doc.contains(element));
+    if (!targets.length) {
+      // A draft with no element (restored, or its document rebuilt) is
+      // placed by the same matcher from its anchor and quote.
+      const placed = elementForNote({ quote: draft.quote, anchorPrecision: draft.anchor.anchorPrecision,
+        source: { file: draft.anchor.file, lines: draft.anchor.lines } }, candidates);
+      if (placed) targets.push(placed);
+    }
+    return notes.filter(note => draft.noteIds?.includes(note.id)
+      || targets.some(target => notesAtElement([note], assigned, target).length));
+  }, [draft, notes]);
 
   useEffect(() => {
     let cancelled = false, timer: ReturnType<typeof setTimeout> | undefined;
@@ -1231,16 +1484,13 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   // Sidebar/library click: scroll the note's passage into view and flash it.
   const locateNote = useCallback((note: Annotation) => {
     const doc = frame.current?.contentDocument;
-    if (!doc || !note.source) return;
-    for (const element of doc.querySelectorAll('[data-papilot-file][data-papilot-lines]')) {
-      const anchor = anchorOf(element);
-      if (anchor && anchor.file === note.source.file && overlaps(anchor.lines, note.source.lines)) {
-        goElement(element);
-        element.classList.add('papilot-active');
-        setTimeout(() => syncMarks(), 1600);
-        return;
-      }
-    }
+    if (!doc?.body) return;
+    // The same element its badge sits on, however it was matched there.
+    const element = elementForNote(note, candidatesFor(doc));
+    if (!element) return;
+    goElement(element);
+    element.classList.add('papilot-active');
+    setTimeout(() => syncMarks(), 1600);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [syncMarks]);
   useEffect(() => {
