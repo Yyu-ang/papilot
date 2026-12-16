@@ -101,6 +101,7 @@ import { FavoriteModelsContext, favoriteShortcutIndex, pickerShortcutCommand, to
 import { PermissionOptions } from './task-permissions.tsx';
 import { TaskFlight, type TaskFlightData } from './task-flight.tsx';
 import { returnNotes } from './note-flight.ts';
+import { hasPdfAnchor } from './note-marks.ts';
 import { UsageSummary, type RefreshUsage } from './usage.tsx';
 import { dispatchRegisteredChangesUndo, dispatchRegisteredReviewUndo, useUndoRouter, type UndoDirection, type UndoResult } from './undo-router.ts';
 import { NOTE_RETURN_HISTORY, NoteResultsProvider } from './note-results.tsx';
@@ -530,7 +531,7 @@ function GitWorkspace({ projectId, navigation, git, onStatus, onCompare, resolve
 const actionable = (note: Annotation) => Boolean(note.comment.trim()) || note.kind === 'delete';
 function noteWhere(note: Annotation) {
   const source = note.source ? `${note.source.file}:${note.source.lines[0]}${note.source.lines[1] !== note.source.lines[0] ? `–${note.source.lines[1]}` : ''}` : '';
-  if (isMarkdownAnnotation(note)) return source || t('Document');
+  if (isMarkdownAnnotation(note) || !hasPdfAnchor(note)) return source || t('Document');
   return t('Page {n}', { n: note.page + 1 }) + (source ? ` · ${source}` : '');
 }
 
@@ -681,10 +682,10 @@ function useNoteCards(notes: Annotation[] | undefined, actions: NoteActions, onE
         row?.querySelector<HTMLButtonElement>('.group-select'))?.focus({ preventScroll: true });
     });
   }
-  const card = (note: Annotation, index: number, { currentKey, active, inTask, onShow, onToggle }: { currentKey?: string; active?: string; inTask?: boolean; onShow: (note: Annotation) => void; onToggle: () => void }) => <li key={note.id} data-note={note.id} data-selected={actions.selection.has(note.id)} className={(note.aiReview ? 'review-suggestion ' : '') + (active === note.id ? 'active ' : '') + (note.key !== currentKey ? 'stale' : '')}>
+  const card = (note: Annotation, index: number, { currentKey, active, inTask, showable, onShow, onToggle }: { currentKey?: string; active?: string; inTask?: boolean; showable?: (note: Annotation) => boolean; onShow: (note: Annotation) => void; onToggle: () => void }) => <li key={note.id} data-note={note.id} data-selected={actions.selection.has(note.id)} className={(note.aiReview ? 'review-suggestion ' : '') + (active === note.id ? 'active ' : '') + (note.key !== currentKey ? 'stale' : '')}>
     <PdfNoteCard inline inTask={inTask} note={note} number={index + 1} index={0} total={1} selected={actions.selection.has(note.id)} busy={actions.sending || busyNotes.some(item => item.id === note.id)} error={errors[note.id] || ''}
       draft={drafts[note.id]?.value ?? null} onDraftChange={value => { draft(note.id, value); if (value !== null && drafts[note.id] === undefined) clearError(note.id); }}
-      header={<div className="note-card-context"><div className="note-head"><button type="button" className="note-number" aria-label={note.aiReview ? t('Show suggestion {n} on the page', { n: index + 1 }) : t('Show note {n} on the page', { n: index + 1 })} disabled={note.key !== currentKey} onClick={() => onShow(note)}>{index + 1}</button><span className="note-where">{noteWhere(note)}{note.aiReview ? ' · ' + agentLabel(note.aiReview.agent) : note.author ? ' · ' + t('from {name}', { name: note.author.name }) : ''}</span></div><NoteQuote text={note.quote} kind={note.kind}/></div>}
+      header={<div className="note-card-context"><div className="note-head"><button type="button" className="note-number" aria-label={note.aiReview ? t('Show suggestion {n} on the page', { n: index + 1 }) : t('Show note {n} on the page', { n: index + 1 })} disabled={!(showable ? showable(note) : note.key === currentKey)} onClick={() => onShow(note)}>{index + 1}</button><span className="note-where">{noteWhere(note)}{note.aiReview ? ' · ' + agentLabel(note.aiReview.agent) : note.author ? ' · ' + t('from {name}', { name: note.author.name }) : ''}</span></div><NoteQuote text={note.quote} kind={note.kind}/></div>}
       onGroupChange={isTaskReviewNote(note) ? undefined : group => void regroup(note, group)} onToggle={onToggle} onDismiss={() => void remove(note)}
       onSave={(comment, action) => save(note, comment, action === 'quote' ? onToggle : undefined)}>
       {note.key !== currentKey && <NotePlacementWarning/>}
@@ -713,7 +714,7 @@ function noteSortLabel(mode: NoteSortMode) {
 
 interface NotesHandle { save: () => Promise<boolean> }
 interface NotesImportAction { busy: boolean; notice: string; onImport: () => void; onDismissNotice: () => void }
-function NotesPanel({ notes, sections = [], pageLayouts, currentKey, active, actions, importNotes, onShow, onAdded, onClose, controller }: { sections?: NoteSection[]; pageLayouts?: Record<number, PageReadingLayout>; notes: Annotation[]; currentKey?: string; active: string; actions: NoteActions; importNotes?: NotesImportAction; onShow: (note: Annotation) => void; onAdded: () => void; onClose: () => void; controller: React.Ref<NotesHandle> }) {
+function NotesPanel({ notes, sections = [], pageLayouts, currentKey, active, actions, importNotes, onShow, showable, onAdded, onClose, controller }: { sections?: NoteSection[]; pageLayouts?: Record<number, PageReadingLayout>; notes: Annotation[]; currentKey?: string; active: string; actions: NoteActions; importNotes?: NotesImportAction; onShow: (note: Annotation) => void; showable?: (note: Annotation) => boolean; onAdded: () => void; onClose: () => void; controller: React.Ref<NotesHandle> }) {
   const list = useRef<HTMLElement>(null);
   const cards = useNoteCards(notes, actions, actions.onEditing);
   const [clearTarget, setClearTarget] = useState<AnnotationBatch | null>(null);
@@ -752,7 +753,7 @@ function NotesPanel({ notes, sections = [], pageLayouts, currentKey, active, act
   const batch = actions.batch, clearDisabled = !batch || batch.disabled || selectionLocked || (!batch.uncertain && !clearable.length);
   const clearLabel = batch?.uncertain ? t('Retry clearing annotations…') : t('Clear all annotations…');
   const unplacedSuggestions = notes.filter(note => note.aiReview && note.key !== currentKey);
-  const renderNote = (note: Annotation, index: number) => cards.card(note, index, { currentKey, active, onShow, onToggle: () => toggle(note) });
+  const renderNote = (note: Annotation, index: number) => cards.card(note, index, { currentKey, active, showable, onShow, onToggle: () => toggle(note) });
   return <>
     <div className="pdf-reading-notes-head">
       <strong>{t('My notes')}</strong>
@@ -785,7 +786,7 @@ function NotesPanel({ notes, sections = [], pageLayouts, currentKey, active, act
       const count = entries.filter(({ note }) => actions.selection.has(note.id)).length;
       return <GroupCard key={group} group={group} count={entries.length} onRegroup={next => void cards.regroupMany(entries.map(({ note }) => note), next)} regroupDisabled={selectionLocked} active={actions.group === group || entries.some(({ note }) => note.id === active)} selection={{ count, disabled: selectionLocked, toggle: () => actions.selection.set(entries.map(({ note }) => note.id), count !== entries.length) }}>
       <ol className="group-references">{entries.map(({ note, index }) => cards.drafts[note.id] ? renderNote(note, index) : <li className={'group-location note-card' + (note.id === active ? ' active' : '')} key={note.id} data-note={note.id} data-selected={actions.selection.has(note.id)}>
-        <button type="button" className="note-number" aria-label={t('Show note {n} on the page', { n: index + 1 })} disabled={note.key !== currentKey} onClick={() => onShow(note)}>{index + 1}</button>
+        <button type="button" className="note-number" aria-label={t('Show note {n} on the page', { n: index + 1 })} disabled={!(showable ? showable(note) : note.key === currentKey)} onClick={() => onShow(note)}>{index + 1}</button>
         <div className="group-location-target"><blockquote>{note.quote || t('Marked region')}</blockquote>{(note.comment || note.kind === 'delete' || note.stamp) && <p className="task-note-comment">{note.stamp && <span className="pdf-note-stamp"><Icon name="spark" size={12}/>{note.stamp}</span>}{markText(note)}</p>}<span>{noteWhere(note)}</span>{note.key !== currentKey && <NotePlacementWarning/>}</div>
         <div className="group-note-tools">
           <GroupPicker forNote value={note.group ?? null} onChange={next => void cards.regroup(note, next)} disabled={selectionLocked}/>
@@ -816,7 +817,7 @@ function NotesPanel({ notes, sections = [], pageLayouts, currentKey, active, act
 // The composer receives only attachments the author explicitly chose in the PDF.
 // Each one is the same card as in My notes: click the text or ✏️ to edit it,
 // 🗑 deletes it (⌘Z brings it back), and × takes it out of the task.
-function TaskNotes({ notes, currentKey, actions, onShow, controller, cards }: { notes: Annotation[]; currentKey?: string; actions: NoteActions; onShow: (note: Annotation) => void; controller: React.Ref<NotesHandle>; cards: ReturnType<typeof useNoteCards> }) {
+function TaskNotes({ notes, currentKey, actions, onShow, showable, controller, cards }: { notes: Annotation[]; currentKey?: string; actions: NoteActions; onShow: (note: Annotation) => void; showable?: (note: Annotation) => boolean; controller: React.Ref<NotesHandle>; cards: ReturnType<typeof useNoteCards> }) {
   const panel = useRef<HTMLElement>(null);
   const chosen = notes.filter(note => actions.selection.has(note.id));
   // Saving can outlive this view; drafts, failures and busy state live in App.
@@ -832,8 +833,8 @@ function TaskNotes({ notes, currentKey, actions, onShow, controller, cards }: { 
     actions.selection.set(list.map(note => note.id), false);
   };
   // Show each selected passage with its individual comment and group context.
-  const reference = (note: Annotation, index: number) => cards.drafts[note.id] ? cards.card(note, index, { currentKey, inTask: true, onShow, onToggle: () => putBack([note]) }) : <li key={note.id} data-note={note.id} className="task-note-reference">
-    <div className="note-head"><button type="button" className="note-number" aria-label={note.aiReview ? t('Show suggestion {n} on the page', { n: index + 1 }) : t('Show note {n} on the page', { n: index + 1 })} disabled={note.key !== currentKey} onClick={() => onShow(note)}>{index + 1}</button><span className="note-where">{noteWhere(note)}</span>{!isTaskReviewNote(note) && <>
+  const reference = (note: Annotation, index: number) => cards.drafts[note.id] ? cards.card(note, index, { currentKey, inTask: true, showable, onShow, onToggle: () => putBack([note]) }) : <li key={note.id} data-note={note.id} className="task-note-reference">
+    <div className="note-head"><button type="button" className="note-number" aria-label={note.aiReview ? t('Show suggestion {n} on the page', { n: index + 1 }) : t('Show note {n} on the page', { n: index + 1 })} disabled={!(showable ? showable(note) : note.key === currentKey)} onClick={() => onShow(note)}>{index + 1}</button><span className="note-where">{noteWhere(note)}</span>{!isTaskReviewNote(note) && <>
       <GroupPicker forNote value={note.group ?? null} disabled={selectionLocked} onChange={next => void cards.regroup(note, next)}/>
       <NoteEditButton grouped number={index + 1} disabled={selectionLocked} onEdit={event => cards.editGrouped(note, event.currentTarget)}/>
     </>}<TaskRemoveButton number={index + 1} ai={Boolean(note.aiReview)} disabled={selectionLocked} onClick={() => putBack([note])}/></div>
@@ -852,7 +853,7 @@ function TaskNotes({ notes, currentKey, actions, onShow, controller, cards }: { 
         <ol className="task-note-list">{selected.map(({ note, index }) => reference(note, index))}</ol>
       </GroupCard>;
     })}
-    <ol className="task-note-list task-note-cards">{notes.map((note, index) => !note.group && actions.selection.has(note.id) && cards.card(note, index, { currentKey, inTask: true, onShow, onToggle: () => putBack([note]) }))}</ol>
+    <ol className="task-note-list task-note-cards">{notes.map((note, index) => !note.group && actions.selection.has(note.id) && cards.card(note, index, { currentKey, inTask: true, showable, onShow, onToggle: () => putBack([note]) }))}</ol>
     {cards.undo(selectionLocked)}
     {orphanErrors.map(([id, error]) => <p key={id} className="inline-error" role="alert">{error}</p>)}
   </section>;
@@ -964,7 +965,17 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
   const [htmlLocate, setHtmlLocate] = useState<{ id: string; at: number } | null>(null);
   const htmlView = useRef<HtmlReadingHandle>(null);
   useEffect(() => { if (notesRequest) { showMode('pdf'); setReadingNotes(true); } }, [notesRequest]);
-  useEffect(() => { if (returnedPlace) showMode('pdf'); }, [returnedPlace]);
+  const returnedHandled = useRef('');
+  useEffect(() => {
+    if (!returnedPlace || returnedHandled.current === returnedPlace) return;
+    const note = notes.find(item => item.id === returnedPlace);
+    if (!note && !notes.length) return; // annotations not loaded yet
+    returnedHandled.current = returnedPlace;
+    const document = build?.document ?? data?.document;
+    if (note && !hasPdfAnchor(note) && note.source && document && /\.tex$/i.test(document)) {
+      showMode('html'); setHtmlLocate({ id: note.id, at: Date.now() }); onPlaceShown(note.id);
+    } else showMode('pdf');
+  }, [returnedPlace, notes, build?.document, data?.document]);
   const notesPanel = useRef<NotesHandle>(null);
   const markdownDoc = Boolean(project.origin || (build?.document && isMarkdown(build.document)));
   const typstLiveUrl = useTypstLivePreview({ projectId: project.id, document: build?.document, buildKey: build?.key, draft: source.draft, token });
@@ -1047,14 +1058,18 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
   const isPhone = useMedia('(max-width: 680px)');
   const phone = () => window.matchMedia('(max-width: 680px)').matches;
   async function show(note: Annotation) {
-    if (mode === 'html' && note.source) {
+    // The HTML view locates by source lines, so it also serves a note whose
+    // PDF anchor is still the placeholder or belongs to an older build;
+    // a note placed on the current PDF stays in PDF mode.
+    if (!markdownDoc && latexDoc && note.source && (mode === 'html' || !hasPdfAnchor(note) || note.key !== build?.key)) {
       if (!await closeReadingNotes()) return;
+      setMode('html');
       setActive(note.id);
       setHtmlLocate({ id: note.id, at: Date.now() });
       if (phone()) setView('pdf');
       return;
     }
-    if (note.key !== build?.key || !await closeReadingNotes()) return;
+    if (note.key !== build?.key || (!markdownDoc && !hasPdfAnchor(note)) || !await closeReadingNotes()) return;
     setMode('pdf');
     setActive(note.id);
     if (phone()) setView('pdf');
@@ -1064,7 +1079,7 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
     if (!await closeReadingNotes()) return;
     showPanel('task', true);
   }
-  const readingNotesPanel = readingNotes && <><div aria-hidden="true" className="pdf-reading-notes-scrim" onClick={() => void closeReadingNotes()}/><aside className="pdf-reading-notes" style={libraryPlace()} aria-label={t('PDF note library')}><NotesPanel key={project.id + ':' + (manuscriptDocument(data) || '')} controller={notesPanel} notes={notes} sections={data?.noteSections} pageLayouts={data?.notePageLayouts} currentKey={build?.key} active={active} actions={actions} importNotes={!markdownDoc && build?.key ? importNotes : undefined} onShow={show} onAdded={() => void reviewAddedNotes()} onClose={() => void closeReadingNotes()}/></aside></>;
+  const readingNotesPanel = readingNotes && <><div aria-hidden="true" className="pdf-reading-notes-scrim" onClick={() => void closeReadingNotes()}/><aside className="pdf-reading-notes" style={libraryPlace()} aria-label={t('PDF note library')}><NotesPanel key={project.id + ':' + (manuscriptDocument(data) || '')} controller={notesPanel} notes={notes} sections={data?.noteSections} pageLayouts={data?.notePageLayouts} currentKey={build?.key} active={active} actions={actions} importNotes={!markdownDoc && build?.key ? importNotes : undefined} onShow={show} showable={note => note.key === build?.key || Boolean(latexDoc && note.source)} onAdded={() => void reviewAddedNotes()} onClose={() => void closeReadingNotes()}/></aside></>;
   return <>
     {mode === 'html' && latexDoc ? <section ref={pages} className="manuscript-pages" aria-label={t('HTML reading view')}>
       <HtmlReading ref={htmlView} projectId={project.id} place={place} buildKey={build?.key} lead={switcher} tools={pdfTools} onBackToPdf={() => setMode('pdf')}
@@ -1082,7 +1097,7 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
           // A note already placed on this passage lands on its PDF mark;
           // otherwise the PDF opens with the source at the passage's lines,
           // which is the closest place the HTML anchor can name.
-          const placed = notes.find(note => note.key === build?.key && note.source?.file === anchor.file
+          const placed = notes.find(note => note.key === build?.key && hasPdfAnchor(note) && note.source?.file === anchor.file
             && note.source.lines[0] <= anchor.lines[1] && anchor.lines[0] <= note.source.lines[1]);
           setMode('pdf');
           if (phone()) setView('pdf');
@@ -3347,7 +3362,7 @@ function App() {
   const panelTabs: PanelTab[] = panelsShown && project ? [
     { id: NEW_TASK, label: t('New task'), icon: 'compose', pinned: true, keep: true, attributes: { 'data-task-home': '' },
       badge: noteSelection.selected.length > 0 ? <span className="count" aria-hidden="true">{noteSelection.selected.length}</span> : undefined,
-      content: newTaskPanel(<TaskNotes key={project.id} cards={taskCards} controller={taskNotes} notes={shownManuscript?.annotations || []} currentKey={shownManuscript?.build.key} actions={noteActions} onShow={showManuscriptNote}/>) },
+      content: newTaskPanel(<TaskNotes key={project.id} cards={taskCards} controller={taskNotes} notes={shownManuscript?.annotations || []} currentKey={shownManuscript?.build.key} actions={noteActions} onShow={showManuscriptNote} showable={note => note.key === shownManuscript?.build.key || Boolean(note.source && /\.tex$/i.test(shownManuscript?.build.document || ''))}/>) },
     ...sourceTab(manuscriptSource, SOURCE),
     ...task ? sourceTab(taskSource, TASK_SOURCE, taskSource.tab ? `${taskSource.tab.file} · ${task.title}` : undefined) : [],
     ...currentBrowserTabs.map(item => {

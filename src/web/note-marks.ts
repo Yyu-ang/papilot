@@ -5,6 +5,22 @@ import { groupName } from './note-groups.tsx';
 
 export type Rect = Annotation['rect'];
 
+// A note made in the HTML reading view (or on a Markdown document) is stored
+// with a placeholder PDF anchor — page 0 and the full-width hairline
+// [0, 0, 1, 0.001] — until the server places it on the PDF as well. That
+// placeholder is not a place on page 1: the PDF view must not draw a mark,
+// a number tag or a card for it, and jumps must go to the source anchor
+// instead. A real anchor the server derived from the source (however
+// approximate) has ordinary geometry and is drawn like any PDF-made note,
+// under the same number the note list and the HTML view give it.
+export function hasPdfAnchor(note: Pick<Annotation, 'page' | 'rect' | 'rects'> & { anchorPrecision?: string }): boolean {
+  if (note.anchorPrecision === 'none') return false;
+  if (!Number.isInteger(note.page) || note.page < 0) return false;
+  if (note.rects?.length) return true;
+  const [left, top, right, bottom] = note.rect;
+  return !(note.page === 0 && left <= 0.001 && top <= 0.001 && right >= 0.999 && bottom <= 0.002);
+}
+
 // Number tags sit in the page margin level with the first marked line, on the
 // side nearer the mark. Narrow pages stack colliding numbers down the margin;
 // wider pages have room for named quick notes and horizontal groups.
