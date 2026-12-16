@@ -6,6 +6,7 @@ import type { HtmlReadingState } from '../shared.ts';
 import { DATA } from './paths.ts';
 import { documentFormat } from './paper-format.ts';
 import { parse, serialize, type DefaultTreeAdapterMap } from 'parse5';
+import { annotateHtmlAnchors, buildHtmlSourceIndex, type HtmlSourceIndex } from './html-anchors.ts';
 
 // HTML reading mode: the LaTeX manuscript converted to HTML+MathML by
 // latexml-oxide, so a phone can read it as flowing text instead of PDF
@@ -134,7 +135,7 @@ function rewriteReference(value: string, assetUrl: (relpath: string) => string):
 const REMOVED_ELEMENTS = new Set(['script', 'iframe', 'object', 'embed', 'base', 'form', 'button', 'input', 'isindex', 'select', 'textarea']);
 const URL_ATTRIBUTES = new Set(['href', 'src', 'xlink:href', 'action', 'formaction', 'poster']);
 
-export function sanitizeHtml(html: string, assetUrl: (relpath: string) => string): string {
+export function sanitizeHtml(html: string, assetUrl: (relpath: string) => string, anchors?: HtmlSourceIndex): string {
   const document = parse(html);
   const visit = (node: DefaultTreeAdapterMap['node']) => {
     if (!('childNodes' in node)) return;
@@ -148,7 +149,9 @@ export function sanitizeHtml(html: string, assetUrl: (relpath: string) => string
     });
     for (const child of node.childNodes) {
       if ('tagName' in child) {
-        child.attrs = child.attrs.filter(attr => !/^on/i.test(attr.name));
+        // Anchor attributes are Papilot's own, injected below from the
+        // source; a converter emitting them must not spoof a location.
+        child.attrs = child.attrs.filter(attr => !/^on/i.test(attr.name) && !/^data-papilot-/i.test(attr.name));
         for (const attr of child.attrs) {
           if (URL_ATTRIBUTES.has(attr.name)) {
             attr.value = DANGEROUS_URL.test(attr.value) ? '#' : rewriteReference(attr.value, assetUrl);
@@ -171,6 +174,9 @@ export function sanitizeHtml(html: string, assetUrl: (relpath: string) => string
     }
   };
   visit(document);
+  // Anchors go in after sanitizing, so they survive it by construction and
+  // the sanitizer never has to whitelist them.
+  if (anchors) annotateHtmlAnchors(document, anchors);
   return serialize(document);
 }
 
@@ -356,12 +362,36 @@ export class HtmlReading {
       `/api/projects/${encodeURIComponent(projectId)}/manuscript/html/asset?key=${key}&path=${encodeURIComponent(relpath)}`;
   }
 
-  /** One finished conversion as a servable document, or null. */
-  async content(projectId: string, key: string): Promise<string | null> {
+  /** One finished conversion as a servable document, or null. With the
+   *  paper's root, block elements carry source anchors matched against the
+   *  current sources; anchoring failure never blocks reading. */
+  async content(projectId: string, key: string, root?: string): Promise<string | null> {
     const dir = this.buildDir(projectId, key);
     if (!dir) return null;
     const html = await fs.promises.readFile(path.join(dir, 'index.html'), 'utf8').catch(() => null);
-    return html === null ? null : sanitizeHtml(html, this.assetUrl(projectId, key));
+    if (html === null) return null;
+    let anchors: HtmlSourceIndex | undefined;
+    if (root) {
+      try {
+        const meta = JSON.parse(await fs.promises.readFile(path.join(dir, 'meta.json'), 'utf8')) as BuildMeta;
+        if (meta.key === key && meta.projectId === projectId && meta.document)
+          anchors = buildHtmlSourceIndex(root, meta.document);
+      } catch { /* unanchored reading beats no reading */ }
+    }
+    return sanitizeHtml(html, this.assetUrl(projectId, key), anchors);
+  }
+
+  /** The root document one finished conversion was built from, when the
+   *  key names a conversion of this paper. A note made in HTML reading
+   *  carries the conversion key when no PDF build exists to name, and its
+   *  document is still known from here. */
+  documentOf(projectId: string, key: string): string | undefined {
+    const dir = this.buildDir(projectId, key);
+    if (!dir) return undefined;
+    try {
+      const meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8')) as BuildMeta;
+      return meta.key === key && meta.projectId === projectId ? meta.document : undefined;
+    } catch { return undefined; }
   }
 
   /** One asset of a finished conversion, or null. Stylesheets have their
