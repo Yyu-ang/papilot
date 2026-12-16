@@ -2521,5 +2521,7 @@
   "Switch document": "Trocar documento",
   "Switch model": "Trocar modelo",
   "View and layout": "Visualização e layout",
-  "Workspace navigation": "Navegação do espaço de trabalho"
+  "Workspace navigation": "Navegação do espaço de trabalho",
+  "This part of the HTML view cannot be annotated yet. Switch to PDF to mark it.": "Esta parte da vista HTML ainda não pode ser anotada. Mude para o PDF para marcá-la.",
+  "Notes are being sent; wait a moment and try again.": "As notas estão sendo enviadas; aguarde um momento e tente novamente."
 }
