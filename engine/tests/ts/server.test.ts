@@ -225,10 +225,8 @@ it("reports the full baseline and both parallel compilations while a review is b
   const seed = vi.spyOn(Builder.prototype, "buildSeed").mockImplementation(function (this: Builder, rev, options) { return this.build(rev, ["full"], null, options); });
   type Progress = import("../../src/types.ts").BuildProgress;
   type Build = import("../../src/types.ts").BuildInfo;
-  const cancelled = new Error("Test ended before the compiler replied");
-  let ended = false;
   const builds: { progress: (value: Progress) => void; resolve: (value: Build) => void; reject: (error: Error) => void }[] = [];
-  vi.spyOn(Builder.prototype, "build").mockImplementation((_rev, _targets, _seed, options) => ended ? Promise.reject(cancelled) : new Promise((resolve, reject) => {
+  vi.spyOn(Builder.prototype, "build").mockImplementation((_rev, _targets, _seed, options) => new Promise((resolve, reject) => {
     builds.push({ progress: options!.progress!, resolve, reject });
   }));
   const job = app.publisher.submit(task.name);
@@ -237,28 +235,22 @@ it("reports the full baseline and both parallel compilations while a review is b
   const built: Build = { key: "seed", tree: "tree", targets: ["full"], root: f.root, cwd: f.root, pdf: "unused.pdf", seconds: 1, warnings: [] };
   // Publishing snapshots the worktree through real Git processes before it
   // reaches this mock; Windows runners can exceed waitFor's one-second default.
-  try {
-    await vi.waitFor(() => expect(builds).toHaveLength(1), { timeout: 45000 });
-    expect(seed).toHaveBeenCalledWith(task.base, expect.objectContaining({ progress: expect.any(Function) }));
-    builds[0].progress(progress);
-    expect(await status()).toMatchObject({ status: "running", phase: "build", createdAt: job.created * 1000, progress: { baseline: progress } });
-    builds[0].resolve(built);
-    await vi.waitFor(() => expect(builds).toHaveLength(3), { timeout: 10000 });
-    builds[1].progress({ ...progress, pages: 5, total: 12 });
-    builds[2].progress({ ...progress, pass: 2, pages: 7, total: 13 });
-    expect((await status()).progress).toEqual({ baseline: { ...progress, pages: 5, total: 12 }, revised: { ...progress, pass: 2, pages: 7, total: 13 } });
-    builds[1].resolve(built);
-    await vi.waitFor(async () => expect((await status()).progress.baseline).toBeUndefined());
-    expect((await status()).progress.revised.pages).toBe(7);
-    builds[2].reject(new Error("Compiler stopped"));
-    await app.publisher.join();
-    expect(await status()).toMatchObject({ status: "failed", error: "Compiler stopped" });
-    expect((await status()).progress).toBeUndefined();
-  } finally {
-    ended = true;
-    for (const build of builds) build.reject(cancelled);
-    await app.publisher.join();
-  }
+  await vi.waitFor(() => expect(builds).toHaveLength(1), { timeout: 10000 });
+  expect(seed).toHaveBeenCalledWith(task.base, expect.objectContaining({ progress: expect.any(Function) }));
+  builds[0].progress(progress);
+  expect(await status()).toMatchObject({ status: "running", phase: "build", createdAt: job.created * 1000, progress: { baseline: progress } });
+  builds[0].resolve(built);
+  await vi.waitFor(() => expect(builds).toHaveLength(3));
+  builds[1].progress({ ...progress, pages: 5, total: 12 });
+  builds[2].progress({ ...progress, pass: 2, pages: 7, total: 13 });
+  expect((await status()).progress).toEqual({ baseline: { ...progress, pages: 5, total: 12 }, revised: { ...progress, pass: 2, pages: 7, total: 13 } });
+  builds[1].resolve(built);
+  await vi.waitFor(async () => expect((await status()).progress.baseline).toBeUndefined());
+  expect((await status()).progress.revised.pages).toBe(7);
+  builds[2].reject(new Error("Compiler stopped"));
+  await app.publisher.join();
+  expect(await status()).toMatchObject({ status: "failed", error: "Compiler stopped" });
+  expect((await status()).progress).toBeUndefined();
 });
 
 it("waits for both failed chapter builds before rebuilding the seed once, with live progress", async () => {

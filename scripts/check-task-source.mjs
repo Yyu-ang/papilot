@@ -154,6 +154,45 @@ try {
   await expect(side.locator('.cm-change-bar'), 'bars mark what the task changed').toHaveCount(3);
   await page.screenshot({ path: 'test-results/task-source-review.png' });
 
+  // Accepting in the review while Task Source is open follows the next change
+  // in the editor without stealing keyboard focus, so Cmd/Ctrl+Z undoes it.
+  await viewer.locator('[data-stop="0"] .change-number').click();
+  await viewer.locator('[data-stop="0"] button.accept').click();
+  await expect.poll(() => app.review.pageState(task.name).decisions.c001).toBe('accepted');
+  await expect(viewer.locator('.change.current')).toHaveAttribute('data-stop', '1');
+  await page.waitForTimeout(150);
+  await expect(field).not.toBeFocused();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => app.review.pageState(task.name).decisions.c001).toBe('pending');
+  await expect(viewer.locator('.change.current')).toHaveAttribute('data-stop', '0');
+
+  // Dragging a quick Delete mark on the PDF while Task Source has an unsaved
+  // edit must not transfer focus to CodeMirror, so Cmd/Ctrl+Z undoes the mark
+  // and leaves the unsaved source edit untouched.
+  await side.locator('.cm-line', { hasText: 'first paragraph' }).click();
+  await page.keyboard.type('DIRTY ');
+  await expect.poll(text).toContain('DIRTY ');
+  const deleteTool = page.locator('.review-marking-rail').getByRole('button', { name: 'Delete', exact: true });
+  await deleteTool.click();
+  await expect(deleteTool).toHaveAttribute('aria-pressed', 'true');
+  const markGlyph = viewer.locator('.change[data-stop="0"] .after .pdf-glyph').first();
+  await expect(markGlyph).toBeVisible();
+  await markGlyph.scrollIntoViewIfNeeded();
+  const glyphBox = await markGlyph.boundingBox();
+  await page.mouse.move(glyphBox.x + 2, glyphBox.y + glyphBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(glyphBox.x + Math.max(4, Math.min(glyphBox.width - 2, 120)), glyphBox.y + glyphBox.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await expect(viewer.locator('.review-note-tag[data-kind="delete"]')).toHaveCount(1);
+  await expect(field).not.toBeFocused();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(viewer.locator('.review-note-tag[data-kind="delete"]')).toHaveCount(0);
+  assert.ok((await text()).includes('DIRTY '), 'undoing a quick mark must not undo an unsaved Task Source edit');
+  await page.locator('.review-marking-rail').getByRole('button', { name: 'Select', exact: true }).click();
+  await side.locator('.cm-line', { hasText: 'DIRTY ' }).click();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(text).not.toContain('DIRTY ');
+
   // The caret on a change makes it the review's current change.
   await side.locator('.cm-line', { hasText: 'third paragraph' }).click();
   await expect(viewer.locator('.change.current')).toHaveAttribute('data-stop', '2');
@@ -312,6 +351,85 @@ try {
     await expect(viewer.getByRole('progressbar', { name: `0 of ${quietTotal} decided`, exact: true })).toBeVisible();
     await viewer.getByRole('button', { name: `Accept all (${quietTotal})`, exact: true }).click();
     await expect.poll(() => Object.values(app.review.pageState(quiet.name).decisions).every(d => d === 'accepted')).toBe(true);
+
+    // Locked Magic pen clicks on an inactive multi-unit card must stamp and undo
+    // the stamp without PdfStrip unit selection stealing focus back to CodeMirror.
+    const fMulti = new Fixture();
+    let engineMulti;
+    try {
+      fMulti.write('paper/main.tex', '\\documentclass{article}\n\\begin{document}\n\\input{sections/method}\n\\end{document}\n');
+      fMulti.write(METHOD, '\\section{First}\nOriginal first paragraph.\n\\newpage\n\\section{Second}\nAlpha original.\nMiddle.\nBeta original.\n');
+      fMulti.repo.run(['add', '-A']); fMulti.repo.run(['commit', '-qm', 'Multi-unit baseline']);
+      const appMulti = fMulti.app(); await appMulti.ready;
+      const multi = appMulti.tasks.create('multi-stamp', 'Multi-unit stamp test', [], ['paper'], true);
+      fMulti.edit(multi, METHOD, 'Original first paragraph.', 'Proposed first paragraph.');
+      fMulti.edit(multi, METHOD, 'Alpha original.', 'Alpha revised.');
+      fMulti.edit(multi, METHOD, 'Beta original.', 'Beta revised.');
+      appMulti.publisher.submit(multi.name); await appMulti.publisher.join();
+      const multiRound = appMulti.review.latestRound(multi.name).number;
+      const multiDetail = appMulti.review.roundDetail(multi.name, multiRound);
+      const multiBlocks = multiDetail.sections.flatMap(section => section.blocks).filter(block => block.kind === 'change');
+      const multiStop = multiBlocks.findIndex(block => block.units.length >= 2 && block.after?.[0]?.marks?.length);
+      assert.ok(multiStop > 0, `expected an inactive multi-unit block with marks, got stop ${multiStop}`);
+      const multiBlock = multiBlocks[multiStop];
+      const multiStrip = multiBlock.after[0];
+      const targetMark = multiStrip.marks.find(mark => multiBlock.units.includes(mark.unit));
+      assert.ok(targetMark, 'expected a selectable mark on the multi-unit strip');
+      engineMulti = createServer(appMulti);
+      await engineMulti.listen({ host: '127.0.0.1', port: 0 });
+      appMulti.url = `http://127.0.0.1:${engineMulti.server.address().port}`;
+      const callMulti = async (route, body) => {
+        const response = await fetch(appMulti.url + route, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Review-Token': appMulti.csrf }, body: JSON.stringify(body) });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || response.statusText);
+        return result;
+      };
+      clients.set(fMulti.root, { url: appMulti.url, token: appMulti.csrf, get: route => callMulti(route), post: (route, body = {}) => callMulti(route, body) });
+      store.saveProject({ id: 'multi-paper', path: fMulti.root, name: 'Multi Paper', createdAt: 3 });
+      store.saveTask({ id: 'multi-stamp', projectId: 'multi-paper', name: multi.name, title: multi.title, instructions: '', worktree: multi.worktree, threadId: null, turnId: null, model: null, status: 'reviewing', deferred: true, createdAt: 4, updatedAt: 4, feedbackCursor: 0, error: null, review: null });
+      await workspace.refresh('multi-stamp');
+      await page.evaluate(() => { localStorage.setItem('papilot:task', 'multi-stamp'); localStorage.setItem('papilot:project', 'multi-paper'); });
+      await page.reload();
+      await expect(viewer.locator('.change.current')).toBeVisible({ timeout: 60000 });
+      await viewer.locator('body').evaluate((_el, payload) => {
+        window.dispatchEvent(new CustomEvent('papilot:note-groups', { detail: payload }));
+      }, { round: multiRound, groups: multiBlock.units.map((unitId, idx) => ({ key: `n${idx + 1}`, units: [unitId] })) });
+      await expect(viewer.locator(`.change[data-stop="${multiStop}"] .unit-chip`)).toHaveCount(multiBlock.units.length);
+      await viewer.locator('.change[data-stop="0"] .source-toggle').click();
+      await expect(field).toBeFocused();
+      await side.locator('.cm-line', { hasText: 'Proposed first' }).click();
+      await page.keyboard.type('DIRTY_MULTI ');
+      await expect.poll(text).toContain('DIRTY_MULTI ');
+      const magicTool = page.locator('.review-marking-rail').getByRole('button', { name: 'Magic pen', exact: true });
+      await magicTool.click();
+      await expect(magicTool).toHaveAttribute('aria-pressed', 'true');
+      await magicTool.focus();
+      await page.keyboard.press('5');
+      await expect(magicTool.locator('.rail-badge')).toHaveText('5');
+      const multiPdfStrip = viewer.locator(`.change[data-stop="${multiStop}"] .after .pdf-strip`).first();
+      await multiPdfStrip.scrollIntoViewIfNeeded();
+      const stripBox = await multiPdfStrip.boundingBox();
+      const [mx0, my0, mx1, my1] = targetMark.rect;
+      const hitX = stripBox.x + (((mx0 + mx1) / 2) / multiStrip.width) * stripBox.width;
+      const hitY = stripBox.y + (((my0 + my1) / 2) / multiStrip.height) * stripBox.height;
+      await page.mouse.click(hitX, hitY);
+      await expect(viewer.locator('.review-note-tag[data-stamp]')).toHaveCount(1);
+      await page.waitForTimeout(150);
+      await expect(field).not.toBeFocused();
+      await page.keyboard.press('ControlOrMeta+z');
+      await expect(viewer.locator('.review-note-tag[data-stamp]')).toHaveCount(0);
+      assert.ok((await text()).includes('DIRTY_MULTI '), 'undoing a locked Magic pen stamp on a multi-unit card must not undo an unsaved Task Source edit');
+      await page.locator('.review-marking-rail').getByRole('button', { name: 'Select', exact: true }).click();
+      await side.locator('.cm-line', { hasText: 'DIRTY_MULTI ' }).click();
+      await page.keyboard.press('ControlOrMeta+z');
+      await expect.poll(text).not.toContain('DIRTY_MULTI ');
+      await side.locator('[data-tab="task-source"] .panel-tab-close').click();
+      await page.evaluate(() => { localStorage.setItem('papilot:task', 'fix-baseline'); localStorage.setItem('papilot:project', 'broken-paper'); });
+      await page.reload();
+    } finally {
+      await engineMulti?.close();
+      await fMulti.close();
+    }
 
     // Open the broken-baseline sourceOnly task inside Papilot: no auto inline
     // source, clear banner + notice, and Show LaTeX source opens workspace editor.

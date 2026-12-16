@@ -1,3 +1,4 @@
+import { pdfBytes } from '../engine/tests/pdf.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -91,7 +92,7 @@ test('location errors distinguish missing IDs, reversed ranges and page boundari
 });
 
 test('a real PDF produces stable line IDs and normalized highlights on the original version', async () => {
-  const captured = await new Manuscripts().snapshotPdf(path.resolve('tests/fixtures/outline.pdf'), 'original-pdf');
+  const captured = await new Manuscripts().snapshotPdf(path.resolve('examples/papilot-paper/preview/main.pdf'), 'original-pdf');
   assert.ok(captured.lines.length > 10);
   assert.equal(new Set(captured.lines.map(line => line.id)).size, captured.lines.length);
   for (const line of captured.lines) {
@@ -119,18 +120,12 @@ test('review output retains large batches, long comments, summaries and complete
 });
 
 test('PDF extraction and agent input preserve manuscripts beyond 180,000 characters', async () => {
-  const mupdf = await import('mupdf'), document = new mupdf.PDFDocument();
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-long-review-'));
   try {
-    const resources = document.addObject(document.newDictionary()), fonts = document.newDictionary();
-    fonts.put('F1', document.addSimpleFont(new mupdf.Font('Times-Roman'))); resources.put('Font', fonts);
     const line = 'This is a complete manuscript line with assumptions and evidence for the review. ';
-    for (let page = 0; page < 50; page++) {
-      const content = `BT /F1 8 Tf 10 TL 20 760 Td ${Array.from({ length: 60 }, (_, index) => `(${page + 1}-${index + 1}: ${line}) Tj T*`).join(' ')} ET`;
-      document.insertPage(-1, document.addPage([0, 0, 600, 800], 0, resources, content));
-    }
+    const pages = Array.from({ length: 50 }, (_, page) => `BT /F1 8 Tf 10 TL 20 760 Td ${Array.from({ length: 60 }, (_, index) => `(${page + 1}-${index + 1}: ${line}) Tj T*`).join(' ')} ET`);
     const pdf = path.join(root, 'long.pdf');
-    fs.writeFileSync(pdf, document.saveToBuffer('').asUint8Array());
+    fs.writeFileSync(pdf, pdfBytes(pages, [600, 800], 'Times-Roman'));
     const captured = await new Manuscripts().snapshotPdf(pdf, 'long-pdf');
     assert.ok(captured.lines.reduce((sum, line) => sum + line.text.length, 0) > 180000);
     assert.equal(captured.lines.length, 3000);
@@ -138,5 +133,5 @@ test('PDF extraction and agent input preserve manuscripts beyond 180,000 charact
     const text = fs.readFileSync(await saveReviewText(root, captured), 'utf8').split('\n');
     assert.equal(text.length, 3001);
     assert.equal(text.at(-2), `${captured.lines.at(-1)!.id}\t${captured.lines.at(-1)!.text}`);
-  } finally { document.destroy(); fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

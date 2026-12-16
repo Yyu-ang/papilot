@@ -119,7 +119,9 @@ try {
       await expect(inspector).toBeVisible();
     }
     // Pressing Escape inside the inspector closes ONLY the inspector, keeping Settings dialog open.
-    await inspector.locator('.collaboration-speed [type="radio"]').first().focus();
+    const speedRadio = inspector.locator('.collaboration-speed [type="radio"]').first();
+    await expect(speedRadio).toBeEnabled();
+    await speedRadio.focus();
     await page.keyboard.press('Escape');
     await expect(inspector).toHaveCount(0);
     await expect(disclosure).toBeVisible();

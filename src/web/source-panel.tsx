@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import type { BuildProblem, ManuscriptBuild, ManuscriptProblems, SourceFile, SourcePlace, SourceSave, TaskSourceSave } from '../shared.ts';
+import type { BuildProblem, ManuscriptBuild, ManuscriptProblems, SourceCompletionContext, SourceFile, SourcePlace, SourceSave, TaskSourceSave } from '../shared.ts';
 import type { PdfHandle, PdfPassage, Rect, Target } from './pdf-view.tsx';
 import type { CurrentChange, ReviewChanges } from '../../engine/src/web/review-events.ts';
 import type { SourceCodeEditor } from './source-codemirror.ts';
@@ -11,6 +11,7 @@ import { isPlayground } from './playground-mode.ts';
 import { findPicked, lineSpan } from './source-match.ts';
 import { personName, usePresence } from './overleaf-presence.ts';
 import { openPopout, type Popout } from './popout-window.ts';
+import { completionModeFor } from '../latex-completions.ts';
 import './source-panel.css';
 
 // Editing the manuscript's LaTeX by hand. A click on the PDF, or a change
@@ -159,6 +160,27 @@ export function useSourceEdit({ api, projectId, taskId, version, build, head, pd
     else setDraft(current => current && (liveAll || current.file === liveFile) ? current : null);
   }, [liveFile, liveAll]);
   const editor = useRef<SourceCodeEditor | null>(null), host = useRef<HTMLDivElement | null>(null);
+  const completions = useRef<SourceCompletionContext | null>(null);
+  const completionRequest = useRef(0);
+  const refreshCompletions = (fromSave = false) => {
+    if (!projectId || isPlayground) return;
+    const owner = ++completionRequest.current, ownerScope = scope;
+    if (fromSave) editor.current?.beginCompletionRefresh();
+    const params = new URLSearchParams();
+    if (taskId) params.set('taskId', taskId);
+    if (build?.document) params.set('document', build.document);
+    const queryString = params.toString();
+    const route = `/projects/${encodeURIComponent(projectId)}/manuscript/completions${queryString ? `?${queryString}` : ''}`;
+    void api<SourceCompletionContext>(route).then(data => {
+      if (completionRequest.current !== owner || currentScope.current !== ownerScope) return;
+      completions.current = data;
+      editor.current?.setCompletions(data);
+    }, () => {
+      if (completionRequest.current === owner && currentScope.current === ownerScope) {
+        editor.current?.discardCompletionRefresh();
+      }
+    });
+  };
   // The file version the editor holds, the scope it belongs to, and what to show once it does.
   const shown = useRef<SourceFile | null>(null), shownScope = useRef(scope), pending = useRef<Reveal | null>(null);
   const request = useRef(0), saving = useRef(false), shownBuild = useRef(build); shownBuild.current = build;
@@ -186,17 +208,27 @@ export function useSourceEdit({ api, projectId, taskId, version, build, head, pd
   };
   useEffect(() => {
     setEdit(null); setDirty(false); setDraft(null); followed.current = ''; request.current++;
+    completions.current = null; completionRequest.current++;
+    editor.current?.setCompletions(null);
     return () => { actions.current.flushDraft(); };
   }, [scope]);
+  const openFile = edit?.file?.file;
+  const needsCompletions = Boolean(openFile) && completionModeFor(openFile) !== 'none';
+  useEffect(() => {
+    if (!needsCompletions) return;
+    refreshCompletions();
+  }, [needsCompletions, scope, build?.workingTree, build?.document, head, version]);
   // Flush any pending unsaved draft before page hide or reload, even within the
   // typing debounce window.
   useEffect(() => {
     const flush = () => actions.current.flushDraft();
     const hidden = () => { if (document.visibilityState === 'hidden') flush(); };
     window.addEventListener('pagehide', flush);
+    window.addEventListener('papilot:playground-reset', flush);
     document.addEventListener('visibilitychange', hidden);
     return () => {
       window.removeEventListener('pagehide', flush);
+      window.removeEventListener('papilot:playground-reset', flush);
       document.removeEventListener('visibilitychange', hidden);
     };
   }, []);
@@ -232,6 +264,7 @@ export function useSourceEdit({ api, projectId, taskId, version, build, head, pd
         onCursor: line => actions.current.line(line), onChangeBar: line => actions.current.line(line),
         onDecide: (changes, action) => reviewing.current?.decide(changes, action),
       });
+      editor.current.setCompletions(completions.current);
       actions.current.sync();
     });
   }).current;
@@ -330,13 +363,11 @@ export function useSourceEdit({ api, projectId, taskId, version, build, head, pd
   async function open(target: Target, shownKey?: string) {
     const key = shownKey ?? build?.key;
     if (!key) return;
-    // The demo has no files to write; it offers the download instead.
-    if (isPlayground) { window.dispatchEvent(new Event('papilot:playground-download')); return; }
     const id = ++request.current;
     const anchor = { page: target.page, rect: target.rect, marks: target.point ? [] : target.rects.length ? target.rects : [target.rect] };
     setEdit(current => ({ ...(current?.file ? current : {}), anchor, state: current?.file ? 'ready' : 'loading', error: undefined, compile: current?.compile }));
     try {
-      const { source } = await api<{ source: SourceFile | null }>(`/projects/${projectId}/manuscript/source/locate`, { key, page: target.page, rect: target.rect, rects: target.rects, quote: target.quote }, undefined, 30000);
+      const { source } = await api<{ source: SourceFile | null }>(`/projects/${projectId}/manuscript/source/locate`, { key, page: target.page, rect: target.rect, rects: target.rects, quote: target.quote, ...(isPlayground && { word: target.word }) }, undefined, 30000);
       if (id !== request.current) return;
       if (!source) { update(current => ({ ...current, state: current.file ? 'ready' : 'missing', error: current.file ? t('No source was found here. Click a line of text instead.') : undefined })); return; }
       const file = normalize(source);
@@ -381,9 +412,10 @@ export function useSourceEdit({ api, projectId, taskId, version, build, head, pd
     const followKey = `${change.stop}:${unit.id}`;
     const current = latest.current, again = followed.current === followKey;
     followed.current = followKey;
-    if (change.from === 'scroll') {
-      // An open editor follows the reading, without taking the keyboard
-      // from the author, and keeps unsaved changes to another file.
+    if (change.from === 'scroll' || change.from === 'advance') {
+      // An open editor follows reading and post-decision auto-advance without
+      // stealing keyboard focus from the review, and keeps unsaved edits to
+      // another file.
       const view = editor.current;
       if (again || !current?.file || !view || view.view.hasFocus || (current.file.file !== unit.file && dirty)) return;
       if (current.file.file === unit.file) { view.reveal(lines, { mark: marking, caret: false, marks: unit.lines }); return; }
@@ -539,6 +571,7 @@ export function useSourceEdit({ api, projectId, taskId, version, build, head, pd
       // Trigger an immediate manuscript refresh so saves made from a task or
       // pop-out window track compilation without waiting for SSE.
       if (compile && here) window.dispatchEvent(new Event('papilot:manuscript'));
+      if (here && completionModeFor(saved.file) !== 'none') refreshCompletions(true);
     } catch (error) { update(value => ({ ...value, saving: false, ...(request.current === owner && currentScope.current === scope ? { error: message(error) } : {}) })); }
     finally { saving.current = false; }
   }
@@ -567,7 +600,9 @@ export function useSourceEdit({ api, projectId, taskId, version, build, head, pd
   // commit, or the task's review moved to a new round: an editor without
   // unsaved changes shows the new version.
   useEffect(() => {
-    const current = latest.current?.file;
+    const { file: current, compile } = latest.current ?? {};
+    if (compile && build?.workingTree && build.workingTree !== compile.tree)
+      update(value => ({ ...value, compile: undefined }));
     if (!current || dirty || saving.current) return;
     const settle = settler();
     void read(current.file).then(file => {
@@ -579,7 +614,7 @@ export function useSourceEdit({ api, projectId, taskId, version, build, head, pd
       if (file.revision !== now.revision || file.base !== now.base || file.round !== now.round || file.reviewed !== now.reviewed || String(file.reverted) !== String(now.reverted) || JSON.stringify(file.worded) !== JSON.stringify(now.worded))
         settle(value => value.file?.file === file.file ? { ...value, file } : value);
     }, () => undefined);
-  }, [build?.tree, head, version]);
+  }, [build?.workingTree, build?.tree, head, version]);
 
   // Follow the build of the last save. It succeeded when its tree compiled,
   // or a newer working tree did: one built after the save began, never the
@@ -598,10 +633,8 @@ export function useSourceEdit({ api, projectId, taskId, version, build, head, pd
       update(value => value.compile?.tree === compile.tree ? { ...value, compile: undefined } : value);
     } else if (build.status === 'failed' && (ours || newerFailure)) {
       void failed(compile.tree);
-    } else if (build.status === 'stopped' && (ours || (build.stoppedAt ?? 0) >= compile.since)) {
-      update(value => value.compile === compile ? { ...value, compile: undefined } : value);
     }
-  }, [build?.status, build?.tree, build?.key, build?.current, build?.builtAt, build?.failedAt, build?.failureId, build?.stoppedAt, edit?.compile?.tree, edit?.compile?.since]);
+  }, [build?.status, build?.tree, build?.key, build?.current, build?.builtAt, build?.failedAt, build?.failureId, edit?.compile?.tree, edit?.compile?.since]);
 
   // The saved lines flash in the PDF and the editor, while the editor still
   // shows the saved file; another file opened since is left as it is. They

@@ -460,7 +460,6 @@ export class Review {
       ...(round.summary.sourceOnly ? { sourceOnly: true } : {}),
       ...(round.summary.markdown ? { markdown: this.markdownSides(round.summary.markdown, round.before, round.after) } : {}),
       builds: round.summary.builds ?? [],
-      ...(round.summary.buildInputs ? { buildInputs: round.summary.buildInputs } : {}),
       files: `/files/${name}/${number}/`,
       ...(round.summary.builds?.length
         ? { build: { key: round.summary.builds.at(-1)!, targets: round.summary.targets ?? ["full"] } }

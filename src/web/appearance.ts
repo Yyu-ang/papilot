@@ -64,13 +64,18 @@ export function appearanceVariables(appearance: Appearance, mode: ColorMode): Re
   const custom = appearance.preset !== 'papilot' || appearance.colors[mode].background || appearance.colors[mode].foreground;
   const customAccent = appearance.preset !== 'papilot' || appearance.accent !== 'default';
   const defaults = dark
-    ? { '--sidebar': '#2c2c2c', '--bg-subtle': '#303030', '--bg-muted': '#383838', '--bg-hover': '#383838', '--bg-active': '#444444', '--canvas': '#1e1e1e', '--raised': '#333333', '--thumb': '#4d4d4d', '--line': '#444444', '--line-strong': '#4d4d4d', '--line-hover': '#5e5e5e', '--text-2': '#b3b3b3', '--text-3': '#8c8c8c' }
-    : { '--sidebar': '#ffffff', '--bg-subtle': '#fafafa', '--bg-muted': '#f5f5f5', '--bg-hover': '#f0f0f0', '--bg-active': '#e6e6e6', '--canvas': '#f5f5f5', '--raised': '#ffffff', '--thumb': '#ffffff', '--line': '#e6e6e6', '--line-strong': '#d9d9d9', '--line-hover': '#c4c4c4', '--text-2': '#5e5e5e', '--text-3': '#8f8f8f' };
+    ? { '--sidebar': '#232325', '--sidebar-hover': 'rgb(255 255 255/.065)', '--sidebar-active': '#343438', '--sidebar-active-shadow': '0 0 .5px rgb(255 255 255/.11),0 1px 2px rgb(0 0 0/.3)', '--field-bg': '#252527', '--bg-subtle': '#303030', '--bg-muted': '#383838', '--bg-hover': '#383838', '--bg-active': '#444444', '--canvas': '#1e1e1e', '--raised': '#333333', '--thumb': '#4d4d4d', '--line': '#444444', '--line-strong': '#4d4d4d', '--line-hover': '#5e5e5e', '--text-2': '#b3b3b3', '--text-3': '#8c8c8c' }
+    : { '--sidebar': '#f7f7f6', '--sidebar-hover': 'rgb(0 0 0/.048)', '--sidebar-active': '#ffffff', '--sidebar-active-shadow': '0 0 .5px rgb(0 0 0/.14),0 1px 2px rgb(0 0 0/.06)', '--field-bg': '#f4f4f3', '--bg-subtle': '#fafafa', '--bg-muted': '#f5f5f5', '--bg-hover': '#f0f0f0', '--bg-active': '#e6e6e6', '--canvas': '#f5f5f5', '--raised': '#ffffff', '--thumb': '#ffffff', '--line': '#e6e6e6', '--line-strong': '#d9d9d9', '--line-hover': '#c4c4c4', '--text-2': '#5e5e5e', '--text-3': '#8f8f8f' };
   const activeAccent = customAccent ? (dark ? mix(accent, '#ffffff', .45) : accent) : (dark ? '#3aa6ff' : '#0b8af0');
   return {
     '--bg': bg, '--text': fg,
     ...(custom ? {
-      '--sidebar': bg, '--raised': dark ? mix(bg, fg, .04) : bg, '--thumb': dark ? mix(bg, fg, .15) : bg, '--bg-subtle': mix(bg, fg, .025), '--bg-muted': mix(bg, fg, .055),
+      '--sidebar': dark ? mix(bg, '#000000', .16) : mix(bg, fg, .028),
+      '--sidebar-hover': dark ? 'rgb(255 255 255/.065)' : 'rgb(0 0 0/.048)',
+      '--sidebar-active': dark ? mix(bg, fg, .08) : bg,
+      '--sidebar-active-shadow': dark ? '0 0 .5px rgb(255 255 255/.11),0 1px 2px rgb(0 0 0/.3)' : '0 0 .5px rgb(0 0 0/.14),0 1px 2px rgb(0 0 0/.06)',
+      '--field-bg': dark ? mix(bg, '#000000', .14) : mix(bg, fg, .048),
+      '--raised': dark ? mix(bg, fg, .04) : bg, '--thumb': dark ? mix(bg, fg, .15) : bg, '--bg-subtle': mix(bg, fg, .025), '--bg-muted': mix(bg, fg, .055),
       '--bg-hover': mix(bg, fg, .09), '--bg-active': mix(bg, fg, .14), '--canvas': mix(bg, dark ? '#000000' : fg, dark ? .24 : .05),
       '--line': mix(bg, fg, .12), '--line-strong': mix(bg, fg, .22), '--line-hover': mix(bg, fg, .32), '--text-2': mix(bg, fg, .76), '--text-3': mix(bg, fg, .58),
     } : defaults),

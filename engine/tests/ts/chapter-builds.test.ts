@@ -4,20 +4,17 @@ import { it, expect, vi } from "vitest";
 import { Builder } from "../../src/core/build.ts";
 import { loadProject, writeSettings } from "../../src/core/config.ts";
 import { which } from "../../src/core/process.ts";
-import { mupdf } from "../../src/render/pdf.ts";
+import { PdfDocument } from "../../src/render/pdf.ts";
 import { Fixture } from "./helpers.ts";
 import { view } from "../../src/core/view.ts";
 import { previewNoteOption } from "../../src/core/option-preview.ts";
 import type { BuildInfo } from "../../src/types.ts";
 const tex = Boolean(which("latexmk") && which("pdflatex"));
 const text = (pdf: string) => {
-  const document = mupdf.Document.openDocument(fs.readFileSync(pdf), "application/pdf");
+  const document = new PdfDocument(pdf);
   try {
-    return Array.from({ length: document.countPages() }, (_, index) => {
-      const page = document.loadPage(index), structured = page.toStructuredText("");
-      try { return structured.asText(); } finally { structured.destroy(); page.destroy(); }
-    }).join(" ").replace(/\s+/g, " ");
-  } finally { document.destroy(); }
+    return Array.from({ length: document.length }, (_, index) => document.page(index).text()).join(" ").replace(/\s+/g, " ");
+  } finally { document.close(); }
 };
 const runs = (build: BuildInfo) => {
   const log = fs.readFileSync(path.join(path.dirname(build.root), "latexmk.log"), "utf8");

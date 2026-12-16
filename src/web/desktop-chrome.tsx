@@ -1,8 +1,7 @@
 import './desktop-chrome.css';
 import { createPortal } from 'react-dom';
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { language, t, useLanguage } from './i18n.ts';
-import { Icon } from './icons.tsx';
+import type { ReactNode } from 'react';
+import { t } from './i18n.ts';
 import type { TypelessStatus } from '../../desktop/typeless-control.ts';
 import type { WindowButton, WindowButtons } from '../../desktop/window-buttons.ts';
 
@@ -14,19 +13,17 @@ declare global {
       typelessShortcut?(inputId: string): Promise<TypelessStatus>;
       chooseDirectory?(): Promise<string | null>;
       overleafSignIn?(origin: string): Promise<string | null>;
-      reconnectSsh?(): Promise<boolean>;
-      onSshReconnected?(listener: () => void): () => void;
-      openEnvironment?(appearance?: { locale: string; dark: boolean }): Promise<void>;
-      setEnvironmentAppearance?(appearance: { locale: string; dark: boolean }): void;
+      openEnvironment?(): Promise<void>;
       environment?(): Promise<string>;
       onOpenSettings?(listener: (page?: string) => void): () => void;
-      onOpenFolder?(listener: (folder?: string) => void): () => void;
+      onOpenFolder?(listener: (folder: string) => void): () => void;
       takeNewPaper?(): Promise<{ id: string; version: string } | null>;
       onNewPaper?(listener: () => void): () => void;
       notify?(alert: { taskId: string | null; title: string; body: string; sound: boolean }): Promise<boolean>;
       onOpenTask?(listener: (taskId: string) => void): () => void;
       setZoom?(factor: number): void;
       onZoom?(listener: (direction: 'in' | 'out' | 'reset') => void): () => void;
+      onNavigate?(listener: (direction: 'back' | 'forward') => void): () => void;
     };
   }
 }
@@ -51,73 +48,7 @@ if (layout) {
 // The desktop app opens papers in place, as folders from the system picker.
 // Nothing is typed, uploaded or copied.
 export const nativeFolders = Boolean(window.papilotDesktop?.chooseDirectory);
-export const sshDesktop = Boolean(window.papilotDesktop?.reconnectSsh);
 export const chooseDirectory = () => window.papilotDesktop!.chooseDirectory!();
-export const openDesktopEnvironment = () => window.papilotDesktop?.openEnvironment?.({
-  locale: language(), dark: document.documentElement.dataset.theme === 'dark',
-});
-
-type EnvironmentStatus = { name: string; kind?: 'ssh' | 'wsl'; latency?: number | null };
-const DesktopEnvironment = createContext<EnvironmentStatus>({ name: '' });
-export const useDesktopEnvironment = () => useContext(DesktopEnvironment);
-
-export function DesktopEnvironmentProvider({ children }: { children: ReactNode }) {
-  const [environment, setEnvironment] = useState<EnvironmentStatus>({ name: '' });
-  useEffect(() => {
-    const lifetime = new AbortController(), { signal } = lifetime;
-    let timer: ReturnType<typeof setTimeout>, probe: AbortController | undefined;
-    void window.papilotDesktop?.environment?.().then(name => {
-      if (!name || signal.aborted) return;
-      const kind = name.startsWith('SSH · ') ? 'ssh' : name.startsWith('WSL · ') ? 'wsl' : undefined;
-      setEnvironment({ name, kind });
-      if (!kind) return;
-      const refresh = async () => {
-        if (probe || document.hidden) return;
-        const request = new AbortController();
-        probe = request;
-        let latency: number | null = null;
-        try {
-          const start = performance.now();
-          const response = await fetch('/api/health', { cache: 'no-store', redirect: 'error', signal: AbortSignal.any([request.signal, AbortSignal.timeout(4000)]) });
-          if (response.ok && (await response.json()).name === 'Papilot') latency = Math.ceil(performance.now() - start);
-        } catch { /* The next sample can recover after a restart or reconnect. */ }
-        if (probe !== request) return;
-        probe = undefined;
-        setEnvironment({ name, kind, latency });
-        timer = setTimeout(refreshWhenVisible, 15000);
-      };
-      function refreshWhenVisible() {
-        clearTimeout(timer);
-        if (document.hidden) { probe?.abort(); probe = undefined; }
-        else void refresh();
-      }
-      document.addEventListener('visibilitychange', refreshWhenVisible, { signal });
-      refreshWhenVisible();
-    }).catch(() => undefined);
-    return () => { lifetime.abort(); clearTimeout(timer); probe?.abort(); probe = undefined; };
-  }, []);
-  return <DesktopEnvironment.Provider value={environment}>{children}</DesktopEnvironment.Provider>;
-}
-
-export function DesktopEnvironmentStatus() {
-  const { name, kind, latency } = useDesktopEnvironment();
-  const { language: locale } = useLanguage();
-  const formatter = useMemo(() => new Intl.NumberFormat(locale, { style: 'unit', unit: 'millisecond' }), [locale]);
-  if (!kind) return null;
-  const caption = name.slice(6);
-  const measured = typeof latency === 'number';
-  const time = measured ? formatter.format(latency) : '—';
-  const description = measured ? t('Backend round-trip time {time}', { time })
-    : latency === null ? t('Backend temporarily unavailable') : t('Measuring backend response time');
-  return <span className="desktop-environment" data-kind={kind}>
-    <button type="button" aria-label={name} aria-description={description} title={`${t('Environment')} · ${name}\n${description}`} aria-haspopup="dialog" onClick={() => void openDesktopEnvironment()}>
-      <Icon name={kind === 'ssh' ? 'globe' : 'terminal'} size={14}/>
-      <span className="desktop-environment-kind" aria-hidden="true">{kind.toUpperCase()}</span>
-      <span className="desktop-environment-name">{caption}</span>
-      <span className="desktop-environment-latency" data-available={measured} aria-hidden="true">{time}</span>
-    </button>
-  </span>;
-}
 
 export function DesktopWindowChrome() {
   if (!layout) return null;

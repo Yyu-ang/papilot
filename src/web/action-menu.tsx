@@ -10,7 +10,7 @@ export interface MenuAction { id?: string; label: string; title?: string; detail
 // The trigger defaults to a "more" button; pass children for a labelled trigger.
 // A side menu opens beside its trigger, as a submenu does, and the arrow
 // keys toward and away from it open and close it.
-export function ActionMenu({ label, actions, children, className = 'icon-button more-button', menuClassName = '', align = 'end', disabled }: { label: string; actions: MenuAction[]; children?: ReactNode; className?: string; menuClassName?: string; align?: 'start' | 'end' | 'side'; disabled?: boolean }) {
+export function ActionMenu({ label, title, actions, children, className = 'icon-button more-button', menuClassName = '', align = 'end', disabled }: { label: string; title?: string | false; actions: MenuAction[]; children?: ReactNode; className?: string; menuClassName?: string; align?: 'start' | 'end' | 'side'; disabled?: boolean }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -36,7 +36,11 @@ export function ActionMenu({ label, actions, children, className = 'icon-button 
       panel.style.top = `${Math.max(8, Math.min(rect.top - 5, viewOf(panel).innerHeight - panel.offsetHeight - 8))}px`;
       return;
     }
-    if (align === 'start') panel.style.minWidth = `${rect.width}px`;
+    if (align === 'start') {
+      panel.style.minWidth = '';
+      const cssMin = parseFloat(viewOf(panel).getComputedStyle(panel).minWidth) || 0;
+      if (rect.width > cssMin) panel.style.minWidth = `${rect.width}px`;
+    }
     const left = align === 'start' ? rect.left : rect.right - panel.offsetWidth;
     panel.style.left = `${Math.max(8, Math.min(left, viewOf(panel).innerWidth - panel.offsetWidth - 8))}px`;
     const below = rect.bottom + 6, above = rect.top - panel.offsetHeight - 6;
@@ -51,7 +55,7 @@ export function ActionMenu({ label, actions, children, className = 'icon-button 
   }
   const radio = actions.some(action => action.checked !== undefined);
   return <span className="menu-anchor">
-    <button ref={trigger} type="button" className={className} aria-label={label} title={label} disabled={disabled} aria-haspopup="menu" aria-expanded={open} popoverTarget={id} onClick={event => {
+    <button ref={trigger} type="button" className={className} aria-label={label} title={title === false ? undefined : (title ?? label)} disabled={disabled} aria-haspopup="menu" aria-expanded={open} popoverTarget={id} onClick={event => {
       event.preventDefault(); if (menu.current?.matches(':popover-open')) close(); else show();
     }} onKeyDown={event => {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); show(event.key === 'ArrowUp'); }

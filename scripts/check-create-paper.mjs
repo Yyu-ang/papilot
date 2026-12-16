@@ -39,75 +39,12 @@ const browser = await chromium.launch({ channel: process.env.PAPILOT_BROWSER_CHA
 const origin = `http://127.0.0.1:${server.server.address().port}`, errors = [];
 fs.mkdirSync('test-results', { recursive: true });
 try {
-  const sshContext = await browser.newContext({ locale: 'en-US', viewport: { width: 980, height: 660 }, colorScheme: 'dark' });
-  await sshContext.addInitScript(() => {
-    localStorage.setItem('papilot:language', 'zh-Hans');
-    localStorage.setItem('papilot:theme', 'dark');
-    window.papilotDesktop = {
-      platform: 'win32', minimize() {}, maximize() {}, close() {}, environment: async () => 'SSH · G1',
-      openEnvironment: async appearance => { window.__environmentChooserOpened = appearance; },
-    };
-  });
-  await sshContext.route('**/api/**', route => {
-    const routePath = new URL(route.request().url()).pathname;
-    if (routePath === '/api/state') return route.fulfill({ json: {
-      version: '0.16.0', csrf: 'fixture', projects: [{ id: 'paper', name: 'My paper', path: '/papers/example', createdAt: 1 }], tasks: [], requests: [],
-      runtime: { connected: true, authenticated: false, account: null, error: null, models: [] },
-    } });
-    if (routePath === '/api/runtime/requirements') return route.fulfill({ json: readyRequirements });
-    if (routePath === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
-    return route.fulfill({ json: {} });
-  });
-  await sshContext.route('**/api/projects/*/manuscript', route => route.fulfill({ json: {
-    git: { files: [] }, build: { status: 'failed', error: 'LaTeX failed to compile.' }, annotations: [],
-  } }));
-  let sshHealthy = true, healthChecks = 0;
-  await sshContext.route('**/api/health', async route => {
-    healthChecks++;
-    await new Promise(resolve => setTimeout(resolve, 40));
-    await route.fulfill(sshHealthy ? { json: { name: 'Papilot' } } : { status: 503 });
-  });
-  const ssh = await sshContext.newPage();
-  ssh.on('pageerror', error => errors.push(error.message));
-  await ssh.goto(origin);
-  const environment = ssh.locator('.pdf-toolbar .desktop-environment[data-kind=ssh]:has(+ .pdf-modes)').getByRole('button', { name: 'SSH · G1', exact: true });
-  await environment.click();
-  assert.deepEqual(await ssh.evaluate(() => window.__environmentChooserOpened), { locale: 'zh-Hans', dark: true });
-  await environment.focus();
-  await ssh.keyboard.press('Tab');
-  assert.ok(await ssh.locator('.pdf-toolbar .pdf-modes > button').first().evaluate(button => button === document.activeElement), 'Tab moves from the environment badge to PDF mode');
-  await ssh.waitForFunction(() => document.querySelector('.desktop-environment-latency[data-available=true]') && /后端往返延时/.test(document.querySelector('.desktop-environment button')?.getAttribute('aria-description')));
-  const sample = await environment.locator('.desktop-environment-latency').textContent();
-  assert.ok(parseInt(sample, 10) >= 40, sample);
-  assert.equal(healthChecks, 1, 'One probe serves the workspace badge');
-  assert.equal(await ssh.locator('.desktop-environment-bar').count(), 0, 'No bottom environment bar');
-  await ssh.screenshot({ animations: 'disabled', path: 'test-results/workspace-ssh-environment.png' });
-  sshHealthy = false;
-  await ssh.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await ssh.waitForFunction(() => document.querySelector('.desktop-environment-latency')?.textContent === '—');
-  sshHealthy = true;
-  await ssh.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await ssh.waitForFunction(() => document.querySelector('.desktop-environment-latency[data-available=true]'));
-  await ssh.setViewportSize({ width: 390, height: 780 });
-  await ssh.locator('.workspace-navigation').getByRole('button', { name: 'PDF', exact: true }).click();
-  await environment.waitFor({ state: 'visible' });
-  assert.equal(await ssh.locator('.desktop-environment button:visible').count(), 1, 'The compact PDF toolbar keeps one environment badge');
-  const badgeWidth = await environment.evaluate(button => ({ content: button.scrollWidth, available: button.clientWidth }));
-  assert.ok(badgeWidth.content <= badgeWidth.available + 1, `The badge fits on a narrow manuscript toolbar (${JSON.stringify(badgeWidth)})`);
-  await ssh.screenshot({ animations: 'disabled', path: 'test-results/workspace-ssh-environment-mobile.png' });
-  await sshContext.close();
-
-  for (const mode of ['browser', 'macos', 'windows', 'linux', 'wsl']) {
+  for (const mode of ['browser', 'macos', 'windows', 'wsl']) {
     const desktop = mode !== 'browser', parent = mode === 'windows' ? 'C:\\Users\\Author' : '/home/author';
     const picked = mode === 'windows' ? 'D:\\Research' : '/home/author/papers';
     const context = await browser.newContext({ locale: 'en-US', viewport: { width: 1280, height: 800 } });
     const requests = [], state = { version: '0.10.4', csrf: 'fixture', projects: [], tasks: [], requests: [], runtime: { connected: true, authenticated: false, account: null, error: null, models: [] } };
-    let probes = 0;
-    const environment = { macos: 'macOS', windows: 'Windows', linux: 'Linux', wsl: 'WSL · Ubuntu' }[mode];
-    if (desktop) await context.addInitScript(({ picked, platform, environment }) => { window.papilotDesktop = {
-      platform, minimize() {}, maximize() {}, close() {}, chooseDirectory: async () => picked,
-      environment: async () => environment, openEnvironment: async () => { window.__environmentChooserOpened = true; },
-    }; }, { picked, platform: mode === 'macos' ? 'darwin' : mode === 'linux' ? 'linux' : 'win32', environment });
+    if (desktop) await context.addInitScript(({ picked, platform }) => { window.papilotDesktop = { platform, minimize() {}, maximize() {}, close() {}, chooseDirectory: async () => picked }; }, { picked, platform: mode === 'macos' ? 'darwin' : 'win32' });
     let fail = !desktop;
     let releaseCreation;
     const creationGate = new Promise(resolve => { releaseCreation = resolve; });
@@ -129,10 +66,6 @@ try {
         return route.fulfill({ json: { path: current, parent: current === '/' ? null : current.slice(0, current.lastIndexOf('/')) || '/', folders: current === '/home/author' ? [{ name: 'papers', path: '/home/author/papers' }] : [] } });
       }
       if (url.pathname === '/api/runtime/requirements') return route.fulfill({ json: readyRequirements });
-      if (url.pathname === '/api/health') {
-        probes++;
-        return route.fulfill({ json: { ok: true, name: 'Papilot' } });
-      }
       if (url.pathname === '/api/state') return route.fulfill({ json: state });
       if (url.pathname === '/api/updates') return route.fulfill({ json: { currentVersion: state.version, latestVersion: state.version, phase: 'idle' } });
       if (url.pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
@@ -143,12 +76,6 @@ try {
     });
     const page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
     await page.goto(origin);
-    if (mode === 'wsl') {
-      const badge = page.locator('.desktop-environment').getByRole('button', { name: environment, exact: true });
-      await badge.click();
-      await page.locator('.desktop-environment-latency[data-available=true]').waitFor();
-      assert.equal(await page.evaluate(() => window.__environmentChooserOpened), true);
-    } else assert.equal(await page.locator('.desktop-environment').count(), 0);
     const create = page.getByRole('button', { name: 'New document', exact: true });
     await create.click();
     let dialog = page.getByRole('dialog', { name: 'New document', exact: true });
@@ -219,7 +146,6 @@ try {
     assert.equal(await dialog.getByRole('textbox', { name: 'Document name', exact: true }).inputValue(), '', 'Successful creation clears the saved draft');
     await dialog.getByRole('button', { name: 'Close', exact: true }).click();
     assert.equal(await switcher.evaluate(element => element === document.activeElement), true, 'Closing returns focus before React removes the dialog');
-    assert.equal(probes, mode === 'wsl' ? 1 : 0, `${mode} workspace health probes`);
     await context.close();
   }
   // Universe templates: a grid before the details, filters, search, and links from the website.
@@ -446,12 +372,7 @@ try {
     assert.equal(Boolean(requests.at(-1).example), scenario === 'pending-example');
     assert.equal(requests.at(-1).parent, '/home/author');
     if (!scenario.startsWith('pending')) {
-      // Switching back retries the catalog automatically. Let that request
-      // fail before enabling recovery for the explicit keyboard retry.
-      const automatic = page.waitForRequest('**/api/universe');
       await dialog.getByRole('tab', { name: 'Templates', exact: true }).click();
-      await automatic;
-      await notice.waitFor();
       recover = true;
       const response = page.waitForResponse('**/api/universe');
       await dialog.getByRole('button', { name: 'Retry', exact: true }).focus(); await page.keyboard.press('Enter');

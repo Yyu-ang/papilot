@@ -162,6 +162,7 @@ export function ConnectSettings({
       setEnvironments(list);
       setTunnelLimit(limit);
       setEnvLoaded(true);
+      return list;
     } catch (e) {
       if (envLoadSeqRef.current !== seq || activeUserIdRef.current !== initiatingUserId) return;
       if (!options?.silentError) setError(e instanceof Error ? e.message : String(e));
@@ -195,6 +196,7 @@ export function ConnectSettings({
     const currentOwner = auth.signedIn ? (auth.user?.id ?? null) : null;
     if (lastEnvOwnerRef.current !== currentOwner) {
       lastEnvOwnerRef.current = currentOwner;
+      setError('');
       setEnvironments([]);
       setEnvLoaded(false);
       setTunnelLimit(DEFAULT_MANAGED_TUNNEL_LIMIT);
@@ -624,6 +626,7 @@ export function ConnectSettings({
     const isSameUser = () => ownerOpGenRef.current === opGen && (!initiatingUserId || activeUserIdRef.current === initiatingUserId);
     setBusy(`remove:${environmentId}`);
     setError('');
+    let refreshed = false;
     try {
       const clerkToken = await auth.getRelayToken(connect.clerkJwtTemplate, initiatingUserId ?? undefined);
       if (!isSameUser()) return;
@@ -635,19 +638,28 @@ export function ConnectSettings({
         if (!isSameUser()) return;
         await onChanged();
       } else {
-        await unlinkRelayEnvironment(connect.relayUrl, clerkToken, environmentId);
+        try {
+          await unlinkRelayEnvironment(connect.relayUrl, clerkToken, environmentId);
+        } catch (e) {
+          if (!isSameUser()) return;
+          const failure = e as { code?: string; reason?: string };
+          if (failure?.code !== 'internal_error' || failure.reason !== 'upstream_unavailable') throw e;
+          // The link may already be revoked even if tunnel cleanup failed. Never replay the DELETE.
+          const list = await loadEnvironments({ silentError: true, expectedUserId: initiatingUserId ?? undefined });
+          if (!list || list.some(env => env.environmentId === environmentId)) {
+            throw new Error(t('Request failed. Please try again.'));
+          }
+          refreshed = true;
+        }
         if (!isSameUser()) return;
         if (connect.activeRemote?.environmentId === environmentId) {
           const { switchId, signal } = beginConnectSwitch();
           const blockToken = setSwitchingMutationsBlocked(t('Switching computers…'));
-          try {
-            await api('/connect/remote/switch', { environmentId: null }, signal).catch(() => undefined);
-          } finally {
-            if (!isCurrentConnectSwitch(switchId)) {
-              setSwitchingMutationsBlocked('', blockToken);
-            }
+          await api('/connect/remote/switch', { environmentId: null }, signal).catch(() => undefined);
+          if (!isSameUser() || !isCurrentConnectSwitch(switchId)) {
+            setSwitchingMutationsBlocked('', blockToken);
+            return;
           }
-          if (!isCurrentConnectSwitch(switchId)) return;
           setActiveRemoteScope(null);
           window.location.reload();
           return;
@@ -655,7 +667,7 @@ export function ConnectSettings({
       }
       if (!isSameUser()) return;
       setConfirmRemoveId('');
-      await loadEnvironments({ expectedUserId: initiatingUserId ?? undefined });
+      if (!refreshed) await loadEnvironments({ expectedUserId: initiatingUserId ?? undefined });
       if (isSameUser()) {
         window.dispatchEvent(new Event('papilot:connect-environments-changed'));
       }
@@ -699,7 +711,7 @@ export function ConnectSettings({
   const safeTunnelLimit = Math.max(1, tunnelLimit);
   const tunnelsUsed = environments.filter(env => env.endpoint.providerKind === 'cloudflare_tunnel').length;
   const tunnelsFull = tunnelsUsed >= safeTunnelLimit;
-  const tunnelMeterLabel = t('{used}/{limit} tunnels used', { used: tunnelsUsed, limit: safeTunnelLimit });
+  const tunnelMeterLabel = tn(tunnelsUsed, '{n}/{limit} tunnel used', '{n}/{limit} tunnels used', { limit: safeTunnelLimit });
   const syncTime = syncState.lastSyncedAt ? formatSyncTime(syncState.lastSyncedAt) : '';
   const syncFromOtherDevice = Boolean(syncState.lastSyncedByDevice && syncState.lastSyncedByDevice !== connect.label);
 

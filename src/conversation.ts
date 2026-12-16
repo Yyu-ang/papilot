@@ -3,6 +3,8 @@ import type { BuildFailure, FeedbackSummary } from './shared.ts';
 // What the agent receives when the author sends review feedback without a
 // message of their own. The chat shows the feedback, never this prompt.
 export const reviewInstructions = 'Continue this task using the decisions and comments from this review round. Preserve accepted changes and do not reintroduce rejected edits. Address any remaining revision requests; if no revision is needed, summarize the result.';
+// Synthetic prompt queued by Papilot when overlapping changes require a merge review.
+export const mergeReviewPrompt = 'The manuscript has changed in overlapping passages. Prepare a merge suggestion for me to review; keep the manuscript unchanged.';
 // Earlier versions stored the prompt itself as the author's message.
 export const isFeedbackPrompt = (text: string) => text === reviewInstructions || text === 'Address the comments from this review round. Preserve accepted changes and do not reintroduce rejected edits.';
 

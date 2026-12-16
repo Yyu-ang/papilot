@@ -32,9 +32,6 @@ export function desktopRelaunchOptions(
   argv: readonly string[] = process.argv,
   exists: (file: string) => boolean = fs.existsSync,
 ): { execPath: string; args: string[] } | undefined {
-  if (platform === 'linux' && env.APPIMAGE && path.posix.isAbsolute(env.APPIMAGE) && exists(env.APPIMAGE)) {
-    return { execPath: env.APPIMAGE, args: argv.slice(1) };
-  }
   if (platform !== 'win32') return undefined;
   const portableFile = env.PORTABLE_EXECUTABLE_FILE;
   if (!portableFile || !path.win32.isAbsolute(portableFile) || !exists(portableFile)) return undefined;

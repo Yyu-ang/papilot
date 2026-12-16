@@ -10,22 +10,72 @@ await server.register(staticFiles, { root: path.resolve('dist') });
 await server.listen({ host: '127.0.0.1', port: 0 });
 const browser = await chromium.launch({ channel: process.env.PAPILOT_BROWSER_CHANNEL || 'chrome', headless: true });
 const url = `http://127.0.0.1:${server.server.address().port}`;
-const report = (platform, missing = []) => ({ platform, checks: ['git', 'latexmk', 'synctex', 'tex-engine'].map(id => ({ id, ok: !missing.includes(id) })) });
+const report = (platform, missing = [], gitInstall = { supported: true }) => ({
+  platform,
+  checks: ['git', 'latexmk', 'synctex', 'tex-engine'].map(id => ({ id, ok: !missing.includes(id) })),
+  gitInstall,
+});
 const all = ['git', 'latexmk', 'synctex', 'tex-engine'];
 const errors = [];
 fs.mkdirSync('test-results', { recursive: true });
 async function fixture({ platform = 'darwin', missing = all, existing = false, returning = existing, desktop = false, language = 'en', width = 1280, dark = false, failure = false } = {}) {
   const context = await browser.newContext({ locale: 'en-US', viewport: { width, height: 900 }, colorScheme: dark ? 'dark' : 'light' });
-  const scenario = { report: report(platform, missing), failure, requests: 0 };
+  const scenario = { report: report(platform, missing), failure, requests: 0, gitInstallFails: false, gitInstallCalls: 0, gitStatus: { supported: true, installing: false, progress: null }, releaseGitInstall: null };
   await context.addInitScript(({ language, returning, desktop, platform }) => {
     localStorage.setItem('papilot:language', language);
     if (returning) localStorage.setItem('papilot:project', 'paper');
     if (desktop) window.papilotDesktop = { platform, minimize() {}, maximize() {}, close() {}, chooseDirectory: async () => { window.fixtureFolderRequests = (window.fixtureFolderRequests || 0) + 1; return null; } };
   }, { language, returning, desktop, platform });
   const state = { version: '0.9.0', csrf: 'fixture', projects: existing ? [{ id: 'paper', name: 'Paper', path: '/fixture/paper', createdAt: 1 }] : [], tasks: [], requests: [], runtime: { connected: true, authenticated: true, account: 'Owner', error: null, models: [] } };
-  await context.route('**/api/**', route => {
+  await context.route('**/api/**', async route => {
     const target = new URL(route.request().url()).pathname;
     if (target === '/api/runtime/requirements') { scenario.requests++; return route.fulfill(scenario.failure ? { status: 503, json: { error: 'Unavailable' } } : { json: scenario.report }); }
+    if (target === '/api/runtime/git/status') return route.fulfill({ json: scenario.gitStatus });
+    if (target === '/api/runtime/git/install') {
+      scenario.gitInstallCalls++;
+      if (scenario.gitInstallFails) return route.fulfill({ status: 502, json: { error: 'Download mirror unavailable.' } });
+      if (scenario.holdGitInstall) {
+        scenario.gitStatus = { supported: true, installing: true, progress: { phase: 'downloading', downloaded: 25 * 1024 * 1024, total: 60 * 1024 * 1024 } };
+        await new Promise(resolve => { scenario.releaseGitInstall = resolve; });
+      }
+      scenario.gitStatus = { supported: true, installing: false, progress: null };
+      scenario.report = report(platform, missing.filter(id => id !== 'git'), {
+        supported: true,
+        source: 'managed',
+        version: 'v2.56.1',
+        activeVersion: '2.56.1',
+        activePath: '/fixture/data/tools/git/v2.56.1/bin/git',
+        managedInstalled: true,
+        systemAvailable: Boolean(scenario.systemGitAvailable),
+        ...(scenario.systemGitAvailable ? { systemVersion: '2.49.0', systemPath: '/usr/local/bin/git' } : {}),
+      });
+      return route.fulfill({ json: { ok: true, source: 'managed', version: 'v2.56.1', requirements: scenario.report } });
+    }
+    if (target === '/api/runtime/git/source') {
+      const { source } = route.request().postDataJSON();
+      scenario.gitSwitchCalls = (scenario.gitSwitchCalls || 0) + 1;
+      scenario.report = report(platform, missing.filter(id => id !== 'git'), {
+        supported: true,
+        source,
+        version: 'v2.56.1',
+        activeVersion: source === 'managed' ? '2.56.1' : '2.49.0',
+        activePath: source === 'managed' ? '/fixture/data/tools/git/v2.56.1/bin/git' : '/usr/local/bin/git',
+        managedInstalled: true,
+        systemAvailable: true,
+        systemVersion: '2.49.0',
+        systemPath: '/usr/local/bin/git',
+      });
+      return route.fulfill({ json: { ok: true, source, requirements: scenario.report } });
+    }
+    if (target === '/api/runtime/git/remove') {
+      scenario.gitRemoveCalls = (scenario.gitRemoveCalls || 0) + 1;
+      scenario.report = report(platform, scenario.systemGitAvailable ? missing.filter(id => id !== 'git') : missing, {
+        supported: true,
+        ...(scenario.systemGitAvailable ? { source: 'system', activeVersion: '2.49.0', activePath: '/usr/local/bin/git', systemAvailable: true, systemVersion: '2.49.0', systemPath: '/usr/local/bin/git' } : { systemAvailable: false }),
+        managedInstalled: false,
+      });
+      return route.fulfill({ json: { ok: true, source: scenario.systemGitAvailable ? 'system' : 'none', requirements: scenario.report } });
+    }
     if (target === '/api/runtime/latex') return route.fulfill({ json: { distribution: 'TeX Live', version: '2026', path: '/fixture/texlive' } });
     if (target === '/api/state') return route.fulfill({ json: state });
     if (target === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
@@ -145,10 +195,88 @@ try {
 
   const windows = await fixture({ platform: 'win32' });
   assert.equal(await windows.page.getByRole('link', { name: 'Install Git' }).getAttribute('href'), 'https://git-scm.com/install/windows');
+  const winDialog = windows.page.getByRole('dialog');
+  await winDialog.getByRole('button', { name: 'Download lightweight Git', exact: true }).waitFor();
+  windows.scenario.gitInstallFails = true;
+  await winDialog.getByRole('button', { name: 'Download lightweight Git', exact: true }).click();
+  await winDialog.getByRole('alert').getByText('Download mirror unavailable.').waitFor();
+  windows.scenario.gitInstallFails = false;
+  windows.scenario.holdGitInstall = true;
+  await winDialog.getByRole('button', { name: 'Download lightweight Git', exact: true }).click();
+  await winDialog.locator('progress.requirement-progress-bar').waitFor();
+  await winDialog.getByText('25.0 MB / 60.0 MB', { exact: true }).waitFor();
+  await winDialog.getByText('42%', { exact: true }).waitFor();
+  await winDialog.screenshot({ animations: 'disabled', path: 'test-results/setup-git-downloading.png' });
+  windows.scenario.releaseGitInstall();
+  await status(winDialog, 'Ready');
+  await winDialog.locator('.git-single-meta').getByText(/Lightweight Git/).waitFor();
+  assert.equal(await winDialog.getByRole('radio').count(), 0);
+  assert.equal(windows.scenario.gitInstallCalls, 2);
+  await winDialog.screenshot({ animations: 'disabled', path: 'test-results/setup-git-managed.png' });
+
+  // Installing system Git later expands into a native two-row radio group with removal scoped to Lightweight Git.
+  windows.scenario.systemGitAvailable = true;
+  windows.scenario.report = report('win32', ['latexmk', 'synctex', 'tex-engine'], {
+    supported: true,
+    source: 'managed',
+    version: 'v2.56.1',
+    activeVersion: '2.56.1',
+    activePath: '/fixture/data/tools/git/v2.56.1/bin/git',
+    managedInstalled: true,
+    systemAvailable: true,
+    systemVersion: '2.49.0',
+    systemPath: '/usr/local/bin/git',
+  });
+  await winDialog.getByRole('button', { name: 'Check again', exact: true }).click();
+  const systemRadio = winDialog.getByRole('radio', { name: /System Git/ });
+  const managedRadio = winDialog.getByRole('radio', { name: /Lightweight Git/ });
+  await systemRadio.waitFor();
+  assert.equal(await managedRadio.isChecked(), true);
+  assert.equal(await systemRadio.isChecked(), false);
+  await winDialog.screenshot({ animations: 'disabled', path: 'test-results/setup-git-switcher.png' });
+  await systemRadio.click();
+  await winDialog.locator('.git-source-item.is-active').getByText('System Git', { exact: true }).waitFor();
+  assert.equal(await systemRadio.isChecked(), true);
+  assert.equal(windows.scenario.gitSwitchCalls, 1);
+  await winDialog.screenshot({ animations: 'disabled', path: 'test-results/setup-git-system-active.png' });
+  await winDialog.getByRole('button', { name: 'Remove lightweight Git', exact: true }).click();
+  await winDialog.locator('.git-single-meta').getByText(/System Git/).waitFor();
+  assert.equal(await winDialog.getByRole('radio').count(), 0);
+  await winDialog.getByRole('button', { name: 'Download lightweight Git', exact: true }).waitFor();
+  assert.equal(windows.scenario.gitRemoveCalls, 1);
+  await winDialog.screenshot({ animations: 'disabled', path: 'test-results/setup-git-system-only.png' });
+  // Lightweight Git can still be re-downloaded via the quiet secondary link while System Git stays active.
+  windows.scenario.holdGitInstall = false;
+  await winDialog.getByRole('button', { name: 'Download lightweight Git', exact: true }).click();
+  await winDialog.locator('.git-source-item.is-active').getByText('Lightweight Git', { exact: true }).waitFor();
+  assert.equal(await managedRadio.isChecked(), true);
+  assert.equal(windows.scenario.gitInstallCalls, 3);
+
   await goTo(windows.page.getByRole('dialog'), 'latex');
   assert.equal(await windows.page.getByRole('link', { name: 'Install TeX Live' }).getAttribute('href'), 'https://www.tug.org/texlive/acquire-netinstall.html');
   assert.equal(await windows.page.getByRole('link', { name: 'Install MacTeX' }).count(), 0);
   await windows.context.close();
+
+  // An externally-started Git download whose final requirements refresh fails must unlock Check again for manual recovery.
+  const external = await fixture({ platform: 'darwin' });
+  const extDialog = external.page.getByRole('dialog');
+  await status(extDialog, 'Not installed or unavailable');
+  external.scenario.report = report('darwin', all, { supported: true, installing: true, version: 'v2.56.1', progress: { phase: 'downloading', downloaded: 10 * 1024 * 1024, total: 60 * 1024 * 1024 } });
+  external.scenario.gitStatus = { supported: true, installing: true, progress: { phase: 'downloading', downloaded: 10 * 1024 * 1024, total: 60 * 1024 * 1024 } };
+  await extDialog.getByRole('button', { name: 'Check again', exact: true }).click();
+  await extDialog.locator('progress.requirement-progress-bar').waitFor();
+  assert.equal(await extDialog.getByRole('button', { name: 'Check again', exact: true }).isDisabled(), true);
+  // Install finishes on the server, but the completion requirements refresh fails.
+  external.scenario.failure = true;
+  external.scenario.gitStatus = { supported: true, installing: false, progress: null };
+  await status(extDialog, 'Check failed');
+  const recoverButton = extDialog.getByRole('button', { name: 'Check again', exact: true });
+  assert.equal(await recoverButton.isDisabled(), false);
+  external.scenario.failure = false;
+  external.scenario.report = report('darwin', all.filter(id => id !== 'git'), { supported: true, source: 'managed', version: 'v2.56.1', managedInstalled: true });
+  await recoverButton.click();
+  await status(extDialog, 'Ready');
+  await external.context.close();
 
   // Every supported translation is exercised at a phone width, including long labels.
   for (const language of ['zh-Hans', 'zh-Hant', 'ja', 'ko', 'de', 'fr', 'es', 'pt', 'it', 'sv']) {

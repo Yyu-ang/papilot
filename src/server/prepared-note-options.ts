@@ -5,9 +5,10 @@ import { MAX_NOTE_ALTERNATIVES, NOTE_ALTERNATIVE_RANGES, noteAlternativeRange } 
 import type { Store } from './store.ts';
 import type { ReviewClient } from './review.ts';
 import { noteOptionContext, noteOptionsKey, parseNoteOptions } from './note-options.ts';
-import { taskNoteResults, type NoteRound } from './note-results.ts';
+import { preparedOptionEdits, taskNoteResults, type NoteRound } from './note-results.ts';
 import { taskRoute } from './review.ts';
-import { textEdits } from '../../engine/src/core/text-edits.ts';
+
+export { preparedOptionEdits };
 
 const execute = promisify(execFile);
 const language = 'papilot-note-options';
@@ -140,120 +141,6 @@ export function readPreparedNoteOptions(text: string, count: number): PreparedNo
         typeof edit?.file === 'string' && edit.file.length <= 500 && typeof edit.find === 'string' && edit.find.length > 0 && edit.find.length <= 20000
         && typeof edit.replace === 'string' && edit.replace.length <= 20000 && ![edit.file, edit.find, edit.replace].some(text => text.includes('\0'))));
   });
-}
-
-// A minimal diff can align a moved word with the wrong occurrence. When that
-// crosses a unit boundary, project against the unchanged source between units
-// instead. Only a unique placement of every unchanged gap is safe to use.
-function projectPreparedSource(source: string, candidate: string, units: NoteRound['units']) {
-  const ranges = units.map(unit => ({ unit, start: unit.text_ops![0][3], end: unit.text_ops![0][4] })).sort((a, b) => a.start - b.start);
-  if (!ranges.length) throw new Error('The option changes source outside this note.');
-  const prefix = source.slice(0, ranges[0].start), suffix = source.slice(ranges.at(-1)!.end);
-  if (!candidate.startsWith(prefix) || !candidate.endsWith(suffix) || candidate.length < prefix.length + suffix.length)
-    throw new Error('The option changes source outside this note.');
-  const body = candidate.slice(prefix.length, candidate.length - suffix.length);
-  const gaps = ranges.slice(1).map((range, i) => source.slice(ranges[i].end, range.start));
-  const positions: number[] = [];
-  let cursor = 0;
-  for (const gap of gaps) {
-    const at = body.indexOf(gap, cursor);
-    if (at < 0) throw new Error('The option changes source outside this note.');
-    positions.push(at); cursor = at + gap.length;
-  }
-  cursor = body.length;
-  for (let i = gaps.length - 1; i >= 0; i--) {
-    const at = body.lastIndexOf(gaps[i], cursor - gaps[i].length);
-    if (at !== positions[i]) throw new Error('The option source is missing or ambiguous.');
-    cursor = at;
-  }
-  return ranges.map(({ unit }, i) => ({ unit: unit.id, text: body.slice(i ? positions[i - 1] + gaps[i - 1].length : 0, i < gaps.length ? positions[i] : body.length) }));
-}
-
-// Resolve source patches to the units linked to this note. Context may
-// identify a patch, and when an independent cross-model alternative varies a
-// few unchanged words immediately before/after a unit (without touching any
-// other unit in the round), absorb that margin into `before`/`after` so the
-// alternative can still be previewed and accepted cleanly.
-export function preparedOptionEdits(option: PreparedNoteOptions['options'][number], units: NoteRound['units'], files: Map<string, string>, allUnits: NoteRound['units'] = units, allowSpanExpansion = Boolean(option.meta)) {
-  const changes = new Map<string, { start: number; end: number; text: string }[]>();
-  for (const unit of units) {
-    const op = unit.text_ops?.length === 1 && unit.text_ops[0], source = files.get(unit.file);
-    if (!op || source === undefined || op[3] < 0 || op[4] < op[3] || op[4] > source.length || source.slice(op[3], op[4]) !== unit.new_text)
-      throw new Error('The option source is missing or ambiguous.');
-  }
-  for (const patch of option.edits) {
-    const source = files.get(patch.file);
-    if (source === undefined) throw new Error('The option targets an unrelated source file.');
-    const at = source.indexOf(patch.find);
-    if (at < 0 || source.indexOf(patch.find, at + 1) >= 0) throw new Error('The option source is missing or ambiguous.');
-    for (const [, i, j, x, y] of textEdits(patch.find, patch.replace)) {
-      const start = at + i, end = at + j;
-      const edits = changes.get(patch.file) || [];
-      if (edits.some(edit => start <= edit.end && edit.start <= end)) throw new Error('The option has overlapping patches.');
-      edits.push({ start, end, text: patch.replace.slice(x, y) });
-      changes.set(patch.file, edits);
-    }
-  }
-  const result = new Map<string, { text: string; before?: number; after?: number }>(units.map(unit => [unit.id, { text: unit.new_text }]));
-  for (const [file, edits] of changes) {
-    const source = files.get(file)!, ranges = units.filter(unit => unit.file === file).sort((a, b) => a.text_ops![0][3] - b.text_ops![0][3]);
-    if (ranges.some((unit, i) => i && ranges[i - 1].text_ops![0][4] > unit.text_ops![0][3])) throw new Error('The option source is missing or ambiguous.');
-    edits.sort((a, b) => b.start - a.start);
-    const owners = edits.map(edit => ranges.filter(unit => unit.text_ops![0][3] <= edit.start && edit.end <= unit.text_ops![0][4]));
-    if (owners.every(matches => matches.length === 1)) {
-      edits.forEach((edit, i) => {
-        const unit = owners[i][0], offset = unit.text_ops![0][3], entry = result.get(unit.id)!;
-        entry.text = entry.text.slice(0, edit.start - offset) + edit.text + entry.text.slice(edit.end - offset);
-      });
-    } else {
-      const candidate = edits.reduce((text, edit) => text.slice(0, edit.start) + edit.text + text.slice(edit.end), source);
-      try {
-        for (const edit of projectPreparedSource(source, candidate, ranges)) result.set(edit.unit, { text: edit.text });
-      } catch (error) {
-        // Cross-model race alternatives (marked with option.meta or explicit
-        // opt-in) can vary boundaries immediately outside one or more linked
-        // units' minimal diff spans. Expand into unchanged same-paragraph text
-        // only when all changes stay strictly clear of every other unit.
-        if (!allowSpanExpansion || !ranges.length) throw error;
-        const first = ranges[0], last = ranges.at(-1)!;
-        const firstOldStart = first.text_ops![0][1], firstStart = first.text_ops![0][3];
-        const lastEnd = last.text_ops![0][4];
-        const minStart = Math.min(firstStart, ...edits.map(edit => edit.start));
-        const maxEnd = Math.max(lastEnd, ...edits.map(edit => edit.end));
-        if (/\n\s*\n/.test(source.slice(minStart, firstStart)) || /\n\s*\n/.test(source.slice(lastEnd, maxEnd))) {
-          throw new Error('The option changes source outside this note.');
-        }
-        const rangeIds = new Set(ranges.map(unit => unit.id));
-        const others = allUnits.filter(other => other.file === file && !rangeIds.has(other.id));
-        const collides = others.some(other => other.whole_file || !other.text_ops?.length || other.text_ops.some(([, , , ox, oy]) => ox < maxEnd && minStart < oy));
-        if (collides) throw new Error('The option changes source outside this note.');
-        const beforeFirst = firstStart - minStart;
-        if (beforeFirst > firstOldStart || beforeFirst > 20000 || maxEnd - lastEnd > 20000) throw new Error('The option changes source outside this note.');
-        const expanded = edits.reduce((text, edit) => text.slice(0, edit.start - minStart) + edit.text + text.slice(edit.end - minStart), source.slice(minStart, maxEnd));
-        if (expanded.length > 20000) throw new Error('The option changes source outside this note.');
-        if (ranges.length === 1) {
-          const after = maxEnd - lastEnd;
-          result.set(first.id, { text: expanded, ...(beforeFirst ? { before: beforeFirst } : {}), ...(after ? { after } : {}) });
-        } else {
-          // Partition [minStart, maxEnd) across the linked units as adjacent
-          // non-overlapping spans so optionCandidate and review.accept apply them cleanly.
-          for (let idx = 0; idx < ranges.length; idx++) {
-            const unit = ranges[idx], [, , , uStart, uEnd] = unit.text_ops![0];
-            const spanStart = idx === 0 ? minStart : uStart;
-            const spanEnd = idx + 1 < ranges.length ? ranges[idx + 1].text_ops![0][3] : maxEnd;
-            const before = uStart - spanStart, after = spanEnd - uEnd;
-            if (before < 0 || after < 0 || before > 20000 || after > 20000) throw new Error('The option changes source outside this note.');
-            result.set(unit.id, {
-              text: idx === 0 ? expanded : '',
-              ...(before ? { before } : {}),
-              ...(after ? { after } : {}),
-            });
-          }
-        }
-      }
-    }
-  }
-  return units.map(unit => ({ unit: unit.id, ...result.get(unit.id)! }));
 }
 
 export async function savePreparedNoteOptions(store: Store, task: Task, run: Run, client: ReviewClient) {

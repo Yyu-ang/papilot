@@ -370,6 +370,21 @@ describe("ManagedTunnelLimits", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("allows one free host and preserves existing second and third hosts on reconnect", () =>
+    Effect.gen(function* () {
+      for (const activeTunnels of [2, 1]) {
+        // Unlinking gives up the existing slot, so the same host then counts as a new link.
+        yield* reserve({ activeTunnels, ownSlot: true, plan: "free" });
+        const newLink = yield* Effect.result(reserve({ activeTunnels, plan: "free" }));
+        expect(newLink).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "ManagedTunnelLimitExceeded", activeTunnels, maxTunnels: 1 },
+        });
+      }
+      yield* reserve({ activeTunnels: 0, plan: "free" });
+    }),
+  );
+
   it.effect("raises the cap to the linked T3 Chat plan's limit", () =>
     Effect.gen(function* () {
       for (const [plan, limit] of [
@@ -386,7 +401,8 @@ describe("ManagedTunnelLimits", () => {
   it.effect("treats a manual override as the exact cap", () =>
     Effect.gen(function* () {
       const lookups: Array<string> = [];
-      for (const override of [1, 200]) {
+      for (const override of [1, 2, 200]) {
+        yield* reserve({ override, activeTunnels: override - 1, plan: "free", lookups });
         const error = yield* Effect.flip(
           reserve({ override, activeTunnels: override, plan: "premier", lookups }),
         );

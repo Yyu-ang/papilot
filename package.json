@@ -1,6 +1,6 @@
 {
   "name": "papilot",
-  "version": "0.16.0",
+  "version": "0.17.2",
   "description": "A Cursor-like workspace for your papers: annotate and review PDFs directly without ever touching LaTeX.",
   "keywords": [
     "latex",
@@ -35,7 +35,11 @@
   "files": [
     "bin",
     "src/server",
+    "src/web/fonts/TeXGyrePagellaX-Regular.otf",
+    "src/web/fonts/TeXGyrePagellaX-Bold.otf",
     "src/shared.ts",
+    "src/latex-log.ts",
+    "src/latex-completions.ts",
     "src/skill-icons.ts",
     "src/skill-metadata.ts",
     "src/notes.ts",
@@ -61,6 +65,7 @@
   "scripts": {
     "dev": "tsx watch src/server/main.ts",
     "start": "tsx src/server/main.ts",
+    "mcp": "tsx bin/papilot-remote-mcp.ts",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit && tsc -p desktop/tsconfig.json --noEmit",
     "test": "node scripts/with-test-worktrees.mjs test:unit",
@@ -75,7 +80,7 @@
     "service:install": "tsx scripts/service.ts install",
     "service:stop": "tsx scripts/service.ts stop",
     "test:ui": "node scripts/with-test-worktrees.mjs test:ui:checks",
-    "test:ui:checks": "npm run build && node scripts/check-system-requirements.mjs && node scripts/check-settings-layout.mjs && node scripts/check-connect.mjs && node --import tsx scripts/check-activity-settings.mjs && node scripts/check-writer-setup.mjs && node scripts/check-pi-agent.mjs && node scripts/check-collaboration.mjs && node scripts/check-collaboration-workers.mjs && node --import tsx scripts/check-chatgpt-pro.mjs && node scripts/check-local-agents.mjs && node scripts/check-agent-choices.mjs && node scripts/check-host-chrome.mjs && node scripts/check-git-workspace.mjs && node --import tsx scripts/check-history-comparison.mjs && node scripts/check-ui.mjs && node scripts/check-task-preparation.mjs && node scripts/check-git-panel.mjs && node scripts/check-task-model.mjs && node --import tsx scripts/check-antigravity-usage.mjs && node --import tsx scripts/check-task-agent-switch.mjs && node --import tsx scripts/check-memory.mjs && node scripts/check-task-recency.mjs && node scripts/check-bulk-tasks.mjs && node scripts/check-comparison-progress.mjs && node scripts/check-persistent-pdf.mjs && node --import tsx scripts/check-applied-pdf.mjs && node scripts/check-appearance.mjs && node --import tsx scripts/check-review-pdf-appearance.mjs && node scripts/check-updates.mjs && node scripts/check-papers.mjs && node scripts/check-library.mjs && node scripts/check-evidence-marks.mjs && node --import tsx scripts/check-create-paper.mjs && node scripts/check-workspace-switcher.mjs && node scripts/check-workspace-switcher-notes.mjs && node scripts/check-imports.mjs && node scripts/check-overleaf.mjs && node scripts/check-compilation.mjs && node scripts/check-build-problems.mjs && node scripts/check-review-notes.mjs && node --import tsx scripts/check-note-groups.mjs && node scripts/check-clear-annotations.mjs && node --import tsx scripts/check-pdf-tools.mjs && node --import tsx scripts/check-pdf-crop.mjs && node --import tsx scripts/check-pdf-floating-links.mjs && node --import tsx scripts/check-pdf-peek.mjs && node --import tsx scripts/check-manuscript-source.mjs && node --import tsx scripts/check-source-popout.mjs && node --import tsx scripts/check-panel-docking.mjs && node --import tsx scripts/check-repository-files.mjs && node scripts/check-note-selection.mjs && node scripts/check-note-sort.mjs && node scripts/check-in-flight-marks.mjs && node --import tsx scripts/check-section-comments.mjs && node scripts/check-note-new-pass.mjs && node scripts/check-typeless.mjs && node scripts/check-ai-review.mjs && node --import tsx scripts/check-note-results.mjs && node --import tsx scripts/check-note-options-flow.mjs && node --import tsx scripts/check-review-flow.mjs && node --import tsx scripts/check-fast-decisions.mjs && node --import tsx scripts/check-review-batching.mjs && node --import tsx scripts/check-review-application.mjs && node --import tsx scripts/check-task-source.mjs && node scripts/check-skills.mjs && node --import tsx scripts/check-skill-library.mjs && node scripts/check-attachments.mjs && node --import tsx scripts/check-places.mjs && node scripts/check-pdf-words.mjs && node scripts/check-reply-duplicates.mjs && node --import tsx scripts/check-task-permissions.mjs",
+    "test:ui:checks": "npm run build && node scripts/check-welcome-home.mjs && node scripts/check-system-requirements.mjs && node scripts/check-settings-layout.mjs && node scripts/check-connect.mjs && node --import tsx scripts/check-activity-settings.mjs && node scripts/check-writer-setup.mjs && node scripts/check-pi-agent.mjs && node scripts/check-collaboration.mjs && node scripts/check-collaboration-workers.mjs && node --import tsx scripts/check-chatgpt-pro.mjs && node scripts/check-local-agents.mjs && node scripts/check-agent-choices.mjs && node scripts/check-host-chrome.mjs && node scripts/check-git-workspace.mjs && node --import tsx scripts/check-history-comparison.mjs && node scripts/check-ui.mjs && node scripts/check-task-preparation.mjs && node scripts/check-git-panel.mjs && node scripts/check-task-model.mjs && node --import tsx scripts/check-antigravity-usage.mjs && node --import tsx scripts/check-task-agent-switch.mjs && node --import tsx scripts/check-memory.mjs && node scripts/check-task-recency.mjs && node scripts/check-bulk-tasks.mjs && node scripts/check-comparison-progress.mjs && node scripts/check-persistent-pdf.mjs && node --import tsx scripts/check-applied-pdf.mjs && node scripts/check-appearance.mjs && node --import tsx scripts/check-review-pdf-appearance.mjs && node scripts/check-updates.mjs && node scripts/check-papers.mjs && node scripts/check-library.mjs && node scripts/check-evidence-marks.mjs && node --import tsx scripts/check-create-paper.mjs && node scripts/check-workspace-switcher.mjs && node scripts/check-workspace-switcher-notes.mjs && node scripts/check-imports.mjs && node scripts/check-overleaf.mjs && node scripts/check-compilation.mjs && node scripts/check-build-problems.mjs && node scripts/check-review-notes.mjs && node --import tsx scripts/check-note-groups.mjs && node scripts/check-clear-annotations.mjs && node --import tsx scripts/check-pdf-annotation-import.mjs && node --import tsx scripts/check-pdf-tools.mjs && node --import tsx scripts/check-pdf-crop.mjs && node --import tsx scripts/check-pdf-floating-links.mjs && node --import tsx scripts/check-pdf-history.mjs && node --import tsx scripts/check-pdf-peek.mjs && node --import tsx scripts/check-manuscript-source.mjs && node --import tsx scripts/check-source-completions.mjs && node --import tsx scripts/check-source-popout.mjs && node --import tsx scripts/check-panel-docking.mjs && node --import tsx scripts/check-repository-files.mjs && node scripts/check-note-selection.mjs && node scripts/check-note-sort.mjs && node scripts/check-in-flight-marks.mjs && node --import tsx scripts/check-section-comments.mjs && node scripts/check-note-new-pass.mjs && node scripts/check-typeless.mjs && node scripts/check-ai-review.mjs && node --import tsx scripts/check-note-results.mjs && node --import tsx scripts/check-note-options-flow.mjs && node --import tsx scripts/check-review-flow.mjs && node --import tsx scripts/check-fast-decisions.mjs && node --import tsx scripts/check-review-batching.mjs && node --import tsx scripts/check-review-application.mjs && node --import tsx scripts/check-task-source.mjs && node scripts/check-skills.mjs && node scripts/check-input-history.mjs && node scripts/check-markdown-code-copy.mjs && node scripts/check-chat-search-annotations.mjs && node --import tsx scripts/check-skill-library.mjs && node scripts/check-attachments.mjs && node --import tsx scripts/check-places.mjs && node scripts/check-pdf-words.mjs && node scripts/check-reply-duplicates.mjs && node --import tsx scripts/check-task-permissions.mjs",
     "site": "node scripts/build-site.mjs",
     "readme:showcase": "npm run build && npm --prefix engine run build && node --import tsx scripts/capture-readme-review.mjs && npm run site && node scripts/capture-readme-showcase.mjs && node scripts/capture-readme-tiles.mjs",
     "test:site": "npm run site && node scripts/check-site-stars.mjs && node scripts/check-site-analytics.mjs && node scripts/check-site-privacy.mjs && node scripts/check-site.mjs && node scripts/check-site-blog.mjs",
@@ -95,11 +100,13 @@
     "test:playground": "npm run build:playground && node --import tsx --test tests/playground.test.ts && node scripts/check-playground.mjs"
   },
   "dependencies": {
+    "@embedpdf/pdfium": "2.15.1",
     "@fastify/compress": "^9.3.0",
     "@fastify/multipart": "10.1.9",
     "@fastify/rate-limit": "^11.2.2",
     "@fastify/static": "^11.0.0",
     "@mariozechner/pi-coding-agent": "0.73.1",
+    "@pdf-lib/fontkit": "1.1.1",
     "@unified-latex/unified-latex-types": "^1.8.4",
     "@unified-latex/unified-latex-util-arguments": "^1.8.4",
     "@unified-latex/unified-latex-util-parse": "^1.8.4",
@@ -109,8 +116,8 @@
     "fastify": "^5.12.8",
     "https-proxy-agent": "^9.1.0",
     "ipaddr.js": "^2.5.0",
-    "mupdf": "1.28.6",
     "parse5": "^8.1.1",
+    "pdf-lib": "1.17.1",
     "proper-lockfile": "^4.1.2",
     "proxy-from-env": "^2.1.0",
     "tar-stream": "^3.2.2",
@@ -123,6 +130,7 @@
     "@babel/parser": "^8.1.2",
     "@babel/types": "^8.1.2",
     "@clerk/react": "^6.20.1",
+    "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.1",
     "@codemirror/language": "^6.13.1",
     "@codemirror/legacy-modes": "^6.5.5",

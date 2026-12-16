@@ -21,9 +21,12 @@ export function NoteBody({ children }: { children: ReactNode }) {
 }
 
 export function SubmittedNoteContent({ note, index, children }: { note: NoteSummary; index: number; children?: ReactNode }) {
+  const location = note.chat
+    ? `${t('Chat')} · ${note.chat.speaker === 'You' ? t('You') : note.chat.speaker}`
+    : noteLocation(note.where);
   return <>
     <div className="sent-note-heading">
-      <span className="sent-note-where"><span className="sent-note-number" aria-hidden="true">{index + 1}</span><span className="sent-note-location">{noteLocation(note.where)}</span></span>
+      <span className="sent-note-where"><span className="sent-note-number" aria-hidden="true">{index + 1}</span><span className="sent-note-location">{location}</span></span>
       {children}
     </div>
     {note.quote ? <blockquote data-kind={note.kind}>{note.quote}</blockquote> : <span className="sent-note-region">{t('Marked region')}</span>}

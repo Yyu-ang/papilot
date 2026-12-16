@@ -12,6 +12,7 @@ import {
   type CollaborationRoute,
   type CollaborationStrategy,
   type CollaborationWorkerAgent,
+  type DeclaredNoteLink,
   type MessageMeta,
   type NoteSummary,
   type PreparedNoteOptions,
@@ -47,6 +48,7 @@ import {
   type RaceVerdict,
 } from './collaboration-race.ts';
 import { runWorkflowHelper, type WorkflowActivity, type WorkflowStep } from './collaboration.ts';
+import { declaredLinksFromDiff, noteLinksInstructions, noteLinksSummary, readDeclaredNoteLinks } from './note-links.ts';
 
 export interface CollaborationTurnContext {
   taskId: string;
@@ -81,6 +83,7 @@ export interface CollaborationHost {
   settleWorker(taskId: string, parent: string, runStopped: boolean): void;
   registerWorker(itemId: string, taskId: string, controller: AbortController): () => void;
   onNoteOptions(taskId: string, runId: string, options: PreparedNoteOptions[]): void;
+  onNoteLinks?(taskId: string, runId: string, links: DeclaredNoteLink[]): void;
   activity(taskId: string, event: Parameters<WorkflowActivity>[0]): void;
   generate?: CollaborationHelperCall;
 }
@@ -226,11 +229,18 @@ export class CollaborationRuntime extends Adapter {
 
     // Holistic / global turn: 0 localized annotations (plain prompt, review follow-up, build fix, or image-only task).
     if (!clusters.length) {
-      return await this.runGlobalPass({
+      const globalText = turnNotes.length ? `${text}\n\n${noteLinksInstructions()}` : text;
+      const reply = await this.runGlobalPass({
         ctx, turn, worker: primaryWorker, label: labelOf(primaryWorker),
-        prompt: this.globalPrompt(text, ctx.history, ctx.memory),
+        prompt: this.globalPrompt(globalText, ctx.history, ctx.memory),
         images, signal, activity,
       });
+      if (turnNotes.length) {
+        const declared = readDeclaredNoteLinks(reply, ctx.notes.length);
+        if (declared.length) this.host.onNoteLinks?.(taskId, runId, declared);
+        return noteLinksSummary(reply);
+      }
+      return reply;
     }
 
     // Read base snapshots for every cluster file before any edits start.
@@ -501,6 +511,10 @@ export class CollaborationRuntime extends Adapter {
             for (const conflict of merged.conflicts) conflicts.push({ cluster, conflict });
             reportLines.push(`- **${noteNums}** (${cluster.file}): Assigned to **${res.candidate.modelName}** (reconciling overlap).`);
           } else {
+            if (cluster.notes.length === 1) {
+              const declared = declaredLinksFromDiff(cluster.notes[0].noteNumber, base, res.candidate.files);
+              if (declared.length) this.host.onNoteLinks?.(taskId, runId, declared);
+            }
             reportLines.push(`- **${noteNums}** (${cluster.file}): **${laneLabel}** → **${res.candidate.modelName}**${res.candidate.summary ? ` — ${res.candidate.summary.replace(/\.+$/, '')}` : ''}.`);
           }
         } catch (error) {
@@ -583,6 +597,9 @@ export class CollaborationRuntime extends Adapter {
         const merged = await mergeWorkflowFiles(worktree, base, verdict.winner.candidate.files, signal, live);
         if (merged.conflicts.length) {
           for (const conflict of merged.conflicts) conflicts.push({ cluster, conflict });
+        } else if (cluster.notes.length === 1) {
+          const declared = declaredLinksFromDiff(cluster.notes[0].noteNumber, base, verdict.winner.candidate.files);
+          if (declared.length) this.host.onNoteLinks?.(taskId, runId, declared);
         }
       } catch (error) {
         if (signal.aborted) return;
@@ -670,10 +687,14 @@ export class CollaborationRuntime extends Adapter {
       try {
         const extraReply = await this.runGlobalPass({
           ctx, turn, worker: resolved.routes.rigorous || primaryWorker, label: labelOf(resolved.routes.rigorous || primaryWorker),
-          prompt: `Address these unanchored notes in the manuscript:\n${JSON.stringify(unanchored.map(n => ({ note: n.noteNumber, where: n.note.where, quote: n.note.quote, comment: n.note.comment, ...(n.instruction ? { groupInstruction: n.instruction } : {}) })))}\n\n${ctx.request ? `Overall request: ${ctx.request}` : ''}`,
+          prompt: `Address these unanchored notes in the manuscript:\n${JSON.stringify(unanchored.map(n => ({ note: n.noteNumber, where: n.note.where, quote: n.note.quote, comment: n.note.comment, ...(n.instruction ? { groupInstruction: n.instruction } : {}) })))}\n\n${ctx.request ? `Overall request: ${ctx.request}\n\n` : ''}${noteLinksInstructions()}`,
           images, signal, activity, suffix: 'unanchored',
         });
-        if (extraReply.trim()) reportLines.push(`- **Additional notes (${unanchored.map(n => `#${n.noteNumber}`).join(', ')})**: ${extraReply.trim()}`);
+        const unanchoredNumbers = new Set(unanchored.map(n => n.noteNumber));
+        const declared = readDeclaredNoteLinks(extraReply, ctx.notes.length).filter(entry => unanchoredNumbers.has(entry.note));
+        if (declared.length) this.host.onNoteLinks?.(taskId, runId, declared);
+        const visibleReply = noteLinksSummary(extraReply).trim();
+        if (visibleReply) reportLines.push(`- **Additional notes (${unanchored.map(n => `#${n.noteNumber}`).join(', ')})**: ${visibleReply}`);
       } catch (error) {
         if (signal.aborted) throw error;
         reportLines.push(`- **Additional notes (${unanchored.map(n => `#${n.noteNumber}`).join(', ')})**: Could not finish (${errorMessage(error)}).`);

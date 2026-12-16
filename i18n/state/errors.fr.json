@@ -1,4 +1,19 @@
 {
+  "\"worktrees\" cannot contain control characters.": {
+    "revision": "054fba25fb4399670f9805d01478fefe7f4a3d1ae51050b5222b96e6242bf17f",
+    "textHash": "930e27503fd346b4eb23ecfc634a88f499b3f1c9dceebd4d6b4801705b07350e",
+    "model": "manual"
+  },
+  "\"worktrees\" must be outside the repository.": {
+    "revision": "598d09b7859abffe0a834c0d084321999ba102a6becb46691ed8a7fb1342d847",
+    "textHash": "af52fe5636abf19cca9b75c594cb20cfa8d03466c3f4d92f4de43805903db5b5",
+    "model": "manual"
+  },
+  "\"worktrees\" must not be another Git repository.": {
+    "revision": "ff4a962605a54dc82403364d0fbe47760db7b849632986ae42af287fb612563f",
+    "textHash": "7655dabc49ec9b01309b983f3ff5255f664433e9f6554262f273ede0d41fdcd3",
+    "model": "manual"
+  },
   "A commit is already in progress. Wait for it to finish.": {
     "revision": "4d8c117b948f2ae8b5ddf82627eafa7fc366a3688f5010292c4e92c11d7dfac7",
     "textHash": "2ebbb5845d4fed38721ed95506825a837ae2494d43f53d0fd0a2ac9fac43e907",
@@ -189,10 +204,10 @@
     "textHash": "ae655cacd3f282eb018ce8161ec5e29a6e23aff7ee3ba3a0d2355a915dfa42af",
     "model": "manual"
   },
-  "Choose a Typst file, or a TeX file with \\documentclass and \\begin{document}.": {
-    "revision": "d46e869145ee38d2073e76345f01328ccdc9e42b6572cc5e664ee093ed421dec",
-    "textHash": "34395aaae3204d9f35bed31cda367752f1cac429711257e289fb66c836c98d40",
-    "model": "gemini-4-neon-medium"
+  "Choose a TeX or Typst file inside this repository.": {
+    "revision": "9cc9d8cfeea0a05242703ee51e96133322a3f0f1ab482ba7017c8d230eb012e2",
+    "textHash": "a35c86d2f961e776bc74d76010bd7ebfaf6be1ebf9bb459465623f051b6862f4",
+    "model": "manual"
   },
   "Choose a browser.": {
     "revision": "d3b07f0a72d2e21581767d97fa333737ca64614bf84f60e6a31da507e5ede239",
@@ -537,6 +552,11 @@
   "Could not read all personal skills for sync.": {
     "revision": "97285696aa701f71472f659985f71c3a9f80ca2cbd950284e243324aa0206d6d",
     "textHash": "16268a11ab11b844022eb84af9a057b4e7b5d99f97698b398b05bb7a6687326c",
+    "model": "manual"
+  },
+  "Could not read annotations from this PDF.": {
+    "revision": "006520f921cf0b405413611a2a20fa8e9cb5eb567cfdfcca23a8a76494ef3f80",
+    "textHash": "2dd62744244e4e49d65a6a72197f4a2bae7384713b802a5ca70779f53f1f1b57",
     "model": "manual"
   },
   "Could not read personal memory for sync.": {
@@ -1607,6 +1627,16 @@
     "textHash": "1ce42c7d5354ca0b9fa653d9e30d059a8d58038397b85d41654f21ca19241e20",
     "model": "gemini-4-argon-medium"
   },
+  "The default task worktrees folder must be outside the repository of every document.": {
+    "revision": "bc5ab30b55a88477e4166778ad4c719270ac6272ed1d60de2ae073d0bf7effef",
+    "textHash": "5b822dc858a06514813dd79024780686b926c008afb3cbb1f5101fff04a5f895",
+    "model": "manual"
+  },
+  "The default task worktrees folder must not be another Git repository.": {
+    "revision": "934d068e107eaf368fae77647cced243472a789b30e10798f47616625ad58491",
+    "textHash": "8572ae8146c130450623401d8a321833ffc6696c62df8208beffef2d157be479",
+    "model": "manual"
+  },
   "The dev build needs at least 2 GB of free disk space. Free some space and retry.": {
     "revision": "95819a83a99bf4d30126a8b2b1b3a2604d503b2b7a7f3119e0e0fd1290599ccd",
     "textHash": "ab54732a2993f9b22ac75dc83319cb1d36e8965d5f2541ce70e88a7f25f2bada",
@@ -1956,6 +1986,11 @@
     "revision": "3100f5ad9b629022b4c0171ab59f1cbc5da651d2f6ef230402c4ff5d93e7412e",
     "textHash": "0aa8c78902f50b873f3d05dc6251a031dc8ec3d1fd1f407641d0c56d00482116",
     "model": "gemini-4-argon-medium"
+  },
+  "This PDF file is too large to import.": {
+    "revision": "a18657be67868ceadfcbc6e999b78423339689de7fb5c2ce12d7c91b05f9cbce",
+    "textHash": "d1e32488651160884636ca7d38163d03dd89c30cad8c44a1f1101f29ecf36bea",
+    "model": "manual"
   },
   "This PDF has no selectable text to review.": {
     "revision": "e2945c63ac47ef5a17bb808281f0287b870b1352f511904f82d684a487b369a3",
@@ -2370,6 +2405,11 @@
     "revision": "a305102bfb57ef5ae295d19a045e4fe9d7e4fb48f15290be3e164898b3d54115",
     "textHash": "1aeb68002714f62ca01b5c3baec4582cdfff562b7503e674816d479ccabddcd5",
     "model": "gemini-4-argon-medium"
+  },
+  "Upload a PDF file to import annotations.": {
+    "revision": "2953a776d39a90638e46feb05f4948d8655aed80d1cf33caf859160015a6d855",
+    "textHash": "68c6bc3f1f00c891df4da669afbd51960069d617ace0c6d2d06b8f460417e6b7",
+    "model": "manual"
   },
   "Upload a file as binary data.": {
     "revision": "783ea35d2b100d47d18bacc921f3a3884b84af835d32087132a563e3ad06cfda",

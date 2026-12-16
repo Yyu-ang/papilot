@@ -87,6 +87,7 @@ async function sendApiRequest<T = any>(
     throw Object.assign(
       new Error(value.error ? errorText(value.error, value.errorValues) : t('Request failed. Please try again.')),
       { status: response.status },
+      typeof value.code === 'string' ? { code: value.code } : {},
       typeof value.signIn === 'string' ? { signIn: value.signIn } : {},
       value.environmentMismatch ? { environmentMismatch: true } : {},
     );

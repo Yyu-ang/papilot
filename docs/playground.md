@@ -47,28 +47,62 @@ controls. Acceptance uses the same undoable local journal as the main review;
 option feedback stays in the browser's review draft. The prepared proposal is
 the only available option. **Generate alternatives** explicitly opens the download
 dialog; opening or previewing a note does not call an agent or a backend.
-Compilation, imports and agent execution still point to download.
+Imports and agent execution still open the download dialog.
 
-Version Management uses a browser-local mock repository with staged and unstaged
-files, source diffs, version history, a commit graph and two task worktrees.
+Version Management starts with a clean browser-local repository. Saving an
+edit creates an unstaged change. You can inspect diffs, version history, a
+commit graph and two task worktrees.
 Staging, unstaging, discarding, generating a fixed commit message, committing,
 syncing and restoring a version update persisted local snapshots. Restoration
 creates a new version and preserves history. No filesystem or remote is changed;
-the document and task PDFs remain pre-rendered. Advanced Git views default to on
+prepared task PDFs stay fixed as you edit the manuscript. Advanced Git views default to on
 in the Demo and respect subsequent settings changes.
 
 The model picker lists every agent from the shared `AGENT_IDS` registry, with
 static example models and GPT-6 Astra / xhigh selected by default. The existing
 effort slider, Fast mode switch and permissions controls work locally, including in sample tasks;
 no settings change starts an agent. A compact notice with a subtle theme accent links directly
-to download and says “This is a static demo without LaTeX or LLM agent backends.
-To experience the full workflow, please download Papilot.” The download link is
+to download and explains that the demo compiles LaTeX in your browser. The download link is
 part of the sentence. “static demo” is bold; macOS, Windows and Linux download
 menus use platform icons and the app's shared action menu. Each offers the same
 installer choices and versioned URLs as the website, using `package.json` for
 the release version, alongside a **Star on GitHub** link to the repository. The notice shares the app's typography and surface colors
 and wraps on phones. Dismissal persists locally;
 download dialogs remain available when an action needs the installed app, and offer both **Download Papilot** and **Star on GitHub**.
+
+## Browser compilation
+
+Open **Files** next to **Manuscript** and select `main.tex`, `assets/agents.tex`,
+`references.bib` or `README.md`. Save with **Cmd+S** or **Ctrl+S**, or choose
+**Recompile PDF** to build the saved files. The initial PDF is pre-rendered.
+On desktop viewports without Data Saver, the compiler iframe warms up in the
+background after the page opens so TeX packages download ahead of the first
+compile; on phones or with Data Saver enabled, it loads on demand. Later builds
+reuse the initialized runtime in this tab, and a new save cancels the previous
+build.
+
+Compilation runs in a hidden iframe served by
+[Papilot’s BusyTeX fork](https://github.com/PapilotAI/texlyre-busytex)
+(AGPL-3.0-or-later). The demo passes the example source, edits and illustrations
+to that frame with `postMessage`. The frame runs pdfLaTeX locally with the
+recommended TeX packages, using TeX Gyre Pagella and MathPazo when the
+native `newpx` fonts are unavailable. The compiler is hosted separately
+from the MIT-licensed Papilot build. To use a local copy, set
+`VITE_PLAYGROUND_COMPILER_URL` before building or starting Vite, or assign
+`window.__papilotDemoCompilerUrl` before the first build. The default is
+`https://papilotai.github.io/texlyre-busytex/embed.html`.
+
+Open **Compilation log** to see diagnostics and the **Raw log** link.
+A failed build keeps the last successful PDF visible. On the original preview,
+**Edit source** finds the selected text in `main.tex` without loading the compiler.
+After a build, SyncTeX links printed passages to their source when available.
+Text notes follow matching quotes across builds. Notes without a match keep
+their original position and appear unplaced on the new PDF.
+Discarding edits or restoring a version stops a pending build. Choose
+**Recompile PDF** to update the preview when it differs from the saved source.
+Reloading restores the original preview and keeps saved edits. Recompile to
+see them again. **Reset demo** clears edits, source drafts, notes, local history
+and prepared-task progress, then restores the example.
 
 ## Development and verification
 
@@ -91,7 +125,9 @@ npm run test:playground
 
 The browser check uses Chrome by default, like the other UI checks. CI installs
 Playwright Chromium and sets `PAPILOT_BROWSER_CHANNEL=chromium`. The test serves
-only files, exercises notes, prepared-task replay and pause/resume, PDF diffs,
+the static site and substitutes a local compiler frame to test saving, progress,
+PDF replacement, SyncTeX, errors and recovery without downloading WebAssembly.
+It also exercises notes, prepared-task replay and pause/resume, PDF diffs,
 review decisions, comment drafts, version management and AI suggestions, checks
 download prompts and mobile layout, and fails on any `/api`
 request, failed asset or browser error.
@@ -103,20 +139,21 @@ runs on every push to `main`, and CI checks the playground on changes. The
 version comes from `package.json`. The PDF, diff strips and review data live in
 `examples/playground-paper/preview/`. Both the PDF viewer and the diff viewer use
 the application's components, with an in-browser transport in place of HTTP.
-Website builds only package these fixtures and read PDF dimensions with MuPDF;
-neither TeX nor the review engine server is needed.
+Website builds read PDF dimensions with PDFium and package the preview,
+committed artwork from `examples/playground-paper/assets/` and two PNGs from
+`docs/assets/readme-showcase/`. The five files under `paper-assets/` load on
+demand. Website builds require no TeX, librsvg or review engine server.
 
 To change the example, edit `examples/playground-paper/main.tex` and `edits.json`,
-then run `npm run build:playground-example` with TeX, librsvg (`rsvg-convert`) and engine dependencies
-installed. The generator reads shared brand and product images directly from `docs/assets/`. This runs the real compiler and diff renderer in a temporary project
+then run `npm run build:playground-example` with TeX and the engine dependencies
+installed. This runs the native compiler and diff renderer in a temporary project
 and replaces the committed fixtures. Restart `dev:playground` after regeneration.
 
 `src/web/playground/data.ts` implements an explicit allowlist of local reads and
-annotation and review writes. Unknown routes never fall back to a network request. The
+source, annotation and review writes. Unknown routes never fall back to a network request. The
 normal app build excludes the playground adapter, notice and sample content.
 Browser storage is namespaced separately from a real workspace. Notes carry the
 PDF's content hash, and review storage includes the example revisions, so an
 updated example never reuses notes or decisions from a different paper. Blocked
 or full browser storage falls back to the current tab, shared with its review
-frames so decisions survive switching tasks. The internal reset endpoint is
-used by checks; there is no reset action in the Demo header.
+frames so decisions survive switching tasks. Compiled PDFs, SyncTeX data and logs live only in the current tab.

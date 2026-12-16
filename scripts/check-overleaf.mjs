@@ -92,8 +92,9 @@ try {
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
       await expect(homeSync).toBeInViewport();
-      const firstRow = await page.locator('.home-paper-actions').boundingBox(), secondRow = await homeSync.boundingBox();
-      assert.ok(secondRow.y >= firstRow.y + firstRow.height + 8, 'Overleaf sync has its own second row below the paper actions');
+      const firstCol = await page.locator('.home-paper-actions').boundingBox(), secondCol = await homeSync.boundingBox();
+      if (width > 720) assert.ok(secondCol.x >= firstCol.x + firstCol.width + 8, 'Overleaf sync sits in its own right-hand column beside the document actions on desktop');
+      else assert.ok(secondCol.y >= firstCol.y + firstCol.height + 8, 'Overleaf sync stacks below the document actions on narrow viewports');
       await expect(homeSync.locator('[data-brand="overleaf"]')).toBeVisible();
       await page.screenshot({ path: `test-results/overleaf-home-${width}-${colorScheme}.png`, animations: 'disabled' });
     }

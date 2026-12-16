@@ -19,7 +19,7 @@ import type { ReviewSnapshot } from '../src/server/ai-review.ts';
 import type { CitingSentence, Task } from '../src/shared.ts';
 
 // A stand-in PDF: the header, then one line of text per line, with a form
-// feed between pages. The stand-in reader returns those lines, as MuPDF
+// feed between pages. The stand-in reader returns those lines, as PDFium
 // returns a real PDF's.
 const pdf = (...pages: string[]) => Buffer.from(`%PDF-1.4\n${pages.join('\n\f\n')}`);
 const snapshots = {

@@ -32,11 +32,26 @@ export async function readOutline(document: PDFDocumentProxy) {
 // same controls as for the manuscript. No PDF or review data crosses origins.
 export const PDF_READER_STATE = 'papilot:review:pdf-reader-state';
 export const PDF_READER_COMMAND = 'papilot:review:pdf-reader-command';
+export type PdfReaderCrop = [left: number, top: number, right: number, bottom: number];
+export interface PdfReaderPosition { page: number; left: number; top: number }
 export interface PdfReaderState {
   pages: number; page: number; zoom: { value: string; scale: number };
   outline: OutlineItem[]; section: number;
   find?: { current: number; total: number; notFound: boolean };
   /** An earlier version is shown while the complete PDF compiles, since this time (ms). */
   preparing?: number;
+  /** Live PDF document for same-origin host dialogs (e.g. margin crop preview). */
+  pdf?: PDFDocumentProxy;
+  /** Reads the current scroll position in PDF points (1-based page, top from bottom). */
+  capture?: () => PdfReaderPosition | null;
 }
-export type PdfReaderCommand = { type: 'state' } | { type: 'page'; page: number } | { type: 'outline'; index: number } | { type: 'zoom'; value: string } | { type: 'zoomBy'; factor: number } | { type: 'find'; query: string; again: boolean; previous: boolean } | { type: 'closeFind' };
+export type PdfReaderCommand =
+  | { type: 'state' }
+  | { type: 'page'; page: number }
+  | { type: 'jump'; page: number; left: number; top: number }
+  | { type: 'outline'; index: number }
+  | { type: 'zoom'; value: string }
+  | { type: 'zoomBy'; factor: number }
+  | { type: 'crop'; crop: PdfReaderCrop }
+  | { type: 'find'; query: string; again: boolean; previous: boolean }
+  | { type: 'closeFind' };

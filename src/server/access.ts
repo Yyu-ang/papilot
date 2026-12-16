@@ -11,10 +11,7 @@ export function getTunnelSession(request: FastifyRequest): ConnectSessionRecord 
   return tunnelSessions.get(request) ?? null;
 }
 
-export interface Listener {
-  kind: 'local'; port: number; publicOrigin: string; owner: string;
-  ssh?: { token: string; touched: (heartbeat: boolean) => void };
-}
+export interface Listener { kind: 'local'; port: number; publicOrigin: string; owner: string }
 
 declare module 'fastify' {
   // Resource metadata holds the paper's request lock while a route runs.
@@ -36,7 +33,13 @@ const PUBLIC_CONNECT_TUNNEL_ROUTES = new Set([
   'POST /api/connect/remote-auth/poll',
   'POST /api/connect/remote-auth/cancel',
   'POST /oauth/token',
+  'POST /mcp',
 ]);
+
+/** Routes a Connect tunnel serves without its browser cookie, because each one
+ *  carries its own credential (`/mcp` checks a bearer token, the others mint one). */
+export const isPublicTunnelRoute = (method: string, matchedRoute: string | undefined) =>
+  Boolean(matchedRoute) && PUBLIC_CONNECT_TUNNEL_ROUTES.has(`${method} ${matchedRoute}`);
 
 function isPublicTunnelAssetOrShell(method: string, pathname: string, matchedRoute: string | undefined, is404: boolean): boolean {
   if (method !== 'GET' && method !== 'HEAD') return false;
@@ -58,9 +61,6 @@ export function guard(app: FastifyInstance, { listener, csrf, connect }: { liste
     const tunnelHost = connect?.tunnelHostname() ?? null;
     const denied = authorize(request.headers, request.raw.socket.remoteAddress, listener.port, listener.publicOrigin, listener.owner, tunnelHost);
     if (denied) return reply.code(403).send({ error: denied });
-    if (listener.ssh && !equals(String(request.headers['x-papilot-ssh-token'] || ''), listener.ssh.token)) {
-      return reply.code(403).send();
-    }
     // Serve authenticates the owner; Funnel must never expose the workspace.
     if (request.headers['tailscale-funnel-request']) return reply.code(403).send({ error: 'Use your authorized Tailscale account to access Papilot.' });
 
@@ -75,7 +75,7 @@ export function guard(app: FastifyInstance, { listener, csrf, connect }: { liste
 
     if (connect && tunnelHost && isConnectTunnelRequest(request.headers, request.raw.socket.remoteAddress, tunnelHost)) {
       const publicRouteKey = matchedRoute && !rawPathname.includes('%') ? `${method} ${matchedRoute}` : '';
-      if ((publicRouteKey && PUBLIC_CONNECT_TUNNEL_ROUTES.has(publicRouteKey)) || isPublicTunnelAssetOrShell(method, rawPathname, matchedRoute, request.is404)) {
+      if ((publicRouteKey && isPublicTunnelRoute(method, matchedRoute)) || isPublicTunnelAssetOrShell(method, rawPathname, matchedRoute, request.is404)) {
         return;
       }
       const fullUrl = `https://${tunnelHost}${request.url}`;
@@ -150,6 +150,5 @@ export function guard(app: FastifyInstance, { listener, csrf, connect }: { liste
         }
       }
     }
-    listener.ssh?.touched(request.headers['x-papilot-ssh-control'] === 'heartbeat');
   });
 }

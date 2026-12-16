@@ -125,6 +125,7 @@ export interface MarkPage {
 }
 export interface MarkRequest {
   pdf: string; page: number; rect: Rect; rects: Rect[]; selected: string;
+  point?: boolean;
   // The compiled copy's source folder, the directory TeX ran in, the paper's
   // source folder within the project, and the working tree the lines are followed into.
   root?: string; cwd?: string; sourceDir?: string; working?: string;
@@ -132,6 +133,53 @@ export interface MarkRequest {
 // `compiled` is where the mark is in the compiled copy of its file, before
 // following it into the working tree, for callers that follow it themselves.
 export interface Located { quote: string; source: { file: string; lines: [number, number]; excerpt?: string } | null; compiled?: { file: string; input: string; lines: [number, number] } }
+
+// Match `pointAt` in `src/web/pdf-view.tsx`: find the nearest word to a point
+// mark and quote its printed line with `‸` where the point falls.
+function pointLineQuote(page: MarkPage, rect: Rect): { quote: string; center?: [number, number] } {
+  const [x0, y0, x1, y1] = page.bounds;
+  const width = x1 - x0, height = y1 - y0;
+  if (width <= 0 || height <= 0) return { quote: '' };
+  const x = (rect[0] + rect[2]) / 2, y = (rect[1] + rect[3]) / 2;
+  const words: { text: string; left: number; right: number; top: number; bottom: number; pageCenter: [number, number] }[] = [];
+  for (const line of page.lines) {
+    let word: (typeof words)[number] | undefined;
+    for (const { text, rect: r } of line.chars) {
+      if (/\s/u.test(text)) { word = undefined; continue; }
+      const left = (r[0] - x0) / width, right = (r[2] - x0) / width;
+      const top = (r[1] - y0) / height, bottom = (r[3] - y0) / height;
+      if (!word) {
+        word = { text: '', left, right, top, bottom, pageCenter: [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2] };
+        words.push(word);
+      }
+      word.text += text;
+      word.left = Math.min(word.left, left);
+      word.right = Math.max(word.right, right);
+      word.top = Math.min(word.top, top);
+      word.bottom = Math.max(word.bottom, bottom);
+      word.pageCenter = [x0 + ((word.left + word.right) / 2) * width, y0 + ((word.top + word.bottom) / 2) * height];
+    }
+  }
+  const clean = (text: string) => text.replace(/\uFFFD/g, '').trim();
+  const valid = words.filter(word => clean(word.text) && word.bottom > word.top);
+  let nearest: (typeof valid)[number] | undefined, distance = Infinity;
+  for (const word of valid) {
+    const dy = y < word.top ? word.top - y : y > word.bottom ? y - word.bottom : 0;
+    const dx = x < word.left ? word.left - x : x > word.right ? x - word.right : 0;
+    if (dy * 4 + dx < distance) { distance = dy * 4 + dx; nearest = word; }
+  }
+  if (!nearest || distance >= 0.12) return { quote: '' };
+  const middle = (nearest.top + nearest.bottom) / 2, lineHeight = nearest.bottom - nearest.top;
+  const line = valid
+    .filter(word => Math.abs((word.top + word.bottom) / 2 - middle) < lineHeight / 2)
+    .sort((a, b) => a.left - b.left);
+  const quote = [
+    ...line.filter(word => (word.left + word.right) / 2 < x).map(word => clean(word.text)),
+    '‸',
+    ...line.filter(word => (word.left + word.right) / 2 >= x).map(word => clean(word.text)),
+  ].filter(Boolean).join(' ');
+  return { quote, center: nearest.pageCenter };
+}
 
 /** The text under the marked region of a PDF page and the source lines it
  *  came from: SyncTeX's answer for the first and last marked character of
@@ -147,7 +195,8 @@ export async function locateMark(
   const current = document.page(page), [x0, y0, x1, y1] = current.bounds, width = x1 - x0, height = y1 - y0;
   const toPage = (r: Rect): Rect => [x0 + r[0] * width, y0 + r[1] * height, x0 + r[2] * width, y0 + r[3] * height];
   const clips = (rects.length ? rects : [rect]).map(toPage);
-  const quote = (selected || clips.map(clip => current.text(clip)).join(' ')).replace(/�/g, '').replace(/\s+/g, ' ').trim();
+  const pointInfo = request.point && !selected ? pointLineQuote(current, rect) : null;
+  const quote = (selected || (pointInfo ? pointInfo.quote : clips.map(clip => current.text(clip)).join(' '))).replace(/�/g, '').replace(/\s+/g, ' ').trim();
   // Ask SyncTeX about the first and last marked character of every line, so
   // the source range covers the whole selection rather than its first line.
   const points: [number, number][] = [], centre = (r: Rect): [number, number] => [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2];
@@ -161,7 +210,7 @@ export async function locateMark(
     points.push(centre(line.chars[marked[0]].rect));
     if (marked.length > 1) points.push(centre(line.chars[marked[marked.length - 1]].rect));
   }
-  if (!points.length) points.push(...clips.slice(0, 12).map(centre));
+  if (!points.length) points.push(...(pointInfo?.center ? [pointInfo.center] : clips.slice(0, 12).map(centre)));
   const ownIndex = !synctex;
   const index = synctex ?? new SynctexIndex(pdf, { root: request.root, cwd: request.cwd });
   const base = request.cwd || request.root || path.dirname(pdf);

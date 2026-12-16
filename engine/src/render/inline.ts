@@ -534,7 +534,7 @@ export class Strips {
       !page.lines.some((line) =>
         line.chars.some((char) => containsCenter(clip, char.rect)),
       ) &&
-      page.raster(clip, 2, false, true).pixels.every((p) => p === 255)
+      page.raster(clip, 2, false, true, false, true).pixels.every((p) => p === 255)
     )
       return null;
     // Red and green say that words were removed or added; a light blue,
@@ -545,42 +545,18 @@ export class Strips {
       marks.filter((mark) => mark.kind !== "context"),
       page.words,
     );
-    const svg = page.svg(top, bottom, left, right),
-      digest = createHash("sha256")
-        .update(svg)
-        .update(JSON.stringify(marks))
-        .update(side)
-        .digest("hex")
-        .slice(0, 12),
-      name = `s${String(++this.count).padStart(4, "0")}-${digest}`,
-      clean = marks.length ? name + "-clean.svg" : name + ".svg";
+    const svg = page.svg(clip),
+      digest = createHash("sha256").update(svg).digest("hex").slice(0, 12),
+      clean = `s${String(++this.count).padStart(4, "0")}-${digest}.svg`;
     fs.writeFileSync(path.join(this.out, clean), svg);
-    if (marks.length) {
-      const color = side === "old" ? "#c72938" : "#1f8c52",
-        overlays = marks
-          .map((mark) => {
-            const r = intersect(mark.rect, clip);
-            if (r[2] <= r[0] || r[3] <= r[1]) return "";
-            const x = r[0] - left,
-              y = r[1] - top,
-              width = r[2] - r[0],
-              height = r[3] - r[1],
-              strike = y + height * 0.55;
-            if (mark.kind === "moved")
-              return `<rect x="${x}" y="${y}" width="${width}" height="${height}" fill="#2563c9" fill-opacity=".14"/>`;
-            return (
-              `<rect x="${x}" y="${y}" width="${width}" height="${height}" fill="${color}" fill-opacity=".18"/>` +
-              (side === "old"
-                ? `<path d="M ${x} ${strike} H ${r[2] - left}" stroke="${color}" stroke-width=".45"/>`
-                : "")
-            );
-          })
-          .join("");
-      fs.writeFileSync(
-        path.join(this.out, name + ".svg"),
-        svg.replace("</svg>", overlays + "</svg>"),
-      );
-    }
+    const overlay = marks.flatMap(({ kind, rect }): Mark[] => {
+      const [x, y, r, b] = intersect(rect, clip);
+      if (r <= x || b <= y) return [];
+      return [{
+        kind: kind === "moved" ? kind : side === "old" ? "removed" : "added",
+        rect: [x - left, y - top, r - left, b - top],
+      }];
+    });
     const text = page.lines
       .map((line) => {
         const chars = line.chars
@@ -598,7 +574,8 @@ export class Strips {
       })
       .filter((line) => line.text.trim());
     return {
-      src: name + ".svg",
+      src: clean,
+      ...(overlay.length ? { overlay } : {}),
       clean,
       width: Math.round((right - left) * 100) / 100,
       height: Math.round((bottom - top) * 100) / 100,

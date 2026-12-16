@@ -2,14 +2,15 @@
 import type { PageState } from "../types.ts";
 
 /** The viewer's current change, sent on `window` whenever it changes:
- *  `from` says whether the author picked it, the viewer scrolled to it, or
+ *  `from` says whether the author picked it, the viewer scrolled to it,
+ *  the viewer automatically advanced after a decision or undo, or
  *  the workspace asked for it with SELECT_SOURCE_EVENT. Each unit's `lines`
  *  are 0-based line ranges (end excluded) in the new version of its file; a
  *  deletion is an empty range at the line after it. */
 export const CURRENT_CHANGE_EVENT = "papilot:review:current";
 export interface CurrentChange {
   stop: number;
-  from: "pick" | "scroll" | "source";
+  from: "pick" | "scroll" | "source" | "advance";
   units: { id: string; file: string; lines: [number, number][] }[];
 }
 
@@ -48,6 +49,12 @@ export interface DecideChange { round: number; changes: string[]; action: string
 
 /** Undo the latest review decision, including ones made in the workspace drawer. */
 export const UNDO_EVENT = "latex-review:undo";
+
+/** Sent synchronously on the viewer's `window` when the author initiates a
+ *  review decision, undo, or keyboard change navigation so the workspace can
+ *  keep review-decision undo scoped separately from annotation drafts. */
+export const REVIEW_ACTION_EVENT = "papilot:review:action";
+export interface ReviewAction { kind: "accept" | "reject" | "unstage" | "comment" | "undo" | "next" | "previous" | "pending" | "pick" | "unit" }
 
 /** The workspace saved a file of the task, sent on the viewer's `window`:
  *  `state` is the review after the save, and the viewer stays at `line`

@@ -2,21 +2,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { backendEnvironment, refreshWindowsPath } from './runtime.js';
 import { findCommand } from './platform.mjs';
-import { archiveInfo, distributions, linuxArgs, NODE, wslCommand } from './wsl.js';
-import { type Environment } from './environment.js';
+import { gitAssetFor, withManagedGit } from './git-assets.mjs';
+import { archiveInfo, distributions, linuxArgs, NODE, wslCommand, type Environment } from './wsl.js';
 
 export const setupLinks = {
   wsl: 'https://learn.microsoft.com/windows/wsl/install',
   node: 'https://nodejs.org/en/download',
   gitWindows: 'https://git-scm.com/install/windows',
-  gitMac: 'https://git-scm.com/install/mac',
-  texMac: 'https://tug.org/mactex/',
   gitLinux: 'https://git-scm.com/install/linux',
   texWindows: 'https://tug.org/texlive/windows.html',
   texLinux: 'https://tug.org/texlive/quickinstall.html',
 } as const;
 export type SetupLink = keyof typeof setupLinks;
-export type EnvironmentReport = { checks: { id: 'node' | 'git' | 'tex'; ready: boolean; detail: string }[]; canPrepare: boolean; prepared: boolean };
+export type EnvironmentReport = { checks: { id: 'node' | 'git' | 'tex'; ready: boolean; detail: string }[]; canPrepare: boolean; prepared: boolean; canDownloadGit?: boolean };
 export const supportedNode = (version: string) => {
   const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(version.trim());
   return Boolean(match && (+match[1] > 22 || +match[1] === 22 && +match[2] >= 22));
@@ -51,20 +49,23 @@ export function wslReport(output: string): EnvironmentReport {
     { id: 'tex', ready: values.get('tex') === '', detail: values.get('tex') || '' },
   ], canPrepare: node, prepared: values.get('prepared') === 'yes' };
 }
-export async function inspectEnvironment(environment: Exclude<Environment, { kind: 'ssh' }>, assets: string, root: string): Promise<EnvironmentReport> {
+export async function inspectEnvironment(environment: Environment, assets: string, root: string, dataDir = ''): Promise<EnvironmentReport> {
   if (environment.kind === 'wsl') {
     if (!(await distributions()).includes(environment.distribution)) throw new Error('Choose an installed WSL distribution.');
     const { id } = archiveInfo(assets);
     return wslReport(await wslCommand(linuxArgs(environment.distribution, WSL_CHECK, [id])));
   }
   const inherited = await refreshWindowsPath();
-  const env = backendEnvironment(process.execPath, root, root, inherited);
+  const baseEnv = backendEnvironment(process.execPath, root, dataDir || root, inherited);
+  const git = dataDir ? await withManagedGit(baseEnv, dataDir) : { env: baseEnv, source: findCommand('git', baseEnv) ? 'system' as const : 'none' as const, directory: null, version: null };
+  const env = git.env;
+  const gitReady = git.source !== 'none';
   const missing = ['latexmk', 'synctex'].filter(tool => !findCommand(tool, env));
   if (!['pdflatex', 'xelatex', 'lualatex'].some(tool => findCommand(tool, env))) missing.push('LaTeX');
-  const bundled = fs.existsSync(path.resolve(root, '../runtime/bin', process.platform === 'win32' ? 'node.exe' : 'node'));
+  const bundled = fs.existsSync(path.resolve(root, '../runtime/bin/node.exe'));
   return { checks: [
     { id: 'node', ready: true, detail: bundled ? 'bundled' : `Node.js ${process.versions.node}` },
-    { id: 'git', ready: Boolean(findCommand('git', env)), detail: '' },
+    { id: 'git', ready: gitReady, detail: git.source === 'managed' ? 'managed' : '' },
     { id: 'tex', ready: !missing.length, detail: missing.join(', ') },
-  ], canPrepare: true, prepared: true };
+  ], canPrepare: true, prepared: true, canDownloadGit: !gitReady && Boolean(dataDir && gitAssetFor(process.platform, process.arch)) };
 }

@@ -166,7 +166,7 @@ export async function previewNoteOption(app: App, name: string, input: OptionInp
     }, { ids: new Set(rejected), source: file => app.repo.blob(round.before, file) });
     // An unreferenced Git object is safe to compile; no branch or index moves.
     const after = await app.repo.commitWithAsync(round.after, candidate.files, "Preview note option");
-    const builder = new Builder(project, app.repo, round.summary.buildInputs);
+    const builder = new Builder(project, app.repo);
     // Reuse precisely the baseline and chapter scope the author is reviewing.
     // Rebuilding the whole thesis here was both slow and a different comparison.
     const keys = round.summary.builds;

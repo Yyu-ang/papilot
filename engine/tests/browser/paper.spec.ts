@@ -1,8 +1,9 @@
+import { pdfBytes } from "../pdf.ts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test, expect } from "@playwright/test";
-import { mupdf, PdfDocument } from "../../src/render/pdf.ts";
+import { PdfDocument } from "../../src/render/pdf.ts";
 import { renderDocument, Strips } from "../../src/render/inline.ts";
 import type { Build } from "../../src/render/locate.ts";
 import type { ChangeBlock, Rect, RoundDetail } from "../../src/types.ts";
@@ -13,9 +14,6 @@ test("full-paper review preserves unchanged ink beside a column change", async (
   const folder = fs.mkdtempSync(
     path.join(os.tmpdir(), "review-paper-columns-"),
   );
-  const raw = new mupdf.PDFDocument(),
-    font = new mupdf.Font("Helvetica"),
-    resource = raw.addSimpleFont(font);
   let content = "";
   for (const [side, x] of [
     ["LEFT", 35],
@@ -23,21 +21,9 @@ test("full-paper review preserves unchanged ink beside a column change", async (
   ] as const)
     for (let row = 0; row < 14; row++)
       content += `BT /F1 10 Tf ${x} ${530 - row * 26} Td (${side} ROW ${String(row).padStart(2, "0")} must remain fully readable) Tj ET\n`;
-  const sheet = raw.addPage(
-    [0, 0, 600, 600],
-    0,
-    { Font: { F1: resource } },
-    content,
-  );
-  raw.insertPage(-1, sheet);
-  sheet.destroy();
-  const bytes = raw.saveToBuffer("");
-  fs.writeFileSync(path.join(folder, "paper.pdf"), bytes.asUint8Array());
-  const document = new PdfDocument(bytes.asUint8Array());
-  bytes.destroy();
-  resource.destroy();
-  font.destroy();
-  raw.destroy();
+  const bytes = pdfBytes([content]);
+  fs.writeFileSync(path.join(folder, "paper.pdf"), bytes);
+  const document = new PdfDocument(bytes);
   let block: ChangeBlock, unchanged: Rect;
   try {
     expect(document.page(0).twoColumns).toBe(true);
@@ -189,17 +175,9 @@ test("side by side shows both versions' whole pages, paired with a blank page, a
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "review-compare-pages-"));
   // The old version has one page; the new one rewords a line and adds a page.
   const write = (name: string, pages: string[][]) => {
-    const raw = new mupdf.PDFDocument(), font = new mupdf.Font("Helvetica"), resource = raw.addSimpleFont(font);
-    for (const lines of pages) {
-      const content = lines.map((line, row) => `BT /F1 12 Tf 60 ${740 - row * 24} Td (${line}) Tj ET\n`).join("");
-      const sheet = raw.addPage([0, 0, 612, 792], 0, { Font: { F1: resource } }, content);
-      raw.insertPage(-1, sheet);
-      sheet.destroy();
-    }
-    const bytes = raw.saveToBuffer("");
-    fs.writeFileSync(path.join(folder, name), bytes.asUint8Array());
-    const document = new PdfDocument(bytes.asUint8Array());
-    bytes.destroy(); resource.destroy(); font.destroy(); raw.destroy();
+    const bytes = pdfBytes(pages.map(lines => lines.map((line, row) => `BT /F1 12 Tf 60 ${740 - row * 24} Td (${line}) Tj ET\n`).join("")), [612, 792]);
+    fs.writeFileSync(path.join(folder, name), bytes);
+    const document = new PdfDocument(bytes);
     return document;
   };
   const lines = (changed: string) => Array.from({ length: 12 }, (_, row) => row === 5 ? changed : `Unchanged line ${row} of the paper`);
@@ -267,9 +245,14 @@ test("side by side shows both versions' whole pages, paired with a blank page, a
     await expect(rows.nth(0).locator(".compare-page:not(.compare-blank)")).toHaveCount(2);
     await expect(rows.nth(1).locator('.compare-blank')).toHaveCount(1);
     await expect(rows.nth(1).locator('.compare-page[data-side="after"]')).toHaveCount(1);
-    await expect.poll(() => page.locator(".compare-page > canvas").count()).toBe(3);
+    await expect.poll(() => page.locator(".compare-page canvas").count()).toBe(3);
+    await expect.poll(() => page.locator(".compare-page .textLayer span").count()).toBeGreaterThan(0);
     // The change is marked on both pages, level with each other.
     const marks = page.locator(".compare-mark");
+    await expect(marks.locator('rect[fill="#c72938"]')).toHaveCount(1);
+    await expect(marks.locator('path[stroke="#c72938"]')).toHaveCount(1);
+    await expect(rows.nth(0).locator('.compare-mark rect[fill="#1f8c52"]')).toHaveCount(1);
+    await expect(rows.nth(1).locator('.compare-mark rect[fill="#1f8c52"]')).toHaveCount(1);
     await expect(marks).toHaveCount(3);
     const [before, after] = await marks.evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().toJSON()));
     expect(Math.abs(before.top - after.top)).toBeLessThan(2);

@@ -14,10 +14,9 @@ const summary = ({ files: _, ...version }: Version): GitVersion => version;
 
 export function seedGit(): DemoGit {
   const index: Files = { ...fixture.versions[0].files };
-  for (const path of fixture.staged) index[path] = (fixture.working as Files)[path];
   return { versions: copy(fixture.versions), working: copy(fixture.working), index, remoteHead: fixture.versions[1].hash, sequence: 0 };
 }
-function hunk(before = '', after = '') {
+export function hunk(before = '', after = '') {
   const old = lines(before), next = lines(after);
   let start = 0, tail = 0;
   while (start < old.length && start < next.length && old[start] === next[start]) start++;

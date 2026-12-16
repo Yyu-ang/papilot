@@ -6,8 +6,9 @@ export type { NoteSummary } from './shared.ts';
 // shows that message as the notes again, so the format and its reader live together.
 const PREAMBLE = 'Revise the manuscript according to these notes the author marked on the compiled PDF.';
 const MARKDOWN_PREAMBLE = 'Revise the document according to these notes the author marked on the rendered Markdown page.';
+const CHAT_PREAMBLE = 'Respond to these annotated excerpts from the conversation.';
 const NOTE_INTENT = 'Treat each note as a request to edit the manuscript by default. If a note asks a question or requests an explanation or discussion, answer it in chat without editing unless the author also asks for a manuscript change. Handle mixed notes individually and keep edits within the requested scope.';
-const QUOTE = '   PDF text: "', MARKDOWN_QUOTE = '   Marked text: "', POINT = '   Marked point (‸) in this PDF line: "', REGION = '   Marked region: a figure, equation or other non-text area', NOTE = '\n   Note: ';
+const QUOTE = '   PDF text: "', MARKDOWN_QUOTE = '   Marked text: "', CHAT_QUOTE = '   Chat excerpt: "', POINT = '   Marked point (‸) in this PDF line: "', REGION = '   Marked region: a figure, equation or other non-text area', NOTE = '\n   Note: ';
 const DELETE = 'Delete the marked text.', REPLACE = 'Replace the marked text with: ';
 const MARKS = 'A note headed "Delete" or "Replace" asks you to remove exactly the marked text, or to put the given text in its place; change nothing else beyond what grammar and LaTeX then require. A marked point is a place rather than a passage: ‸ shows where it falls in that line.';
 const MARKDOWN_MARKS = 'A note headed "Delete" or "Replace" asks you to remove exactly the marked text, or to put the given text in its place; change nothing else beyond what grammar and Markdown formatting then require.';
@@ -16,7 +17,10 @@ export const isMarkdownAnnotation = (note: Pick<Annotation, 'document' | 'source
 const marks = (notes: Pick<NoteSummary, 'kind'>[], markdown = false) => notes.some(note => note.kind) ? ` ${markdown ? MARKDOWN_MARKS : MARKS}` : '';
 // A note's heading ends with its color group, quick note name and kind, in that order.
 const heading = (note: NoteSummary) => `${note.where}${note.group ? ` · Color group: ${GROUP_NAMES[note.group]}` : ''}${note.stamp ? ` · Quick note: ${note.stamp}` : ''}${note.kind === 'delete' ? note.comment.trim() ? ' · Replace' : ' · Delete' : ''}`;
-const marked = (note: Pick<NoteSummary, 'kind' | 'quote'>, markdown = false) => note.kind === 'point' ? `${POINT}${note.quote}"` : note.quote ? `${markdown ? MARKDOWN_QUOTE : QUOTE}${note.quote}"` : REGION;
+const isChatSummary = (note: Pick<NoteSummary, 'chat' | 'where'>) => Boolean(note.chat) || /^Chat · /i.test(note.where);
+const indentContinuation = (value: string) => value.replace(/\n/g, '\n    ');
+const indentContext = (line: string) => `   ${indentContinuation(line)}`;
+const marked = (note: Pick<NoteSummary, 'kind' | 'quote'> & Partial<Pick<NoteSummary, 'chat' | 'where'>>, markdown = false) => note.kind === 'point' ? `${POINT}${note.quote}"` : note.quote ? isChatSummary({ chat: note.chat, where: note.where ?? '' }) ? `${CHAT_QUOTE}${indentContinuation(note.quote)}"` : `${markdown ? MARKDOWN_QUOTE : QUOTE}${note.quote}"` : REGION;
 const comment = (note: Pick<NoteSummary, 'kind' | 'comment'>) => (note.kind === 'delete' ? note.comment.trim() ? REPLACE + note.comment.trim() : DELETE : note.comment.trim()).replace(/\n/g, '\n   ');
 
 const noteWhere = (note: Annotation) => {
@@ -42,8 +46,13 @@ export function noteAnchor(note: NoteSummary): NoteAnchor {
 }
 
 export function reviewNotesInstructions(notes: NoteSummary[], request = '') {
-  const items = notes.map((note, index) => `${index + 1}. ${heading(note)}\n${note.context?.length ? note.context.map(line => `   ${line}\n`).join('') : ''}${marked(note)}${NOTE}${comment(note)}`);
-  return `${PREAMBLE} ${NOTE_INTENT}${notes.some(note => note.group) ? ` ${GROUP_INSTRUCTIONS}` : ''}${marks(notes)}${request.trim() ? ` Overall request: ${request.trim()}\n\n` : ''} These notes refer to the displayed review round and its Before, After or Unchanged text. Region coordinates are percentages of the displayed PDF strip (left, top, right, bottom); any quoted text for a region is nearby context. If an edit is requested, read the current source before changing it. Preserve accepted changes and do not reintroduce rejected edits unless a note explicitly asks for it.${notes.some(note => note.paper) ? ' A note on a "PDF page" was made on the paper as the author read it rather than on a review strip; its attached page image shows where.' : ''}\n\n${items.join('\n\n')}`;
+  const allChat = notes.length > 0 && notes.every(isChatSummary);
+  const hasChat = notes.some(isChatSummary);
+  const items = notes.map((note, index) => `${index + 1}. ${heading(note)}\n${note.context?.length ? note.context.map(line => `${indentContext(line)}\n`).join('') : ''}${marked(note)}${NOTE}${comment(note)}`);
+  if (allChat) {
+    return `${CHAT_PREAMBLE} ${NOTE_INTENT}${request.trim() ? ` Overall request: ${request.trim()}\n\n` : ''}\n\n${items.join('\n\n')}`;
+  }
+  return `${PREAMBLE} ${NOTE_INTENT}${notes.some(note => note.group) ? ` ${GROUP_INSTRUCTIONS}` : ''}${marks(notes)}${request.trim() ? ` Overall request: ${request.trim()}\n\n` : ''} These notes refer to the displayed review round and its Before, After or Unchanged text. Region coordinates are percentages of the displayed PDF strip (left, top, right, bottom); any quoted text for a region is nearby context. If an edit is requested, read the current source before changing it. Preserve accepted changes and do not reintroduce rejected edits unless a note explicitly asks for it.${notes.some(note => note.paper && !note.paper.noImage) ? ' A note on a "PDF page" was made on the paper as the author read it rather than on a review strip; its attached page image shows where.' : ''}${hasChat ? ' A note headed "Chat · …" quotes an earlier message in this conversation rather than the PDF.' : ''}\n\n${items.join('\n\n')}`;
 }
 
 export function notesInstructions(notes: Annotation[], request = '', groupInstructions: GroupInstructions = {}) {
@@ -56,7 +65,7 @@ export function notesInstructions(notes: Annotation[], request = '', groupInstru
     const lang = markdown ? 'markdown' : 'latex';
     const sourceLabel = markdown ? '   Markdown source of the marked region:' : '   LaTeX source of the marked region:';
     const source = note.source?.excerpt ? [sourceLabel, `   ${fence}${lang}`, ...note.source.excerpt.split('\n').map(line => '   ' + line), `   ${fence}`] : [];
-    return [`${index + 1}. ${heading({ ...note, where })}`, ...(note.context || []).map(line => `   ${line}`), ...source, marked(note, markdown), `${NOTE.slice(1)}${comment(note)}`].join('\n');
+    return [`${index + 1}. ${heading({ ...note, where })}`, ...(note.context || []).map(indentContext), ...source, marked(note, markdown), `${NOTE.slice(1)}${comment(note)}`].join('\n');
   });
   const scope = request.trim() ? ` Follow both the overall request and the notes.\n\nOverall request:\n${request.trim()}` : '';
   const groups = NOTE_GROUPS.filter(group => groupInstructions[group]?.trim() && notes.some(note => note.group && canonicalGroup(note.group) === group));
@@ -67,28 +76,42 @@ export function notesInstructions(notes: Annotation[], request = '', groupInstru
   return `${lead}${scope}${directions}\n\n${items.join('\n\n')}`;
 }
 
+const CONTEXT_LINE = /^ {3}(?:Section: |Color group instruction: |(?:Before-revision|Compiled) LaTeX source |Marked lines on the page |Page image: )/;
+
 // The notes in a message written by notesInstructions, or null for any other message.
 export function readNotesInstructions(text: string): NoteSummary[] | null {
-  if (!text.startsWith(PREAMBLE) && !text.startsWith(MARKDOWN_PREAMBLE)) return null;
+  if (!text.startsWith(PREAMBLE) && !text.startsWith(MARKDOWN_PREAMBLE) && !text.startsWith(CHAT_PREAMBLE)) return null;
   const notes: NoteSummary[] = [];
   for (const block of text.split(/\n\n(?=\d+\. )/).slice(1)) {
     const head = block.match(/^\d+\. (.*)\n/);
     if (!head) return null;
     let rest = block.slice(head[0].length);
     const context: string[] = [];
-    while (rest.startsWith('   Section: ')) { const end = rest.indexOf('\n'); if (end < 0) return null; context.push(rest.slice(3, end)); rest = rest.slice(end + 1); }
+    while (CONTEXT_LINE.test(rest)) {
+      const end = rest.indexOf('\n');
+      if (end < 0) return null;
+      let line = rest.slice(3, end);
+      rest = rest.slice(end + 1);
+      while (rest.startsWith('    ')) {
+        const contEnd = rest.indexOf('\n');
+        if (contEnd < 0) return null;
+        line += '\n' + rest.slice(4, contEnd);
+        rest = rest.slice(contEnd + 1);
+      }
+      context.push(line);
+    }
     const fenced = /^ {3}(?:LaTeX|Markdown) source of the marked region:\n {3}(`{3,})(?:latex|markdown)\n/.exec(rest);
     if (fenced) {
       // The closing fence has the opening fence's length and is followed by
       // the marked text. Messages written before fences grew always used three.
-      const end = new RegExp(`\\n {3}${fenced[1]}\\n(?= {3}(?:PDF text: "|Marked text: "|Marked point \\(‸\\) in this PDF line: "|Marked region: ))`).exec(rest);
+      const end = new RegExp(`\\n {3}${fenced[1]}\\n(?= {3}(?:PDF text: "|Marked text: "|Chat excerpt: "|Marked point \\(‸\\) in this PDF line: "|Marked region: ))`).exec(rest);
       if (!end) return null;
       rest = rest.slice(end.index + end[0].length);
     }
     const note = rest.indexOf(NOTE);
     if (note < 0) return null;
     const mark = rest.slice(0, note), point = mark.startsWith(POINT) && mark.endsWith('"');
-    const quotePrefix = mark.startsWith(QUOTE) ? QUOTE : mark.startsWith(MARKDOWN_QUOTE) ? MARKDOWN_QUOTE : null;
+    const quotePrefix = mark.startsWith(QUOTE) ? QUOTE : mark.startsWith(MARKDOWN_QUOTE) ? MARKDOWN_QUOTE : mark.startsWith(CHAT_QUOTE) ? CHAT_QUOTE : null;
     if (mark !== REGION && !point && !(quotePrefix && mark.endsWith('"'))) return null;
     let where = head[1], text = rest.slice(note + NOTE.length).replace(/\n {3}/g, '\n');
     const deleting = where.endsWith(' · Delete') ? 'delete' : where.endsWith(' · Replace') ? 'replace' : null;
@@ -102,7 +125,9 @@ export function readNotesInstructions(text: string): NoteSummary[] | null {
     const legacy = where.endsWith(' · Color group: Blue');
     const group = legacy ? 'blue' : NOTE_GROUPS.find(group => where.endsWith(` · Color group: ${GROUP_NAMES[group]}`));
     if (group) where = where.slice(0, -` · Color group: ${legacy ? 'Blue' : GROUP_NAMES[group]}`.length);
-    notes.push({ ...(context.length ? { context } : {}), ...(group ? { group } : {}), ...(deleting ? { kind: 'delete' as const } : point ? { kind: 'point' as const } : {}), ...(stamp ? { stamp: stamp[1] } : {}), where, quote: mark === REGION ? '' : mark.slice((point ? POINT : quotePrefix!).length, -1), comment: text });
+    const rawQuote = mark === REGION ? '' : mark.slice((point ? POINT : quotePrefix!).length, -1);
+    const quote = quotePrefix === CHAT_QUOTE ? rawQuote.replace(/\n {4}/g, '\n') : rawQuote;
+    notes.push({ ...(context.length ? { context } : {}), ...(group ? { group } : {}), ...(deleting ? { kind: 'delete' as const } : point ? { kind: 'point' as const } : {}), ...(stamp ? { stamp: stamp[1] } : {}), where, quote, comment: text });
   }
   return notes.length ? notes : null;
 }

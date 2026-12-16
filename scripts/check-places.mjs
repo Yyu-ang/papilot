@@ -1,3 +1,4 @@
+import { reviewStrip } from './review-strip-fixture.mjs';
 import { readyRequirements } from './required-tools-fixture.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -26,7 +27,7 @@ const snapshot = { version: 'test', csrf: 'fixture', projects: [{ id: 'paper', n
 const words = JSON.parse(fs.readFileSync('tests/fixtures/outline-words.json', 'utf8'));
 const items = Array.from({ length: 40 }, (_, i) => ({ id: `m${i}`, taskId: task.id, type: i % 2 ? 'assistant' : 'user', text: `Message ${i}. ` + 'The method section needs one more pass. '.repeat(6), createdAt: 1000 + i }));
 const ids = Array.from({ length: 8 }, (_, i) => `u${i}`);
-const image = (name, label) => ({ src: `${name}.svg`, clean: `${name}.svg`, width: 600, height: 420, page: 0, label: '1', text: [{ chars: [{ text: label, rect: [60, 40, 500, 62] }] }] });
+const image = (name, label) => ({ src: `${name}.png`, clean: `${name}.png`, width: 600, height: 420, page: 0, label: '1', text: [{ chars: [{ text: label, rect: [60, 40, 500, 62] }] }] });
 const detail = { task: 'places', round: 1, before: 'b', after: 'a', warnings: [], files: `${prefix}/files/places/1/`, loose: [],
   sections: [{ node: 'method', title: 'Method', number: '2', blocks: ids.map((id, i) => ({ kind: 'change', units: [id], identical: false, before: [image(`before-${i}`, `Old ${i}`)], after: [image(`after-${i}`, `New ${i}`)] })) }],
   units: ids.map((id, i) => ({ id, file: 'main.tex', status: 'modified', kind: 'text', whole_file: false, ops: [], old_start: i + 1, old_end: i + 1, new_start: i + 1, new_end: i + 1, old_text: `Old ${i}`, new_text: `New ${i}`, truncated: false })) };
@@ -77,9 +78,7 @@ await page.route('**/review/**', async route => {
     await fullPdfWait;
     return route.fulfill({ contentType: 'application/pdf', body: fs.readFileSync('tests/fixtures/outline.pdf') });
   }
-  if (relative.startsWith('/files/')) return route.fulfill({ contentType: 'image/svg+xml', body: detail.pdf
-    ? '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 612 35"><rect width="612" height="35" fill="white"/><text x="60" y="24" font-size="12">A paragraph in the review PDF.</text></svg>'
-    : '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 420"><rect width="600" height="420" fill="white"/><text x="60" y="60" font-size="20">A paragraph in the review PDF.</text></svg>' });
+  if (relative.startsWith('/files/')) return route.fulfill(detail.pdf ? reviewStrip(undefined, 612, 35, 12, 60, 24) : reviewStrip(undefined, 600, 420));
   const requested = snapshot.tasks.find(item => relative.includes(`/tasks/${item.name}/`)) || task;
   if (/\/rounds\/\d+$/.test(relative)) return route.fulfill({ json: { ...detail, task: requested.name } });
   return route.fulfill({ json: annotateReviewState({ ...reviewState, task: requested.name, title: requested.title }, snapshot.tasks) });
@@ -363,10 +362,10 @@ try {
   await page.locator('.pdf-view .page[data-page-number="2"]').waitFor();
   const saved = name => page.evaluate(name => JSON.parse(localStorage.getItem('papilot:places') || '{}')[`pdf:paper:${name}`], name);
   const switchDocument = async name => {
-    const menu = page.locator('.manuscript-row').getByRole('button', { name: /^Files/ });
+    const menu = page.locator('.sidebar').getByRole('button', { name: /^Files/ });
     await menu.click();
     await page.getByRole('list', { name: 'Repository files' }).getByRole('button', { name: `Compile ${name}`, exact: true }).click();
-    await expect(menu).toHaveText(name);
+    await expect(menu).toHaveAttribute('aria-label', `Files · ${name}`);
     await page.locator('.pdf-view .page[data-page-number="2"]').waitFor();
   };
   const previousMainPlace = await saved('main.tex');

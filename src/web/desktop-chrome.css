@@ -2,11 +2,11 @@
    macOS keeps them on the left and Windows on the right; Linux follows the
    desktop's own button layout. Widths follow the number of buttons. */
 .desktop-window-drag{position:fixed;top:0;left:0;width:240px;height:var(--toolbar-height);z-index:20;-webkit-app-region:drag;user-select:none}
-/* The title row above the sidebar carries the traffic lights; its rule lines
-   up with the toolbars' bottom rules, so the header below needs none. */
-[data-desktop-controls="left"] .sidebar{position:relative;padding-top:var(--toolbar-height);background-image:linear-gradient(var(--line),var(--line));background-size:100% 1px;background-position:0 calc(var(--toolbar-height) - 1px);background-repeat:no-repeat}
-[data-desktop-controls="left"] .sidebar-header{border-bottom:0}
-[data-desktop-controls="left"] .sidebar-header>.icon-button{position:absolute;top:7px;right:12px;z-index:20;-webkit-app-region:no-drag}
+/* Full-height sidebar on macOS/left-controls: the top row holds traffic
+   lights and the sidebar toggle with no divider line cutting across them. */
+[data-desktop-controls="left"] .sidebar{position:relative;padding-top:var(--toolbar-height)}
+[data-desktop-controls="left"] .sidebar-header{min-height:34px;padding:0 10px 4px;border-bottom:0}
+[data-desktop-controls="left"] .sidebar-header>.icon-button{position:absolute;top:8px;right:10px;z-index:20;-webkit-app-region:no-drag}
 [data-desktop]{--desktop-controls-width:calc(20px + 32px * var(--desktop-window-buttons))}
 [data-desktop="win32"]{--desktop-controls-width:calc(46px * var(--desktop-window-buttons))}
 [data-desktop="darwin"]{--desktop-leading-space:92px}
@@ -35,25 +35,6 @@
 .desktop-window-buttons button:hover{background:var(--bg-muted);color:var(--text)}
 .desktop-window-buttons .desktop-window-close:hover{background:var(--red-soft);color:var(--red)}
 .desktop-window-buttons svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.25}
-.desktop-environment{display:inline-flex;align-items:center;flex:0 1 auto;min-width:0;max-width:230px;margin-inline:5px;pointer-events:auto}
-.desktop-environment button{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;height:26px;padding:0 9px;border-radius:7px;border:1px solid var(--env-border);background:var(--env-bg);color:var(--env-fg);font:600 12px/1 var(--sans);white-space:nowrap;-webkit-app-region:no-drag;transition:background-color .16s,border-color .16s}
-.desktop-environment button svg,.desktop-environment-kind{flex:none}
-.desktop-environment-kind{font-size:10px;font-weight:750;letter-spacing:.05em;padding-inline-end:6px;border-inline-end:1px solid var(--env-border)}
-.desktop-environment-name{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.desktop-environment-latency{display:inline-flex;justify-content:center;align-items:center;gap:4px;flex:none;min-width:47px;padding:3px 5px;border-radius:4px;background:color-mix(in srgb,var(--env-bg) 89%,var(--env-fg));font-size:10px;font-weight:700;font-variant-numeric:tabular-nums}
-.desktop-environment-latency::before{content:"";width:5px;height:5px;flex:none;border-radius:50%;background:currentColor}
-.desktop-environment-latency[data-available="false"]::before{background:transparent;box-shadow:inset 0 0 0 1px currentColor}
-.desktop-environment button:hover{background:color-mix(in srgb,var(--env-bg) 87%,var(--env-fg));border-color:var(--env-fg)}
-.desktop-environment button:focus-visible{outline:2px solid var(--env-fg);outline-offset:2px}
-.desktop-environment[data-kind="native"]{--env-bg:#e5f5ee;--env-border:#abdac6;--env-fg:#12634e}
-.desktop-environment[data-kind="wsl"]{--env-bg:#f0ebff;--env-border:#d2c2fc;--env-fg:#5634a3}
-.desktop-environment[data-kind="ssh"]{--env-bg:#e6efff;--env-border:#b6cdf4;--env-fg:#194da3}
-:root[data-theme="dark"] .desktop-environment[data-kind="native"]{--env-bg:#183b32;--env-border:#326c58;--env-fg:#a6e6cb}
-:root[data-theme="dark"] .desktop-environment[data-kind="wsl"]{--env-bg:#332751;--env-border:#625088;--env-fg:#dfcdff}
-:root[data-theme="dark"] .desktop-environment[data-kind="ssh"]{--env-bg:#1d3860;--env-border:#395e94;--env-fg:#c9ddff}
-@media(max-width:680px){.workspace-navigation>.desktop-environment{order:2;margin-inline:2px}.desktop-environment button{gap:4px;padding-inline:6px}.desktop-environment-kind{padding-inline-end:4px}}
-@media(max-width:420px){.workspace-navigation .desktop-environment button>svg{display:none}.desktop-environment-latency{min-width:0;padding-inline:4px}.desktop-environment-latency::before{display:none}}
-@media(prefers-reduced-motion:reduce){.desktop-environment button{transition:none}}
 /* Only the panel touching the right edge reserves room for right-side controls.
    The review host measures its tools, including this space, for its iframe. */
 [data-desktop-controls="right"] .desktop-window-drag{left:auto;right:0;width:var(--desktop-controls-width)}
@@ -65,7 +46,7 @@
 @media(width > 680px){
   [data-desktop="win32"] .desktop-window-drag::after{content:"";position:absolute;inset:auto 0 0;border-bottom:1px solid var(--line);pointer-events:none;-webkit-app-region:no-drag}
 }
-[data-desktop-controls="right"] .sidebar-header{border-bottom:1px solid var(--line);-webkit-app-region:drag}
+[data-desktop-controls="right"] .sidebar-header{-webkit-app-region:drag}
 [data-desktop-controls="right"] .main{--desktop-window-space:var(--desktop-controls-width)}
 /* Panels docked on the right take the controls' room from the page beside
    them, in their top group's tabs; otherwise the page reaches the edge and
@@ -79,8 +60,6 @@
 [data-desktop-controls="right"] .git-workspace .git-panel{--desktop-window-space:0px}
 @media(max-width:680px){
   [data-desktop-controls="right"] .workspace-navigation>.view-selector>button>span{display:none}
-  /* The workspace navigation owns the native window buttons on this layout. */
-  [data-desktop-controls="right"] .manuscript :is(.pdf-toolbar:not(.review-host-bar),.review-host-bar .review-tools){padding-right:6px}
   [data-desktop-controls="right"] .git-workspace .git-panel{--desktop-window-space:var(--desktop-controls-width)}
   [data-desktop-controls="right"] .git-toolbar{padding-right:calc(8px + var(--desktop-window-space,0px))}
   [data-desktop-controls="right"] .git-details{--desktop-window-space:0px}

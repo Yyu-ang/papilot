@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { typstIncludeMatches, typstScan } from "../core/markup.ts";
-import { mupdf, walkText } from "./pdf.ts";
+import { PdfDocument } from "./pdf.ts";
 import type { EditResult, ViewResult } from "./synctex.ts";
 
 // Typst and pandoc write no SyncTeX. Their PDFs print the source's words in
@@ -114,14 +114,12 @@ interface Part { page: number; line: number; rect: Rect; baseline: number }
 interface PrintedToken { text: string; parts: Part[] }
 
 function printedTokens(pdf: string) {
-  const document = mupdf.Document.openDocument(fs.readFileSync(pdf), "application/pdf"),
+  const document = new PdfDocument(pdf),
     result: { token: PrintedToken; hyphenated: boolean }[] = [];
   let lineId = 0;
   try {
-    for (let number = 0; number < document.countPages(); number++) {
-      const page = document.loadPage(number), text = page.toStructuredText("preserve-whitespace");
-      let chars: { text: string; rect: Rect; baseline: number }[] = [];
-      const finish = () => {
+    for (let number = 0; number < document.length; number++) {
+      for (const { chars } of document.page(number).lines) {
         // Normalize per character so that each word keeps its glyph boxes.
         let normalized = "";
         const owner: number[] = [];
@@ -137,7 +135,7 @@ function printedTokens(pdf: string) {
             page: number + 1,
             line,
             rect: [Math.min(...own.map((c) => c.rect[0])), Math.min(...own.map((c) => c.rect[1])), Math.max(...own.map((c) => c.rect[2])), Math.max(...own.map((c) => c.rect[3]))],
-            baseline: own[0].baseline,
+            baseline: own[0].origin![1],
           };
           const previous = result.at(-1);
           // A word hyphenated at the end of the previous line continues here.
@@ -150,20 +148,10 @@ function printedTokens(pdf: string) {
           const after = normalized.slice(word.end).trim();
           result.push({ token: { text: word.text, parts: [part] }, hyphenated: index === words.length - 1 && /^[-\u2010\u00ad]$/.test(after) });
         });
-        chars = [];
-      };
-      walkText(text, {
-        onChar: (c, origin, _font, _size, quad) => {
-          const xs = [quad[0], quad[2], quad[4], quad[6]], ys = [quad[1], quad[3], quad[5], quad[7]];
-          chars.push({ text: c, rect: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], baseline: origin[1] });
-        },
-        endLine: finish,
-      });
-      text.destroy();
-      page.destroy();
+      }
     }
   } finally {
-    document.destroy();
+    document.close();
   }
   return result.map((entry) => entry.token);
 }

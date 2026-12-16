@@ -3,6 +3,7 @@
 .overleaf-dialog h2 .brand-icon { flex: none; }
 .overleaf-dialog label, .modal.overleaf-dialog form > label, .modal .overleaf-sign-in form > label { display: block; font-size: 13px; font-weight: 500; color: var(--text); margin-bottom: 6px; }
 .overleaf-row { display: flex; align-items: stretch; gap: 8px; }
+.overleaf-row input { font-size: 12px; }
 .overleaf-row input, .modal .overleaf-row input, .settings-dialog .overleaf-row input { flex: 1; min-width: 0; margin: 0; height: auto; }
 .overleaf-row .button, .overleaf-row .button.compact { flex: none; height: 28px; }
 .overleaf-sign-in { margin-top: 14px; display: grid; gap: 8px; justify-items: start; }

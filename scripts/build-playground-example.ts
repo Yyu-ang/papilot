@@ -18,34 +18,11 @@ const original = fs.readFileSync(path.join(source, 'main.tex'), 'utf8');
 let app: App | undefined;
 try {
   // Reuse the project's own brand artwork and product illustrations.
-  // Only fixture regeneration needs librsvg; website builds serve the PDFs.
   const assets = path.join(temp, 'assets');
   fs.mkdirSync(assets);
   const brand = path.resolve(source, '../../docs/assets');
-  execFileSync('rsvg-convert', ['--format', 'pdf', '--output', path.join(assets, 'wordmark.pdf'), path.join(brand, 'wordmark.svg')]);
-  // Typeset the shared artwork's labels in the document's own font. Keeping
-  // them in TeX avoids platform font substitution during SVG conversion.
-  const agents = fs.readFileSync(path.join(brand, 'readme-agents/desktop.svg'), 'utf8');
-  const dimensions = agents.match(/viewBox="0 0 (\d+) (\d+)"/);
-  const labels = [...agents.matchAll(/<g transform="translate\(([\d.]+) ([\d.]+)\)">[\s\S]*?<text x="([\d.]+)" y="([\d.]+)"[^>]*>([^<]+)<\/text>/g)];
-  if (!dimensions || labels.length !== (agents.match(/<text\b/g) || []).length) throw new Error('Cannot read agent artwork labels.');
-  const [, width, height] = dimensions;
-  execFileSync('rsvg-convert', ['--format', 'pdf', '--output', path.join(assets, 'agents.pdf')], {
-    input: agents.replaceAll(/<text\b[^>]*>[\s\S]*?<\/text>/g, ''),
-  });
-  const tex = (text: string) => text.replace(/[\\&%$#_{}~^]/g, character => {
-    if (character === '\\') return '\\textbackslash{}';
-    if (character === '~') return '\\textasciitilde{}';
-    if (character === '^') return '\\textasciicircum{}';
-    return '\\' + character;
-  });
-  fs.writeFileSync(path.join(assets, 'agents.tex'), [
-    '\\setlength{\\unitlength}{1bp}',
-    `\\begin{picture}(${width},${height})`,
-    `\\put(0,0){\\includegraphics[width=${width}bp,height=${height}bp]{assets/agents.pdf}}`,
-    ...labels.map(([, x, y, dx, dy, label]) => `\\put(${Number(x) + Number(dx)},${Number(height) - Number(y) - Number(dy)}){\\makebox(0,0)[lb]{\\fontsize{14}{17}\\selectfont\\color{ink}${tex(label)}}}`),
-    '\\end{picture}',
-  ].join('%\n') + '%\n');
+  // Use the tour's original two-row artwork, including its typeset labels.
+  fs.cpSync(path.join(source, 'assets'), assets, { recursive: true });
   for (const [input, output] of [['readme-showcase/hero.png', 'review.png'], ['readme-showcase/notes-app.png', 'notes.png']]) {
     fs.copyFileSync(path.join(brand, input), path.join(assets, output));
   }
@@ -162,6 +139,6 @@ try {
   fs.cpSync(output, destination, { recursive: true });
   const gitFixturePath = path.join(source, 'git.json');
   const gitFixture = JSON.parse(fs.readFileSync(gitFixturePath, 'utf8'));
-  gitFixture.working['main.tex'] = original;
+  gitFixture.versions[0].files['main.tex'] = gitFixture.working['main.tex'] = original;
   fs.writeFileSync(gitFixturePath, JSON.stringify(gitFixture, null, 2) + '\n');
 } finally { await app?.close(); fs.rmSync(temp, { recursive: true, force: true }); }

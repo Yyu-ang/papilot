@@ -1,3 +1,4 @@
+import { reviewStrip } from './review-strip-fixture.mjs';
 import { readyRequirements } from './required-tools-fixture.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -18,7 +19,7 @@ const prefix = '/review/paper', reviewDist = path.resolve('engine/dist/web');
 const task = { id: 'appearance-task', projectId: 'paper', name: 'colors', title: 'Clarify the experimental results', status: 'reviewing', createdAt: 1, updatedAt: 1, review: { state: 'reviewing', round: 1, counts: { pending: 3 }, unsent: 0 } };
 let decisions = { first: 'pending', second: 'pending', third: 'pending' };
 const snapshot = { version: 'test', csrf: 'fixture', projects: [{ id: 'paper', name: 'Example paper', path: '/tmp/paper' }], tasks: [task], requests: [], runtime: { connected: true, authenticated: true, models: [] } };
-const image = name => ({ src: name + '.svg', clean: name + '.svg', width: 600, height: 110, page: 1, label: '1' });
+const image = name => ({ src: name + '.png', clean: name + '.png', width: 600, height: 110, page: 1, label: '1' });
 const block = (...units) => ({ kind: 'change', units, identical: false, before: [image('before')], after: [image('after')] });
 const detail = { task: 'colors', round: 1, before: 'before', after: 'after', warnings: [], files: prefix + '/files/',
   revisedErrors: ['main.tex:12: Undefined control sequence.'],
@@ -49,7 +50,7 @@ await page.route('**/review/**', async route => {
   const relative = new URL(route.request().url()).pathname.slice(prefix.length);
   if (relative === '/') return route.fulfill({ contentType: 'text/html', body: rewriteReviewHtml(fs.readFileSync(path.join(reviewDist, 'index.html'), 'utf8'), prefix) });
   if (relative.startsWith('/assets/')) return route.fulfill({ path: path.join(reviewDist, relative), contentType: /\.m?js$/.test(relative) ? 'text/javascript' : relative.endsWith('.css') ? 'text/css' : 'font/otf' });
-  if (relative.startsWith('/files/')) return route.fulfill({ contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 110"><rect width="600" height="110" fill="white"/><text x="40" y="60" font-size="21">${relative.includes('after') ? 'Results improve across all evaluated settings.' : 'Results improve.'}</text></svg>` });
+  if (relative.startsWith('/files/')) return route.fulfill(reviewStrip(relative.includes('after') ? 'Results improve across all evaluated settings.' : 'Results improve.', 600, 110, 21, 40));
   if (/\/rounds\/\d+$/.test(relative)) return route.fulfill({ json: detail });
   return route.fulfill({ json: annotateReviewState({ task: 'colors', title: task.title, csrf: 'fixture', closed: false, state: 'reviewing', latest: 1, history: [{ number: 1, created: 1 }], round: 1, revision: 'after', decisions, comments: {}, undo: null, job: null }, [task]) });
 });

@@ -12,7 +12,7 @@ author:                             review page: Accept · Reject · Comment, pe
 ```
 
 - Creating a task snapshots the repository and creates a worktree, outside the repository at `../<repository>-tasks/<task>`, limited to the requested sections or files.
-- Publishing a round snapshots the worktree and compiles the accepted text and the agent's version with `latexmk`. If the document uses `\include`, only the affected chapters are compiled. SyncTeX tells which part of each PDF belongs to a change; the crops and their marks come from one comparison of the two whole PDFs (below), and render as vector SVG with an aligned HTML text layer for native selection and copy. Edits that produce no visible PDF difference or lack a PDF preview show a concise status notice with an explicit **Show LaTeX source** action instead of opening raw LaTeX inline.
+- Publishing a round snapshots the worktree and compiles the accepted text and the agent's version with `latexmk`. If the document uses `\include`, only the affected chapters are compiled. SyncTeX tells which part of each PDF belongs to a change; the crops and their marks come from one comparison of the two whole PDFs (below), and render as 3× PNGs with SVG highlights and an aligned HTML text layer for native selection and copy. Edits that produce no visible PDF difference or lack a PDF preview show a concise status notice with an explicit **Show LaTeX source** action instead of opening raw LaTeX inline.
 - **Accept** merges the change into the user's working tree with a three-way merge and records it as accepted. **Reject** reverts it in the worktree. **Comment** marks it for revision. The user can undo decisions within the current round.
 - Edits whose typeset output overlaps, such as a table file and the line that inputs it, appear as one change marked "2 edits". The buttons act on all of them; the change's LaTeX view decides on each one.
 - One whole-document comparison supplies the words and marks for every crop. It uses unique eight-word anchors, then exact bit-parallel LCS with linear-space reconstruction between anchors. Headers and footers supply reading-flow hints without discarding repeated text. Regular side line numbers with matching text, position and appearance stay visible in the PDF and do not anchor the comparison. Every extracted glyph retains its physical footprint, including overlapping rows and words interrupted by floats or page headers. Observed line-break boundaries produce a shared word segmentation; ordinary word spaces remain meaningful. A line-end hyphen is ignored only when its surrounding pieces reconstruct a matched word; identical printed hard and discretionary hyphens cannot always be distinguished from PDF data.
@@ -41,13 +41,15 @@ Usually none. The root document comes from `@default_files` in a `latexmkrc`, or
 | `preload` | For partial builds: `\include` target → file to `\input` when that chapter is left out (e.g. macros it defines) |
 | `dependencies` | For partial builds: `\include` target → targets that must be compiled with it |
 | `figures` | Folders whose files are reviewed as whole figures (default: `figures/` or `figs/` beside the root document) |
-| `worktrees` | Directory for new task worktrees (default: `~/.papilot/worktrees/<repository>-<suffix>/`). Set an absolute path or a path relative to the repository. |
+| `worktrees` | Directory for new task worktrees (default: `~/.papilot/worktrees/<repository>-<suffix>/`). Set an absolute path or a path relative to the repository. The app sets it in **Edit document → Task worktrees folder**. |
 | `build_workers` | Number of independent tasks compiled and rendered concurrently, from 1 to 8 (default: 1). Restart Papilot after changing it. |
 
 The suffix is derived from the repository's canonical path. If the default
 directory would be inside the repository, Papilot uses a sibling directory.
 Existing tasks keep their recorded paths. Set `PAPILOT_WORKTREES` to choose a
-different absolute default root for an installation.
+different default root for an installation; a relative value resolves beside
+each repository. The desktop app stores the same value in **Settings → Default
+task worktrees folder** and applies it to later tasks at once.
 
 A repository may hold several root documents, such as a thesis and its slides. The
 settings above apply to the one the paper compiles now, except `partial_builds`,
@@ -90,7 +92,7 @@ The end-to-end and browser tests use `examples/demo.ts`: it copies `examples/pap
 src/cli.ts, client.ts       server entry point, discovery and lifetime
 src/server.ts              Fastify localhost API
 src/core/                  Git snapshots, SQLite journal, decisions, build queue
-src/render/                MuPDF WASM, SyncTeX, word diffs and SVG/text strips
+src/render/                PDFium WASM, SyncTeX, word diffs and PNG/text strips
 src/web/                   React review page, Vite build
 examples/                  example paper and edits for the tests
 tests/ts/                  core, rendering and TeX integration tests

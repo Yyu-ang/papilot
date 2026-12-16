@@ -164,7 +164,7 @@ export const PdfAnchors = forwardRef<PdfAnchorsHandle, {
   async function add() {
     if (!ready || savingRef.current) return;
     const initiator = document.activeElement;
-    const mayFocus = () => document.activeElement === initiator && Boolean(trigger.current?.closest('.pdf-view')?.getClientRects().length);
+    const mayFocus = () => document.activeElement === initiator && Boolean(trigger.current?.closest('.pdf-view, .review-viewport')?.getClientRects().length);
     savingRef.current = true;
     setSaving(true); setError('');
     try {

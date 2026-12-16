@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
-import { PDFDocument } from 'mupdf';
+import { degrees, PDFDocument, PDFName, PDFNumber, PDFString } from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { pdfPeekRegion, resolvePdfDestination } from '../src/web/pdf-destination.ts';
 import { cropDocument, fullPageViewport } from '../src/web/pdf-crop.ts';
 
 test('peek resolves real named/explicit PDF destinations and rejects unavailable pages', async () => {
-  const source = new PDFDocument(fs.readFileSync('tests/fixtures/outline.pdf'));
-  source.getTrailer().get('Root').put('Names', { Dests: { Names: [source.newString('equation'), [source.findPage(1), source.newName('XYZ'), 70, 400, null]] } });
-  const buffer = source.saveToBuffer(''), bytes = buffer.asUint8Array().slice(); buffer.destroy(); source.destroy();
+  const source = await PDFDocument.load(fs.readFileSync('tests/fixtures/outline.pdf'));
+  source.catalog.set(PDFName.of('Names'), source.context.obj({ Dests: { Names: [PDFString.of('equation'), [source.getPage(1).ref, 'XYZ', 70, 400, null]] } }));
+  const bytes = await source.save();
   const task = getDocument({ data: bytes, useSystemFonts: true });
   try {
     const document = await task.promise;
@@ -27,11 +27,11 @@ test('peek resolves real named/explicit PDF destinations and rejects unavailable
 
 test('peek clips around destinations through rotation, UserUnit, CropBox and reader crops', async () => {
   for (const rotation of [0, 90, 180, 270]) {
-    const source = new PDFDocument(fs.readFileSync('tests/fixtures/outline.pdf'));
-    source.findPage(0).put('CropBox', [30, 40, 550, 720]);
-    source.findPage(0).put('Rotate', rotation);
-    source.findPage(0).put('UserUnit', 2);
-    const buffer = source.saveToBuffer(''), bytes = buffer.asUint8Array().slice(); buffer.destroy(); source.destroy();
+    const source = await PDFDocument.load(fs.readFileSync('tests/fixtures/outline.pdf'));
+    source.getPage(0).setCropBox(30, 40, 520, 680);
+    source.getPage(0).setRotation(degrees(rotation));
+    source.getPage(0).node.set(PDFName.of('UserUnit'), PDFNumber.of(2));
+    const bytes = await source.save();
     const task = getDocument({ data: bytes, useSystemFonts: true });
     try {
       const document = await task.promise;

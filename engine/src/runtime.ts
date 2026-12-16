@@ -9,6 +9,10 @@ export function environmentVersion(env: NodeJS.ProcessEnv = process.env) {
   const keys = [
     "PATH",
     "PAPILOT_DATA",
+    // The shared task worktrees root is part of the review server's
+    // environment: Settings changes it in the app, and the next connect
+    // replaces a server that still holds the previous root.
+    "PAPILOT_WORKTREES",
     "WSL_DISTRO_NAME",
     "PYTHONHOME",
     "PYTHONPATH",

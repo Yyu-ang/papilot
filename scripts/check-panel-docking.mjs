@@ -610,6 +610,44 @@ try {
   assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('papilot:panels')).sizes), {});
   await expect.poll(() => tabs(home)).toEqual(['new*', 'chat:ask-2']);
 
+  // Cross-task and pop-out undo isolation: give Task B a real undoable history
+  // entry, then verify deleting and undoing in Chat A only restores Chat A,
+  // and pressing Cmd/Ctrl+Z in a popped-out New Task tab never touches Task B.
+  await page.evaluate(() => {
+    const note = (id, comment) => ({ id, strip: 'paper:0', round: 0, where: 'PDF page 1', quote: 'pelicans', rects: [[0.1, 0.1, 0.3, 0.2]], region: false, comment, paper: { page: 0, rects: [[0.1, 0.1, 0.3, 0.2]] } });
+    localStorage.setItem('papilot:review-notes:ask-1', JSON.stringify({ notes: [note('note-a1', 'Draft for ask-1')], instructions: '', deleted: [] }));
+    localStorage.setItem('papilot:review-notes:ask-2', JSON.stringify({ notes: [note('note-a2-1', 'Draft 1 for ask-2'), note('note-a2-2', 'Draft 2 for ask-2')], instructions: '', deleted: [] }));
+  });
+  await page.locator('[data-task="ask-1"] .task-link').click();
+  await tab('chat:ask-1').dblclick();
+  await page.locator('[data-task="ask-2"] .task-link').click();
+  await tab('chat:ask-2').dblclick();
+  await page.reload();
+  await expect(page.locator('[data-tab="chat:ask-1"]')).toBeVisible();
+  await expect(page.locator('[data-tab="chat:ask-2"]')).toBeVisible();
+  // Create a live undoable deletion in Task B (ask-2) so any leaked Cmd/Ctrl+Z
+  // would visibly mutate ask-2 back from 1 note to 2 notes.
+  await tab('chat:ask-2').click();
+  const chat2Pane = page.locator('.panel-pane[data-pane="chat:ask-2"]');
+  await chat2Pane.getByRole('button', { name: 'Delete review note 2', exact: true }).click();
+  await expect(chat2Pane.locator('.review-draft-note')).toHaveCount(1);
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('papilot:review-notes:ask-2') || '{}').deleted?.length), 1);
+  await tab('chat:ask-1').click();
+  const chat1Pane = page.locator('.panel-pane[data-pane="chat:ask-1"]');
+  await expect(chat1Pane.getByRole('textbox', { name: 'Comment 1', exact: true })).toHaveValue('Draft for ask-1');
+  await chat1Pane.getByRole('button', { name: 'Delete review note 1', exact: true }).click();
+  await expect(chat1Pane.getByRole('textbox', { name: 'Comment 1', exact: true })).toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(chat1Pane.getByRole('textbox', { name: 'Comment 1', exact: true })).toHaveValue('Draft for ask-1');
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('papilot:review-notes:ask-2') || '{}').notes?.length), 1, 'undo in Chat A must never mutate Task B draft');
+  [popup] = await Promise.all([page.waitForEvent('popup'), choose(home, 'Open in a new window')]);
+  const awayNewTab = popup.locator('[data-tab="new"] [role=tab]');
+  await awayNewTab.click();
+  await popup.keyboard.press('ControlOrMeta+z');
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('papilot:review-notes:ask-2') || '{}').notes?.length), 1, 'undo in popped-out New Task must never mutate Task B draft');
+  await popup.close();
+  await page.getByRole('button', { name: /^Manuscript/ }).first().click();
+
   // Touch browsers open a window as a tab over the workspace: the menu
   // offers none there, and dragging past the edge does not open one either.
   const tablet = await browser.newPage({ locale: 'en-US', viewport: { width: 1180, height: 820 }, isMobile: true, hasTouch: true });

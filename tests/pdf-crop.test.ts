@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import fs from 'node:fs';
-import { PDFDocument } from 'mupdf';
+import { degrees, PDFDocument, PDFName, PDFNumber } from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { cropDocument, croppedViewport, fullPageViewport, FULL_PAGE, moveCropEdge, readPdfCrop, savePdfCrop, validCrop, type PdfCrop } from '../src/web/pdf-crop.ts';
 import { browserStorage } from '../src/web/storage.ts';
@@ -27,14 +27,14 @@ test('dragging any edge cannot invert or collapse the viewport', () => {
 });
 
 test('real PDF viewports crop all rotations and page boxes without changing PDF data or text', async () => {
-  const source = new PDFDocument(fs.readFileSync('tests/fixtures/outline.pdf'));
-  const original = source.findPage(0);
-  original.put('CropBox', [30, 40, 550, 720]);
-  original.put('UserUnit', 2);
-  const second = source.findPage(1);
-  second.put('CropBox', [0, 0, 400, 500]);
-  second.put('Rotate', 90);
-  const buffer = source.saveToBuffer(''), bytes = buffer.asUint8Array().slice(); buffer.destroy(); source.destroy();
+  const source = await PDFDocument.load(fs.readFileSync('tests/fixtures/outline.pdf'));
+  const original = source.getPage(0);
+  original.setCropBox(30, 40, 520, 680);
+  original.node.set(PDFName.of('UserUnit'), PDFNumber.of(2));
+  const second = source.getPage(1);
+  second.setCropBox(0, 0, 400, 500);
+  second.setRotation(degrees(90));
+  const bytes = await source.save();
   const task = getDocument({ data: bytes.slice(), useSystemFonts: true });
   try {
     const document = await task.promise, page = await document.getPage(1);

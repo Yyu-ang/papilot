@@ -34,7 +34,7 @@ Open **Settings → Statistics** to inspect local activity across all papers or 
 | --- | --- | --- |
 | `PAPILOT_PORT` | `7274` | Local HTTP port (`127.0.0.1` only). |
 | `PAPILOT_DATA` | `~/.papilot` (CLI) / `.papilot` (checkout) | SQLite database, uploads, updates and imported copies (Desktop uses OS app-data; override for testing with `PAPILOT_DESKTOP_DATA`). |
-| `PAPILOT_WORKTREES` | `~/.papilot/worktrees` | Default root folder for new task Git worktrees (per-paper override: `worktrees` in `.git/papilot/settings.json`). |
+| `PAPILOT_WORKTREES` | `~/.papilot/worktrees` | Default root folder for new task Git worktrees (shared root: **Settings → Default task worktrees folder**; per-document override: **Edit document → Task worktrees folder**, saved as `worktrees` in `.git/papilot/settings.json`). |
 | `PAPILOT_MEMORY` | `~/.papilot/memory.md` | Custom path for the global **All papers** writing memory file. |
 | `PAPILOT_PUBLIC_ORIGIN` | Unset | Exact Tailscale URL (`scheme://host:port`) allowed for remote browser access. |
 | `PAPILOT_TAILSCALE_LOGIN` | Unset | Tailscale account login permitted to open the remote workspace. |
@@ -45,4 +45,5 @@ Open **Settings → Statistics** to inspect local activity across all papers or 
 | `PAPILOT_*_BIN` | CLI on `PATH` | Explicit executable override for any CLI agent (`CODEX`, `CLAUDE`, `COPILOT`, `GROK`, `AGY`, `KIMI`, `DSH`, `QWEN`, `OPENCODE`, `PI`, `ZCODE`, `QODER`, `CODEBUDDY`, `WORKBUDDY`). |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `CURSOR_API_KEY`, `ZHIPU_API_KEY`, `ZAI_API_KEY`, `XAI_API_KEY` | Unset | Provider API keys and custom Anthropic-compatible gateway settings. |
 | `PAPILOT_AGY_PROXY` | Unset | HTTP proxy applied only to `agy` child processes. |
+| `PAPILOT_GIT_DOWNLOAD_BASE` | Unset | Custom HTTPS base URL (or comma-separated mirror list) checked before configured mirrors and GitHub Releases when downloading Lightweight Git. |
 | `PAPILOT_REVIEW_ENGINE` | `engine` | Path to the PDF review engine directory. |

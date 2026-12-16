@@ -3,7 +3,7 @@ import path from 'node:path';
 
 // The review engine sits inside the server folder, so Node resolves a package
 // it lacks from the server's node_modules (also through a layer's links, see
-// linkBundle). Its own copies of the same packages (mupdf, esbuild, fastify,
+// linkBundle). Its own copies of the same packages (@embedpdf/pdfium, esbuild, fastify,
 // React…) only made the installer larger.
 export function dedupeEngine(server) {
   const outer = path.join(server, 'node_modules'), inner = path.join(server, 'engine/node_modules');

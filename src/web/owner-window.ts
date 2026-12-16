@@ -13,9 +13,12 @@ export async function copyText(text: string, from?: Node | null) {
   const view = viewOf(from);
   try { await view.navigator.clipboard.writeText(text); return true; }
   catch {
-    const doc = view.document, field = doc.createElement('textarea');
+    const doc = view.document, previous = doc.activeElement as { isConnected?: boolean; focus?: (options?: FocusOptions) => void } | null, field = doc.createElement('textarea');
     field.value = text; field.readOnly = true; field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0';
     doc.body.append(field); field.select();
-    try { return doc.execCommand('copy'); } catch { return false; } finally { field.remove(); }
+    try { return doc.execCommand('copy'); } catch { return false; } finally {
+      field.remove();
+      if (previous?.isConnected && typeof previous.focus === 'function') previous.focus({ preventScroll: true });
+    }
   }
 }

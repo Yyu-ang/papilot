@@ -72,7 +72,7 @@ export function groupFormattingChanges(detail: RoundDetail, source: (file: strin
         if (block.kind !== 'change' || !removed.has(block)) return [block];
         return block.after.map(image => ({
           kind: 'context',
-          image: image.clean ? { ...image, src: image.clean, marks: undefined } : image,
+          image: image.clean ? { ...image, src: image.clean, overlay: undefined, marks: undefined } : image,
         }));
       }),
     }))

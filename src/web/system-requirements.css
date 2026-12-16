@@ -1,5 +1,5 @@
 /* A strip above the workspace while a required tool is missing, and the
-   tool's status row in Settings. */
+   tool's status panel in Settings. */
 .requirements-banner{display:flex;align-items:center;gap:8px;flex-shrink:0;min-height:36px;padding:4px 8px 4px 16px;border-bottom:1px solid var(--line);background:var(--bg);color:var(--text-2);font-size:12px}
 .requirements-banner>svg{flex:none;width:16px;height:16px;color:var(--amber)}
 .requirements-banner>span{flex:1;min-width:0}
@@ -8,22 +8,99 @@
 .requirements-banner>button:hover{background:var(--bg-muted)}
 /* Keep desktop window controls aligned with their toolbar. */
 [data-desktop] .requirements-banner{order:1;border-top:1px solid var(--line);border-bottom:0}
-.requirement-row{display:flex;align-items:center;gap:12px;padding:8px 0}
-.requirement-row>.brand-icon{width:20px!important;height:20px!important;--brand-color:var(--text-2)}
+
+.tool-requirement{display:flex;flex-direction:column;gap:8px}
+.requirement-row{display:flex;align-items:center;gap:10px;padding:0}
 .requirement-copy{flex:1;min-width:0;overflow-wrap:anywhere}
-.requirement-heading{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
-.requirement-copy h3{margin:0;font:400 13px/1.45 var(--sans)}
-.requirement-copy p{margin:2px 0 0;font-size:11px;line-height:1.45;color:var(--text-2)}
-.requirement-install{display:inline-flex;align-items:center;justify-content:flex-end;gap:4px;max-width:52%;color:var(--accent);font-size:12px;text-decoration:none;text-align:right;line-height:1.45}
+.requirement-heading{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px}
+.requirement-copy h3{margin:0;font:500 12.5px/1.35 var(--sans);color:var(--text)}
+.requirement-copy p{margin:2px 0 0;font-size:11.5px;line-height:1.45;color:var(--text-2)}
+.requirement-refresh{flex:none;color:var(--text-2)}
+.requirement-refresh .spinner{width:14px;height:14px}
+
+/* Status pill */
+.requirement-status{display:inline-flex;align-items:center;gap:4px;max-width:100%;min-height:20px;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:500;line-height:1.4;background:var(--bg-muted);color:var(--text-2)}
+.requirement-status>svg{flex:none}
+.requirement-status .spinner{width:10px;height:10px}
+.requirement-status.missing{background:color-mix(in srgb,var(--amber) 14%,transparent);color:var(--amber-text)}
+.requirement-status.ready{background:color-mix(in srgb,var(--green) 14%,transparent);color:var(--green)}
+.requirement-status.checking{background:var(--accent-soft);color:var(--accent)}
+
+.requirement-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px 12px;max-width:58%}
+.requirement-install{display:inline-flex;align-items:center;gap:4px;color:var(--accent);font-size:12px;font-weight:500;text-decoration:none;line-height:1.45;white-space:nowrap}
 .requirement-install>svg{flex:none;width:12px;height:12px}
 .requirement-install:hover{text-decoration:underline;text-underline-offset:3px}
-/* A status reads as an icon and a word, as on the agents' cards. */
-.requirement-status{display:inline-flex;align-items:center;gap:4px;max-width:100%;min-height:20px;font-size:11px;line-height:1.45;color:var(--text-2)}
-.requirement-status>svg{flex:none}
-.requirement-status .spinner{width:11px;height:11px}
-.requirement-status.missing{color:var(--amber-text)}
-.requirement-status.ready{color:var(--green)}
-.requirements-recheck{margin-top:12px}
-.tool-requirement .requirement-row{padding:4px 0}
-@media(max-width:680px){.requirements-banner{padding:6px 12px;gap:8px;flex-wrap:wrap;font-size:13px}.requirements-banner>span{flex-basis:65%}.requirements-banner>button{height:36px;font-size:14px}.requirement-copy h3{font-size:14px}.requirement-copy p,.requirement-status,.requirement-install{font-size:13px}.requirement-install{min-height:44px}.requirements-recheck{min-height:44px}}
-@media(max-width:480px){.requirement-row{flex-wrap:wrap}.requirement-install{flex-basis:100%;max-width:100%;justify-content:flex-start;text-align:left}}
+
+/* Single-row Git summary and quiet secondary actions. */
+.git-single-meta{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.git-quiet-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;margin-top:-2px}
+.git-quiet-link{display:inline-flex;align-items:center;padding:2px 0;border:0;background:none;color:var(--text-3);font:400 11.5px/1.4 var(--sans);cursor:pointer;transition:color .12s ease}
+.git-quiet-link:hover:not(:disabled){color:var(--text-2);text-decoration:underline;text-underline-offset:3px}
+.git-quiet-link.is-danger:hover:not(:disabled){color:var(--red)}
+.git-quiet-link:disabled{opacity:.5;cursor:default}
+.git-missing-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin-top:2px}
+
+/* Inline download progress strip for Lightweight Git. */
+.git-download-box{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--bg-muted) 45%,var(--bg))}
+.git-download-header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.git-download-header strong{font-size:12px;font-weight:500;line-height:1.35;color:var(--text)}
+.git-cancel-button{color:var(--text-2)}
+
+/* Native radio group when both System Git and Lightweight Git are installed. */
+.git-sources{display:flex;flex-direction:column;margin:0;padding:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg)}
+.git-sources .visually-hidden{position:absolute;clip-path:inset(50%);overflow:hidden;width:1px;height:1px;margin:-1px;padding:0;border:0;white-space:nowrap}
+.git-source-item{display:flex;align-items:center;gap:8px;padding-right:10px;transition:background .15s ease}
+.git-source-item+.git-source-item{border-top:1px solid var(--line)}
+.git-source-item.is-active{background:color-mix(in srgb,var(--accent) 4%,var(--bg))}
+.git-source-item:not(.is-active):hover{background:color-mix(in srgb,var(--bg-muted) 55%,var(--bg))}
+.git-source-label{display:flex;align-items:center;gap:10px;flex:1;min-width:0;padding:10px 12px;cursor:pointer}
+.modal input.git-source-radio,.git-source-radio{display:block;flex:none;width:16px;height:16px;min-height:0;margin:0;padding:0;border:0;border-radius:50%;background:transparent;box-shadow:none;accent-color:var(--accent);cursor:pointer}
+.modal input.git-source-radio:hover,.modal input.git-source-radio:focus{border:0;background:transparent;box-shadow:none}
+.modal input.git-source-radio:focus-visible,.git-source-radio:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.modal input.git-source-radio:disabled,.git-source-radio:disabled{cursor:default}
+.git-source-copy{display:flex;flex-direction:column;flex:1;min-width:0}
+.git-source-title{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px}
+.git-source-title strong{font-size:12.5px;font-weight:500;line-height:1.35;color:var(--text)}
+.git-source-title .spinner{width:12px;height:12px}
+.git-source-meta{margin-top:2px;font-size:11.5px;line-height:1.45;color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.git-remove-button{flex:none;color:var(--text-2)}
+.git-remove-button:hover:not(:disabled){color:var(--red);background:color-mix(in srgb,var(--red) 10%,transparent)}
+
+/* Native progress bar for Lightweight Git downloads. */
+.requirement-progress-bar{appearance:none;display:block;width:100%;height:5px;border:0 solid;border-radius:999px;background:var(--line);overflow:clip;container-type:inline-size;--requirement-progress-size:32%;--requirement-progress-duration:1.4s}
+@media (prefers-reduced-motion:reduce){
+  .requirement-progress-bar{--requirement-progress-duration:10s}
+  .git-source-item,.git-quiet-link{transition:none}
+}
+.requirement-progress-bar:indeterminate{--requirement-progress-animation:var(--requirement-progress-indeterminate-animation,requirement-progress-indeterminate var(--requirement-progress-duration) infinite linear)}
+.requirement-progress-bar:dir(rtl){--requirement-progress-indeterminate-animation:requirement-progress-indeterminate var(--requirement-progress-duration) infinite linear reverse}
+.requirement-progress-bar::-webkit-progress-bar{background:transparent}
+.requirement-progress-bar::-webkit-progress-value{background:var(--accent);border-radius:999px;transition:inline-size .2s ease;animation:var(--requirement-progress-animation,none)}
+.requirement-progress-bar::-moz-progress-bar{background:var(--accent);border-radius:999px;transition:inline-size .2s ease;animation:var(--requirement-progress-animation,none)}
+@keyframes requirement-progress-indeterminate{
+  from,to{inline-size:var(--requirement-progress-size);margin-right:auto}
+  from{translate:-100%}
+  to{translate:100cqi}
+}
+.requirement-progress-meta{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0;font-size:11px;line-height:1.35;color:var(--text-2);font-variant-numeric:tabular-nums}
+
+.requirement-error{margin:0;padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--red) 10%,transparent);font-size:12px;line-height:1.45;color:var(--red-text,var(--red))}
+.requirements-recheck{margin-top:4px;align-self:flex-start}
+
+@media(max-width:680px){
+  .requirements-banner{padding:6px 12px;gap:8px;flex-wrap:wrap;font-size:13px}
+  .requirements-banner>span{flex-basis:65%}
+  .requirements-banner>button{height:36px;font-size:14px}
+  .requirement-copy h3,.git-source-title strong{font-size:14px}
+  .requirement-copy p,.requirement-status,.requirement-install,.requirement-error,.git-source-meta,.git-quiet-link{font-size:13px}
+  .git-quiet-link{min-height:36px}
+  .requirement-install,.git-missing-actions .button,.git-remove-button,.git-cancel-button{min-height:38px}
+  .requirements-recheck{min-height:44px}
+}
+@media(max-width:480px){
+  .requirement-row{flex-wrap:wrap}
+  .requirement-actions{flex-basis:100%;max-width:100%;justify-content:flex-start}
+  .requirement-install{justify-content:flex-start;text-align:left}
+  .git-source-item{flex-wrap:wrap;padding-right:0}
+  .git-remove-button{margin:0 12px 10px 37px}
+}

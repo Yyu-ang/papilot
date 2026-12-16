@@ -1,5 +1,5 @@
 import { Resource, ResourceLink } from './resources.tsx';
-import { Fragment, Suspense, lazy, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, Suspense, lazy, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import '../../engine/src/web/legacy-storage.ts';
 import { aiReviewSummary, isFeedbackPrompt } from '../conversation.ts';
 import { noteGroups } from '../note-groups.ts';
@@ -13,6 +13,7 @@ import { AttachmentDraft, type UploadAttachment } from './attachment-draft.ts';
 import { DraftAttachments, MessageAttachments, useAttachmentDraft } from './attachments.tsx';
 import { CollaborationDispatchCard } from './collaboration-dispatch.tsx';
 import { ComposerDraft, pendingReviewFeedback, sendsMessage } from './composer.ts';
+import { InputHistoryNavigator, composerHistory, isOnFirstVisualLine, isOnLastVisualLine, isSingleVisualLine, taskPromptHistory } from './input-history.ts';
 import { ContextMeter } from './context-meter.tsx';
 import { ChangeSummary, FileDiffs } from './file-changes.tsx';
 import { errorText, locale, t, tn, useLanguage } from './i18n.ts';
@@ -35,6 +36,10 @@ import { TaskPermissionOptions } from './task-permissions.tsx';
 import { toolIcon, toolNote, toolSentence, toolSummary, workflowKind } from './tool-calls.ts';
 import { type RefreshUsage } from './usage.tsx';
 import { viewOf, copyText } from './owner-window.ts';
+import { clearChatHighlights, setChatHighlights } from './chat-highlights.ts';
+import { findThreadMatches, readMessageSelection, resolveChatAnnotationRange, revealDetailsForRange, scrollRangeIntoView, type ChatSearchMatch, type ChatSelection } from './chat-search.ts';
+import { ChatFind, ChatSelectionAction } from './chat-search.tsx';
+import { chatOwnsFind, isFindShortcut, trackFindScope } from './find-scope.ts';
 export const agentName = (task: Task) => agentLabel(task.agent || 'codex') || 'Codex';
 export const workingAgentName = (task: Task) => task.manualTurn?.executor?.agent ? agentLabel(task.manualTurn.executor.agent) : agentName(task);
 export const ACTIVE = ['running', 'waiting_input', 'queued'];
@@ -52,9 +57,10 @@ export function createConversation(api: ConversationApi) {
   // Enter (see sendsMessage), and keeps its actions inside the same surface.
   // With skills, "/" opens the skill menu; the chosen skill sits above the text
   // as a chip, the text becomes optional, and Backspace in an empty box removes it.
-  function Composer({ label, value, placeholder, onChange, onSubmit, readOnly, autoFocus, inputRef, footer, action, large, skills, skill, onSkill, attachments, upload, filesDisabled, imageHint, reviewContent }: { reviewContent?: React.ReactNode; label: string; value: string; placeholder: string; onChange: (value: string) => void; onSubmit: () => void; readOnly?: boolean; autoFocus?: boolean; inputRef?: React.RefObject<HTMLTextAreaElement | null>; footer: React.ReactNode | ((attach: () => void) => React.ReactNode); action: React.ReactNode; attachments?: AttachmentDraft; upload?: UploadAttachment; filesDisabled?: boolean; imageHint?: boolean; large?: boolean; skills?: Skill[]; skill?: Skill | null; onSkill?: (skill: Skill | null) => void }) {
+  function Composer({ label, value, placeholder, onChange, onSubmit, readOnly, autoFocus, inputRef, footer, action, large, skills, skill, onSkill, attachments, upload, filesDisabled, imageHint, reviewContent, history }: { reviewContent?: React.ReactNode; label: string; value: string; placeholder: string; onChange: (value: string, fromHistory?: boolean) => void; onSubmit: () => void; readOnly?: boolean; autoFocus?: boolean; inputRef?: React.RefObject<HTMLTextAreaElement | null>; footer: React.ReactNode | ((attach: () => void) => React.ReactNode); action: React.ReactNode; attachments?: AttachmentDraft; upload?: UploadAttachment; filesDisabled?: boolean; imageHint?: boolean; large?: boolean; skills?: Skill[]; skill?: Skill | null; onSkill?: (skill: Skill | null) => void; history?: () => readonly string[] }) {
     const fallback = useRef<HTMLTextAreaElement>(null), input = inputRef || fallback;
     const fileInput = useRef<HTMLInputElement>(null), dragDepth = useRef(0);
+    const historyNav = useRef(new InputHistoryNavigator()), pendingCaret = useRef<'up' | 'down' | null>(null);
     const [dragging, setDragging] = useState(false);
     const canAttach = Boolean(attachments && upload && !readOnly && !filesDisabled);
     function addFiles(files: File[]) { if (canAttach && files.length) { void attachments!.add(files, upload!); input.current?.focus(); } }
@@ -62,16 +68,54 @@ export function createConversation(api: ConversationApi) {
     const query = skills?.length && onSkill && !readOnly ? skillQuery(value) : null;
     const open = query !== null && dismissed !== value, matches = open ? matchSkills(skills!, query) : [];
     useEffect(() => setActive(0), [query]);
+    const hasHistory = Boolean(history);
+    useEffect(() => { if (!hasHistory) historyNav.current.reset(); }, [hasHistory]);
     // Escape closes the menu until the text changes.
     useEffect(() => { if (dismissed !== null && value !== dismissed) setDismissed(null); }, [value, dismissed]);
-    useLayoutEffect(() => { const element = input.current; if (!element) return; element.style.height = 'auto'; element.style.height = `${element.scrollHeight}px`; }, [input, value]);
+    useLayoutEffect(() => {
+      const element = input.current;
+      if (!element) return;
+      element.style.height = 'auto';
+      element.style.height = `${element.scrollHeight}px`;
+      const caret = pendingCaret.current;
+      if (caret) {
+        pendingCaret.current = null;
+        if (element.ownerDocument.activeElement === element) {
+          const pos = caret === 'up' && !isSingleVisualLine(element) ? 0 : value.length;
+          element.setSelectionRange(pos, pos);
+          element.scrollTop = pos === 0 ? 0 : element.scrollHeight;
+        }
+      }
+    }, [input, value]);
     useEffect(() => { if (autoFocus && !touch()) input.current?.focus(); }, [autoFocus, input]);
-    function pick(chosen: Skill) { onSkill?.(chosen); onChange(''); input.current?.focus(); }
+    function edit(next: string) { historyNav.current.reset(); onChange(next); }
+    function pick(chosen: Skill) { onSkill?.(chosen); edit(''); input.current?.focus(); }
     function keyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-      if (open && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+      const composing = e.nativeEvent.isComposing || e.keyCode === 229;
+      if (open && !composing) {
         if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && matches.length) { e.preventDefault(); setActive(index => (index + (e.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length); return; }
         if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && matches.length) { e.preventDefault(); pick(matches[Math.min(active, matches.length - 1)]); return; }
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setDismissed(value); return; }
+      }
+      if (history && !readOnly && !composing && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        const area = e.currentTarget;
+        if (area.selectionStart === area.selectionEnd) {
+          if (e.key === 'ArrowUp' && isOnFirstVisualLine(area)) {
+            const result = historyNav.current.previous(value, history());
+            if (result) {
+              e.preventDefault();
+              if (result.changed) { pendingCaret.current = 'up'; setDismissed(result.value); onChange(result.value, true); }
+              return;
+            }
+          } else if (e.key === 'ArrowDown' && historyNav.current.active && isOnLastVisualLine(area)) {
+            const result = historyNav.current.next(value);
+            if (result) {
+              e.preventDefault();
+              if (result.changed) { pendingCaret.current = 'down'; setDismissed(result.value); onChange(result.value, true); }
+              return;
+            }
+          }
+        }
       }
       if (e.key === 'Backspace' && skill && onSkill && !value && !readOnly) { e.preventDefault(); onSkill(null); return; }
       if (sendsMessage(e.nativeEvent, touch())) { e.preventDefault(); onSubmit(); }
@@ -81,7 +125,7 @@ export function createConversation(api: ConversationApi) {
       onDragOver={event => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); event.dataTransfer.dropEffect = canAttach ? 'copy' : 'none'; } }}
       onDragLeave={event => { if (!event.dataTransfer.types.includes('Files')) return; event.preventDefault(); if (--dragDepth.current <= 0) { dragDepth.current = 0; setDragging(false); } }}
       onDrop={event => { if (!event.dataTransfer.types.includes('Files')) return; event.preventDefault(); dragDepth.current = 0; setDragging(false); addFiles(Array.from(event.dataTransfer.files)); }}
-      onPaste={event => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); addFiles(files); const text = event.clipboardData.getData('text/plain'); if (canAttach && text && input.current) { const area = input.current; onChange(value.slice(0, area.selectionStart) + text + value.slice(area.selectionEnd)); } } }}
+      onPaste={event => { const files = Array.from(event.clipboardData.files); if (files.length) { event.preventDefault(); addFiles(files); const text = event.clipboardData.getData('text/plain'); if (canAttach && text && input.current) { const area = input.current; edit(value.slice(0, area.selectionStart) + text + value.slice(area.selectionEnd)); } } }}
       onSubmit={e => { e.preventDefault(); onSubmit(); }} onPointerDown={e => { if (e.target === e.currentTarget) { e.preventDefault(); input.current?.focus(); } }}>
       {reviewContent}
       {attachments && upload && <><input ref={fileInput} type="file" multiple hidden aria-label={t('Choose attachments')} disabled={!canAttach} onChange={event => { addFiles(Array.from(event.target.files || [])); event.target.value = ''; }}/><DraftAttachments draft={attachments} upload={upload} discard={file => { void api(`/projects/${file.projectId}/attachments/${file.id}/discard`, {}).catch(() => {}); }} disabled={readOnly || filesDisabled}/></>}
@@ -89,7 +133,7 @@ export function createConversation(api: ConversationApi) {
       {imageHint && <p className="attachment-agent-hint">{t('Antigravity opens images through its file tools. For direct image input, choose Codex or Claude.')}</p>}
       {open && <SkillMenu id={menuId} skills={matches} active={active} onActive={setActive} onPick={pick}/>}
       {skill && <div className="composer-skill"><SkillChip skill={skill} onRemove={onSkill && !readOnly ? () => { onSkill(null); input.current?.focus(); } : undefined}/></div>}
-      <textarea ref={input} rows={1} aria-label={label} placeholder={skill ? (skill.source !== 'builtin' && skill.hint) || t('Details (optional)') : placeholder} value={value} readOnly={readOnly} onChange={e => onChange(e.target.value)} onKeyDown={keyDown}
+      <textarea ref={input} rows={1} aria-label={label} placeholder={skill ? (skill.source !== 'builtin' && skill.hint) || t('Details (optional)') : placeholder} value={value} readOnly={readOnly} onChange={e => edit(e.target.value)} onKeyDown={keyDown}
         {...(onSkill && skills?.length ? { 'aria-autocomplete': 'list' as const, 'aria-controls': open ? menuId : undefined, 'aria-activedescendant': open && matches.length ? `${menuId}-${Math.min(active, matches.length - 1)}` : undefined } : {})}/>
       <div className="composer-footer">{typeof footer === 'function' ? footer(() => fileInput.current?.click()) : footer}{action}</div>
     </form>;
@@ -131,19 +175,34 @@ export function createConversation(api: ConversationApi) {
   const SenderName = ({ sender }: { sender: { mine: boolean; name: string } }) => sender.mine ? null : <div className="message-author">{sender.name}</div>;
 
   // A first message built from PDF notes shows the notes, not the instructions around them.
-  function NotesMessage({ item, notes }: { item: TimelineItem; notes: NoteSummary[] }) {
+  function NotesMessage({ item, notes, onRevealChat }: { item: TimelineItem; notes: NoteSummary[]; onRevealChat?: (note: NoteSummary) => void }) {
     const sender = senderOf(item.meta?.author);
+    const speaker = sender.mine ? 'You' : sender.name;
     const results = useNoteResults();
+    const isChatNote = (note: NoteSummary) => Boolean(note.chat) || /^Chat · /i.test(note.where);
+    const allChat = notes.length > 0 && notes.every(isChatNote);
+    const hasChat = notes.some(isChatNote);
+    const headLabel = allChat
+      ? tn(notes.length, 'Chat annotation', '{n} chat annotations')
+      : hasChat
+        ? t('Annotated excerpts')
+        : notes.some(note => note.group)
+          ? t('PDF annotations')
+          : tn(notes.length, 'Note on the PDF', '{n} notes on the PDF');
+    const activateNote = (note: NoteSummary, index: number) => {
+      if (note.chat && onRevealChat) onRevealChat(note);
+      else results?.focusNote(`${item.id}:${index}`);
+    };
     const renderNote = (note: NoteSummary, index: number) => <li key={index} data-note-result={`${item.id}:${index}`} tabIndex={0} data-returned={results?.notes.find(result => result.key === `${item.id}:${index}`)?.returned || undefined}
-      onClick={event => { if (!(event.target as Element).closest('button, input, textarea, a, [role="radiogroup"]')) results?.focusNote(`${item.id}:${index}`); }}
-      onKeyDown={event => { if (event.target === event.currentTarget && ['Enter', ' '].includes(event.key)) { event.preventDefault(); results?.focusNote(`${item.id}:${index}`); } }} className={results?.selected === `${item.id}:${index}` ? 'linked-note-selected' : ''}>
+      onClick={event => { if (!(event.target as Element).closest('button, input, textarea, a, [role="radiogroup"]')) activateNote(note, index); }}
+      onKeyDown={event => { if (event.target === event.currentTarget && ['Enter', ' '].includes(event.key)) { event.preventDefault(); activateNote(note, index); } }} className={results?.selected === `${item.id}:${index}` ? 'linked-note-selected' : ''}>
         <SubmittedNoteContent note={note} index={index}><NoteReturnAction noteKey={`${item.id}:${index}`}/></SubmittedNoteContent>
         <NoteReturnError noteKey={`${item.id}:${index}`}/>
       </li>;
-    return <article className="message user notes-message" aria-label={senderLabel(sender, item.createdAt)}><SenderName sender={sender}/><div className="message-body" title={time(item.createdAt)}>
+    return <article className="message user notes-message" data-item-id={item.id} data-speaker={speaker} data-created-at={String(item.createdAt)} aria-label={senderLabel(sender, item.createdAt)}><SenderName sender={sender}/><div className="message-body" title={time(item.createdAt)}>
       {item.meta?.skill && <SkillChip skill={item.meta.skill}/>}
       {item.meta?.notes && item.text && <p className="notes-request">{item.text}</p>}
-      <div className="sent-notes-head"><Icon name="notes" size={14}/>{notes.some(note => note.group) ? t('PDF annotations') : tn(notes.length, 'Note on the PDF', '{n} notes on the PDF')}</div>
+      <div className="sent-notes-head"><Icon name="notes" size={14}/>{headLabel}</div>
       {noteGroups(notes).map(({ group, entries }) => <GroupCard key={group} group={group} count={entries.length} active={entries.some(({ index }) => results?.selected === `${item.id}:${index}`)}>
         {item.meta?.groupInstructions?.[group] && <p className="group-instruction-sent">{item.meta.groupInstructions[group]}</p>}
         <ol className="sent-notes">{entries.map(({ note, index }) => renderNote(note, index))}</ol>
@@ -163,21 +222,22 @@ export function createConversation(api: ConversationApi) {
     </>;
   }
 
-  function UserMessage({ item, agent }: { item: TimelineItem; agent: string }) {
+  function UserMessage({ item, agent, onRevealChat }: { item: TimelineItem; agent: string; onRevealChat?: (note: NoteSummary) => void }) {
     const sender = senderOf(item.meta?.author);
+    const speaker = sender.mine ? 'You' : sender.name;
     const notes = item.meta?.notes || readNotesInstructions(item.text);
-    if (notes) return <NotesMessage item={item} notes={notes}/>;
+    if (notes) return <NotesMessage item={item} notes={notes} onRevealChat={onRevealChat}/>;
     const { skill, feedback, sendsFeedback, build } = item.meta || {};
     // Papilot sent the agent a build its own edits broke.
-    if (build) return <article className="message user notes-message build-message" aria-label={t('Papilot sent the build error to {agent}, {time}', { agent, time: time(item.createdAt) })}><div className="message-body" title={time(item.createdAt)}>
+    if (build) return <article className="message user notes-message build-message" data-item-id={item.id} data-speaker={speaker} data-created-at={String(item.createdAt)} aria-label={t('Papilot sent the build error to {agent}, {time}', { agent, time: time(item.createdAt) })}><div className="message-body" title={time(item.createdAt)}>
       <div className="sent-notes-head"><Icon name="alert" size={14}/>{t('Build failed · sent to {agent}', { agent })}</div>
       <p className="build-error">{[build.error, ...build.details].join('\n')}</p>
     </div></article>;
-    if (sendsFeedback || isFeedbackPrompt(item.text)) return <article className="message user notes-message" aria-label={sender.mine ? t('You sent review feedback, {time}', { time: time(item.createdAt) }) : t('{name} sent review feedback, {time}', { name: sender.name, time: time(item.createdAt) })}><SenderName sender={sender}/><div className="message-body" title={time(item.createdAt)}>
+    if (sendsFeedback || isFeedbackPrompt(item.text)) return <article className="message user notes-message" data-item-id={item.id} data-speaker={speaker} data-created-at={String(item.createdAt)} aria-label={sender.mine ? t('You sent review feedback, {time}', { time: time(item.createdAt) }) : t('{name} sent review feedback, {time}', { name: sender.name, time: time(item.createdAt) })}><SenderName sender={sender}/><div className="message-body" title={time(item.createdAt)}>
       <div className="sent-notes-head"><Icon name="paper" size={14}/>{t('Review feedback')}</div>
       {feedback && <FeedbackDetails feedback={feedback}/>}
     </div></article>;
-    return <article className="message user" aria-label={senderLabel(sender, item.createdAt)}><SenderName sender={sender}/><div className="message-body" title={time(item.createdAt)}>
+    return <article className="message user" data-item-id={item.id} data-speaker={speaker} data-created-at={String(item.createdAt)} aria-label={senderLabel(sender, item.createdAt)}><SenderName sender={sender}/><div className="message-body" title={time(item.createdAt)}>
       {skill && <SkillChip skill={skill}/>}{skill && item.text ? '\n' : ''}{item.text}
       <MessageAttachments files={item.meta?.attachments}/>
       {feedback && <details className="feedback-attachment"><summary><Icon name="paper" size={13}/>{t('With review feedback')}</summary><FeedbackDetails feedback={feedback}/></details>}
@@ -207,14 +267,14 @@ export function createConversation(api: ConversationApi) {
     return <div className="worker-stop"><button type="button" className="button secondary compact" aria-description={item.text} disabled={busy} onClick={() => void stop()}>{t('Stop worker')}</button>{error && <p className="inline-error" role="alert">{error}</p>}</div>;
   }
 
-  const TimelineEntry = memo(function TimelineEntry({ item, agent, root, pages = true, steps, allSteps, depth = 0 }: { item: TimelineItem; agent: string; root: string; pages?: boolean; steps?: TimelineItem[]; allSteps?: Map<string, TimelineItem[]>; depth?: number }) {
+  const TimelineEntry = memo(function TimelineEntry({ item, agent, root, pages = true, steps, allSteps, depth = 0, onRevealChat }: { item: TimelineItem; agent: string; root: string; pages?: boolean; steps?: TimelineItem[]; allSteps?: Map<string, TimelineItem[]>; depth?: number; onRevealChat?: (note: NoteSummary) => void }) {
     // Memoized, so it follows a language change itself rather than through App.
     useLanguage();
     if (PlaygroundProgress && item.type === 'demo-progress') return <Suspense fallback={null}><PlaygroundProgress item={item}/></Suspense>;
-    if (item.type === 'user') return <UserMessage item={item} agent={agent}/>;
+    if (item.type === 'user') return <UserMessage item={item} agent={agent} onRevealChat={onRevealChat}/>;
     if (item.type === 'assistant') {
       const speaker = item.meta?.advisor || agent;
-      return <article className="message assistant" aria-label={`${speaker}, ${time(item.createdAt)}`}>{item.meta?.advisor && <div className="message-author"><BrandIcon name="chatgpt" size={14}/>{item.meta.advisor}</div>}<div className="message-body markdown"><Markdown text={item.text}/></div><div className="message-actions"><CopyButton text={item.text}/><time dateTime={new Date(item.createdAt).toISOString()}>{time(item.createdAt)}</time></div></article>;
+      return <article className="message assistant" data-item-id={item.id} data-speaker={speaker} data-created-at={String(item.createdAt)} aria-label={`${speaker}, ${time(item.createdAt)}`}>{item.meta?.advisor && <div className="message-author"><BrandIcon name="chatgpt" size={14}/>{item.meta.advisor}</div>}<div className="message-body markdown"><Markdown text={item.text}/></div><div className="message-actions"><CopyButton text={item.text}/><time dateTime={new Date(item.createdAt).toISOString()}>{time(item.createdAt)}</time></div></article>;
     }
     const files = item.type === 'files' ? editedFiles(item, root) : [];
     const label = toolLabel(item, root);
@@ -281,7 +341,25 @@ export function createConversation(api: ConversationApi) {
     }, [skills]);
     useEffect(() => { if (restoringSkill.current) return; if (skill) browserStorage.setItem('papilot:draft-skill:' + task.id, skill.id); else browserStorage.removeItem('papilot:draft-skill:' + task.id); }, [skill, task.id]);
     useEffect(() => setSkill(current => current ? skills.find(item => item.id === current.id) || null : null), [skills]);
+    const panelRef = useRef<HTMLElement>(null);
+    const historyRef = useRef<HTMLDivElement>(null);
+    const threadRef = useRef<HTMLDivElement>(null);
     const scroller = useRef<HTMLDivElement>(null);
+    const highlightOwner = useId();
+    const [searchOpen, setSearchOpen] = useState(false);
+    const [searchQuery, setSearchQuery] = useState('');
+    const [searchIndex, setSearchIndex] = useState(0);
+    const [searchTotal, setSearchTotal] = useState(0);
+    const searchInputRef = useRef<HTMLInputElement>(null);
+    const searchMatchesRef = useRef<ChatSearchMatch[]>([]);
+    const searchIndexRef = useRef(0); searchIndexRef.current = searchIndex;
+    const searchOpenRef = useRef(false); searchOpenRef.current = searchOpen;
+    const lastSearchQueryRef = useRef('');
+    const returnFocusRef = useRef<HTMLElement | null>(null);
+    const [chatSelection, setChatSelection] = useState<ChatSelection | null>(null);
+    const draggingSelectionRef = useRef(false);
+    const flashTimerRef = useRef<number | null>(null);
+    const flashArticleRef = useRef<HTMLElement | null>(null);
     // A chat the author scrolled back through opens at the same place; one that
     // was following the latest messages opens at the end, as before.
     const place = 'chat:' + task.id, back = useRef(readPlace<number>(place));
@@ -312,7 +390,7 @@ export function createConversation(api: ConversationApi) {
       ? { agent: readyLocalExecutor, model: defaultOfferedModel(runtimes[readyLocalExecutor])?.id || '', effort: '' }
       : null;
     const effectiveManualExecutor = manualOverride ?? (manualExecutor ? { agent: manualExecutor.agent, model: manualExecutor.model || '', effort: manualExecutor.effort || '' } : fallbackManualExecutor);
-    useEffect(() => { if (shouldFollow.current && !scroller.current?.querySelector(':popover-open')) latest(); }, [items, requests, awaitingManual]);
+    useEffect(() => { if (shouldFollow.current && !searchOpenRef.current && !scroller.current?.querySelector(':popover-open')) latest(); }, [items, requests, awaitingManual]);
     useEffect(() => {
       if (!scroller.current) return;
       // Made by the scroller's own window, which may be the chat's pop-out.
@@ -346,7 +424,9 @@ export function createConversation(api: ConversationApi) {
       if (canSend) onInteract?.();
       reviewNotes.setBusy(true);
       try {
-        if (await composer.submit(source, message => api('/tasks/' + task.id + '/messages', message), skill?.id, attached.map(file => file.id), submitted.notes.map(reviewNoteSummary), submitted.instructions)) {
+        let sentText = '';
+        if (await composer.submit(source, message => { sentText = message.text; return api('/tasks/' + task.id + '/messages', message); }, skill?.id, attached.map(file => file.id), submitted.notes.map(reviewNoteSummary), submitted.instructions)) {
+          if (source === 'draft' && sentText) composerHistory.record(sentText);
           reviewNotes.clear(submitted); files.draft.clear(attached); shouldFollow.current = true;
           if (skill) setSkill(current => current === skill ? null : current);
           refresh();
@@ -355,9 +435,280 @@ export function createConversation(api: ConversationApi) {
       finally { reviewNotes.setBusy(false); }
     }
     const active = ACTIVE.includes(task.status), blocked = ['uncertain', 'deleting'].includes(task.status);
+    const canAnnotateChat = task.mode !== 'review' && !awaitingManual && !blocked && !notes.busy;
+
+    const clearSearchFallbackMarks = useCallback(() => {
+      threadRef.current?.querySelectorAll<HTMLElement>('[data-chat-search-match]').forEach(el => {
+        el.removeAttribute('data-chat-search-match');
+      });
+    }, []);
+
+    const applySearchHighlights = useCallback((matches: ChatSearchMatch[], activeIdx: number) => {
+      const threadEl = threadRef.current;
+      clearSearchFallbackMarks();
+      if (!threadEl || !matches.length) {
+        clearChatHighlights(threadEl, highlightOwner, ['chat-search', 'chat-search-current']);
+        return;
+      }
+      const activeMatch = matches[activeIdx];
+      const otherRanges = matches.filter((_, idx) => idx !== activeIdx).map(match => match.range);
+      const customOk = setChatHighlights(threadEl, highlightOwner, 'chat-search', otherRanges)
+        && setChatHighlights(threadEl, highlightOwner, 'chat-search-current', activeMatch ? [activeMatch.range] : []);
+      if (!customOk) {
+        for (const match of matches) match.element.setAttribute('data-chat-search-match', 'hit');
+        activeMatch?.element.setAttribute('data-chat-search-match', 'current');
+      }
+    }, [clearSearchFallbackMarks, highlightOwner]);
+
+    const jumpToSearchMatch = useCallback((index: number, scroll = true) => {
+      const matches = searchMatchesRef.current;
+      if (!matches.length) {
+        setSearchIndex(0);
+        applySearchHighlights([], 0);
+        return;
+      }
+      const wrapped = ((index % matches.length) + matches.length) % matches.length;
+      setSearchIndex(wrapped);
+      const target = matches[wrapped];
+      if (scroll) {
+        back.current = undefined;
+        shouldFollow.current = false;
+        setFollowing(false);
+        revealDetailsForRange(target.range);
+        if (scroller.current) scrollRangeIntoView(scroller.current, target.range, target.element);
+      }
+      applySearchHighlights(matches, wrapped);
+    }, [applySearchHighlights]);
+
+    const openSearch = useCallback(() => {
+      const panel = panelRef.current;
+      if (!panel) return;
+      const doc = panel.ownerDocument, view = viewOf(panel);
+      const activeEl = doc.activeElement;
+      if (activeEl instanceof (view as typeof window).HTMLElement && !activeEl.closest('.chat-find')) {
+        returnFocusRef.current = activeEl;
+      }
+      if (searchOpenRef.current && searchInputRef.current) {
+        searchInputRef.current.focus({ preventScroll: true });
+        searchInputRef.current.select();
+        return;
+      }
+      setSearchOpen(true);
+    }, []);
+
+    const closeSearch = useCallback(() => {
+      setSearchOpen(false);
+      setSearchQuery('');
+      setSearchTotal(0);
+      setSearchIndex(0);
+      lastSearchQueryRef.current = '';
+      searchMatchesRef.current = [];
+      clearSearchFallbackMarks();
+      clearChatHighlights(threadRef.current, highlightOwner, ['chat-search', 'chat-search-current']);
+      const restore = returnFocusRef.current;
+      returnFocusRef.current = null;
+      if (restore?.isConnected) restore.focus({ preventScroll: true });
+      else input.current?.focus({ preventScroll: true });
+    }, [clearSearchFallbackMarks, highlightOwner]);
+
+    // Focus-scoped Cmd/Ctrl+F routing for this Chat panel (main window & pop-outs).
+    useEffect(() => {
+      const panel = panelRef.current;
+      if (!panel) return;
+      const doc = panel.ownerDocument;
+      trackFindScope(doc);
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.defaultPrevented || !isFindShortcut(event)) return;
+        if (!chatOwnsFind(panel, event)) return;
+        event.preventDefault();
+        openSearch();
+      };
+      doc.addEventListener('keydown', onKeyDown);
+      return () => doc.removeEventListener('keydown', onKeyDown);
+    }, [openSearch]);
+
+    // Recompute non-destructive search matches when query or timeline items change.
+    useEffect(() => {
+      const threadEl = threadRef.current;
+      if (!searchOpen || !searchQuery.trim() || !threadEl) {
+        lastSearchQueryRef.current = searchOpen ? searchQuery : '';
+        searchMatchesRef.current = [];
+        setSearchTotal(0);
+        setSearchIndex(0);
+        clearSearchFallbackMarks();
+        clearChatHighlights(threadEl, highlightOwner, ['chat-search', 'chat-search-current']);
+        return;
+      }
+      const queryChanged = lastSearchQueryRef.current !== searchQuery;
+      lastSearchQueryRef.current = searchQuery;
+      const matches = findThreadMatches(threadEl, searchQuery);
+      searchMatchesRef.current = matches;
+      setSearchTotal(matches.length);
+      if (!matches.length) {
+        setSearchIndex(0);
+        applySearchHighlights([], 0);
+        return;
+      }
+      const nextIndex = queryChanged ? 0 : Math.min(searchIndexRef.current, matches.length - 1);
+      jumpToSearchMatch(nextIndex, queryChanged);
+    }, [searchOpen, searchQuery, items, applySearchHighlights, clearSearchFallbackMarks, highlightOwner, jumpToSearchMatch]);
+
+    const revealChatTarget = useCallback((target: Pick<NoteSummary, 'chat' | 'quote'>) => {
+      const threadEl = threadRef.current;
+      const box = scroller.current;
+      if (!threadEl || !box || !target.chat) return;
+      const { range, article } = resolveChatAnnotationRange(threadEl, target);
+      if (!range && !article) return;
+      back.current = undefined;
+      shouldFollow.current = false;
+      setFollowing(false);
+      if (range) {
+        revealDetailsForRange(range);
+        scrollRangeIntoView(box, range, article);
+      } else if (article) {
+        const reduced = viewOf(box).matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+        article.scrollIntoView({ block: 'center', behavior: reduced ? 'instant' : 'smooth' });
+      }
+      const view = viewOf(threadEl);
+      if (flashTimerRef.current !== null) view.clearTimeout(flashTimerRef.current);
+      if (flashArticleRef.current) flashArticleRef.current.removeAttribute('data-chat-reveal');
+      if (range) setChatHighlights(threadEl, highlightOwner, 'chat-annotation-flash', [range]);
+      if (article) {
+        article.setAttribute('data-chat-reveal', 'true');
+        flashArticleRef.current = article;
+      }
+      flashTimerRef.current = view.setTimeout(() => {
+        flashTimerRef.current = null;
+        clearChatHighlights(threadRef.current, highlightOwner, ['chat-annotation-flash']);
+        if (flashArticleRef.current) {
+          flashArticleRef.current.removeAttribute('data-chat-reveal');
+          flashArticleRef.current = null;
+        }
+      }, 1500);
+    }, [highlightOwner]);
+
+    // Reveal a chat annotation when clicked in ReviewDraftCards (works in main & pop-out windows).
+    useEffect(() => {
+      const focus = notes.reveal;
+      if (!focus?.note.chat) return;
+      revealChatTarget(focus.note);
+      reviewNotes.clearReveal();
+    }, [notes.reveal, revealChatTarget, reviewNotes]);
+
+    // Keep excerpts of pending chat draft annotations highlighted in the thread.
+    useEffect(() => {
+      const threadEl = threadRef.current;
+      if (!threadEl) return;
+      threadEl.querySelectorAll<HTMLElement>('[data-chat-annotated]').forEach(el => {
+        el.removeAttribute('data-chat-annotated');
+      });
+      const chatNotes = notes.notes.filter(note => Boolean(note.chat));
+      if (!chatNotes.length) {
+        clearChatHighlights(threadEl, highlightOwner, ['chat-annotation']);
+        return;
+      }
+      const ranges: Range[] = [];
+      const articles = new Set<HTMLElement>();
+      for (const note of chatNotes) {
+        const resolved = resolveChatAnnotationRange(threadEl, note);
+        if (resolved.range) ranges.push(resolved.range);
+        if (resolved.article) articles.add(resolved.article);
+      }
+      const customOk = setChatHighlights(threadEl, highlightOwner, 'chat-annotation', ranges);
+      if (!customOk) {
+        for (const article of articles) article.setAttribute('data-chat-annotated', 'true');
+      }
+    }, [notes.notes, items, highlightOwner]);
+
+    // Track text selection inside chat messages to show the floating Annotate pill.
+    useEffect(() => {
+      const threadEl = threadRef.current;
+      const historyEl = historyRef.current;
+      if (!canAnnotateChat || !threadEl || !historyEl) {
+        setChatSelection(null);
+        return;
+      }
+      const doc = threadEl.ownerDocument;
+      const view = viewOf(threadEl);
+      let frame = 0;
+
+      const update = () => {
+        setChatSelection(readMessageSelection(threadEl));
+      };
+      const schedule = () => {
+        view.cancelAnimationFrame(frame);
+        frame = view.requestAnimationFrame(update);
+      };
+      const onThreadPointerDown = (event: PointerEvent) => {
+        if (event.button !== 0) return;
+        draggingSelectionRef.current = true;
+        setChatSelection(null);
+      };
+      const onDocPointerDown = (event: PointerEvent) => {
+        const target = event.target as Node | null;
+        if (target && historyEl.contains(target)) return;
+        setChatSelection(null);
+      };
+      const onDocPointerUp = () => {
+        if (!draggingSelectionRef.current) return;
+        draggingSelectionRef.current = false;
+        schedule();
+      };
+      const onSelectionChange = () => {
+        if (!draggingSelectionRef.current) schedule();
+      };
+
+      threadEl.addEventListener('pointerdown', onThreadPointerDown);
+      threadEl.addEventListener('keyup', schedule);
+      doc.addEventListener('pointerdown', onDocPointerDown, true);
+      doc.addEventListener('pointerup', onDocPointerUp);
+      doc.addEventListener('pointercancel', onDocPointerUp);
+      doc.addEventListener('selectionchange', onSelectionChange);
+      return () => {
+        view.cancelAnimationFrame(frame);
+        draggingSelectionRef.current = false;
+        threadEl.removeEventListener('pointerdown', onThreadPointerDown);
+        threadEl.removeEventListener('keyup', schedule);
+        doc.removeEventListener('pointerdown', onDocPointerDown, true);
+        doc.removeEventListener('pointerup', onDocPointerUp);
+        doc.removeEventListener('pointercancel', onDocPointerUp);
+        doc.removeEventListener('selectionchange', onSelectionChange);
+      };
+    }, [canAnnotateChat]);
+
+    // Clear all highlights and timers when this chat panel unmounts or moves windows.
+    useEffect(() => {
+      const threadEl = threadRef.current;
+      return () => {
+        if (flashTimerRef.current !== null) viewOf(threadEl).clearTimeout(flashTimerRef.current);
+        clearChatHighlights(threadEl, highlightOwner);
+      };
+    }, [highlightOwner]);
+
+    const annotateSelection = useCallback((sel: ChatSelection) => {
+      reviewNotes.add({
+        strip: `chat:${sel.itemId}`,
+        round: 0,
+        where: `Chat · ${sel.speaker}`,
+        quote: sel.quote,
+        rects: [],
+        region: false,
+        chat: {
+          itemId: sel.itemId,
+          speaker: sel.speaker,
+          createdAt: sel.createdAt,
+          startOffset: sel.startOffset,
+          endOffset: sel.endOffset,
+        },
+      }, true);
+      panelRef.current?.ownerDocument.getSelection()?.removeAllRanges();
+      setChatSelection(null);
+      onInteract?.();
+    }, [onInteract, reviewNotes]);
     // The draft re-renders this panel on every keystroke; the same elements let
     // React skip the conversation until its items change.
     const agent = agentName(task), activeAgent = workingAgentName(task), review = task.mode === 'review', root = task.worktree;
+    const taskPrompts = useMemo(() => taskPromptHistory(items), [items]);
     const thread = useMemo(() => {
       // Collaboration workers' steps belong under their delegation, not in the thread.
       const steps = new Map<string, TimelineItem[]>(), lines = new Set(items.map(item => item.id));
@@ -390,20 +741,22 @@ export function createConversation(api: ConversationApi) {
             </Fragment>
           : entry.length > 1
             ? <ToolGroup key={entry[0].id} items={entry} agent={agent} root={root} steps={steps}/>
-            : <TimelineEntry key={entry[0].id} item={entry[0]} agent={agent} root={root} steps={childSteps} allSteps={hasNested ? steps : undefined}/>;
+            : <TimelineEntry key={entry[0].id} item={entry[0]} agent={agent} root={root} steps={childSteps} allSteps={hasNested ? steps : undefined} onRevealChat={revealChatTarget}/>;
         // A finished turn that changed files ends with where it changed the paper.
         const turn = turnOf(entry[0]), next = all[index + 1];
         if (!turn || (next && (next[0].type !== 'user' && turnOf(next[0]) === turn)) || (!next && active)) return [shown];
         const edits = all.filter(other => turnOf(other[0]) === turn).flat().filter(item => (item.type === 'files' || (item.type === 'tool' && (item.text.startsWith('workflow_delegate') || item.text.startsWith('workflow_race')))) && item.changes?.length);
         return edits.length ? [shown, <ChangeSummary key={turn + ':changes'} items={edits}/>] : [shown];
       });
-    }, [items, review, agent, root, active]);
+    }, [items, review, agent, root, active, revealChatTarget]);
     const hint = task.status === 'deleting' ? t('This task is being deleted') : task.status === 'uncertain' ? t('Check task status before sending') : task.preparation ? t('Send more instructions once the task has started.') : sending ? t('Sending…')
       : awaitingManual ? (effectiveManualExecutor ? t('Sending asks {agent} to apply the edits in this task.', { agent: agentLabel(effectiveManualExecutor.agent) }) : manualExecutor === null ? t('Connect a local agent in Settings → Agents to apply replies.') : '')
       : emptyNotes ? canSend ? tn(emptyNotes, '{n} empty comment will stay in drafts', '{n} empty comments will stay in drafts') : t('Write a comment or message to send.') : active ? t('{agent} is working · new instructions run next', { agent: activeAgent }) : '';
     // The chat's tab, among the side panels' (panel-groups.tsx), names it.
-    return <section id={primary ? 'conversation-panel' : undefined} className="activity-panel" aria-label={t('{agent} conversation', { agent: agentName(task) })}>
-      <div className="conversation-history"><div className="messages" ref={scroller} onScroll={() => { if (scroller.current && back.current === undefined) { const el = scroller.current; shouldFollow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 90; setFollowing(shouldFollow.current); savePlace(place, shouldFollow.current ? undefined : Math.round(el.scrollTop)); } }}><div className="thread">
+    return <section ref={panelRef} id={primary ? 'conversation-panel' : undefined} className="activity-panel" aria-label={t('{agent} conversation', { agent: agentName(task) })}>
+      <div ref={historyRef} className="conversation-history">
+        {searchOpen && <ChatFind inputRef={searchInputRef} query={searchQuery} matches={{ current: searchTotal ? searchIndex + 1 : 0, total: searchTotal }} onQuery={setSearchQuery} onNext={previous => jumpToSearchMatch(searchIndex + (previous ? -1 : 1))} onClose={closeSearch}/>}
+        <div className="messages" ref={scroller} onScroll={() => { if (scroller.current && back.current === undefined) { const el = scroller.current; shouldFollow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 90; setFollowing(shouldFollow.current); savePlace(place, shouldFollow.current ? undefined : Math.round(el.scrollTop)); } }}><div ref={threadRef} className="thread">
         {loading && <p className="muted" role="status">{t('Loading conversation…')}</p>}
         {loadError && <div className="conversation-error" role="alert"><p>{loadError}</p><button className="button secondary compact" onClick={retry}>{t('Retry conversation')}</button></div>}
         {relatedTasks.map(related => <p className="restart-link" key={related.id}>{related.id === task.restart?.taskId ? t('Restarted from') : t('Replacement task')}: <button type="button" onClick={() => onOpenTask(related.id)}>{related.title}</button></p>)}
@@ -416,10 +769,10 @@ export function createConversation(api: ConversationApi) {
         {openReview && task.status === 'reviewing' && task.review?.counts?.pending ? <div className="review-ready"><Icon name="paper" size={16}/><span>{tn(task.review.counts.pending, '{n} change to review', '{n} changes to review')}</span><button className="button secondary compact" onClick={openReview}>{t('Open review')}</button></div> : null}
         {feedback}
         {task.error && <div className="task-error"><Icon name="alert" size={16}/><div><strong>{t('This step needs attention')}</strong><p>{errorText(task.error)}</p>{errorActions}</div></div>}
-      </div></div>{!following && <button className="jump-latest" onClick={latest}><Icon name="arrowDown" size={14}/>{t('Latest messages')}</button>}</div>
+      </div></div>{canAnnotateChat && <ChatSelectionAction selection={chatSelection} host={historyRef.current} scroller={scroller.current} onAnnotate={annotateSelection}/>}{!following && <button className="jump-latest" onClick={latest}><Icon name="arrowDown" size={14}/>{t('Latest messages')}</button>}</div>
       <div className="composer-wrap">
         {connection}
-        <Composer reviewContent={awaitingManual ? undefined : <ReviewDraftCards task={task} feedbackCount={feedbackCount} onReveal={onRevealQuote} onInteract={onInteract}/>} attachments={task.mode === 'review' || awaitingManual ? undefined : files.draft} upload={(file, signal) => { onInteract?.(); return uploadAttachment(task.projectId, file, signal); }} filesDisabled={sending || blocked || savingModel} imageHint={task.agent === 'antigravity' && files.files.some(file => file.mime.startsWith('image/'))} inputRef={input} label={awaitingManual ? t('Paste ChatGPT Pro’s reply') : t('Instructions for {agent}', { agent: agentName(task) })} value={draft} onChange={value => { composer.edit(value); if (value) onInteract?.(); }} onSubmit={() => void submit()} placeholder={awaitingManual ? t('Paste ChatGPT Pro’s reply here…') : task.mode === 'review' ? t('Ask for another review of this PDF version…') : active ? t('Queue instructions for the next turn…') : notes.notes.length || feedbackCount ? t('Add overall instructions (optional)') : t('Ask a question or request changes…')} skills={task.mode === 'review' || awaitingManual ? [] : skills.filter(skill => skill.output !== 'annotations')} skill={awaitingManual ? null : skill} onSkill={savingModel || awaitingManual ? undefined : value => { setSkill(value); if (value) onInteract?.(); }}
+        <Composer reviewContent={awaitingManual ? undefined : <ReviewDraftCards task={task} feedbackCount={feedbackCount} onReveal={onRevealQuote} onRevealChat={revealChatTarget} onInteract={onInteract}/>} attachments={task.mode === 'review' || awaitingManual ? undefined : files.draft} upload={(file, signal) => { onInteract?.(); return uploadAttachment(task.projectId, file, signal); }} filesDisabled={sending || blocked || savingModel} imageHint={task.agent === 'antigravity' && files.files.some(file => file.mime.startsWith('image/'))} inputRef={input} label={awaitingManual ? t('Paste ChatGPT Pro’s reply') : t('Instructions for {agent}', { agent: agentName(task) })} value={draft} onChange={(value, fromHistory) => { composer.edit(value); if (value && !fromHistory) onInteract?.(); }} onSubmit={() => void submit()} history={awaitingManual ? undefined : () => composerHistory.entries(taskPrompts)} placeholder={awaitingManual ? t('Paste ChatGPT Pro’s reply here…') : task.mode === 'review' ? t('Ask for another review of this PDF version…') : active ? t('Queue instructions for the next turn…') : notes.notes.length || feedbackCount ? t('Add overall instructions (optional)') : t('Ask a question or request changes…')} skills={task.mode === 'review' || awaitingManual ? [] : skills.filter(skill => skill.output !== 'annotations')} skill={awaitingManual ? null : skill} onSkill={savingModel || awaitingManual ? undefined : value => { setSkill(value); if (value) onInteract?.(); }}
           footer={attach => <div className="composer-options">
             {task.mode !== 'review' && !awaitingManual && <SkillPicker onAttach={attach} skills={skills.filter(skill => skill.output !== 'annotations')} selected={skill} disabled={sending || blocked || savingModel} onPick={value => { setSkill(value); if (value) onInteract?.(); input.current?.focus(); }}/>}
             {awaitingManual ? (
@@ -452,6 +805,7 @@ export function createConversation(api: ConversationApi) {
             )}
           </div>}
           action={<div className="composer-actions">
+            {items.length > 0 && <button type="button" className={'icon-button chat-find-trigger' + (searchOpen ? ' active' : '')} aria-label={t('Find in chat')} aria-pressed={searchOpen} title={t('Find in chat')} onClick={() => searchOpen ? closeSearch() : openSearch()}><Icon name="search" size={14}/></button>}
             <ContextMeter usage={task.context}/>
             {active && <button type="button" className="send-button stop" aria-label={t('Pause task')} title={t('Pause {agent}', { agent: activeAgent })} disabled={pausing} aria-busy={pausing} onClick={pause}><Icon name="stop" size={18}/></button>}
             {(!active || awaitingManual || draft.trim() || skill || files.entries.length || notes.notes.length || feedbackCount || sending) && <button aria-label={awaitingManual ? t('Send reply to local agent') : t('Send instructions')} title={t('Send (Enter) · New line (Shift+Enter)')} disabled={!canSend || (!awaitingManual && files.blocked) || sending || savingModel || savingPermissions || blocked || Boolean(task.preparation)} className="send-button" type="submit"><Icon name="arrowUp" size={18}/></button>}

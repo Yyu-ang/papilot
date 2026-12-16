@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import type { RepositoryFile, RepositoryFiles } from '../shared.ts';
 import { Icon } from './icons.tsx';
 import { t, tn } from './i18n.ts';
@@ -19,16 +19,22 @@ const INLINE_IMAGE = /\.(?:png|jpe?g|gif|webp|bmp|ico|svg)$/i;
 const INLINE_PDF = /\.pdf$/i;
 
 interface Folder { name: string; path: string; folders: Folder[]; files: (RepositoryFile & { name: string })[] }
-const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const byName = (a: { name: string }, b: { name: string }) => names.compare(a.name, b.name);
 function tree(files: RepositoryFile[], extraFolders: string[] = []): Folder {
   const top: Folder = { name: '', path: '', folders: [], files: [] };
+  const folders = new Map<string, Folder>();
   const ensureFolder = (parts: string[]) => {
     let folder = top;
     for (const part of parts) {
       if (!part) continue;
       const nextPath = folder.path ? `${folder.path}/${part}` : part;
-      let next = folder.folders.find(item => item.name === part);
-      if (!next) folder.folders.push(next = { name: part, path: nextPath, folders: [], files: [] });
+      let next = folders.get(nextPath);
+      if (!next) {
+        next = { name: part, path: nextPath, folders: [], files: [] };
+        folders.set(nextPath, next);
+        folder.folders.push(next);
+      }
       folder = next;
     }
     return folder;
@@ -66,10 +72,8 @@ async function collectDrop(transfer: DataTransfer): Promise<ImportFile[]> {
   return collected;
 }
 
-/** The paper's files and the root document it compiles. They are read once
- *  for the menu's name, then again only while the menu is open: when it
- *  opens after `version` changed, such as with a new working tree, when
- *  `version` changes meanwhile, and when the window comes back. */
+/** Only list the repository while the menu is open. The manuscript already
+ *  supplies the document name when restoring the workspace. */
 function useRepositoryFiles(api: Api, projectId: string, version: unknown, open: boolean) {
   const [value, setValue] = useState<RepositoryFiles | null>(null), [error, setError] = useState<string | null>(null);
   const request = useRef(0), read = useRef<unknown>(undefined);
@@ -95,7 +99,7 @@ function useRepositoryFiles(api: Api, projectId: string, version: unknown, open:
       if (id === request.current) setError(failure instanceof Error ? failure.message : String(failure));
     }
   }, [api, apply, projectId, version]);
-  useEffect(() => { if (read.current === undefined || (open && read.current !== version)) void load(); }, [load, open, version]);
+  useEffect(() => { if (open && read.current !== version) void load(); }, [load, open, version]);
   useEffect(() => {
     if (!open) return;
     window.addEventListener('focus', load);
@@ -223,7 +227,7 @@ export function RepositoryFilesMenu({ api, projectId, version, shownDocument, ed
   }, [editing]);
   useEffect(() => { folderPicker.current?.setAttribute('webkitdirectory', ''); }, []);
   const resourceLink = useResourceLink();
-  const root = useMemo(() => files ? tree(files.files, files.folders) : null, [files]);
+  const root = useMemo(() => shown && files ? tree(files.files, files.folders) : null, [shown, files]);
   const [switching, setSwitching] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
@@ -248,22 +252,36 @@ export function RepositoryFilesMenu({ api, projectId, version, shownDocument, ed
     window.addEventListener('resize', dismiss);
     return () => window.removeEventListener('resize', dismiss);
   }, [shown]);
-  // Beside the sidebar, as Research Tools opens, level with the Manuscript row.
+  // Beside the sidebar, level with the Files trigger in the sidebar header.
+  const focusFrom = useRef<Element | null>(null);
   function show() {
     setStatus(null); setActionError(null);
-    const element = panel.current!, box = (trigger.current!.closest('.manuscript-row') || trigger.current!).getBoundingClientRect();
+    const element = panel.current!;
+    const triggerBox = trigger.current!.getBoundingClientRect();
+    const sideBox = (trigger.current!.closest('.sidebar') || trigger.current!).getBoundingClientRect();
     element.style.maxHeight = '';
     element.showPopover();
+    focusFrom.current = element.ownerDocument.activeElement;
     if (!window.matchMedia('(max-width: 680px)').matches) {
-      const right = box.right + 6, left = box.left - element.offsetWidth - 6;
+      const right = sideBox.right + 6, left = sideBox.left - element.offsetWidth - 6;
       element.style.left = `${right + element.offsetWidth <= window.innerWidth - 8 || left < 8 ? Math.max(8, Math.min(right, window.innerWidth - element.offsetWidth - 8)) : left}px`;
-      const top = Math.max(8, Math.min(box.top - 5, window.innerHeight - element.offsetHeight - 8));
+      const top = Math.max(8, Math.min(triggerBox.top - 5, window.innerHeight - element.offsetHeight - 8));
       // Folders opened later grow it down to the window's edge, then it scrolls.
       element.style.top = `${top}px`; element.style.maxHeight = `${window.innerHeight - top - 8}px`;
     } else { element.style.left = ''; element.style.top = ''; }
-    // Focus starts on the file being edited, else the compiled document.
-    (element.querySelector<HTMLElement>('.repo-entry[aria-current="true"]') || element.querySelector<HTMLElement>('.repo-row.current>.repo-row-head>.repo-entry') || element.querySelector<HTMLElement>('.repo-entry'))?.focus();
   }
+  // The first listing may arrive after the user has moved to a toolbar
+  // action or dismissed the popover. Only move focus once per opening.
+  useLayoutEffect(() => {
+    const element = panel.current;
+    if (!shown || !element || !focusFrom.current || (!root && !error)) return;
+    const from = focusFrom.current;
+    focusFrom.current = null;
+    const owner = element.ownerDocument;
+    // A successful retry removes the focused Retry button.
+    if (!element.matches(':popover-open') || (owner.activeElement !== from && (from.isConnected || owner.activeElement !== owner.body))) return;
+    (element.querySelector<HTMLElement>('.repo-entry[aria-current="true"]') || element.querySelector<HTMLElement>('.repo-row.current>.repo-row-head>.repo-entry') || element.querySelector<HTMLElement>('.repo-entry, .repo-files-error button'))?.focus();
+  }, [shown, root, error]);
 
   async function uploadItems(items: ImportFile[], targetDir = '') {
     if (!items.length || busy) return;
@@ -418,10 +436,10 @@ export function RepositoryFilesMenu({ api, projectId, version, shownDocument, ed
             <Icon name={file.root ? 'pdf' : IMAGE.test(file.path) ? 'image' : 'paper'} size={14}/><span className="repo-name">{file.name}</span>
           </button>
           <span className="repo-row-actions">
-            {file.root && (current
+            {(file.root || file.compilable) && (current
               ? <span className="repo-state" role="img" aria-label={t('Compiled document')} title={t('Compiled document')}><Icon name="check" size={13}/></span>
               : switching === file.path ? <span className="repo-state"><span className="spinner" role="status" aria-label={t('Compiling the PDF…')}/></span>
-              : <button type="button" className="icon-button repo-compile" disabled={Boolean(switching)} aria-label={t('Compile {name}', { name: file.name })} title={t('Compile this document')} onClick={() => void compile(file.path)}><Icon name="compile" size={12}/></button>)}
+              : <button type="button" className={'icon-button repo-compile' + (file.root ? '' : ' repo-hover-action')} disabled={Boolean(switching)} aria-label={t('Compile {name}', { name: file.name })} title={t('Compile this document')} onClick={() => void compile(file.path)}><Icon name="compile" size={12}/></button>)}
             <button type="button" className="icon-button repo-hover-action" disabled={busy} aria-label={t('Rename {name}', { name: file.path })} title={t('Rename')} onClick={() => setRenaming({ path: file.path, value: file.path })}><Icon name="pen" size={12}/></button>
             <button type="button" className="icon-button repo-hover-action" disabled={busy} aria-label={t('Delete {name}', { name: file.path })} title={t('Delete')} onClick={() => { close(); setDeleting({ path: file.path, folder: false }); }}><Icon name="trash" size={12}/></button>
           </span>
@@ -443,12 +461,12 @@ export function RepositoryFilesMenu({ api, projectId, version, shownDocument, ed
       const list = Array.from(event.target.files || []).map(file => ({ file, path: file.webkitRelativePath || file.name }));
       void uploadItems(list, uploadDir.current);
     }}/>
-    <button ref={trigger} type="button" className="repo-files-trigger" aria-label={label} title={named ? `${t('Files')} · ${named}` : label} aria-expanded={shown} aria-controls={id}
+    <button ref={trigger} type="button" className="icon-button repo-files-trigger" aria-label={label} title={named ? `${t('Files')} · ${named}` : label} aria-expanded={shown} aria-controls={id}
       popoverTarget={id}
       onDragOver={event => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; } }}
       onDrop={event => void handleDrop(event, '')}
       onClick={event => { event.preventDefault(); if (panel.current?.matches(':popover-open')) close(); else show(); }}>
-      {name ? <span className="repo-files-name">{name}</span> : <Icon name="folder" size={14}/>}<Icon name="chevronDown" size={12}/>
+      <Icon name="folder" size={16}/>
     </button>
     <div ref={panel} id={id} popover="auto" className={'repo-files-panel' + (dropTarget === '' ? ' drop-target' : '')}
       onToggle={event => { const isOpen = (event.nativeEvent as ToggleEvent).newState === 'open'; setShown(isOpen); if (!isOpen) { setDropTarget(null); setCreatingFolder(false); setRenaming(null); } }}
@@ -473,7 +491,7 @@ export function RepositoryFilesMenu({ api, projectId, version, shownDocument, ed
       {actionError && <p className="repo-files-status error" role="alert">{actionError}</p>}
       <ul role="list" aria-label={t('Repository files')} className="repo-files-list">
         {root ? rows(root, 0)
-          : error ? <li className="repo-files-error"><span role="alert">{error}</span><button type="button" className="note-link" onClick={() => void reload()}>{t('Retry')}</button></li>
+          : error ? <li className="repo-files-error"><span role="alert">{error}</span><button type="button" className="note-link" onFocus={event => { focusFrom.current = event.currentTarget; }} onClick={() => void reload()}>{t('Retry')}</button></li>
           : <li><span className="spinner" role="status" aria-label={t('Loading files…')}/></li>}
       </ul>
       <p className="repo-files-hint">{t('Drop files or folders here to add them to the paper.')}</p>

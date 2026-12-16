@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AnnotationPages, placeAnnotation } from '../src/server/annotation-placement.ts';
+import { AnnotationPages, passageRects, placeAnnotation } from '../src/server/annotation-placement.ts';
 import type { Annotation } from '../src/shared.ts';
 
 type Rect = Annotation['rect'];
@@ -13,6 +13,11 @@ function note(quote: string, rects = true): Annotation {
   const rect: Rect = [10 / 600, 20 / 800, (10 + [...quote].length * 5) / 600, 30 / 800];
   return { id: 'saved-note', projectId: 'paper', key: 'old-pdf', page: 0, rect, ...(rects ? { rects: [rect] } : {}), quote, comment: 'Keep my note.', source: null, createdAt: 1 };
 }
+
+test('passage search joins wrapped lines and preserves separate occurrences', () => {
+  const printed = page('One unique\npassage.\nOne unique passage.');
+  assert.deepEqual(passageRects(printed, 'unique passage'), [[10, 20, 60, 45], [30, 50, 100, 60]]);
+});
 
 test('unchanged PDF pages preserve text and region positions', async () => {
   const text = 'A uniquely marked sentence.';

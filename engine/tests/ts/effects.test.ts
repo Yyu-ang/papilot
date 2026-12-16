@@ -1,3 +1,4 @@
+import { pdfBytes } from "../pdf.ts";
 import { it, expect } from "vitest";
 import { buildDate } from "../../src/core/build.ts";
 import { attribute } from "../../src/core/publish.ts";
@@ -8,7 +9,7 @@ import {
   type Words,
 } from "../../src/render/effects.ts";
 import type { Build } from "../../src/render/locate.ts";
-import { mupdf, PdfDocument } from "../../src/render/pdf.ts";
+import { PdfDocument } from "../../src/render/pdf.ts";
 import type { Rect, Unit } from "../../src/types.ts";
 
 // One printed line of words.
@@ -119,23 +120,12 @@ it("leaves out page numbers and running heads but keeps text at the top of a pag
 
 it("keeps changed numbers in a regular series outside the prose", () => {
   function page(first: number) {
-    const raw = new mupdf.PDFDocument();
-    const font = new mupdf.Font("Helvetica");
-    const ref = raw.addSimpleFont(font);
     const rows = Array.from({ length: 8 }, (_, i) => {
       const y = 500 - 18 * i;
       return `BT /F 6 Tf 30 ${y} Td (${first + i}) Tj ET\n` +
         `BT /F 12 Tf 100 ${y} Td (A fixed reading of the scientific sample) Tj ET`;
     });
-    const page = raw.addPage([0, 0, 600, 600], 0, { Font: { F: ref } }, rows.join("\n"));
-    raw.insertPage(-1, page);
-    const buffer = raw.saveToBuffer("");
-    const document = new PdfDocument(buffer.asUint8Array());
-    buffer.destroy();
-    page.destroy();
-    ref.destroy();
-    font.destroy();
-    raw.destroy();
+    const document = new PdfDocument(pdfBytes([rows.join("\n")]));
     return document;
   }
   const old = page(1);
@@ -303,21 +293,10 @@ it("absorbs stray coincidental words inside a rewritten sentence and keeps hyphe
 
 it("does not falsely mark an unchanged split word when a neighbouring inserted word shares its suffix", () => {
   function pdf(lines: string[]) {
-    const raw = new mupdf.PDFDocument();
-    const font = new mupdf.Font("Helvetica");
-    const ref = raw.addSimpleFont(font);
     const ops = lines.map(
       (line, i) => `BT /F 11 Tf 72 ${700 - 16 * i} Td (${line}) Tj ET`,
     );
-    const page = raw.addPage([0, 0, 600, 792], 0, { Font: { F: ref } }, ops.join("\n"));
-    raw.insertPage(-1, page);
-    const buffer = raw.saveToBuffer("");
-    const doc = new PdfDocument(buffer.asUint8Array());
-    buffer.destroy();
-    page.destroy();
-    ref.destroy();
-    font.destroy();
-    raw.destroy();
+    const doc = new PdfDocument(pdfBytes([ops.join("\n")], [600, 792]));
     return doc;
   }
   // Elsewhere in the document, hyphenation breaks "program-s" and "call-s"

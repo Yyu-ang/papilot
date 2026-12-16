@@ -1142,9 +1142,9 @@ kbd {
   /* A slice shows part of its page, and so does the page's text layer. */
   overflow: clip;
 }
-/* The page's words over each slice, selectable as in the manuscript's PDF:
-   pdf.js's text layer, positioned by FullPaper over the slice's part. */
-.paper-slice .textLayer {
+/* The page's words over each slice or side-by-side page, selectable as in the
+   manuscript's PDF: pdf.js's text layer positioned over the rendered canvas. */
+:is(.paper-slice, .compare-page) .textLayer {
   --scale-round-x: 1px;
   --scale-round-y: 1px;
   --min-font-size: 1;
@@ -1164,7 +1164,7 @@ kbd {
   transform-origin: 0 0;
   caret-color: CanvasText;
 }
-.paper-slice .textLayer :is(span, br) {
+:is(.paper-slice, .compare-page) .textLayer :is(span, br) {
   position: absolute;
   color: transparent;
   white-space: pre;
@@ -1173,8 +1173,8 @@ kbd {
   -webkit-user-select: text;
   user-select: text;
 }
-.paper-slice .textLayer > :not(.markedContent),
-.paper-slice .textLayer .markedContent span:not(.markedContent) {
+:is(.paper-slice, .compare-page) .textLayer > :not(.markedContent),
+:is(.paper-slice, .compare-page) .textLayer .markedContent span:not(.markedContent) {
   --font-height: 0;
   --scale-x: 1;
   --rotate: 0deg;
@@ -1182,18 +1182,18 @@ kbd {
   font-size: calc(var(--text-scale-factor) * var(--font-height));
   transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
 }
-.paper-slice .textLayer .markedContent {
+:is(.paper-slice, .compare-page) .textLayer .markedContent {
   display: contents;
 }
-.paper-slice .textLayer ::selection {
+:is(.paper-slice, .compare-page) .textLayer ::selection {
   background: rgb(0 0 255 / 0.25);
   background: color-mix(in srgb, AccentColor, transparent 50%);
   color: transparent;
 }
-.paper-slice .textLayer br::selection {
+:is(.paper-slice, .compare-page) .textLayer br::selection {
   background: transparent;
 }
-.paper-slice .textLayer .endOfContent {
+:is(.paper-slice, .compare-page) .textLayer .endOfContent {
   position: absolute;
   inset: 100% 0 0;
   z-index: 0;
@@ -1202,13 +1202,22 @@ kbd {
   -webkit-user-select: none;
   user-select: none;
 }
-.paper-slice .textLayer.selecting .endOfContent {
+:is(.paper-slice, .compare-page) .textLayer.selecting .endOfContent {
   top: 0;
 }
 /* A rotated page's words turn with it, as in pdf.js's viewer. */
-.paper-slice .textLayer[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
-.paper-slice .textLayer[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
-.paper-slice .textLayer[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+:is(.paper-slice, .compare-page) .textLayer[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+:is(.paper-slice, .compare-page) .textLayer[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+:is(.paper-slice, .compare-page) .textLayer[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+.paper[data-cropped] .paper-context,
+.paper[data-cropped] .side {
+  overflow-x: clip;
+}
+.paper[data-cropped] .paper-band,
+.paper[data-cropped] .side .pdf-strip {
+  width: calc(100% * var(--paper-crop-scale, 1));
+  margin-left: calc(-100% * var(--paper-crop-scale, 1) * var(--paper-crop-shift, 0));
+}
 .paper-find-mark{position:absolute;z-index:1;background:rgb(255 210 0 / .35);pointer-events:none}
 .paper-find-mark.selected{background:rgb(255 150 0 / .55);outline:1px solid #b76b00}
 .paper-slice canvas {
@@ -2374,6 +2383,7 @@ body {
 /* The reader's whole-page anchor on the new version's pages. */
 .compare-reading {
   inset: 0;
+  z-index: 2;
   pointer-events: none;
 }
 .compare-head,
@@ -2403,12 +2413,32 @@ body {
   background: var(--pdf-page, var(--bg));
   box-shadow: var(--page-shadow);
 }
-.compare-page > canvas {
+.compare-page[data-cropped] {
+  overflow: hidden;
+}
+.compare-page-inner {
+  position: absolute;
+  inset: 0;
+}
+.compare-page-inner > canvas,
+.compare-page-inner > img.compare-page-svg,
+.compare-page > canvas,
+.compare-page > img.compare-page-svg {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
+  display: block;
   filter: var(--pdf-filter, none);
+}
+.compare-page .textLayer {
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+.compare-page .textLayer :is(span, br),
+.compare-page .textLayer.selecting .endOfContent {
+  pointer-events: auto;
 }
 .compare-blank {
   background: repeating-linear-gradient(135deg, transparent 0 10px, var(--line) 10px 11px);

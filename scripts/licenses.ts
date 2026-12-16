@@ -5,6 +5,28 @@ import type { Plugin } from 'vite';
 import type { AppInfo, LicenseNotice } from '../src/license-info.ts';
 
 const projectRoot = fileURLToPath(new URL('../', import.meta.url));
+// The @pdf-lib/fontkit fork's npm tarball omits the upstream MIT notice.
+const FONTKIT_LICENSE = `MIT License
+
+Copyright (c) 2014-present Devon Govett
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.`;
 // These ship in the browser even though npm lists them as development dependencies.
 export const browserPackages = ['@clerk/react', 'react', 'react-dom', 'pdfjs-dist', 'katex', 'react-markdown', 'remark-gfm', 'remark-math', 'rehype-katex'];
 const readPackage = (directory: string) => JSON.parse(fs.readFileSync(path.join(directory, 'package.json'), 'utf8'));
@@ -54,11 +76,15 @@ export function collectLicenses(root = projectRoot): LicenseNotice[] {
     seen.add(directory);
     const pkg = readPackage(directory);
     const key = `${pkg.name}@${pkg.version}`;
-    if (!packages.has(key)) packages.set(key, {
-      name: pkg.name, version: pkg.version, license: typeof pkg.license === 'string' ? pkg.license : pkg.license?.type || '',
-      url: repositoryUrl(pkg.repository) || `https://www.npmjs.com/package/${pkg.name}/v/${pkg.version}`,
-      notices: licenseFiles(directory),
-    });
+    if (!packages.has(key)) {
+      const notices = licenseFiles(directory);
+      if (name === '@pdf-lib/fontkit') notices.push({ name: 'LICENSE', text: FONTKIT_LICENSE });
+      packages.set(key, {
+        name: pkg.name, version: pkg.version, license: typeof pkg.license === 'string' ? pkg.license : pkg.license?.type || '',
+        url: repositoryUrl(pkg.repository) || `https://www.npmjs.com/package/${pkg.name}/v/${pkg.version}`,
+        notices,
+      });
+    }
     for (const dep of Object.keys(pkg.dependencies || {})) visit(dep, directory, dep in (pkg.optionalDependencies || {}));
     for (const dep of Object.keys(pkg.optionalDependencies || {})) visit(dep, directory, true);
     for (const dep of Object.keys(pkg.peerDependencies || {})) {
@@ -72,6 +98,11 @@ export function collectLicenses(root = projectRoot): LicenseNotice[] {
   for (const directory of [root, reviewRoot]) for (const name of Object.keys(readPackage(directory).dependencies)) visit(name, directory);
   for (const name of browserPackages) visit(name, root);
   const fontNotice = (name: string, file: string) => ({ name, text: readText(path.join(root, file)) });
+  const wasmNotices = JSON.parse(readText(path.join(root, 'engine/src/render/hayro-svg-notices.json'))) as LicenseNotice[];
+  for (const notice of wasmNotices) {
+    const key = `${notice.name}@${notice.version}`;
+    if (!packages.has(key)) packages.set(key, notice);
+  }
   packages.set('pagella', { name: 'TeX Gyre Pagella X / newpx', version: '', license: 'GUST Font License / LPPL-1.3c', url: 'https://ctan.org/pkg/newpx', notices: [
     fontNotice('GUST Font License', 'src/web/fonts/GUST-FONT-LICENSE.txt'),
     fontNotice('LPPL', 'engine/src/web/fonts/LPPL.txt'),

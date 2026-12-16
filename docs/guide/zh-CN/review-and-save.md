@@ -4,8 +4,6 @@
 
 ![逐条审阅排版前后的 PDF 修改对比](../../assets/readme-showcase/why-review.zh-CN.png)
 
-即使 Git 忽略了本地生成的图片或数据，Papilot 也会将配置源码目录内通过字面路径引用的这些文件纳入编译。任务对比的前后两份 PDF 使用同一份文件快照。
-
 - **逐条拍板或批量决定**：修改会直接在完整 PDF 原位展示并配全篇改动导航条，每张改动卡片展示排版后的 **Before**（修改前）与 **After**（修改后）版面对比及可展开的 **LaTeX** 源码差异；包含多处编辑的卡片顶部提供编号芯片（`1`、`2`……）支持逐小项独立接受或拒绝。审阅工具栏上的 **Accept all** 与 **Reject all** 只作用于**尚未决定**的改动——你已经接受、拒绝或评论过的条目保持不变，且按一次 **Undo**（`⌘Z` / `Ctrl+Z`）即可整批撤回。
 - **双页并排全文对比**：在桌面宽屏（≥ 720 px）的审阅工具栏点击双页按钮，即可将修改前后的完整页面按内容对齐左右并排展示（左删红、右增绿，中间列展示带编号的改动条）；点击改动条或对应修改可同时高亮双侧行并展开接受、拒绝、评论与 LaTeX 源码操作，再次点击或按 `Escape` 取消选中。Papilot 会记住你的布局选择，并在切换时保持当前阅读页、目录、缩放与查找状态同步。
 - **参考文献自动核验**：`.bib` 条目的增删改会按完整条目审阅，并自动向 doi.org、arXiv、Crossref 和 DBLP 核对标题、作者与年份（标记为 **Verified**、**Differs from the record**、**Not verified** 或 **Could not check**；可在 **Settings → Review preferences → Check references online** 开关，或随时在侧边栏 **Research Tools → Reference check** 检查全篇文献）。带警告的条目不会被 **Accept all** 自动放行，可核实后手动确认或标记 **I checked it myself**。
@@ -41,4 +39,4 @@
 遇到改一个词或补一个括号的小事，完全不必再跑一轮智能体：
 
 - **在任务审阅中直接改**：展开任意改动卡片下方的 **LaTeX** 区域，点击文件名旁的**铅笔图标（`Edit`）**，即可在带语法高亮的完整段落源码中直接修改；点击**对勾（`Save and update PDF`，`⌘Enter` / `Ctrl+Enter`）**后，Papilot 会直接保存到任务工作树并立即重新编译排版对比，全程不调用智能体。点 **×** 关闭会保留草稿，点弯箭头（**Reset to saved source**）则放弃草稿恢复已保存源码。
-- **在原稿中直接改**：在 Manuscript PDF 工具栏选 **Edit source（`E`）** 点击页面段落，或点击侧边栏 **Manuscript** 下的主文件名打开 **Files** 选择任意文本文件，即可在 PDF 旁的 **Source** 标签页直接编辑保存并触发自动编译。
+- **在原稿中直接改**：在 Manuscript PDF 工具栏选 **Edit source（`E`）** 点击页面段落，或点击侧边栏顶部文档名右侧的**文件夹**按钮打开 **Files** 选择任意文本文件，即可在 PDF 旁的 **Source** 标签页直接编辑保存并触发自动编译。

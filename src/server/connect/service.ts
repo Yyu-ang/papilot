@@ -607,6 +607,11 @@ export class ConnectService {
     return this.store.onSessionRevoked(listener);
   }
 
+  async checkedStatus(): Promise<ConnectStatusSnapshot> {
+    await this.tunnel.checkBinary?.();
+    return this.status();
+  }
+
   status(): ConnectStatusSnapshot {
     const link = this.store.getLink();
     const hostname = this.tunnelHostname();

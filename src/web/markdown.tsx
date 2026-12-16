@@ -1,8 +1,9 @@
-import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { MathPlugins } from './math-plugins.ts';
 import { t, useLanguage } from './i18n.ts';
+import { Icon } from './icons.tsx';
 import { copyText } from './owner-window.ts';
 
 // Host paths are references, not routes on the Papilot web server. Clicking
@@ -17,6 +18,112 @@ function FileReference({ path, children }: { path: string; children: ReactNode }
     setCopied(await copyText(value, button));
   }
   return <button type="button" className="file-reference" title={path} aria-label={copied ? t('Copied path') : t('Copy path: {path}', { path })} onClick={event => void copy(event.currentTarget)}>{children}</button>;
+}
+
+const CODE_COPY_RESET_MS = 1600;
+const CODE_COPY_FAILED_RESET_MS = 2200;
+
+// Markdown fences end with a single newline before the closing delimiter;
+// strip at most one trailing newline so pasted commands or snippets do not
+// execute immediately or insert an extra blank line.
+export const codeBlockText = (text: string) => text.replace(/\r?\n$/, '');
+
+function extractNodeText(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(extractNodeText).join('');
+  if (node && typeof node === 'object' && 'props' in node) {
+    return extractNodeText((node as { props?: { children?: ReactNode } }).props?.children);
+  }
+  return '';
+}
+
+function extractCodeLanguage(node: ReactNode): string {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const lang = extractCodeLanguage(child);
+      if (lang) return lang;
+    }
+    return '';
+  }
+  if (node && typeof node === 'object' && 'props' in node) {
+    const className = (node as { props?: { className?: unknown } }).props?.className;
+    if (typeof className === 'string') {
+      const match = /\blanguage-([^\s]+)/.exec(className);
+      if (match?.[1]) return match[1];
+    }
+  }
+  return '';
+}
+
+let lastCodeCopyAnnouncement = '';
+
+function CodeBlock({ children }: { children?: ReactNode }) {
+  // The reply around it is memoized, so its labels follow language switches.
+  useLanguage();
+  const hasCode = codeBlockText(extractNodeText(children)).length > 0;
+  const language = extractCodeLanguage(children);
+  const preRef = useRef<HTMLPreElement>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [announcement, setAnnouncement] = useState('');
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  async function copy(button: HTMLButtonElement) {
+    const text = codeBlockText(preRef.current?.textContent ?? '');
+    if (!text) return;
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    const ok = await copyText(text, button);
+    if (!mountedRef.current) return;
+    const message = ok ? t('Copied') : t('Copy failed');
+    // VoiceOver skips identical consecutive status messages; alternate a trailing NBSP.
+    const spoken = message === lastCodeCopyAnnouncement ? `${message}\u00a0` : message;
+    lastCodeCopyAnnouncement = spoken;
+    setStatus(ok ? 'copied' : 'failed');
+    setAnnouncement(spoken);
+    if (timerRef.current !== null) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      if (!mountedRef.current) return;
+      setStatus('idle');
+      setAnnouncement('');
+    }, ok ? CODE_COPY_RESET_MS : CODE_COPY_FAILED_RESET_MS);
+  }
+
+  const ariaLabel = status === 'copied' ? t('Copied') : status === 'failed' ? t('Copy failed') : t('Copy code');
+  const icon = status === 'copied' ? 'check' : status === 'failed' ? 'alert' : 'copy';
+
+  return (
+    <div className="markdown-code">
+      {hasCode && <div className="markdown-code-actions">
+        {language && <span className="markdown-code-lang">{language}</span>}
+        <button
+          type="button"
+          className="markdown-code-copy"
+          title={ariaLabel}
+          aria-label={ariaLabel}
+          data-copied={status === 'copied' ? '' : undefined}
+          data-failed={status === 'failed' ? '' : undefined}
+          onClick={event => void copy(event.currentTarget)}
+        >
+          <Icon name={icon} size={13}/>
+          {status === 'failed' && <span>{t('Copy failed')}</span>}
+        </button>
+        <span className="sr-only" role="status">{announcement}</span>
+      </div>}
+      <pre ref={preRef} tabIndex={0}>{children}</pre>
+    </div>
+  );
 }
 
 import { hasMath, normalizeMath } from '../../engine/src/web/markdown-source.ts';
@@ -47,7 +154,7 @@ const components: Components = {
     ? <a href={href} title={title} target="_blank" rel="noreferrer">{children}</a>
     : href.startsWith('#') ? <a href={href}>{children}</a> : <FileReference path={href}>{children}</FileReference>,
   table: ({ children }) => <div className="markdown-table"><table>{children}</table></div>,
-  pre: ({ children }) => <pre tabIndex={0}>{children}</pre>,
+  pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
   // Do not load arbitrary images embedded in agent output automatically.
   img: ({ alt }) => <span>{alt}</span>,
 };

@@ -6,7 +6,6 @@ import type { OutlineItem, PdfComment, PdfHandle, Target } from './pdf-view.tsx'
 import { reviewDraft, useReviewDraft } from './review-draft.ts';
 import { ReviewFrame } from './review-frame.tsx';
 import { isPlayground, pdfAsset } from './playground-mode.ts';
-import { useNoteUndo } from './use-note-undo.ts';
 import { t } from './i18n.ts';
 
 const PdfView = lazy(() => import('./pdf-view.tsx').then(module => ({ default: module.PdfView })));
@@ -61,7 +60,6 @@ export function TaskDocument({ task, projectId, manuscript, placeholder, ...revi
     // quick notes stay on the page until the message is sent.
     if (id && !noteGroup && !options?.kind && !options?.stamp) review.onComment?.();
   }, [task.id, task.review?.round, lastRound, review.onComment]);
-  useNoteUndo(() => markable && !busy && reviewDraft(task.id).undo(), undefined, () => markable && !busy && reviewDraft(task.id).redo());
   const comment = useCallback((target: Target, text: string, pdfKey?: string) => {
     const rects = target.rects.length ? target.rects : [target.rect];
     reviewDraft(task.id).add({ strip: `paper:${target.page}`, round: lastRound || task.review?.round || 0, where: `PDF page ${target.page + 1}`, quote: target.quote, rects, region: false,
@@ -82,7 +80,7 @@ export function TaskDocument({ task, projectId, manuscript, placeholder, ...revi
   return <>
     {!visibleReview && hasReview && review.completion && <div className="task-document-actions">{review.completion}</div>}
     <div className={'task-document' + (visibleReview ? ' has-review' : '')}>
-    <div className="task-document-preview" aria-hidden={visibleReview} inert={visibleReview}>
+    <div className="task-document-preview" data-undo-scope={markable && !visibleReview ? 'draft' : undefined} data-undo-task={markable && !visibleReview ? task.id : undefined} aria-hidden={visibleReview} inert={visibleReview}>
       {url ? <Suspense fallback={<div className="review-loading"><p role="status">{t('Opening the PDF…')}</p></div>}>
         {markable ? <PdfView ref={reader} pdfKey={lastRound ? undefined : key} keyedNotes={!lastRound} place={'task-pdf:' + task.id} url={url} sourceInfo={lastRound && !isPlayground ? `${url}&metadata=1` : undefined} notes={marks} active={draft.editing?.id ?? ''} region={region} setRegion={setRegion}
           group={group} onGroupChange={setGroup} markingDisabled={busy} onCreate={mark} onSelect={note => { reviewDraft(task.id).focus(note.id); review.onComment?.(); }}

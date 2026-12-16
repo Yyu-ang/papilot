@@ -13,15 +13,12 @@ import { view } from '../engine/src/core/view.ts';
 import type { BuildInfo } from '../engine/src/types.ts';
 import { workingTree } from '../src/server/manuscript.ts';
 import { Changes } from '../src/server/changes.ts';
-import * as mupdf from 'mupdf';
+import { PdfDocument } from '../engine/src/render/pdf.ts';
 const pdfText = (file: string) => {
-  const document = mupdf.Document.openDocument(fs.readFileSync(file), 'application/pdf');
+  const document = new PdfDocument(file);
   try {
-    return Array.from({ length: document.countPages() }, (_, index) => {
-      const page = document.loadPage(index), text = page.toStructuredText('');
-      try { return text.asText(); } finally { text.destroy(); page.destroy(); }
-    }).join(' ').replace(/\s+/g, ' ');
-  } finally { document.destroy(); }
+    return Array.from({ length: document.length }, (_, index) => document.page(index).text()).join(' ').replace(/\s+/g, ' ');
+  } finally { document.close(); }
 };
 
 const tex = (() => {

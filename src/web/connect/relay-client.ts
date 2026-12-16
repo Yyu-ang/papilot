@@ -81,7 +81,7 @@ export function clearRelayDpopTokenCache(): void {
   activeDpopControllers.clear();
 }
 
-export const DEFAULT_MANAGED_TUNNEL_LIMIT = 3;
+export const DEFAULT_MANAGED_TUNNEL_LIMIT = 1;
 
 export async function listRelayEnvironments(relayUrl: string, clerkToken: string): Promise<RelayEnvironmentRecord[]> {
   const base = normalizeRelayUrl(relayUrl);
@@ -90,7 +90,15 @@ export async function listRelayEnvironments(relayUrl: string, clerkToken: string
     headers: { Authorization: `Bearer ${clerkToken}` },
   });
   const data = await parseRelayResponse<{ environments: RelayEnvironmentRecord[] }>(response);
-  return Array.isArray(data.environments) ? data.environments : [];
+  if (!Array.isArray(data.environments) || !data.environments.every(env =>
+    typeof env?.environmentId === 'string' && env.environmentId && env.environmentId === env.environmentId.trim()
+    && typeof env.label === 'string' && typeof env.linkedAt === 'string'
+    && typeof env.endpoint?.httpBaseUrl === 'string' && typeof env.endpoint.wsBaseUrl === 'string'
+    && ['manual', 'cloudflare_tunnel', 't3_relay'].includes(env.endpoint.providerKind)
+  )) {
+    throw new Error(t('The server returned an invalid response. Please try again.'));
+  }
+  return data.environments;
 }
 
 export async function getRelayTunnelLimit(relayUrl: string, clerkToken: string): Promise<number> {

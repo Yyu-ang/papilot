@@ -27,6 +27,7 @@ import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 
 import {
+  DEFAULT_MANAGED_TUNNEL_LIMIT,
   RelayApi,
   RelayAgentActivityPublishProofExpiredError,
   RelayAgentActivityPublishProofInvalidError,
@@ -548,10 +549,7 @@ const revokeEnvironmentLinkRecord = Effect.fn("relay.api.client.revokeEnvironmen
     const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
     return yield* transactions.withTransaction(
       Effect.gen(function* () {
-        const revoked = yield* links.revokeForUser({
-          userId: input.userId,
-          environmentId: input.environmentId,
-        });
+        const revoked = yield* links.revokeForUser(input);
         if (revoked) {
           yield* credentials.revokeForEnvironmentPublicKey({
             environmentId: input.environmentId,
@@ -589,6 +587,8 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
             environmentId: link.environmentId,
             environmentPublicKey: link.environmentPublicKey,
           });
+    // A competing unlink or a new identity won the update. Leave its inbox and tunnel alone.
+    if (link !== null && !unlinked) return false;
     // Cleared before teardown, which can fail: a later link under another key shares this inbox.
     const endpointKey =
       deprovisionTarget && input.managedEndpointNamespace
@@ -609,24 +609,13 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
       );
     }
     // Deprovision after revocation commits; retry even if already revoked to finish failed Cloudflare cleanup.
-    const forceDisconnect = input.forceDisconnect === true;
-    const deprovisioned = yield* managedEndpointProvider.deprovision({
+    // A newer allocation may be provisioning before its link is visible. Never chase a lost claim.
+    yield* managedEndpointProvider.deprovision({
       userId: input.userId,
       environmentId: input.environmentId,
       target: deprovisionTarget,
-      forceDisconnect,
+      forceDisconnect: input.forceDisconnect === true,
     });
-    if (!deprovisioned) {
-      const key = { userId: input.userId, environmentId: input.environmentId };
-      const retryTarget = yield* managedEndpointProvider.prepareDeprovision(key);
-      if (retryTarget !== null && (yield* links.getForUser(key)) === null) {
-        yield* managedEndpointProvider.deprovision({
-          ...key,
-          target: retryTarget,
-          forceDisconnect,
-        });
-      }
-    }
     return unlinked;
   },
 );
@@ -1250,6 +1239,8 @@ export const layerClientApi = HttpApiBuilder.group(
             userId,
             environmentId: params.environmentId,
             managedEndpointNamespace: config.managedEndpointNamespace,
+            // A remote host may still be running cloudflared after its link is revoked.
+            forceDisconnect: true,
           }).pipe(
             Effect.catchTags({
               SqlError: () => relayInternalErrorResponse("internal_error"),
@@ -1285,9 +1276,11 @@ export const layerClientApi = HttpApiBuilder.group(
                 .getLink({ userId })
                 .pipe(Effect.catch(() => relayInternalErrorResponse("upstream_unavailable")))
             : null;
-          const maxTunnelsOverride = yield* tunnelLimits
+          const override = yield* tunnelLimits
             .getOverride({ userId })
             .pipe(Effect.catch(() => relayInternalErrorResponse("internal_error")));
+          // Released Papilot clients assume three hosts if this field is absent.
+          const maxTunnelsOverride = override ?? (t3Chat.available ? null : DEFAULT_MANAGED_TUNNEL_LIMIT);
           return {
             available: t3Chat.available,
             link,

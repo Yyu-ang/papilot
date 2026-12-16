@@ -33,8 +33,6 @@ buildNpmPackage {
       ../skills
       ../desktop
       ../tests
-      ../site/worker.mjs
-      ../site/worker.d.mts
       ../public
       ../examples
       ../engine/src
@@ -45,6 +43,7 @@ buildNpmPackage {
       ../engine/package-lock.json
       ../engine/tsconfig.json
       ../engine/vite.config.ts
+      ../engine/LICENSE
       ../package.json
       ../package-lock.json
       ../tsconfig.json
@@ -94,7 +93,6 @@ buildNpmPackage {
   '';
 
   postInstall = ''
-    node scripts/desktop.mjs linux-payload
     npm --prefix engine prune --omit=dev --ignore-scripts
     cp -r engine/node_modules "$out/lib/node_modules/papilot/engine/"
     cp -r nix-agent-runtime "$out/lib/node_modules/papilot/"
@@ -103,16 +101,9 @@ buildNpmPackage {
     # with a glibc interpreter or shipped as an unusable alternate runtime.
     ${lib.optionalString stdenv.hostPlatform.isLinux ''
       rm -rf "$out/lib/node_modules/papilot/nix-agent-runtime/node_modules/@anthropic-ai/"*-musl
-      # Koffi ships BSD and musl binaries alongside the glibc build. Only
-      # the native module can be loaded or patched for this Linux host.
-      koffi="$out/lib/node_modules/papilot/node_modules/koffi/build/koffi"
-      native=linux_${if stdenv.hostPlatform.isAarch64 then "arm64" else "x64"}
-      test -f "$koffi/$native/koffi.node"
-      find "$koffi" -mindepth 1 -maxdepth 1 -type d ! -name "$native" -exec rm -r -- {} +
     ''}
     mkdir -p "$out/lib/node_modules/papilot/.desktop"
     cp -r .desktop/app "$out/lib/node_modules/papilot/.desktop/"
-    cp -r .desktop/wsl "$out/lib/node_modules/papilot/.desktop/"
     cp -r desktop "$out/lib/node_modules/papilot/desktop"
     cat > "$out/lib/node_modules/papilot/.desktop/app/package.json" <<'EOF'
     {"name":"papilot-desktop","type":"module","main":"main.js"}

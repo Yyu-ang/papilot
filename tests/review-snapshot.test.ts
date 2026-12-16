@@ -1,3 +1,4 @@
+import { degrees, PDFDocument } from 'pdf-lib';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,10 +10,10 @@ import { promisify } from 'node:util';
 import { Manuscripts } from '../src/server/manuscript.ts';
 import { ReviewSnapshots } from '../src/server/review-snapshot.ts';
 import type { ReviewSnapshot } from '../src/server/ai-review.ts';
-import { PdfDocument, mupdf } from '../engine/src/render/pdf.ts';
+import { PdfDocument } from '../engine/src/render/pdf.ts';
 
 const fixture = path.resolve('tests/fixtures/outline.pdf');
-// The previous implementation is an independent oracle for persisted anchors,
+// Compare the worker's anchors with the reader's individual characters,
 // including blank-line numbering, glyph normalization and transformed pages.
 function originalSnapshot(pdf: string, key: string): ReviewSnapshot {
   const document = new PdfDocument(pdf), lines: ReviewSnapshot['lines'] = [];
@@ -37,16 +38,11 @@ test('worker snapshots preserve all existing anchors, including math, rotated an
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-snapshot-')), snapshots = new ReviewSnapshots();
   try {
     const transformed = path.join(root, 'transformed.pdf');
-    const source = mupdf.Document.openDocument(fs.readFileSync(fixture), 'application/pdf') as mupdf.PDFDocument;
-    try {
-      const page = source.findPage(0);
-      page.put('Rotate', 90);
-      page.put('CropBox', [30, 40, 550, 720]);
-      const blank = source.addPage([0, 0, 612, 792], 0, {}, '');
-      source.insertPage(0, blank);
-      const buffer = source.saveToBuffer('');
-      try { fs.writeFileSync(transformed, buffer.asUint8Array()); } finally { buffer.destroy(); }
-    } finally { source.destroy(); }
+    const source = await PDFDocument.load(fs.readFileSync(fixture));
+    source.getPage(0).setRotation(degrees(90));
+    source.getPage(0).setCropBox(30, 40, 520, 680);
+    source.insertPage(0, [612, 792]);
+    fs.writeFileSync(transformed, await source.save());
     for (const pdf of [fixture, path.resolve('examples/papilot-paper/preview/main.pdf'), transformed]) {
       const key = createHash('sha256').update(fs.readFileSync(pdf)).digest('hex').slice(0, 16);
       const expected = originalSnapshot(pdf, key);
@@ -63,12 +59,9 @@ test('missing, malformed and empty PDFs reject without poisoning queued extracti
   try {
     const invalid = path.join(root, 'invalid.pdf'), blank = path.join(root, 'blank.pdf');
     fs.writeFileSync(invalid, 'This is not a PDF.');
-    const document = new mupdf.PDFDocument();
-    try {
-      document.insertPage(-1, document.addPage([0, 0, 612, 792], 0, {}, ''));
-      const buffer = document.saveToBuffer('');
-      try { fs.writeFileSync(blank, buffer.asUint8Array()); } finally { buffer.destroy(); }
-    } finally { document.destroy(); }
+    const document = await PDFDocument.create();
+    document.addPage([612, 792]);
+    fs.writeFileSync(blank, await document.save());
     const failures = [snapshots.run(path.join(root, 'missing.pdf')), snapshots.run(invalid), snapshots.run(blank)];
     const settled = Promise.allSettled(failures);
     const next = snapshots.run(fixture, 'after-error');
@@ -106,19 +99,18 @@ test('the CLI loader keeps HTTP responsive during extraction and serializes conc
     fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
     fs.writeFileSync(path.join(render, 'pdf.ts'), `
       import fs from 'node:fs';
-      import { walkText as walk, mupdf } from ${JSON.stringify(new URL('../engine/src/render/pdf.ts', import.meta.url).href)};
-      export { mupdf };
-      let first = true;
-      export function walkText(...args) {
-        if (first) {
-          first = false; fs.appendFileSync(${JSON.stringify(started)}, 'started\\n');
+      import { PdfDocument as Document } from ${JSON.stringify(new URL('../engine/src/render/pdf.ts', import.meta.url).href)};
+      export class PdfDocument extends Document {
+        page(index) {
+          if (index !== 0) return super.page(index);
+          fs.appendFileSync(${JSON.stringify(started)}, 'started\\n');
           const deadline = Date.now() + 15000, signal = new Int32Array(new SharedArrayBuffer(4));
           while (!fs.existsSync(${JSON.stringify(release)})) {
             if (Date.now() > deadline) throw new Error('HTTP could not run during PDF extraction');
             Atomics.wait(signal, 0, 0, 10);
           }
+          return super.page(index);
         }
-        return walk(...args);
       }
     `);
     const bootstrap = path.join(root, 'probe.mjs');

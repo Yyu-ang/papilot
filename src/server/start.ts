@@ -1,9 +1,7 @@
-import { cleanupSshDescriptor, createRuntime, ensureSinglePaper, finishRuntimeShutdown, resumeTasks, RUNTIME_SHUTDOWN_TIMEOUT_MS } from './runtime.ts';
-import assert from 'node:assert/strict';
+import { createRuntime, ensureSinglePaper, resumeTasks, RUNTIME_SHUTDOWN_TIMEOUT_MS } from './runtime.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { createRequire } from 'node:module';
 import { ROOT, DATA, PORT, PUBLIC_ORIGIN, OWNER, VERSION } from './paths.ts';
 import { buildApp, gitQueue } from './app.ts';
 import { readHostChromeConfig } from './host-chrome.ts';
@@ -14,33 +12,14 @@ import { Updates, type DesktopInstallerAsset, type DesktopInstallerBridge } from
 import { readJson } from '../../bin/installation.mjs';
 import { DESKTOP_ASSET_SUFFIXES, UpdateCanceledError, type DesktopAssetKey } from '../../bin/update-download.mjs';
 import { desktopDemo } from './desktop-demo.ts';
-
-const sshToken = process.env.PAPILOT_SSH_TOKEN, sshBuild = process.env.PAPILOT_SSH_BUILD;
-delete process.env.PAPILOT_SSH_TOKEN;
-delete process.env.PAPILOT_SSH_BUILD;
-const sshLockLost = new AbortController();
-let sshDescriptor: string | undefined, releaseSsh: (() => void) | undefined;
-if (sshToken) {
-  assert(/^[a-f0-9]{64}$/.test(sshToken), 'Invalid PAPILOT_SSH_TOKEN');
-  assert(sshBuild && /^[a-f0-9]{64}$/.test(sshBuild), 'Invalid PAPILOT_SSH_BUILD');
-  fs.mkdirSync(DATA, { recursive: true, mode: 0o700 });
-  const { lockSync } = createRequire(import.meta.url)('proper-lockfile') as {
-    lockSync: (file: string, options: { lockfilePath: string; stale: number; update: number; onCompromised(error: Error): void }) => () => void;
-  };
-  releaseSsh = lockSync(DATA, {
-    lockfilePath: path.join(DATA, 'server.lock'), stale: 120000, update: 10000,
-    onCompromised(error) {
-      console.error('Lost the SSH server lock. Shutting down.', error);
-      releaseSsh = undefined;
-      sshLockLost.abort();
-    },
-  });
-  sshDescriptor = path.join(DATA, 'connection.json');
-}
+import { ensureManagedGitOnStartup } from './managed-git.ts';
 
 // One TeX pool for this installation: the review engines this server starts
 // inherit the folder, so their builds and the manuscript's share two slots.
 process.env.PAPILOT_TEX_POOL ||= path.join(DATA, 'tex-pool');
+// If the user previously downloaded Papilot's lightweight Git fallback and the
+// host still has no system Git, activate it before starting the runtime.
+await ensureManagedGitOnStartup(DATA);
 const { store, workspace, manuscripts, changes } = await createRuntime(DATA);
 const singlePaperPath = process.env.PAPILOT_SINGLE_PAPER?.trim();
 if (singlePaperPath) await ensureSinglePaper(workspace, singlePaperPath, process.env.PAPILOT_SINGLE_PAPER_NAME);
@@ -129,10 +108,7 @@ const shared = {
   store, workspace, manuscripts, changes, updates, updateInstance, csrf: randomBytes(32).toString('base64url'), serialGit: gitQueue(),
   dist: fs.existsSync(path.join(ROOT, 'dist/index.html')) ? path.join(ROOT, 'dist') : null, version: VERSION,
 };
-let sshLastRequest = Date.now();
-let sshLastRelay = 0;
-const localListener = { kind: 'local' as const, port: PORT, publicOrigin: PUBLIC_ORIGIN, owner: OWNER,
-  ...(sshToken ? { ssh: { token: sshToken, touched: (heartbeat: boolean) => { sshLastRequest = Date.now(); if (heartbeat) sshLastRelay = sshLastRequest; } } } : {}) };
+const localListener = { kind: 'local' as const, port: PORT, publicOrigin: PUBLIC_ORIGIN, owner: OWNER };
 const headless = isHeadlessEnvironment(process.env);
 if (headless && process.env.PAPILOT_HEADLESS !== '1') {
   process.env.PAPILOT_HEADLESS = '1';
@@ -168,7 +144,7 @@ const clearServerRuntimeFile = () => {
 // server startup and offline CLI mutations (`papilot connect login|link|unlink|logout`)
 // never race on the same data folder.
 let connectOwnerLock: { release: () => void } | null = null;
-if (!sshToken && !process.env.PAPILOT_UPDATE_PROBE && !hostChrome && !singlePaperPath) {
+if (!process.env.PAPILOT_UPDATE_PROBE && !hostChrome && !singlePaperPath) {
   const lockAttempt = acquireConnectOwnershipLock(DATA, { kind: 'server', port: PORT });
   if (!lockAttempt.ok) {
     if (lockAttempt.error) {
@@ -186,7 +162,7 @@ if (!sshToken && !process.env.PAPILOT_UPDATE_PROBE && !hostChrome && !singlePape
 }
 writeServerRuntimeFile(PORT, null);
 const connectEnv = readEnvWithFilesAndData(ROOT, DATA, process.env);
-const connect = !sshToken && !hostChrome && !singlePaperPath
+const connect = !hostChrome && !singlePaperPath
   ? new ConnectService({
     dataDir: DATA,
     version: VERSION,
@@ -197,15 +173,6 @@ const connect = !sshToken && !hostChrome && !singlePaperPath
   })
   : undefined;
 const app = await buildApp({ ...shared, ...(connect ? { connect } : {}), listener: localListener });
-const busy = () => workspace.busyForUpdate || manuscripts.busyForUpdate || changes.busyForUpdate || shared.serialGit.busy;
-if (sshToken) {
-  app.post('/api/ssh/replace', { config: { csrf: false } }, (request, reply) => {
-    if (request.headers['x-papilot-ssh-control'] !== 'replace') return reply.code(403).send();
-    if (busy() || Date.now() - sshLastRelay < 25000) return reply.code(409).send();
-    reply.raw.once('finish', shutdown);
-    return { ok: true };
-  });
-}
 
 // Agent SDKs and the PDF engine load before the first request, not in the
 // middle of one. Managed web hosts and single-paper sessions bind immediately
@@ -216,13 +183,11 @@ const localUrl = await app.listen({ host: '127.0.0.1', port: PORT }).catch(error
   if (!desktop || error.code !== 'EADDRINUSE') {
     clearServerRuntimeFile();
     connectOwnerLock?.release();
-    releaseSsh?.();
     throw error;
   }
   return app.listen({ host: '127.0.0.1', port: 0 }).catch(inner => {
     clearServerRuntimeFile();
     connectOwnerLock?.release();
-    releaseSsh?.();
     throw inner;
   });
 });
@@ -231,12 +196,6 @@ localListener.port = Number(new URL(localUrl).port);
 writeServerRuntimeFile(localListener.port, connect?.identity.environmentId ?? null);
 
 store.recover();
-if (sshDescriptor && !sshLockLost.signal.aborted) {
-  const pending = `${sshDescriptor}.${process.pid}`;
-  fs.writeFileSync(pending, JSON.stringify({ token: sshToken, build: sshBuild, instance: shared.desktopInstance, port: localListener.port }), { mode: 0o600 });
-  fs.renameSync(pending, sshDescriptor);
-  setInterval(() => { if (Date.now() - sshLastRequest >= 15 * 60000 && !busy()) shutdown(); }, 30000).unref();
-}
 console.log(`Papilot is running at ${localUrl}${PUBLIC_ORIGIN ? `\nRemote: ${PUBLIC_ORIGIN}` : ''}`);
 if (headless && !process.env.PAPILOT_UPDATE_PROBE) {
   const status = connect?.status();
@@ -254,24 +213,18 @@ if (!process.env.PAPILOT_UPDATE_PROBE) {
 }
 resumeTasks(store, workspace);
 let shuttingDown = false;
-if (sshLockLost.signal.aborted) shutdown();
-else sshLockLost.signal.addEventListener('abort', shutdown, { once: true });
 function shutdown() {
   if (shuttingDown) return; shuttingDown = true; updates.close();
   const agentsClosed = workspace.close();
   const connectClosed = connect ? connect.close() : Promise.resolve();
   void manuscripts.stop().catch(() => undefined);
-  finishRuntimeShutdown({
-    close: Promise.allSettled([agentsClosed, connectClosed, app.close()]),
-    onClosed: () => store.close(),
-    cleanup: () => {
-      clearServerRuntimeFile();
-      connectOwnerLock?.release();
-      if (sshDescriptor && sshToken) cleanupSshDescriptor(sshDescriptor, sshToken, releaseSsh);
-    },
-    exit: code => process.exit(code),
-    timeoutMs: RUNTIME_SHUTDOWN_TIMEOUT_MS,
-  });
+  const releaseAndExit = () => {
+    clearServerRuntimeFile();
+    connectOwnerLock?.release();
+    process.exit(0);
+  };
+  void Promise.allSettled([agentsClosed, connectClosed, app.close()]).then(() => { store.close(); releaseAndExit(); });
+  setTimeout(() => releaseAndExit(), RUNTIME_SHUTDOWN_TIMEOUT_MS).unref();
 }
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, shutdown);
 if (process.platform !== 'win32') process.on('SIGHUP', shutdown);

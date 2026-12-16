@@ -19,8 +19,7 @@ const snapshot = { version: 'test', csrf: 'fixture', projects: [{ id: 'paper', n
 const git = { branch: 'main', files: [] };
 const build = { status: 'building', pages: [[612, 792], [612, 792]], current: false };
 const annotations = [];
-let posts = 0, reads = 0, releaseBuild, heldBuild, failRequest = false, holdRead = false, releaseRead, nextBuildId, documentName;
-const stops = [];
+let posts = 0, reads = 0, releaseBuild, heldBuild, failRequest = false, holdRead = false, releaseRead;
 function holdNextBuild() { heldBuild = new Promise(resolve => { releaseBuild = resolve; }); }
 await page.route('**/api/**', async route => {
   const url = new URL(route.request().url()), json = value => route.fulfill({ json: value });
@@ -35,18 +34,12 @@ await page.route('**/api/**', async route => {
   if (url.pathname.endsWith('/items')) return json({ items: [] });
   if (url.pathname.endsWith('/note-results')) return json({ notes: [] });
   if (url.pathname.endsWith('/git')) return json(git);
-  if (url.pathname.endsWith('/manuscript/stop')) {
-    stops.push(route.request().postDataJSON());
-    assert.deepEqual(stops.at(-1), { buildId: build.buildId });
-    Object.assign(build, { status: 'stopped', buildId: undefined, current: false });
-    return json({ ...(documentName ? { document: documentName } : {}), git, build, annotations });
-  }
   if (url.pathname.endsWith('/manuscript')) {
     if (route.request().method() === 'POST') {
       posts++;
       if (heldBuild) { const hold = heldBuild; heldBuild = null; await hold; }
       if (failRequest) return route.fulfill({ status: 503, json: { error: 'Host unavailable.' } });
-      Object.assign(build, { status: 'building', buildId: nextBuildId, current: false, error: undefined });
+      Object.assign(build, { status: 'building', current: false, error: undefined });
     } else {
       reads++;
       if (holdRead) {
@@ -55,7 +48,7 @@ await page.route('**/api/**', async route => {
         return json({ git, build: previous, annotations });
       }
     }
-    return json({ ...(documentName ? { document: documentName } : {}), git, build, annotations });
+    return json({ git, build, annotations });
   }
   if (url.pathname.endsWith('/manuscript.pdf')) return route.fulfill({ contentType: 'application/pdf', body: fs.readFileSync('tests/fixtures/outline.pdf') });
   if (url.pathname.endsWith('/manuscript/words')) return json(JSON.parse(fs.readFileSync('tests/fixtures/outline-words.json', 'utf8'))[Number(url.searchParams.get('page'))]);
@@ -120,10 +113,6 @@ try {
   await check(compile, red);
   await expect(initialToolbar).toBeVisible();
   await expect(page.getByText('The document did not compile.', { exact: true })).toBeVisible();
-  Object.assign(build, { status: 'failed', error: 'Typst failed to compile.\nmain.typ:3:1: error: unknown variable: foo' });
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(page.getByText('The document did not compile.', { exact: true })).toBeVisible();
-  await expect(page.locator('.manuscript-note.error pre')).toHaveText('main.typ:3:1: error: unknown variable: foo');
   Object.assign(build, { status: 'ready', key: 'pdf', current: true, error: undefined });
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(initialToolbar).toHaveCount(0);
@@ -172,28 +161,6 @@ try {
   await check(compile, 'rgb(143, 143, 143)');
   await expect(compile).toHaveAttribute('title', /status unavailable/);
   failRequest = false; await compile.click();
-  await check(compile, blue, true);
-  Object.assign(build, { status: 'ready', current: true });
-  await page.clock.runFor(1600);
-  await check(compile, green);
-
-  // A real backend identifies the build, which turns the same icon into Stop.
-  nextBuildId = 'cancellable-build';
-  await compile.click();
-  const stop = page.getByRole('button', { name: 'Stop', exact: true }).and(page.locator('.compile-button'));
-  await expect(stop).toBeEnabled();
-  await expect(stop).toHaveCSS('color', red);
-  await expect(stop.locator('svg')).toBeVisible();
-  await page.locator('.pdf-toolbar').screenshot({ path: 'test-results/compile-stop.png' });
-  await stop.press('Enter');
-  await check(compile, 'rgb(143, 143, 143)');
-  await expect(compile).toHaveAttribute('title', /Stopped/);
-  await expect(page.locator('.pdfViewer .page').first()).toBeVisible();
-  await page.clock.runFor(5500);
-  assert.deepEqual(stops, [{ buildId: 'cancellable-build' }]);
-  await expect(compile).toHaveAttribute('data-state', 'stopped');
-  nextBuildId = undefined;
-  await compile.click();
   await check(compile, blue, true);
   Object.assign(build, { status: 'ready', current: true });
   await page.clock.runFor(1600);
@@ -253,15 +220,6 @@ try {
   task.status = 'reviewing'; task.review.job = { status: 'done', phase: 'building' };
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await check(compare, green);
-
-  // A folder-based Markdown project identifies its document before the first build has a key.
-  // It must show Loading… instead of PDF compilation or a Stop button.
-  documentName = 'notes.md';
-  Object.assign(build, { status: 'building', buildId: 'md-initial', key: undefined, document: undefined, current: false, error: undefined });
-  await page.getByRole('button', { name: 'Manuscript' }).click();
-  await expect(page.locator('.review-placeholder h2')).toHaveText('Loading…');
-  await expect(page.locator('.compile-button')).toHaveCount(0);
-
   assert.deepEqual(errors, []);
   console.log('PASS: Compile actions show real build states, block duplicate requests, retry failures, poll promptly, and work on mobile, in dark mode, and with reduced motion');
 } finally { releaseBuild?.(); releaseRead?.(); await browser.close(); await server.close(); }

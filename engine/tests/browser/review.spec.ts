@@ -192,7 +192,7 @@ test("focusing a note and switching options preserves unrelated resolved groups"
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
   await expect(page.locator('.change[data-state="rejected"]')).toHaveCount(0);
 });
-test("renders vectors and selectable text without browser errors", async ({
+test("renders SVG strips, SVG marks and selectable text without browser errors", async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -214,6 +214,23 @@ test("renders vectors and selectable text without browser errors", async ({
     .toBe(0);
   await expect.poll(() => page.locator(".pdf-glyph").count()).toBeGreaterThan(100);
   await page.screenshot({ path: ".cache/browser-review.png", fullPage: false });
+  const overlay = page.locator(".pdf-strip .pdf-focus-marks").first();
+  await expect(overlay).toHaveAttribute("aria-hidden", "true");
+  await expect(overlay).toHaveCSS("pointer-events", "none");
+  await expect(overlay).toHaveCSS("mix-blend-mode", "multiply");
+  await expect(page.locator(".pdf-strip img").first()).toHaveAttribute("src", /\.svg$/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  // The workspace supplies the paper variables when it embeds the viewer.
+  await page.evaluate(() => {
+    const root = document.documentElement;
+    root.dataset.theme = "dark";
+    root.style.setProperty("--pdf-filter", "invert(.84) hue-rotate(180deg)");
+    root.style.setProperty("--pdf-page", "#292929");
+    root.style.setProperty("--before", "#362221");
+    root.style.setProperty("--after", "#1f3026");
+  });
+  await expect(overlay).toHaveCSS("mix-blend-mode", "screen");
+  await page.screenshot({ path: ".cache/browser-review-dark.png" });
   expect(errors).toEqual([]);
 });
 test("long reviews keep searchable text and preserve selections while limiting glyph layout", async ({ page }) => {

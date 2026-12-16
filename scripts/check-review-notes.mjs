@@ -115,7 +115,10 @@ try {
   assert.equal((await savedDraft()).notes.length, 1);
   await noteInput(1).fill(beforeDelete[2].comment);
   await page.reload();
-  await page.getByRole('button', { name: 'Region', exact: true }).focus();
+  const regionButton = page.getByRole('button', { name: 'Region', exact: true });
+  await expect(regionButton).toBeEnabled();
+  await regionButton.focus();
+  await expect(regionButton).toBeFocused();
   await page.keyboard.press('Meta+z'); await frame().locator('.review-note-tag').nth(1).waitFor();
   await page.keyboard.press('Control+z'); await frame().locator('.review-note-tag').nth(2).waitFor();
   assert.deepEqual((await savedDraft()).notes, beforeDelete);

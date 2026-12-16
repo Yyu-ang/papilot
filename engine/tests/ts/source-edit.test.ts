@@ -39,37 +39,6 @@ it("refuses a stale draft without overwriting external edits", async () => {
   expect(f.read(METHOD, task.worktree)).toContain("Changed elsewhere.");
   expect(app.publisher.publish).not.toHaveBeenCalled();
 });
-it("keeps frozen local build inputs when a source edit clears the last proposal", async () => {
-  vi.mocked(app.publisher.publish).mockRestore();
-  const figure = "paper/figure.pdf", original = BODY + "\n\\includegraphics{figure.pdf}\n";
-  f.write(".gitignore", "*.aux\n/paper/figure.pdf\n");
-  f.write(METHOD, original);
-  f.repo.run(["add", ".gitignore", METHOD]);
-  f.repo.run(["commit", "-qm", "reference an ignored figure"]);
-  f.write(figure, "generated figure bytes");
-
-  const draft = app.tasks.create("figure", "Figure wording", [], ["paper"], true);
-  f.edit(draft, METHOD, "Method sentence 2.", "New wording.");
-  const proposal = fakeRound(app, draft.name);
-  const source = app.sourceEdits.readFile(draft.name, METHOD);
-  await app.sourceEdits.saveFile(draft.name, {
-    id: "clear-proposal", round: proposal.number, file: METHOD, revision: source.revision, text: original,
-  });
-  await app.publisher.join();
-  const round = app.review.latestRound(draft.name)!;
-  expect(round).toMatchObject({ number: proposal.number + 1, units: [], visuals: "ready" });
-  expect(round.summary.buildInputs).toBeTruthy();
-  expect(app.repo.blob(round.summary.buildInputs!, figure)?.toString()).toBe("generated figure bytes");
-
-  // Simulate a crash after creating an inputs ref before inserting the round row.
-  const orphanRef = `refs/papilot/${draft.name}/inputs-99`;
-  const keepRef = `refs/papilot/${draft.name}/inputs-${round.number}`;
-  app.repo.updateRef(orphanRef, round.summary.buildInputs!);
-  await app.publisher.recover();
-  const remainingRefs = app.repo.text(["for-each-ref", "--format=%(refname)", `refs/papilot/${draft.name}/`]).split("\n").filter(Boolean);
-  expect(remainingRefs).toContain(keepRef);
-  expect(remainingRefs).not.toContain(orphanRef);
-});
 it("can correct saved source after compilation fails, including inserted lines", async () => {
   vi.mocked(app.publisher.publish).mockRejectedValueOnce(new Error("Compilation failed"));
   await app.sourceEdits.save(task.name, input("Broken first line.\nBroken second line."));

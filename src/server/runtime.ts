@@ -11,39 +11,6 @@ import { realPath } from './real-path.ts';
 // Give detached agents time to close their tools and finish process cleanup.
 export const RUNTIME_SHUTDOWN_TIMEOUT_MS = 11_000;
 
-/** Removes connection.json only when it still belongs to this SSH server instance, then releases the lease. */
-export function cleanupSshDescriptor(descriptor: string, token: string, release?: () => void) {
-  // A replacement may already have published its own descriptor after a lost lease.
-  try {
-    if (JSON.parse(fs.readFileSync(descriptor, 'utf8')).token === token) fs.rmSync(descriptor, { force: true });
-  } catch (error: any) { if (error.code !== 'ENOENT') console.error(error); }
-  release?.();
-}
-
-/** Runs graceful close and a forced-exit deadline through the same idempotent cleanup path. */
-export function finishRuntimeShutdown(options: {
-  close: Promise<unknown>;
-  onClosed?: () => void;
-  cleanup: () => void;
-  exit: (code: number) => void;
-  timeoutMs?: number;
-}) {
-  let done = false;
-  const finalize = () => {
-    if (done) return;
-    done = true;
-    clearTimeout(timer);
-    options.cleanup();
-    options.exit(0);
-  };
-  const timer = setTimeout(finalize, options.timeoutMs ?? RUNTIME_SHUTDOWN_TIMEOUT_MS);
-  void options.close.then(() => {
-    if (done) return;
-    options.onClosed?.();
-    finalize();
-  }, () => finalize());
-}
-
 /** Shared services for hosts that own Papilot's lifecycle. */
 export async function createRuntime(data: string, connectReview = reviewClient) {
   const store = new Store(path.join(data, 'papilot.sqlite'));

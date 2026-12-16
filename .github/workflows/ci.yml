@@ -46,6 +46,8 @@ jobs:
       - run: node scripts/check-install-scripts.mjs
       - run: npm ci
       - run: npm run setup:review
+      - name: Install a system font for multilingual PDF export
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-cjk
       - name: Install TeX for PDF integration tests
         if: matrix.node == 22
         uses: ./.github/actions/setup-tex
@@ -240,6 +242,9 @@ jobs:
       - name: manuscript-source
         if: ${{ !cancelled() }}
         run: node --import tsx scripts/check-manuscript-source.mjs
+      - name: source-completions
+        if: ${{ !cancelled() }}
+        run: node --import tsx scripts/check-source-completions.mjs
       - name: repository-files
         if: ${{ !cancelled() }}
         run: node --import tsx scripts/check-repository-files.mjs
@@ -276,12 +281,18 @@ jobs:
       - name: pdf-tools
         if: ${{ !cancelled() }}
         run: node --import tsx scripts/check-pdf-tools.mjs
+      - name: pdf-annotation-import
+        if: ${{ !cancelled() }}
+        run: node --import tsx scripts/check-pdf-annotation-import.mjs
       - name: pdf-crop
         if: ${{ !cancelled() }}
         run: node --import tsx scripts/check-pdf-crop.mjs
       - name: pdf-floating-links
         if: ${{ !cancelled() }}
         run: node --import tsx scripts/check-pdf-floating-links.mjs
+      - name: pdf-history
+        if: ${{ !cancelled() }}
+        run: node --import tsx scripts/check-pdf-history.mjs
       - name: pdf-peek
         if: ${{ !cancelled() }}
         run: node --import tsx scripts/check-pdf-peek.mjs
@@ -292,6 +303,7 @@ jobs:
           name: pdf-floating-links
           path: |
             test-results/pdf-floating-*.png
+            test-results/pdf-history-*.png
             test-results/pdf-peek-*.png
             test-results/clear-annotations-*.png
           if-no-files-found: ignore
@@ -308,6 +320,9 @@ jobs:
       - name: reply-duplicates
         if: ${{ !cancelled() }}
         run: node --import tsx scripts/check-reply-duplicates.mjs
+      - name: markdown-code-copy
+        if: ${{ !cancelled() }}
+        run: node scripts/check-markdown-code-copy.mjs
       - name: review-notes
         if: ${{ !cancelled() }}
         run: node --import tsx scripts/check-review-notes.mjs
@@ -364,6 +379,12 @@ jobs:
       - name: skills
         if: ${{ !cancelled() }}
         run: node --import tsx scripts/check-skills.mjs
+      - name: input-history
+        if: ${{ !cancelled() }}
+        run: node scripts/check-input-history.mjs
+      - name: chat-search-annotations
+        if: ${{ !cancelled() }}
+        run: node --import tsx scripts/check-chat-search-annotations.mjs
       - name: source-edit
         if: ${{ !cancelled() }}
         run: node --import tsx scripts/check-source-edit.mjs

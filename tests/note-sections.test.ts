@@ -14,14 +14,16 @@ test('a long outline reads page boxes only; grouping parses only pages containin
   const { PdfDocument } = await import('../engine/src/render/pdf.ts');
   const document = new PdfDocument(path.resolve('tests/fixtures/outline.pdf'));
   try {
-    document.outline = Array.from({ length: 100 }, () => document.outline).flat();
-    const parsed = t.mock.method(document, 'page');
+    const outline = document.outline;
+    t.mock.getter(document, 'outline', () => Array.from({ length: 100 }, () => outline).flat());
+    // Loading a PDFium page is lazy. Objects are read only for layout and drawings.
+    const parsed = [0, 1].map(index => t.mock.getter(document.page(index), 'objects'));
     const build = { pdf: path.resolve('tests/fixtures/outline.pdf'), root: path.resolve('tests/fixtures'), sourceDir: '' };
     const headings = readSectionHeadings(document, build);
     assert.equal(headings.length, 300);
-    assert.equal(parsed.mock.callCount(), 0, 'bookmark positions never extract text or glyphs');
+    assert.deepEqual(parsed.map(get => get.mock.callCount()), [0, 0], 'bookmark positions never extract text or glyphs');
     const result = await readSectionNotes(document, build, 'pdf', [note('current', { page: 1 }), note('old', { key: 'old' })], headings, async () => { throw Error('Bookmark-only grouping needs no SyncTeX'); });
-    assert.deepEqual(parsed.mock.calls.map(call => call.arguments[0]), [1]);
+    assert.deepEqual(parsed.map(get => get.mock.callCount()), [0, 1]);
     assert.equal(result.unplaced, 1);
   } finally { document.close(); }
 });
@@ -30,14 +32,18 @@ test('section page reads yield between pages so foreground locations can run', a
   const { PdfDocument } = await import('../engine/src/render/pdf.ts');
   const document = new PdfDocument(path.resolve('tests/fixtures/outline.pdf'));
   try {
-    const original = document.page.bind(document), parsed: number[] = [], observed: number[] = [];
-    t.mock.method(document, 'page', (number: number) => {
-      parsed.push(number);
-      setImmediate(() => observed.push(parsed.length));
-      return original(number);
-    });
     const compiled = { pdf: path.resolve('tests/fixtures/outline.pdf'), root: path.resolve('tests/fixtures'), sourceDir: '' };
-    await readSectionNotes(document, compiled, 'pdf', [note('first'), note('second', { page: 1 })], readSectionHeadings(document, compiled), async () => null);
+    const headings = readSectionHeadings(document, compiled);
+    const parsed: number[] = [], observed: number[] = [];
+    for (const index of [0, 1]) {
+      const page = document.page(index), read = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(page), 'objects')!.get!;
+      t.mock.getter(page, 'objects', () => {
+        parsed.push(index);
+        setImmediate(() => observed.push(parsed.length));
+        return read.call(page);
+      });
+    }
+    await readSectionNotes(document, compiled, 'pdf', [note('first'), note('second', { page: 1 })], headings, async () => null);
     assert.deepEqual(parsed, [0, 1]);
     assert.equal(observed[0], 1, 'other queued work runs before the next page is parsed');
   } finally { document.close(); }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { PDFDocument } from 'mupdf';
+import { PDFDict, PDFDocument, PDFName, PDFString } from 'pdf-lib';
 import { execFileSync } from 'node:child_process';
 import Fastify from 'fastify';
 import staticFiles from '@fastify/static';
@@ -15,7 +15,9 @@ const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-pdf-peek-'));
 const server = Fastify();
 let browser;
 try {
-  fs.writeFileSync(path.join(fixture, 'main.tex'), String.raw`\documentclass{article}
+  // Fix the paper size across TeX installations. On shorter Letter pages the
+  // phone shows more of page 3 than page 2 after jumping to the equation.
+  fs.writeFileSync(path.join(fixture, 'main.tex'), String.raw`\documentclass[a4paper]{article}
 \usepackage{amsmath}
 \usepackage[colorlinks]{hyperref}
 \begin{document}
@@ -57,10 +59,11 @@ Beta & 96.1 & 18 \\\hline
 `);
   for (let pass = 0; pass < 2; pass++) execFileSync('pdflatex', ['-interaction=batchmode', '-halt-on-error', 'main.tex'], { cwd: fixture });
   const pdf = fs.readFileSync(path.join(fixture, 'main.pdf'));
-  const brokenSource = new PDFDocument(pdf);
-  brokenSource.findPage(0).get('Annots').get(0).put('A', { S: brokenSource.newName('GoTo'), D: brokenSource.newString('missing-destination') });
-  const brokenBuffer = brokenSource.saveToBuffer(''), brokenPdf = Buffer.from(brokenBuffer.asUint8Array());
-  brokenBuffer.destroy(); brokenSource.destroy();
+  const brokenSource = await PDFDocument.load(pdf);
+  const pages = brokenSource.getPages().map(page => [Math.round(page.getWidth()), Math.round(page.getHeight())]);
+  const link = brokenSource.getPage(0).node.Annots().lookup(0, PDFDict);
+  link.set(PDFName.of('A'), brokenSource.context.obj({ S: 'GoTo', D: PDFString.of('missing-destination') }));
+  const brokenPdf = Buffer.from(await brokenSource.save());
   fs.mkdirSync('test-results', { recursive: true });
   await server.register(staticFiles, { root: path.resolve('dist') });
   const origin = await server.listen({ host: '127.0.0.1', port: 0 });
@@ -83,7 +86,7 @@ Beta & 96.1 & 18 \\\hline
       }
     }, { fallback, crop, theme, delayExcerptPage });
     page.on('pageerror', error => errors.push(error.message));
-    const manuscript = { git: { branch: 'main', files: [] }, build: { status: 'ready', key: 'pdf', pages: Array.from({ length: 5 }, () => [612, 792]) }, annotations: [] };
+    const manuscript = { git: { branch: 'main', files: [] }, build: { status: 'ready', key: 'pdf', pages }, annotations: [] };
     const state = { version: 'test', projects: [{ id: 'paper', name: 'Paper', path: fixture }], tasks: [], requests: [], runtime: { connected: true, authenticated: true, models: [] } };
     const git = { branch: 'main', files: [] }, notes = [], sourceRequests = [];
     await page.route('**/api/**', async route => {

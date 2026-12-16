@@ -202,3 +202,15 @@ test('a whole-change comment quotes the same words with or without a change card
     { where: 'Round 2 · Change 4 · After · main.tex:40', quote: 'bottom-likeness', whole: true, stop: 3, round: 2 });
   assert.equal(reviewCommentMark(null, { ...detail, whole: { where: '', quote: '' } }).where, 'Round 2 · Change 4');
 });
+
+test('region notes on full-page review surfaces omit displayed-strip coordinates', () => {
+  const stripSummary = reviewNoteSummary({ ...mark, id: 's', comment: 'Fix', region: true });
+  assert.match(stripSummary.where, /Region in displayed strip: 10%, 20%, 40%, 30%/);
+  const pageSummary = reviewNoteSummary({
+    ...mark, id: 'p', comment: 'Fix figure', region: true,
+    where: 'Round 1 · PDF page 2 · After',
+    paper: { page: 1, rects: [[0.2, 0.3, 0.7, 0.5]], round: 1, side: 'after', noImage: true },
+  });
+  assert.equal(pageSummary.where, 'Round 1 · PDF page 2 · After');
+  assert.deepEqual(pageSummary.paper, { page: 1, rects: [[0.2, 0.3, 0.7, 0.5]], round: 1, side: 'after', noImage: true });
+});

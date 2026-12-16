@@ -1,12 +1,23 @@
-import { Compartment, EditorState, RangeSet, StateEffect, StateField, Text, type Extension } from '@codemirror/state';
+import { Compartment, EditorState, Prec, RangeSet, StateEffect, StateField, Text, type Extension } from '@codemirror/state';
 import { Decoration, EditorView, GutterMarker, ViewPlugin, WidgetType, drawSelection, gutter, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, type DecorationSet, type ViewUpdate } from '@codemirror/view';
+import { acceptCompletion, autocompletion, closeCompletion, completionKeymap, startCompletion } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { HighlightStyle, bracketMatching, syntaxHighlighting } from '@codemirror/language';
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
 import { Chunk } from '@codemirror/merge';
 import { tags } from '@lezer/highlight';
+import type { SourceCompletionContext } from '../shared.ts';
 import { personHue } from './overleaf-presence.ts';
 import { editorFontSize, onEditorFontSize } from './editor-font.ts';
+import {
+  beginCompletionOriginRefresh,
+  clearCompletionOrigin,
+  commitCompletionOriginRefresh,
+  completionOriginField,
+  discardCompletionOriginRefresh,
+  latexCompletionSource,
+  shouldActivateAfterCompletion,
+} from './source-completions.ts';
 import { languageFor } from './source-languages.ts';
 
 // The source editor of the manuscript's source tab (LaTeX, Typst or Markdown), loaded when a source is
@@ -69,6 +80,74 @@ const theme = EditorView.theme({
   '.cm-panel.cm-search input, .cm-panel.cm-search button': { fontFamily: 'var(--sans)', fontSize: '12px' },
   '.cm-textfield': { border: '1px solid var(--line)', borderRadius: '6px', backgroundColor: 'var(--bg)', color: 'var(--text)', padding: '3px 6px' },
   '.cm-button': { backgroundImage: 'none', backgroundColor: 'var(--bg)', border: '1px solid var(--line)', borderRadius: '6px', color: 'var(--text)', padding: '3px 8px' },
+  // Context-aware LaTeX / Typst completion menu, using Papilot's floating surface tokens.
+  '.cm-tooltip': {
+    border: '1px solid var(--line)',
+    borderRadius: '8px',
+    backgroundColor: 'var(--raised)',
+    color: 'var(--text)',
+    boxShadow: 'var(--float)',
+    overflow: 'hidden',
+    zIndex: '40',
+  },
+  '.cm-tooltip.cm-tooltip-autocomplete > ul': {
+    fontFamily: 'var(--mono)',
+    fontSize: '12px',
+    minWidth: '220px',
+    maxWidth: 'min(420px, calc(100vw - 24px))',
+    maxHeight: '220px',
+    padding: '4px',
+  },
+  '.cm-tooltip.cm-tooltip-autocomplete > ul > li': {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '10px',
+    minHeight: '26px',
+    padding: '3px 8px',
+    borderRadius: '5px',
+    lineHeight: '1.35',
+    color: 'var(--text)',
+  },
+  '.cm-tooltip.cm-tooltip-autocomplete > ul > li:hover:not([aria-selected])': {
+    backgroundColor: 'var(--bg-hover)',
+  },
+  '.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]': {
+    backgroundColor: 'var(--accent-soft)',
+    color: 'var(--text)',
+  },
+  '.cm-tooltip.cm-tooltip-autocomplete-disabled > ul > li[aria-selected]': {
+    backgroundColor: 'var(--bg-hover)',
+    color: 'var(--text-2)',
+  },
+  '.cm-completionLabel': {
+    flex: '0 1 auto',
+    minWidth: '0',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+  },
+  '.cm-completionMatchedText': {
+    color: 'var(--accent)',
+    fontWeight: '600',
+    textDecoration: 'none',
+  },
+  '.cm-completionDetail': {
+    marginInlineStart: 'auto',
+    minWidth: '0',
+    maxWidth: '58%',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    fontFamily: 'var(--sans)',
+    fontSize: '11px',
+    fontStyle: 'normal',
+    color: 'var(--text-2)',
+  },
+  '@media (pointer: coarse)': {
+    '.cm-tooltip.cm-tooltip-autocomplete > ul > li': { minHeight: '34px', paddingBlock: '5px' },
+  },
+  '@media (forced-colors: active)': {
+    '.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]': { outline: '1px solid Highlight', outlineOffset: '-1px' },
+  },
   // The lines a click on the PDF named, and lines shown briefly.
   '.cm-source-focus': { backgroundColor: 'color-mix(in srgb, var(--accent) 12%, transparent)' },
   '.cm-source-word': { backgroundColor: 'color-mix(in srgb, var(--accent) 28%, transparent)', borderRadius: '2px' },
@@ -428,6 +507,8 @@ export class SourceCodeEditor {
   private review: Extension;
   // The version whose review changes are shown.
   private reviewKey: string | null = null;
+  private completionContext: SourceCompletionContext | null = null;
+  private fileName: string | undefined;
 
   constructor(private options: SourceEditorOptions) {
     this.review = [reviewField, reviewView(options)];
@@ -440,14 +521,26 @@ export class SourceCodeEditor {
     const options = this.options;
     return EditorState.create({ doc: text, extensions: [
       lineNumbers(), highlightActiveLineGutter(), highlightActiveLine(), drawSelection(), history(), bracketMatching(),
+      autocompletion({
+        override: [latexCompletionSource(() => this.completionContext, () => this.fileName)],
+        icons: false,
+        defaultKeymap: false,
+        activateOnCompletion: shouldActivateAfterCompletion,
+        maxRenderedOptions: 40,
+      }),
+      Prec.highest(keymap.of([
+        ...completionKeymap,
+        { key: 'Mod-i', run: startCompletion },
+        { key: 'Tab', run: acceptCompletion },
+      ])),
       search({ top: false }), highlightSelectionMatches(), languageFor(file), syntaxHighlighting(highlight), EditorView.lineWrapping, theme, this.font.of(fontTheme(editorFontSize())),
-      this.editable.of(EditorState.readOnly.of(false)), changeBars(base, options.onChangeBar), focusField, flashField, this.review, authorsField, cursorsField, cursorsView,
+      this.editable.of(EditorState.readOnly.of(false)), changeBars(base, options.onChangeBar), completionOriginField, focusField, flashField, this.review, authorsField, cursorsField, cursorsView,
       EditorView.contentAttributes.of({ 'aria-label': options.label, spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off' }),
       keymap.of([
         { key: 'Mod-s', preventDefault: true, run: () => { options.onSave(); return true; } },
         { key: 'Mod-Enter', preventDefault: true, run: () => { options.onSave(); return true; } },
         ...searchKeymap, ...historyKeymap, indentWithTab, ...defaultKeymap,
-        { key: 'Escape', run: () => options.onEscape() },
+        { key: 'Escape', run: view => closeCompletion(view) || options.onEscape() },
       ]),
       EditorView.updateListener.of(update => {
         if (update.docChanged && !this.silent) options.onChange();
@@ -459,8 +552,26 @@ export class SourceCodeEditor {
 
   get text() { return this.view.state.doc.toString(); }
 
+  /** Snapshots the saved buffer as the pending origin for an in-flight completion refresh. */
+  beginCompletionRefresh() {
+    this.view.dispatch({ effects: beginCompletionOriginRefresh.of() });
+  }
+
+  /** Discards a pending completion-origin snapshot if the refresh failed. */
+  discardCompletionRefresh() {
+    this.view.dispatch({ effects: discardCompletionOriginRefresh.of() });
+  }
+
+  /** Updates project-scoped metadata used by LaTeX/Typst completions. */
+  setCompletions(context: SourceCompletionContext | null) {
+    this.completionContext = context;
+    if (context) this.view.dispatch({ effects: commitCompletionOriginRefresh.of() });
+    else this.view.dispatch({ effects: discardCompletionOriginRefresh.of() });
+  }
+
   /** Shows a file, with a fresh undo history, beside its last commit. */
   load(text: string, base: string | null, file?: string) {
+    this.fileName = file;
     this.silent = true;
     try { this.view.setState(this.state(text, lines(base), file)); } finally { this.silent = false; }
     this.reviewKey = null;
@@ -508,7 +619,7 @@ export class SourceCodeEditor {
   }
 
   /** Replaces the whole text as one edit, which the author can undo. */
-  replace(text: string) { this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: text }, userEvent: 'input.replace' }); }
+  replace(text: string) { this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: text }, userEvent: 'input.replace', effects: clearCompletionOrigin.of() }); }
 
   setReadOnly(readOnly: boolean) { this.view.dispatch({ effects: this.editable.reconfigure(EditorState.readOnly.of(readOnly)) }); }
 

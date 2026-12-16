@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { ROOT, codeVersion } from "../runtime.ts";
-import { pruneBuildCache, Builder, BuildError, auxiliaryBuildError, auxiliaryDiagnostics, buildDate, freezeBuildInputs, reprioritize, type BuildPriority } from "./build.ts";
+import { pruneBuildCache, Builder, BuildError, auxiliaryBuildError, auxiliaryDiagnostics, buildDate, reprioritize, type BuildPriority } from "./build.ts";
 import { diffUnitsAsync, scopeViolationsAsync, withHashesAsync, withUnits } from "./changes.ts";
 import { provisional, roundFolder, writeProvisional } from "./carry.ts";
 import { buildWorkers, readSettings, isFigure, signature } from "./config.ts";
@@ -355,7 +355,7 @@ export class Publisher {
     const after = await app.review.queuedTree(name, await app.tasks.snapshotAsync(task)), before = task.accepted,
       files = await app.repo.changedFilesAsync(before, after);
     if (!files.length || signal.aborted) return replace();
-    const builder = new Builder(project, app.repo, await freezeBuildInputs(project, app.repo, [task.base, before, after])),
+    const builder = new Builder(project, app.repo),
       priority = () => this.followPriority(name);
     const date = buildDate(), options = { date, signal, priority };
     let targets = await builder.planAsync(before, after, files, task.base), seed: BuildInfo | null = null;
@@ -701,14 +701,12 @@ export class Publisher {
     // A round from before the choice existed listed indirect changes.
     const indirect = this.indirect.get(job.id) ?? this.tracking.get(name) ?? false;
     const buildSettings = signature(project);
-    const buildInputs = await freezeBuildInputs(project, app.repo, [task.base, before, after]);
     if (
       latest &&
       latest.before === before &&
       (await app.repo.treeIdAsync(latest.after)) === (await app.repo.treeIdAsync(after)) &&
       latest.summary.renderer === codeVersion() &&
       latest.summary.buildSettings === buildSettings &&
-      latest.summary.buildInputs === buildInputs &&
       (latest.summary.indirect ?? true) === indirect
     ) {
       // A round whose render failed, was interrupted, or fell back to source-only renders again.
@@ -729,7 +727,6 @@ export class Publisher {
       // The ref comes first: a round in the store always keeps its version
       // across Git's garbage collection.
       await app.repo.updateRefAsync(`${REFS}${name}/round-${number}`, after);
-      if (summary.buildInputs) await app.repo.updateRefAsync(`${REFS}${name}/inputs-${number}`, summary.buildInputs);
       app.store.execute(
         "INSERT INTO rounds(task,number,before,after,units,summary,created,visuals) VALUES(?,?,?,?,?,?,?,?)",
         name,
@@ -749,7 +746,7 @@ export class Publisher {
       // wording for acceptance after it has disappeared from the worktree.
       if (latest && app.store.one("SELECT id FROM build_requests WHERE job=? AND id LIKE 'source-%'", job.id)) {
         await fs.promises.rm(final, { recursive: true, force: true });
-        await insert([], { renderer: codeVersion(), buildSettings, buildInputs, indirect, warnings: [], targets: ["full"], builds: [], job: job.id }, "ready");
+        await insert([], { renderer: codeVersion(), indirect, warnings: [], targets: ["full"], builds: [], job: job.id }, "ready");
         return { result: { outcome: "empty", round: number, changes: 0 } };
       }
       return { result: { outcome: "empty", round: null, changes: 0 } };
@@ -767,7 +764,7 @@ export class Publisher {
     } finally {
       await fs.promises.rm(pending, { recursive: true, force: true });
     }
-    const round = await insert(units, { renderer: codeVersion(), buildSettings, buildInputs, indirect, warnings: [], targets, date: buildDate(), builds: [], job: job.id }, "pending");
+    const round = await insert(units, { renderer: codeVersion(), buildSettings, indirect, warnings: [], targets, date: buildDate(), builds: [], job: job.id }, "pending");
     return { round };
   }
   /** Inserts the worktree's round now when an earlier build of the task is
@@ -804,7 +801,7 @@ export class Publisher {
     // A newer round needs its own render; this one would only be replaced.
     if (this.roundSuperseded(round)) return superseded;
     this.phase(job, "build");
-    const builder = new Builder(project, app.repo, round.summary.buildInputs),
+    const builder = new Builder(project, app.repo),
       date = round.summary.date ?? buildDate(new Date(round.created * 1000)),
       indirect = round.summary.indirect ?? true;
     let targets = round.summary.targets?.length ? round.summary.targets : ["full"];
@@ -973,25 +970,17 @@ export class Publisher {
   async recover() {
     const app = this.app;
     for (const task of app.tasks.list()) {
-      const rounds = app.store.all<Pick<Round, "number" | "after" | "summary">>("SELECT number,after,summary FROM rounds WHERE task=?", task.name),
+      const rounds = app.store.all<Pick<Round, "number" | "after">>("SELECT number,after FROM rounds WHERE task=?", task.name),
         refs = new Map(
           (await app.repo.textAsync(["for-each-ref", "--format=%(refname) %(objectname)", `${REFS}${task.name}/`]))
             .split("\n")
             .filter(Boolean)
             .map((line) => line.split(" ") as [string, string]),
         );
-      const expectedInputRefs = new Set<string>();
       for (const round of rounds) {
         const ref = `${REFS}${task.name}/round-${round.number}`;
         if (refs.get(ref) !== round.after) await app.repo.updateRefAsync(ref, round.after);
-        const inputRef = `${REFS}${task.name}/inputs-${round.number}`;
-        if (round.summary.buildInputs) {
-          expectedInputRefs.add(inputRef);
-          if (refs.get(inputRef) !== round.summary.buildInputs) await app.repo.updateRefAsync(inputRef, round.summary.buildInputs);
-        }
       }
-      const orphanedInputs = [...refs.keys()].filter(ref => ref.startsWith(`${REFS}${task.name}/inputs-`) && !expectedInputRefs.has(ref));
-      if (orphanedInputs.length) await app.repo.runAsync(["update-ref", "--stdin"], { input: orphanedInputs.map(ref => `delete ${ref}\n`).join("") });
       const latest = app.review.latestRound(task.name);
       // An undo that inserts a round stopped before the insert: its accept
       // is undone, so the round with the change pending again follows now.

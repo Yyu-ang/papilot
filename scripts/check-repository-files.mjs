@@ -22,8 +22,9 @@ class InertAgent extends EventEmitter { ready = false; close() {} }
 const root = path.join(temp, 'paper');
 const git = (...args) => execFileSync('git', args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
 const write = (file, text) => { fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); fs.writeFileSync(path.join(root, file), text); };
-// A thesis, its chapter, and a response letter beside it in one repository.
-write('thesis/main.tex', '\\documentclass{article}\n\\begin{document}\n\\input{sections/intro}\n\\end{document}\n');
+// A thesis, its wrapper entry file, a chapter, and a response letter beside it in one repository.
+write('thesis/main.tex', '\\documentclass{article}\n\\begin{document}\n\\ifdefined\\printmode Print edition. \\fi\\input{sections/intro}\n\\end{document}\n');
+write('thesis/print.tex', '\\def\\printmode{1}\n\\input{main}\n');
 write('thesis/sections/intro.tex', 'Pelicans glide over the water.\n');
 write('letter/response.tex', '\\documentclass{article}\n\\begin{document}\nWe thank the reviewers.\n\\end{document}\n');
 write('figures/plot.png', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
@@ -88,6 +89,8 @@ try {
     // A reading place saved before documents had their own, once.
     if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('papilot:places', JSON.stringify({ 'pdf:paper': { page: 1, left: 0, top: 0 } })); }
   });
+  let reads = 0;
+  page.on('request', request => { if (new URL(request.url()).pathname === '/api/projects/paper/files') reads++; });
   await page.goto(origin);
   const word = text => page.locator('.pdf-view .textLayer span', { hasText: text }).first();
   await expect(word('Pelicans')).toBeVisible({ timeout: 60000 });
@@ -96,12 +99,14 @@ try {
   await expect(page.locator('.manuscript .pdf-view .textLayer span', { hasText: 'Pelicans' }).first()).toBeVisible({ timeout: 60000 });
   const places = () => page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('papilot:places') || '{}')).filter(key => key.startsWith('pdf:')));
   await expect.poll(places).toEqual(['pdf:paper:thesis/main.tex']);
-  // The Manuscript row names the compiled document and opens the file menu.
-  const menu = page.locator('.manuscript-row').getByRole('button', { name: /^Files/ }), files = page.getByRole('list', { name: 'Repository files' });
+  // The sidebar header exposes the repository files trigger naming the compiled document.
+  const menu = page.locator('.sidebar').getByRole('button', { name: /^Files/ }), files = page.getByRole('list', { name: 'Repository files' });
   const row = name => files.locator('.repo-row.file', { has: page.getByRole('button', { name, exact: true }) });
-  await expect(menu).toHaveText('main.tex');
+  await expect(menu).toHaveAttribute('aria-label', 'Files · main.tex');
   await expect(files).toBeHidden();
-  await menu.click();
+  assert.equal(reads, 0, 'restoring a task or manuscript must not enumerate the repository');
+  await menu.focus();
+  await menu.press('Enter');
   // The thesis is compiled; its folders are open, the others closed.
   await expect(row('main.tex').getByRole('img', { name: 'Compiled document' })).toBeVisible();
   await expect(files.getByRole('button', { name: 'main.tex', exact: true })).toBeFocused();
@@ -173,13 +178,39 @@ try {
   await files.getByRole('button', { name: 'sections', exact: true }).click();
   await files.getByRole('button', { name: 'intro.tex', exact: true }).click();
   await expect(files).toBeHidden();
+  await expect(page.locator('.repo-files-panel .repo-row')).toHaveCount(0);
   const tabs = page.getByRole('tablist', { name: 'Side panels' });
   await expect(tabs.getByRole('tab', { name: /intro\.tex/ })).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('.source-panel .cm-content')).toContainText('Pelicans glide over the water.');
   await menu.click();
   await expect(files.getByRole('button', { name: 'intro.tex', exact: true })).toHaveAttribute('aria-current', 'true');
   await expect(files.getByRole('button', { name: 'intro.tex', exact: true })).toBeFocused();
+  // A non-root TeX file hides its compile button at rest and reveals it on hover/focus.
+  const introRow = row('intro.tex'), introPlay = introRow.getByRole('button', { name: 'Compile intro.tex', exact: true });
+  await expect.poll(() => introPlay.evaluate(button => getComputedStyle(button).opacity)).toBe('1');
+  await files.getByRole('button', { name: 'main.tex', exact: true }).focus();
+  await expect.poll(() => introPlay.evaluate(button => getComputedStyle(button).opacity)).toBe('0');
+  await introRow.hover();
+  await expect.poll(() => introPlay.evaluate(button => getComputedStyle(button).opacity)).toBe('1');
+  await shot('hover-tex');
+  // A wrapper TeX file (\input{main}) is recognized as a root document with an always-visible compile button.
+  const printPlay = files.getByRole('button', { name: 'Compile print.tex', exact: true });
+  await expect(printPlay).toBeVisible();
+  expect(await printPlay.evaluate(button => getComputedStyle(button).opacity)).toBe('1');
+  await files.getByRole('button', { name: 'intro.tex', exact: true }).focus();
   await shot('open');
+
+  // Compile the wrapper entry file and verify the built PDF reflects its macro definition.
+  await printPlay.click();
+  await expect(word('Print')).toBeVisible({ timeout: 60000 });
+  await expect(menu).toHaveAttribute('aria-label', 'Files · print.tex');
+  await menu.click();
+  await expect(row('print.tex').getByRole('img', { name: 'Compiled document' })).toBeVisible();
+  await files.getByRole('button', { name: 'Compile main.tex', exact: true }).click();
+  await expect(word('Pelicans')).toBeVisible({ timeout: 60000 });
+  await expect(word('Print')).toHaveCount(0);
+  await expect(menu).toHaveAttribute('aria-label', 'Files · main.tex');
+  await menu.click();
 
   // The letter compiles instead of the thesis, from its row.
   await files.getByRole('button', { name: 'letter', exact: true }).click();
@@ -193,7 +224,7 @@ try {
   await expect(word('reviewers')).toBeVisible({ timeout: 60000 });
   await expect(word('Pelicans')).toHaveCount(0);
   await expect(files).toBeHidden();
-  await expect(menu).toHaveText('response.tex');
+  await expect(menu).toHaveAttribute('aria-label', 'Files · response.tex');
   await menu.click();
   await expect(row('response.tex').getByRole('img', { name: 'Compiled document' })).toBeVisible();
   const settings = JSON.parse(fs.readFileSync(path.join(root, '.git/papilot/settings.json'), 'utf8'));
@@ -223,7 +254,7 @@ try {
   // Back to the thesis: its PDF, from the cache, and its note.
   await files.getByRole('button', { name: 'Compile main.tex' }).click();
   await expect(word('Pelicans')).toBeVisible({ timeout: 60000 });
-  await expect(menu).toHaveText('main.tex');
+  await expect(menu).toHaveAttribute('aria-label', 'Files · main.tex');
   assert.deepEqual((await api('/projects/paper/manuscript')).annotations.map(note => note.comment), ['Thesis note']);
   assert.equal(engine.projectOf(letterTask).main, 'letter/response.tex');
   assert.ok(workspace.paperBuild(store.task('older')), 'the older task reads the thesis PDF again');
@@ -234,9 +265,9 @@ try {
   await expect.poll(async () => (await api('/projects/paper/manuscript')).annotations.map(note => note.comment)).toEqual(['Thesis note']);
   await expect.poll(() => store.annotations('paper')[0].document).toBe('thesis/thesis.tex');
   git('mv', 'thesis/thesis.tex', 'thesis/main.tex');
-  // Only root documents compile.
-  await assert.rejects(api('/projects/paper/document', { main: 'thesis/sections/intro.tex' }), /documentclass/);
-  await assert.rejects(api('/projects/paper/document', { main: '../outside.tex' }), /documentclass/);
+  // Non-document files and paths outside the repository still cannot compile.
+  await assert.rejects(api('/projects/paper/document', { main: 'figures/plot.png' }), /TeX or Typst/);
+  await assert.rejects(api('/projects/paper/document', { main: '../outside.tex' }), /TeX or Typst/);
   // Settings edited by hand to name the letter while the thesis PDF shows:
   // choosing the thesis puts it back in the settings.
   await api('/projects/paper/manuscript', {});
@@ -254,6 +285,7 @@ try {
   await page.reload();
   await menu.click();
   await expect(files.getByRole('alert')).toHaveText('Could not list the files of this repository.');
+  await expect(files.getByRole('button', { name: 'Retry' })).toBeFocused();
   const asked = listings;
   await files.getByRole('button', { name: 'Retry' }).click();
   await expect.poll(() => listings).toBeGreaterThan(asked);
@@ -262,13 +294,13 @@ try {
   await page.unroute('**/api/projects/paper/files');
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(files.getByRole('button', { name: 'thesis', exact: true })).toBeVisible();
+  await expect(files.locator('.repo-entry:focus')).toHaveCount(1);
   await page.keyboard.press('Escape');
 
   // Closed, the menu reads no files, also when the paper changes; opened
   // after a change, it reads them again.
   await page.locator('.manuscript-link').click();
-  let reads = 0;
-  page.on('request', request => { if (new URL(request.url()).pathname === '/api/projects/paper/files') reads++; });
+  reads = 0;
   write('notes.tex', 'Notes.\n');
   const manuscriptRead = page.waitForResponse(response => new URL(response.url()).pathname === '/api/projects/paper/manuscript' && response.request().method() === 'GET');
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
@@ -301,6 +333,9 @@ try {
   const note = store.annotations('paper').find(note => note.comment === 'Thesis note');
   const noteRoute = `**/api/projects/paper/annotations/${note.id}`;
   const compileFromKeyboard = async name => {
+    // A save error can appear before the previous switch finishes refreshing
+    // the list and closes the popover. Enter while it is still open closes it.
+    await expect(files).toBeHidden();
     await menu.focus(); await menu.press('Enter');
     const button = files.getByRole('button', { name: `Compile ${name}`, exact: true });
     await button.focus(); await button.press('Enter');
@@ -329,7 +364,7 @@ try {
   await page.route(noteRoute, route => route.fulfill({ status: 400, json: { error: 'The note could not be saved.' } }));
   await compileFromKeyboard('response.tex');
   await expect(notes.getByRole('alert')).toHaveText('The note could not be saved.');
-  await expect(menu).toHaveText('main.tex');
+  await expect(menu).toHaveAttribute('aria-label', 'Files · main.tex');
   await expect(edit).toHaveValue('Retained after a failed save');
   assert.equal((await api('/projects/paper/manuscript')).build.document, 'thesis/main.tex');
   await shot('document-switch-save-failed');
@@ -376,7 +411,7 @@ try {
   await compileFromKeyboard('response.tex');
   await expect(compose.getByRole('alert')).toHaveText('The note could not be saved.');
   await expect(compose.getByRole('textbox')).toHaveValue('New floating note retained on failure');
-  await expect(menu).toHaveText('main.tex');
+  await expect(menu).toHaveAttribute('aria-label', 'Files · main.tex');
   await shot('floating-note-save-failed');
   await page.unroute(createRoute);
   await compileFromKeyboard('response.tex');
@@ -397,7 +432,7 @@ try {
   // Inspect dark-mode desktop and mobile layouts of the repository files menu.
   await page.emulateMedia({ colorScheme: 'dark' });
   await menu.click();
-  await expect(files).toBeVisible();
+  await expect(files.getByRole('button', { name: 'notes.tex', exact: true })).toBeVisible();
   await shot('dark-open');
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 390, height: 844 });
@@ -405,7 +440,7 @@ try {
   await page.getByRole('button', { name: 'Show task list', exact: true }).click();
   await expect(menu).toBeVisible();
   await menu.click();
-  await expect(files).toBeVisible();
+  await expect(files.getByRole('button', { name: 'notes.tex', exact: true })).toBeVisible();
   const panelBox = await page.locator('.repo-files-panel').boundingBox();
   assert.ok(panelBox && panelBox.x >= 0 && panelBox.x + panelBox.width <= 391, `mobile file menu must fit viewport: ${JSON.stringify(panelBox)}`);
   await shot('mobile-open');

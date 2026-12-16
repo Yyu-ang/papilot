@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createConversation } from '../../src/web/conversation.tsx';
 import { ComposerDraft } from '../../src/web/composer.ts';
+import { composerHistory } from '../../src/web/input-history.ts';
 import { browserStorage } from '../../src/web/storage.ts';
 import { mergeTimeline } from '../../src/web/refresh.ts';
 import { t } from '../../src/web/i18n.ts';
@@ -19,6 +20,7 @@ function Chat() {
   const task = data?.task, id = task?.id;
   const answers = useRef(new Map<string, Record<string, string>>());
   const composer = useMemo(() => new ComposerDraft('papilot:vscode:task:' + id, browserStorage, () => crypto.randomUUID()), [id]);
+  useEffect(() => { if (Array.isArray(data?.snapshot?.inputHistory)) composerHistory.sync(data.snapshot.inputHistory); }, [data?.snapshot?.inputHistory]);
   const report = (error: unknown) => setError(error instanceof Error ? error.message : String(error));
   useEffect(() => {
     setItems([]); setError(''); setLoading(Boolean(id));

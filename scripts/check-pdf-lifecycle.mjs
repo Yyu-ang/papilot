@@ -5,7 +5,7 @@ import { expect } from './playwright.mjs';
 // Holding the first GetPage reply makes navigating away during initialization
 // deterministic; releasing it during Terminate reproduces PDF.js's actual
 // "Transport destroyed" rejection, without fabricating or filtering that error.
-export async function checkPdfLifecycle(browser, origin) {
+export async function checkPdfLifecycle(browser, origin, preparePage) {
   for (const scenario of ['cancel', 'failure']) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: 'en-US' });
     await context.addInitScript(() => {
@@ -47,6 +47,7 @@ export async function checkPdfLifecycle(browser, origin) {
       };
     });
     const page = await context.newPage(), errors = [];
+    if (preparePage) await preparePage(page);
     page.on('pageerror', error => errors.push(error.message));
     try {
       await page.goto(origin + '/demo/');

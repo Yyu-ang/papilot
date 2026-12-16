@@ -485,6 +485,11 @@ try {
   await expect.poll(() => notes.length).toBe(6);
   assert.equal(notes[5].kind, 'delete');
   await expect(tool('Redo')).toBeDisabled();
+  // Focusing the sidebar must never undo manuscript annotations.
+  await page.locator('#task-sidebar .manuscript-link').focus();
+  await page.keyboard.press('ControlOrMeta+z');
+  await page.waitForTimeout(150);
+  assert.equal(notes.length, 6, 'sidebar focus must not undo manuscript annotations');
 
   // The hand drags the pages; Space borrows it and a tap still turns the page.
   await page.setViewportSize({ width: 1440, height: 600 });

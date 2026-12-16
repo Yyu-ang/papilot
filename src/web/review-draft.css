@@ -11,6 +11,7 @@
 .review-draft-location .review-draft-number{display:inline-grid;place-items:center;min-width:16px;height:16px;padding:0 3px;border-radius:4px;background:var(--bg-active);color:var(--text-2);font-size:10px;font-weight:600;font-variant-numeric:tabular-nums}
 .review-draft-note[data-version=before]{--review-side:var(--red);--review-side-bg:var(--red-soft)}
 .review-draft-note[data-version=after]{--review-side:var(--green);--review-side-bg:var(--green-soft)}
+.review-draft-note[data-version=chat]{--review-side:var(--accent);--review-side-bg:var(--accent-soft)}
 .review-draft-side{padding:0 4px;border-radius:4px;color:var(--review-side,var(--text-2));background:var(--review-side-bg,var(--bg-active));font-weight:500}
 .review-draft-page{color:var(--text-3)}
 .review-draft-note blockquote{margin:4px 0 6px;padding-left:8px;border-left:2px solid var(--review-side,var(--note-color,var(--line-strong)));font-size:12px;line-height:1.5;color:var(--text-2);white-space:pre-wrap;max-height:80px;overflow:auto;overflow-wrap:anywhere}

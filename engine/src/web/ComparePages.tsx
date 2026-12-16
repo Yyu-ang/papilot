@@ -1,11 +1,24 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import * as pdfjs from "pdfjs-dist";
-import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
+type TextContent = Awaited<ReturnType<PDFPageProxy["getTextContent"]>>;
 import type { Strip } from "../types.ts";
 import { t } from "./i18n.ts";
+import { StripMarks } from "./PdfStrip.tsx";
 import { CMapData } from "./FullPaper.tsx";
 import { alignPages, BAR_HEIGHT, BAR_SPACING, freeSlot, locator, scope, type PagePair, type PlacedChange } from "./paper.ts";
 import { fullPaperReader } from "./full-paper-reader.ts";
+import type { PdfReaderCrop } from "./pdf-reader.ts";
+
+const markingActive = () => {
+  const tool = document.documentElement.dataset.reviewTool;
+  return Boolean(tool && tool !== "select");
+};
+const markAtPoint = (page: HTMLElement, x: number, y: number) =>
+  Array.from(page.querySelectorAll<HTMLElement>(".compare-mark[data-stop]")).find((mark) => {
+    const r = mark.getBoundingClientRect();
+    return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  }) ?? null;
 
 // Both versions of the paper, whole, side by side: the old version's pages
 // on the left and the new version's on the right, paired page by page, with
@@ -93,7 +106,7 @@ function layout(docs: { before: Doc; after: Doc }, changes: PlacedChange[], pair
   return { old, next, oldLines, newLines };
 }
 
-export function ComparePages({ active, restorePlace = true, before, after, resource, files, changes, current, states, controls, onSelect, onDeselected, scrollRoot, readingPlace, onReady, onUnavailable }: {
+export function ComparePages({ active, restorePlace = true, before, after, beforeSvg, afterSvg, resource, files, changes, current, states, controls, onSelect, onDeselected, scrollRoot, readingPlace, crop, onCrop, onReady, onUnavailable }: {
   /** False while the full paper is shown: both PDFs stay loaded, their pages
    *  are not rendered. */
   active: boolean;
@@ -101,6 +114,10 @@ export function ComparePages({ active, restorePlace = true, before, after, resou
   restorePlace?: boolean;
   before: string;
   after: string;
+  /** Optional per-page vector SVG URL templates (`{page}` = 0-based page index)
+   *  so side-by-side pages render with vector crispness at any zoom or DPI. */
+  beforeSvg?: string;
+  afterSvg?: string;
   /** A host's own way to load the PDFs, as for the full paper. */
   resource?: (url: string) => Promise<string>;
   /** Where the changes' comparison crops are. */
@@ -117,6 +134,9 @@ export function ComparePages({ active, restorePlace = true, before, after, resou
   scrollRoot: RefObject<HTMLElement | null>;
   /** Where the reading place is kept. */
   readingPlace: string;
+  /** Optional normalized margin crop `[left, top, right, bottom]` applied to both pages. */
+  crop?: PdfReaderCrop;
+  onCrop?: (crop: PdfReaderCrop) => void;
   /** The pages exist; `restored` when the reading place was restored. */
   onReady: (restored: boolean) => void;
   onUnavailable: () => void;
@@ -141,21 +161,28 @@ export function ComparePages({ active, restorePlace = true, before, after, resou
     // Only a click on the pages away from any change deselects: the bar,
     // the change map and dialogs keep the change.
     const outside = (event: PointerEvent) => {
+      if (markingActive()) return;
       const target = event.target as Element | null;
-      if (box.current?.contains(target) && !target?.closest(".compare-panel, .compare-bar, .compare-mark")) deselect();
+      if (target?.closest(".review-note-tag, .review-select-menu, .review-comment, .review-region-capture, .review-point-capture")) return;
+      if (!box.current?.contains(target) || target?.closest(".compare-panel, .compare-bar, .compare-mark")) return;
+      const pageEl = target?.closest<HTMLElement>(".compare-page");
+      if (pageEl && markAtPoint(pageEl, event.clientX, event.clientY)) return;
+      deselect();
     };
     // Escape first closes what is open over the review: a dialog, the help
     // or a comment being written.
     const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog[open], .help-backdrop, .composer")) deselect();
+      const target = event.target as HTMLElement | null;
+      if (target?.isContentEditable || target?.closest("input, textarea, select, .papilot-inline-comment")) return;
+      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog[open], .help-backdrop, .composer, .papilot-inline-comment")) deselect();
     };
     document.addEventListener("pointerdown", outside);
     document.addEventListener("keydown", escape);
     return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); };
   }, [shown, active]);
   const choose = (index: number) => { onSelect(index); setDeselected(false); setPanel(index); };
-  // Nothing loads until the view is shown: a review that stays stacked never
-  // compiles or opens the old version.
+  // The browser does not fetch or open the old PDF until the view is shown;
+  // the server may still pre-compile it in the background.
   const [wanted, setWanted] = useState(active);
   useEffect(() => { if (active) setWanted(true); }, [active]);
   useEffect(() => {
@@ -169,15 +196,21 @@ export function ComparePages({ active, restorePlace = true, before, after, resou
     );
     return () => { live = false; tasks.forEach((task) => void task.destroy()); };
   }, [before, after, resource, wanted]);
-  useEffect(() => { if (docs && active) return paint(box.current!, docs, scrollRoot.current); }, [docs, scrollRoot, active]);
+  const readerRef = useRef<ReturnType<typeof fullPaperReader> | null>(null);
+  const cropRef = useRef(crop); cropRef.current = crop;
+  const onCropRef = useRef(onCrop); onCropRef.current = onCrop;
+  const cropKey = crop ? crop.join(",") : "";
+  useEffect(() => { if (docs && active) return paint(box.current!, docs, scrollRoot.current, { before: beforeSvg, after: afterSvg }); }, [docs, scrollRoot, active, beforeSvg, afterSvg]);
   // The workspace's page, outline, zoom and find controls read the new
   // version's pages, as in the full paper; fit to width fits both versions.
   useLayoutEffect(() => {
     if (!docs || !active) return;
-    const reader = fullPaperReader(box.current!, scrollRoot.current!, docs.after.pdf, readingPlace, restorePlace);
+    const reader = fullPaperReader(box.current!, scrollRoot.current!, docs.after.pdf, readingPlace, restorePlace, undefined, { crop: cropRef.current, onCrop: (next) => onCropRef.current?.(next) });
+    readerRef.current = reader;
     ready.current(reader.restored);
-    return () => reader.dispose();
+    return () => { readerRef.current = null; reader.dispose(); };
   }, [docs, readingPlace, scrollRoot, active, restorePlace]);
+  useLayoutEffect(() => { readerRef.current?.setCrop(cropRef.current); }, [cropKey]);
   // The pages are paired once per pair of PDFs, and the changes placed once
   // per round: a click re-renders the view without either.
   const pairs = useMemo(() => docs && alignPages(docs.before.words, docs.after.words), [docs]);
@@ -187,26 +220,49 @@ export function ComparePages({ active, restorePlace = true, before, after, resou
   // Not the full paper's loading status: the review stays shown meanwhile.
   if (!docs) return <div className="compare-status" role="status"><div className="pulse" /><span>{t("Opening both versions…")}</span></div>;
   const { old, next, oldLines, newLines } = marks!, rows = pairs!;
+  const cropped = Boolean(crop && (crop[0] > 0 || crop[1] > 0 || crop[2] < 1 || crop[3] < 1));
+  const cw = cropped && crop ? Math.max(0.01, crop[2] - crop[0]) : 1;
+  const ch = cropped && crop ? Math.max(0.01, crop[3] - crop[1]) : 1;
+  const innerStyle: CSSProperties | undefined = cropped && crop ? {
+    left: `${(-crop[0] / cw) * 100}%`,
+    top: `${(-crop[1] / ch) * 100}%`,
+    width: `${100 / cw}%`,
+    height: `${100 / ch}%`,
+    right: "auto",
+    bottom: "auto",
+    ["--papilot-crop-left" as string]: `${crop[0] * 100}%`,
+    ["--papilot-crop-top" as string]: `${crop[1] * 100}%`,
+  } : undefined;
   const page = (side: Side, doc: Doc, number: number | null, placed: Placed[]) => {
-    if (number === null) return <div className="compare-page compare-blank" style={{ aspectRatio: `${doc.width} / ${doc.height}` }} aria-hidden="true" />;
-    const { width, height } = doc.sizes[number];
+    if (number === null) return <div className="compare-page compare-blank" style={{ aspectRatio: `${doc.width * cw} / ${doc.height * ch}` }} aria-hidden="true" />;
+    const { width, height } = doc.sizes[number], pageLabel = doc.labels?.[number] ?? String(number + 1);
     return (
-      <div className="compare-page" data-side={side} data-page={number} style={{ aspectRatio: `${width} / ${height}` }}
+      <div className="compare-page" data-side={side} data-page={number} data-page-label={pageLabel} data-cropped={cropped || undefined}
+        style={{ aspectRatio: `${width * cw} / ${height * ch}` }}
         data-reader-page={side === "after" ? number : undefined} data-pdf-width={width} data-pdf-height={height}
-        aria-label={`${side === "before" ? t("Before") : t("After")} · ${t("p. {pages}", { pages: doc.labels?.[number] ?? String(number + 1) })}`}>
+        aria-label={`${side === "before" ? t("Before") : t("After")} · ${t("p. {pages}", { pages: pageLabel })}`}
+        onClick={(event) => {
+          if (markingActive()) return;
+          const target = event.target as Element | null;
+          if (target?.closest(".review-note-tag, .review-select-menu, .review-comment, button, a, input, textarea")) return;
+          if (window.getSelection()?.isCollapsed === false) return;
+          const hit = markAtPoint(event.currentTarget, event.clientX, event.clientY);
+          if (hit?.dataset.stop !== undefined) choose(Number(hit.dataset.stop));
+        }}>
+        <div className="compare-page-inner" style={innerStyle}>
         {side === "after" && (
           // The whole page, for the reader's place and the find marks.
           <div className="paper-slice compare-reading" data-left={0} data-right={width} data-top={0} data-bottom={height}
             data-pdf-top={0} data-pdf-bottom={height} data-reading-anchor={`${number}:0`} />
         )}
         {placed.filter((item) => item.page === number).map(({ index, strip }) => (
-          <div key={`${index}:${strip.page}:${strip.top}:${strip.src}`} className={`compare-mark${index === shown ? " current" : ""}`} data-state={states(index)} data-side={side}
+          <div key={`${index}:${strip.page}:${strip.top}:${strip.src}`} className={`compare-mark${index === shown ? " current" : ""}`} data-stop={index} data-state={states(index)} data-side={side}
             style={{
               left: `${((strip.left ?? 0) / width) * 100}%`, top: `${(strip.top! / height) * 100}%`,
               width: `${(strip.width / width) * 100}%`, height: `${(strip.height / height) * 100}%`,
-            }}
-            onClick={() => choose(index)}>
+            }}>
             {strip.src && <img src={files + strip.src} alt="" draggable={false} />}
+            <StripMarks image={strip} />
             {(() => {
               // A light shade over exactly the change's lines.
               const [x0, y0, x1, y1] = scope(strip);
@@ -217,6 +273,7 @@ export function ComparePages({ active, restorePlace = true, before, after, resou
             })()}
           </div>
         ))}
+        </div>
       </div>
     );
   };
@@ -225,13 +282,16 @@ export function ComparePages({ active, restorePlace = true, before, after, resou
   // column, so nothing covers the pages.
   const gutter = (b: number | null, a: number | null) => (
     <div className="compare-gutter">
-      {changes.flatMap(({ index }) => {
+      {changes.flatMap(({ index, block }) => {
         const span = barSpan(index, b, a, oldLines, newLines);
         if (!span) return [];
-        const { top, bottom } = span,
+        const rawTop = cropped && crop ? (span.top - crop[1]) / ch : span.top,
+          rawBottom = cropped && crop ? (span.bottom - crop[1]) / ch : span.bottom,
+          top = Math.max(0, Math.min(1, rawTop)),
+          bottom = Math.max(top, Math.min(1, rawBottom)),
           open = panel === index && index === shown;
         return [
-          <div key={index} className={`compare-spot${index === shown ? " current" : ""}`} data-stop={index} data-state={states(index)}
+          <div key={index} className={`compare-spot${index === shown ? " current" : ""}`} data-stop={index} data-units={block.units.join(" ")} data-state={states(index)}
             style={{ top: `${top * 100}%`, height: `${(bottom - top) * 100}%` }}>
             <button type="button" className="compare-bar" aria-label={t("Change {n}", { n: index + 1 })} aria-current={index === shown || undefined}
               aria-expanded={open} onClick={() => open ? deselect() : choose(index)}>
@@ -256,35 +316,108 @@ export function ComparePages({ active, restorePlace = true, before, after, resou
   );
 }
 
-// Paints each page while it is within about a screen of the viewport, and
-// frees its canvas further away, so a long thesis scrolls like a short paper.
-function paint(container: HTMLElement, docs: { before: Doc; after: Doc }, root: HTMLElement | null) {
-  const alive = new Map<HTMLElement, { canvas?: HTMLCanvasElement; task?: RenderTask }>();
+// Paints each page (vector SVG when served, with high-DPI canvas fallback,
+// plus selectable pdf.js text layer) while it is within about a screen of the
+// viewport, and frees them further away, so a long thesis scrolls like a short paper.
+function paint(container: HTMLElement, docs: { before: Doc; after: Doc }, root: HTMLElement | null, svg?: { before?: string; after?: string }) {
+  const alive = new Map<HTMLElement, { canvas?: HTMLCanvasElement; img?: HTMLImageElement; layer?: HTMLElement; task?: RenderTask }>(),
+    contents = new Map<string, Promise<TextContent>>(),
+    svgFailed = new Set<string>();
   let stopped = false;
+  const hostOf = (element: HTMLElement) => element.querySelector<HTMLElement>(":scope > .compare-page-inner") ?? element;
   const release = (element: HTMLElement) => {
     const entry = alive.get(element);
     alive.delete(element);
     entry?.task?.cancel();
-    // A canvas painted before a resize is freed too, though its entry went.
-    element.querySelectorAll<HTMLCanvasElement>(":scope > canvas").forEach((canvas) => { canvas.remove(); canvas.width = canvas.height = 0; });
+    entry?.layer?.remove();
+    entry?.img?.remove();
+    const host = hostOf(element);
+    // A canvas or SVG painted before a resize is freed too, though its entry went.
+    host.querySelectorAll<HTMLCanvasElement>(":scope > canvas").forEach((canvas) => { canvas.remove(); canvas.width = canvas.height = 0; });
+    host.querySelectorAll(":scope > img.compare-page-svg").forEach((img) => img.remove());
+    host.querySelectorAll(":scope > .textLayer").forEach((layer) => layer.remove());
   };
   const draw = async (element: HTMLElement) => {
-    const entry: { canvas?: HTMLCanvasElement; task?: RenderTask } = {};
+    const entry: { canvas?: HTMLCanvasElement; img?: HTMLImageElement; layer?: HTMLElement; task?: RenderTask } = {};
     alive.set(element, entry);
     try {
-      const doc = element.dataset.side === "before" ? docs.before : docs.after,
-        page = await doc.pdf.getPage(Number(element.dataset.page) + 1);
+      const side = element.dataset.side as Side, pageIndex = Number(element.dataset.page),
+        pageKey = `${side}:${pageIndex}`,
+        doc = side === "before" ? docs.before : docs.after,
+        host = hostOf(element),
+        cssWidth = host.clientWidth || element.clientWidth,
+        svgTemplate = side === "before" ? svg?.before : svg?.after,
+        svgUrl = svgTemplate && !svgFailed.has(pageKey) ? svgTemplate.replace("{page}", String(pageIndex)) : "";
+      if (svgUrl) {
+        const existing = host.querySelector<HTMLImageElement>(":scope > img.compare-page-svg");
+        if (existing && existing.getAttribute("src") === svgUrl) {
+          entry.img = existing;
+        } else {
+          const img = document.createElement("img");
+          img.className = "compare-page-svg";
+          img.alt = "";
+          img.draggable = false;
+          img.decoding = "async";
+          img.src = svgUrl;
+          img.onerror = () => {
+            if (stopped) return;
+            svgFailed.add(pageKey);
+            img.remove();
+            if (alive.get(element)?.img === img) {
+              alive.delete(element);
+              void draw(element);
+            }
+          };
+          host.querySelectorAll(":scope > img.compare-page-svg").forEach((old) => old.remove());
+          host.querySelectorAll<HTMLCanvasElement>(":scope > canvas").forEach((old) => { old.remove(); old.width = old.height = 0; });
+          entry.img = img;
+          host.prepend(img);
+        }
+      }
+      const page = await doc.pdf.getPage(pageIndex + 1);
       if (stopped || alive.get(element) !== entry) return;
-      const scale = (element.clientWidth * Math.min(window.devicePixelRatio || 1, 3)) / page.getViewport({ scale: 1 }).width,
-        viewport = page.getViewport({ scale }), canvas = document.createElement("canvas");
-      canvas.width = Math.floor(viewport.width);
-      canvas.height = Math.floor(viewport.height);
-      entry.task = page.render({ canvas, viewport });
-      await entry.task.promise;
-      if (stopped || alive.get(element) !== entry) { canvas.width = canvas.height = 0; return; }
-      element.querySelectorAll(":scope > canvas").forEach((old) => old.remove());
-      entry.canvas = canvas;
-      element.prepend(canvas);
+      const size = page.getViewport({ scale: 1 });
+      if (!svgUrl) {
+        // Side-by-side pages are half-width; enforce a sharp minimum backing
+        // resolution so 1x displays and browser/app zoom stay crisp.
+        const dpr = Math.max(window.devicePixelRatio || 1, 1),
+          targetPixels = Math.min(4096, Math.max(cssWidth * dpr, cssWidth * 2, 1200)),
+          scale = Math.min(4, targetPixels / size.width),
+          viewport = page.getViewport({ scale }), canvas = document.createElement("canvas");
+        canvas.width = Math.floor(viewport.width);
+        canvas.height = Math.floor(viewport.height);
+        entry.task = page.render({ canvas, viewport });
+        await entry.task.promise;
+        if (stopped || alive.get(element) !== entry) { canvas.width = canvas.height = 0; return; }
+        host.querySelectorAll<HTMLCanvasElement>(":scope > canvas").forEach((old) => { old.remove(); old.width = old.height = 0; });
+        entry.canvas = canvas;
+        host.prepend(canvas);
+      }
+      // Paint selectable words over the page so text selection, annotations and
+      // reference copying work identically on both versions.
+      const live = () => !stopped && alive.get(element) === entry;
+      try {
+        if (!contents.has(pageKey)) contents.set(pageKey, page.getTextContent());
+        const content = await contents.get(pageKey)!;
+        if (!live()) return;
+        const textScale = cssWidth / size.width,
+          textViewport = page.getViewport({ scale: textScale }),
+          layer = document.createElement("div");
+        layer.className = "textLayer";
+        layer.style.setProperty("--total-scale-factor", String(textScale));
+        await new pdfjs.TextLayer({ textContentSource: content, container: layer, viewport: textViewport }).render();
+        if (!live()) return;
+        const end = document.createElement("div");
+        end.className = "endOfContent";
+        layer.append(end);
+        layer.addEventListener("pointerdown", () => layer.classList.add("selecting"));
+        host.querySelectorAll(":scope > .textLayer").forEach((old) => old.remove());
+        entry.layer = layer;
+        host.append(layer);
+      } catch (failure) {
+        contents.delete(pageKey);
+        if (live()) console.error(failure);
+      }
     } catch (failure) {
       if (!stopped && (failure as Error)?.name !== "RenderingCancelledException") console.error(failure);
       if (alive.get(element) === entry) alive.delete(element);
@@ -299,18 +432,41 @@ function paint(container: HTMLElement, docs: { before: Doc; after: Doc }, root: 
   }, { root, rootMargin: "1000px 0px" });
   const pages = () => container.querySelectorAll<HTMLElement>(".compare-page:not(.compare-blank)");
   pages().forEach((element) => observer.observe(element));
-  // A wider column needs sharper pages.
-  let width = container.clientWidth;
-  const resized = new ResizeObserver(() => {
-    if (Math.abs(container.clientWidth - width) < 1) return;
-    width = container.clientWidth;
+  const selected = () => container.querySelectorAll(".textLayer.selecting").forEach((layer) => layer.classList.remove("selecting"));
+  document.addEventListener("pointerup", selected);
+  // A wider column, crop change or display-scale change needs a rescaled text layer
+  // (and a sharper canvas when falling back from SVG).
+  const firstInner = () => container.querySelector<HTMLElement>(".compare-page:not(.compare-blank) > .compare-page-inner");
+  let width = container.clientWidth, innerWidth = firstInner()?.clientWidth ?? 0;
+  const triggerRepaint = () => {
     for (const element of [...alive.keys()]) { alive.get(element)?.task?.cancel(); alive.delete(element); }
     pages().forEach((element) => { observer.unobserve(element); observer.observe(element); });
-  });
+  };
+  const repaint = () => {
+    const nextInner = firstInner()?.clientWidth ?? 0;
+    if (Math.abs(container.clientWidth - width) < 1 && Math.abs(nextInner - innerWidth) < 1) return;
+    width = container.clientWidth; innerWidth = nextInner;
+    triggerRepaint();
+  };
+  const resized = new ResizeObserver(repaint);
   resized.observe(container);
+  const sample = firstInner();
+  if (sample) resized.observe(sample);
+  // Re-render fallback canvases when browser/Electron zoom or monitor DPR changes.
+  let dprQuery: MediaQueryList | null = null;
+  const watchDpr = () => {
+    dprQuery?.removeEventListener("change", onDprChange);
+    dprQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    dprQuery.addEventListener("change", onDprChange);
+  };
+  const onDprChange = () => { watchDpr(); triggerRepaint(); };
+  watchDpr();
   return () => {
     stopped = true;
     observer.disconnect(); resized.disconnect();
+    dprQuery?.removeEventListener("change", onDprChange);
+    document.removeEventListener("pointerup", selected);
+    pages().forEach(release);
     for (const element of [...alive.keys()]) release(element);
   };
 }

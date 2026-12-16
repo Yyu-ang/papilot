@@ -1,35 +1,21 @@
 <!doctype html>
-<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'"><title>Papilot · Setup</title><link rel="stylesheet" href="environment.css"></head>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'"><title>Papilot · Setup</title><link rel="stylesheet" href="environment.css"></head>
 <body><main>
 <header><span class="brand"><svg class="brand-mark" width="20" height="20" viewBox="0 0 64 64" aria-hidden="true"><g transform="translate(34.4715 29.5285) scale(0.1125) rotate(-45)"><rect class="mark-top" x="-174" y="-229" width="236" height="68" rx="34"/><rect class="mark-top" x="-124" y="-127" width="336" height="68" rx="34"/><rect class="mark-line" x="-323" y="-24" width="634" height="48" rx="24"/><rect class="mark-bottom" x="-124" y="59" width="336" height="68" rx="34"/><rect class="mark-bottom" x="-174" y="161" width="236" height="68" rx="34"/></g></svg>Papilot</span></header>
 <div class="intro"><h1 data-en="Choose a workspace environment" data-zh="选择工作环境">Choose a workspace environment</h1><p class="muted" data-en="Choose where your tools run. Papilot checks what is installed and helps set up the rest." data-zh="选择工具的运行环境。Papilot 会检查已安装的工具，并协助补齐缺少的部分。">Choose where your tools run. Papilot checks what is installed and helps set up the rest.</p></div>
 <form id="form">
 <fieldset class="environments"><legend class="sr-only" data-en="Environment" data-zh="运行环境">Environment</legend>
-<label class="option" id="wsl-option" data-kind="wsl"><input type="radio" name="environment" value="wsl" checked><span class="option-content"><span class="option-heading"><strong>WSL</strong><span class="badge" data-en="Recommended" data-zh="推荐">Recommended</span></span><span class="option-detail" data-en="Run Linux tools from Windows." data-zh="在 Windows 中使用 Linux 工具。">Run Linux tools from Windows.</span></span></label>
-<label class="option" data-kind="native"><input type="radio" name="environment" value="native"><span class="option-content"><span class="option-heading"><strong id="native-name" data-en="Windows" data-zh="Windows 本机">Windows</strong></span><span class="option-detail" data-en="Use the tools already on this computer." data-zh="使用电脑上已有的本机工具。">Use the tools already on this computer.</span></span></label>
-<label class="option" data-kind="ssh"><input type="radio" name="environment" value="ssh"><span class="option-content"><span class="option-heading"><strong>Remote SSH</strong></span><span class="option-detail" data-en="A remote Unix host" data-zh="远程 Unix 主机">A remote Unix host</span></span></label>
+<label class="option"><input type="radio" name="environment" value="wsl" checked><span class="option-content"><span class="option-heading"><strong>WSL</strong><span class="badge" data-en="Recommended" data-zh="推荐">Recommended</span></span><span class="option-detail" data-en="Run Linux tools from Windows." data-zh="在 Windows 中使用 Linux 工具。">Run Linux tools from Windows.</span></span></label>
+<label class="option"><input type="radio" name="environment" value="native"><span class="option-content"><span class="option-heading"><strong data-en="Windows" data-zh="Windows 本机">Windows</strong></span><span class="option-detail" data-en="Use the tools already on your PC." data-zh="使用电脑上已有的本机工具。">Use the tools already on your PC.</span></span></label>
 </fieldset>
 <section class="setup-panel" aria-labelledby="check-title">
 <div class="panel-heading"><div><h2 id="check-title" data-en="Environment check" data-zh="环境检测">Environment check</h2><p id="check-summary" class="muted" role="status" aria-live="polite"></p></div><button id="refresh" class="text-button" type="button" data-en="Check again" data-zh="重新检测">Check again</button></div>
 <div id="wsl"><div class="distribution" id="distribution-row"><label for="distribution" data-en="Linux distribution" data-zh="Linux 发行版">Linux distribution</label><select id="distribution"></select></div>
 <div id="install-wsl" hidden><div class="install-heading"><span class="setup-symbol">↓</span><div><h3 data-en="Start with WSL + Ubuntu" data-zh="先安装 WSL + Ubuntu">Start with WSL + Ubuntu</h3><p class="muted" data-en="Open PowerShell as administrator and run this command. Restart if prompted, then open Ubuntu to finish setup." data-zh="以管理员身份打开 PowerShell，运行下方命令。按提示重启，再打开 Ubuntu 完成首次设置。">Open PowerShell as administrator and run this command. Restart if prompted, then open Ubuntu to finish setup.</p></div></div><div class="command"><code>wsl --install -d Ubuntu</code><button id="copy-install" type="button" data-en="Copy" data-zh="复制">Copy</button></div><button id="help" class="text-button" type="button" data-en="Microsoft installation guide ↗" data-zh="微软安装指南 ↗">Microsoft installation guide ↗</button></div></div>
-<div id="ssh" hidden>
-  <section class="ssh-configured" aria-labelledby="ssh-configured-title">
-    <div class="ssh-list-heading"><h3 id="ssh-configured-title" data-en="Configured hosts" data-zh="已配置的主机">Configured hosts</h3><code>~/.ssh/config</code></div>
-    <ul id="ssh-hosts"></ul>
-    <p id="ssh-empty" class="muted" data-en="No host aliases found in ~/.ssh/config." data-zh="~/.ssh/config 中暂无主机别名。">No host aliases found in ~/.ssh/config.</p>
-  </section>
-  <div class="ssh-host">
-    <label for="ssh-host" data-en="New host" data-zh="新主机">New host</label>
-    <input id="ssh-host" name="ssh-host" aria-invalid="false" aria-describedby="ssh-hint" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="255" placeholder="user@hostname">
-    <p id="ssh-hint" class="muted" data-en="Enter a hostname or user@hostname." data-zh="输入主机名或 user@hostname。">Enter a hostname or user@hostname.</p>
-  </div>
-</div>
 <div id="checks" aria-busy="true"></div>
 <p id="agent-note" class="panel-note" hidden data-en="Papilot uses the coding agents installed in this environment. Sign-in is checked when you open your workspace." data-zh="Papilot 使用此环境中安装的智能体，进入工作区后会检查登录状态。">Papilot uses the coding agents installed in this environment. Sign-in is checked when you open your workspace.</p>
 </section>
-<div class="setup-feedback"><div id="status" role="status" aria-live="polite" aria-atomic="true"></div>
-<details id="diagnostics" hidden><summary data-en="Diagnostic details" data-zh="诊断详情">Diagnostic details</summary><pre id="diagnostic-log"></pre></details>
-<details id="output" hidden><summary data-en="Connection and setup log" data-zh="连接与准备日志">Connection and setup log</summary><pre id="log"></pre></details></div>
+<details id="output" hidden><summary data-en="Setup details" data-zh="准备详情">Setup details</summary><pre id="log"></pre></details>
+<p id="status" role="status" aria-live="polite"></p>
 <footer><p id="footer-note" class="muted" data-en="You can switch later in Settings. Papers and sign-ins stay separate." data-zh="之后可在设置中切换。论文与登录状态各自保留。">You can switch later in Settings. Papers and sign-ins stay separate.</p><div class="footer-actions"><button id="cancel" type="button" hidden data-en="Cancel" data-zh="取消">Cancel</button><button id="prepare" class="primary" type="button">Prepare WSL</button><button id="continue" class="primary" type="submit" hidden>Open Papilot</button></div></footer>
 </form></main><script type="module" src="environment-ui.mjs"></script></body></html>

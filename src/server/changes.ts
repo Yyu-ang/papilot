@@ -19,7 +19,7 @@ type Decision = 'pending' | 'accepted' | 'rejected' | 'commented';
 export type ChangeAction = 'stage' | 'unstage' | 'revert';
 interface Round { number: number; before: string; after: string; key: string; units: Unit[]; folder: string; warnings: string[]; decisions: Record<string, Decision>; pdf?: string; markdown?: { file: string; before: string; after: string }; baselineErrors?: string[]; revisedErrors?: string[] }
 interface Job { key: string; phase: 'build' | 'render'; status: 'running' | 'failed'; created: number; error?: string; details?: string[]; log?: string }
-interface Snapshot { before: string | null; after: string; inputs?: string }
+interface Snapshot { before: string | null; after: string }
 interface Entry { mode: string; sha: string }
 interface Revert { id: string; files: { path: string; disk: Buffer | null; diskMode: number | null; written: Buffer | null; index: Entry | null; indexAfter: Entry | null }[]; signatures: string[] }
 interface Comparison { rounds: Round[]; job: Job | null; next: number; settingsVersion: number; undo: Revert | null; reverted: Set<string>; snapshot?: { at: number; value: Promise<Snapshot> }; current?: { key: string; units: Unit[] } }
@@ -28,12 +28,11 @@ const conflict = (message: string) => Object.assign(new Error(message), { status
 
 async function engine() {
   const load = (file: string) => import(pathToFileURL(path.join(ENGINE, file)).href);
-  const [{ Builder, BuildError, buildDate, freezeBuildInputs }, { Repo }, { loadProject, isFigure }, { diffUnits, diffUnitsAsync, revertUnits, withUnits, splitLines, textOf }, { opcodes }, { textEdits }, { render, more, sourceComparison }] = await Promise.all(
+  const [{ Builder, BuildError, buildDate }, { Repo }, { loadProject, isFigure }, { diffUnits, diffUnitsAsync, revertUnits, withUnits, splitLines, textOf }, { opcodes }, { textEdits }, { render, more, sourceComparison }] = await Promise.all(
     ['src/core/build.ts', 'src/core/git.ts', 'src/core/config.ts', 'src/core/changes.ts', 'src/core/diff.ts', 'src/core/text-edits.ts', 'src/core/publish.ts'].map(load));
-  return { Builder, BuildError, buildDate, freezeBuildInputs, Repo, loadProject, isFigure, diffUnits, diffUnitsAsync, revertUnits, withUnits, splitLines, textOf, opcodes, textEdits, render, more, sourceComparison } as {
+  return { Builder, BuildError, buildDate, Repo, loadProject, isFigure, diffUnits, diffUnitsAsync, revertUnits, withUnits, splitLines, textOf, opcodes, textEdits, render, more, sourceComparison } as {
     Builder: any; BuildError: any; Repo: any; loadProject: (root: string, overrides?: unknown, document?: string) => any; isFigure: (project: any, file: string) => boolean;
     buildDate: () => { SOURCE_DATE_EPOCH: string; FORCE_SOURCE_DATE?: string };
-    freezeBuildInputs: typeof import('../../engine/src/core/build.ts')['freezeBuildInputs'];
     diffUnits: (repo: any, before: string, after: string, isFigure: (file: string) => boolean) => Unit[];
     diffUnitsAsync: (repo: any, before: string, after: string, isFigure: (file: string) => boolean) => Promise<Unit[]>;
     revertUnits: (old: Buffer | null, next: Buffer | null, units: Unit[]) => Buffer | null;
@@ -139,15 +138,7 @@ export class Changes {
     const value = (async () => {
       const { Repo } = await engine(), repo = new Repo(root);
       const [head, after] = await Promise.all([repo.textAsync(['rev-parse', '--verify', '--quiet', 'HEAD^{tree}'], { check: false }), workingTree(root)]);
-      const snapshot: Snapshot = { before: head || null, after };
-      if (head && head !== after) {
-        const { loadProject, freezeBuildInputs } = await engine();
-        let project;
-        try { project = loadProject(root, undefined, this.document); }
-        catch { return snapshot; } // The scheduled build reports project errors.
-        snapshot.inputs = await freezeBuildInputs(project, repo, [head, after]);
-      }
-      return snapshot;
+      return { before: head || null, after };
     })();
     comparison.snapshot = { at: Date.now(), value };
     value.catch(() => { if (comparison.snapshot?.value === value) comparison.snapshot = undefined; });
@@ -184,12 +175,8 @@ export class Changes {
   // of indirect changes changes, and render their comparison. The previous
   // comparison stays readable meanwhile.
   private schedule(projectId: string, root: string, snapshot: Snapshot) {
-    const indirect = this.indirectChanges(), comparison = this.comparison(projectId), latest = comparison.rounds.at(-1), key = `${snapshot.before}:${snapshot.after}:${indirect}:${comparison.settingsVersion}:${snapshot.inputs ?? ""}`;
-    if (!snapshot.before || comparison.job?.status === 'running' || comparison.job?.key === key) return;
-    if (latest?.key === key) {
-      comparison.job = null;
-      return;
-    }
+    const indirect = this.indirectChanges(), comparison = this.comparison(projectId), latest = comparison.rounds.at(-1), key = `${snapshot.before}:${snapshot.after}:${indirect}:${comparison.settingsVersion}`;
+    if (!snapshot.before || latest?.key === key || comparison.job?.status === 'running' || comparison.job?.key === key) return;
     const job: Job = { key, phase: 'build', status: 'running', created: Date.now() };
     comparison.job = job;
     void (async () => {
@@ -206,7 +193,7 @@ export class Changes {
         };
         fs.writeFileSync(path.join(folder, 'round.json'), JSON.stringify(units.length ? sourceComparison(units) : { units: {}, sections: [], loose: [] }));
       } else if (units.length) {
-        const builder = new Builder(project, repo, snapshot.inputs), date = buildDate();
+        const builder = new Builder(project, repo), date = buildDate();
         const build = async (tree: string, what: string) => {
           try { return await builder.build(tree, ['full'], null, { date }); }
           catch (error) { throw error instanceof BuildError ? Object.assign(new Error(what), { details: (error as any).details, log: (error as any).log }) : error; }

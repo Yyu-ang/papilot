@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import { gzipSync } from 'node:zlib';
 import { chromium, expect } from './playwright.mjs';
 import { selectOption } from './select.mjs';
 import { checkPdfLifecycle } from './check-pdf-lifecycle.mjs';
 
-// A plain file server, with no Papilot server, route mocking or API handlers.
+// A plain file server, with no Papilot server or API handlers.
 const root = path.resolve('_site');
 const version = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
 const mathRound = JSON.parse(fs.readFileSync('examples/playground-paper/preview/example-math/round.json', 'utf8'));
@@ -17,7 +18,7 @@ const server = http.createServer((request, response) => {
   const file = path.resolve(root, '.' + pathname, pathname.endsWith('/') ? 'index.html' : '');
   if (!file.startsWith(root + path.sep) || !fs.existsSync(file)) { response.writeHead(404).end(); return; }
   if (fs.statSync(file).isDirectory()) { response.writeHead(301, { Location: pathname + '/' }).end(); return; }
-  const mime = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.pdf': 'application/pdf', '.svg': 'image/svg+xml', '.json': 'application/json' };
+  const mime = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.pdf': 'application/pdf', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
   response.setHeader('Content-Type', mime[path.extname(file)] || 'application/octet-stream');
   fs.createReadStream(file).pipe(response);
 });
@@ -30,6 +31,164 @@ page.on('pageerror', error => errors.push(error.message));
 page.on('response', response => { if (response.status() >= 400) failed.push(`${response.status()} ${response.url()}`); });
 context.on('request', request => { if (new URL(request.url()).pathname.includes('/api/')) apiRequests.push(request.url()); });
 const origin = process.env.PAPILOT_PLAYGROUND_ORIGIN || `http://127.0.0.1:${server.address().port}`;
+// Keep CI offline. Only the external compiler is replaced, in its own origin.
+const compilerUrl = 'https://compiler.test/embed.html', compilerRequests = [];
+context.on('request', request => {
+  if (/paper-assets\/|texlyre-busytex|compiler\.test|\.wasm$/.test(request.url())) compilerRequests.push(request.url());
+});
+async function mockCompiler(page) {
+  await page.addInitScript(url => { window.__papilotDemoCompilerUrl = url; }, compilerUrl);
+  await page.route(compilerUrl, route => route.fulfill({ contentType: 'text/html', body: `<script>
+  window.jobs = new Map();
+  window.cancelled = [];
+  window.warmups = 0;
+  window.warmup = null;
+  onmessage = ({ data, origin }) => {
+    if (data.type === 'warmup') {
+      window.warmups++;
+      window.warmup = (phase, percent) => parent.postMessage({ type: 'progress', id: 'warmup', phase, percent }, origin);
+      return;
+    }
+    if (data.type === 'cancel') { cancelled.push(data.id); return; }
+    if (data.type !== 'compile') return;
+    const { id } = data;
+    window.request = { id, input: data.input, files: data.additionalFiles.map(file => file.path).sort() };
+    const progress = (phase, percent) => parent.postMessage({ type: 'progress', id, phase, percent }, origin);
+    const finish = ({ pdf, synctex, log }) => {
+      const buffer = text => text && Uint8Array.from(atob(text), c => c.charCodeAt(0)).buffer;
+      parent.postMessage({ type: 'result', id, success: !!pdf, pdf: buffer(pdf), synctex: buffer(synctex), log, exitCode: pdf ? 0 : 1 }, origin);
+    };
+    jobs.set(id, { progress, finish });
+    progress('download', 42);
+  };
+  parent.postMessage({ type: 'ready' }, '*');
+</script>` }));
+}
+await mockCompiler(page);
+const pdf = fs.readFileSync('examples/playground-paper/preview/example-clarity/revised.pdf', 'base64');
+const baseline = fs.readFileSync('examples/playground-paper/preview/main.pdf', 'base64');
+
+async function checkCompiler() {
+  const original = fs.readFileSync('examples/playground-paper/main.tex', 'utf8');
+  const edited = original.replace('Papilot brings PDF notes, coding agents, and typeset review into one workspace.', 'Mark the PDF. Let your agent edit the LaTeX. Review every typeset change.');
+  const line = edited.split('\n').findIndex(text => text.startsWith('Mark the PDF.')) + 1;
+  const synctex = gzipSync(`SyncTeX Version:1
+Input:1:./main.tex
+Magnification:1000
+Unit:1
+{1
+(1,${line}:3410126,9801482:33441184,560000,140000
+x1,${line}:25100000,9801482
+)
+}`).toString('base64');
+  const trigger = page.locator('.compile-button'), field = page.locator('.source-panel .cm-content');
+  const word = page.locator('.pdf-view .textLayer span', { hasText: 'Mark the PDF.' }).first();
+  const frame = page.locator('iframe[title="LaTeX compiler"]');
+  const waiting = async () => {
+    await expect(trigger).toHaveAttribute('data-downloading', 'true');
+    await expect(trigger).toContainText('42%');
+    await expect(trigger).toHaveAttribute('title', /Downloading TeX packages… · 42%/);
+    await expect(page.locator('progress.sr-only')).toHaveAttribute('value', '42');
+    await expect(page.locator('.manuscript-note[role="status"]')).toHaveCount(0);
+  };
+  const save = async value => {
+    await field.click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.insertText(value);
+    await page.keyboard.press('ControlOrMeta+s');
+  };
+  await expect(page.locator('.pdf-view .textLayer').first()).toContainText('Papilot brings');
+  const editSource = page.getByRole('toolbar', { name: 'Marking tools' }).getByRole('button', { name: 'Edit source', exact: true });
+  await editSource.click();
+  await page.locator('.pdf-view .textLayer span', { hasText: 'Papilot brings' }).first().click({ position: { x: 24, y: 6 } });
+  await expect(field.locator('.cm-source-flash').first()).toContainText('Papilot brings');
+  const sharedLine = page.locator('.pdf-view .textLayer span', { hasText: 'The author decides. Your manuscript stays' }).first();
+  const box = await sharedLine.boundingBox();
+  await sharedLine.click({ position: { x: box.width * 0.52, y: box.height / 2 } });
+  await expect(field.locator('.cm-source-flash').first()).toContainText('Your manuscript stays');
+  await expect(frame).toHaveCount(0);
+  compilerRequests.length = 0;
+  await save(edited);
+  await waiting();
+  await expect(frame).toHaveCount(1);
+  const bridge = page.frame({ url: compilerUrl });
+  const first = await bridge.evaluate(() => window.request);
+  assert.equal(first.input.trim(), edited.trim());
+  assert.deepEqual(first.files, ['README.md', 'assets/agents.pdf', 'assets/agents.tex', 'assets/notes.png', 'assets/review.png', 'assets/wordmark.pdf', 'references.bib']);
+  const success = { pdf, synctex, log: 'Output written on main.pdf (2 pages).' };
+  await bridge.evaluate(result => jobs.get(request.id).finish(result), success);
+  await expect(page.locator('.problem-flash')).toBeVisible();
+  await expect(word).toBeVisible();
+  await expect(trigger).toHaveAttribute('data-state', 'ready');
+  if (await editSource.getAttribute('aria-pressed') !== 'true') await editSource.click();
+  await word.click({ position: { x: 24, y: 6 } });
+  await expect(field.locator('.cm-source-flash').first()).toContainText('Mark the PDF.');
+  await save(edited.replace('Mark the PDF.', '\\undefinedpapilotcmd'));
+  await waiting();
+  const log = `(./main.tex\n! Undefined control sequence.\nl.${line} \\undefinedpapilotcmd\n)`;
+  await bridge.evaluate(log => jobs.get(request.id).finish({ log }), log);
+  await expect(trigger).toHaveAttribute('data-state', 'failed');
+  await expect(word).toBeVisible();
+  await page.locator('.problems-button').click();
+  await expect(page.locator('.problems-panel')).toContainText('Undefined control sequence.');
+  await expect(page.locator('.problem-file')).toHaveText('main.tex:' + line);
+  const raw = await page.getByRole('link', { name: 'Raw log' }).getAttribute('href');
+  assert.match(raw, /^blob:/);
+  assert.equal(await page.evaluate(url => fetch(url).then(response => response.text()), raw), log);
+  await page.keyboard.press('Escape');
+  await save(original);
+  await waiting();
+  await bridge.evaluate(result => jobs.get(request.id).finish(result), { ...success, pdf: baseline });
+  await expect(trigger).toHaveAttribute('data-state', 'ready');
+  await expect(page.locator('.pdf-view .textLayer').first()).toContainText('Papilot brings');
+  await expect(page.locator('.source-panel-problems')).toHaveCount(0);
+  await trigger.click();
+  await waiting();
+  const old = await bridge.evaluate(() => request.id);
+  await save(edited);
+  await expect.poll(() => bridge.evaluate(() => request.id)).not.toBe(old);
+  assert.deepEqual(await bridge.evaluate(() => cancelled), [old]);
+  const replacement = await bridge.evaluate(() => request.id);
+  await bridge.evaluate(({ old, replacement, log, baseline }) => {
+    jobs.get(replacement).progress('download', 73);
+    jobs.get(old).progress('download', 99);
+    jobs.get(old).finish({ pdf: baseline, log });
+  }, { old, replacement, log, baseline });
+  await expect(trigger).toContainText('73%');
+  await expect(trigger).toHaveAttribute('title', /Downloading TeX packages… · 73%/);
+  await bridge.evaluate(replacement => jobs.get(replacement).progress('compile'), replacement);
+  await expect(trigger).not.toHaveAttribute('data-downloading', 'true');
+  await expect(page.locator('progress.sr-only')).toHaveCount(0);
+  await expect(page.locator('.manuscript-note[role="status"]')).toHaveCount(0);
+  await expect(trigger).toHaveAttribute('data-state', 'building');
+  const warning = "(./main.tex\nLaTeX Warning: Reference `new' on page 1 undefined on input line 3.\n)";
+  await bridge.evaluate(({ replacement, result }) => jobs.get(replacement).finish(result), { replacement, result: { ...success, log: warning } });
+  await expect(trigger).toHaveAttribute('data-state', 'ready');
+  await expect(word).toBeVisible();
+  await page.locator('.problems-button').click();
+  await expect(page.locator('.problems-panel code')).toHaveText('new');
+  await expect(page.locator('.problem-file')).toHaveText('main.tex:3');
+  await expect(page.locator('.problems-panel')).not.toContainText('Undefined control sequence.');
+  await page.keyboard.press('Escape');
+  await expect(frame).toHaveCount(1);
+  assert.equal(compilerRequests.filter(url => url.includes('/paper-assets/')).length, 5);
+  await expect(page.locator('.manuscript-note.error')).toHaveCount(0);
+
+  await showSidebar();
+  await page.locator('.sidebar').getByRole('button', { name: /^Version Management/ }).click();
+  const git = page.locator('.git-workspace');
+  await git.getByRole('button', { name: 'Discard changes in main.tex' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Discard changes', exact: true }).click();
+  await expect(git.locator('.git-file')).toHaveCount(0);
+  await openManuscript();
+  await expect(trigger).toHaveAttribute('data-state', 'idle');
+  await expect(field).toContainText('Papilot brings');
+  await save(edited);
+  await waiting();
+  await bridge.evaluate(result => jobs.get(request.id).finish(result), success);
+  await expect(trigger).toHaveAttribute('data-state', 'ready');
+}
+
 const showSidebar = async () => { const home = page.locator('.manuscript-link'); await home.waitFor({ state: 'attached' }); if (!await home.isVisible()) await page.getByRole('button', { name: 'Show task list', exact: true }).click(); };
 const openTask = async id => { await showSidebar(); await page.locator(`[data-task="${id}"] .task-link`).click(); };
 const openManuscript = async () => { await showSidebar(); await page.getByRole('button', { name: 'Manuscript', exact: true }).click(); };
@@ -49,14 +208,14 @@ const markersFit = () => page.locator('.note-tag').evaluateAll(elements => {
     boxes.slice(index + 1).every(other => box.right <= other.left || other.right <= box.left || box.bottom + 3 <= other.top || other.bottom + 3 <= box.top));
 });
 try {
-  await checkPdfLifecycle(browser, origin);
+  await checkPdfLifecycle(browser, origin, mockCompiler);
   await page.goto(origin + '/demo');
   assert.ok(['/demo', '/demo/'].includes(new URL(page.url()).pathname));
   await expect(page.getByRole('region', { name: 'Demo', exact: true })).toBeVisible();
   await expect(page).toHaveTitle('Papilot Demo');
   await expect(page.locator('.brand-version')).toHaveText(`v${version}`);
   const banner = page.getByRole('region', { name: 'Demo', exact: true });
-  await expect(banner).toContainText('This is a static demo without live LaTeX compilation or AI agents. To try it on your own paper, please download Papilot.');
+  await expect(banner).toContainText('This static demo compiles LaTeX in your browser. Download Papilot to run AI agents on your own paper.');
   await expect(banner.getByRole('link', { name: 'Download Papilot', exact: true })).toHaveAttribute('href', 'https://papilot.ai/#download');
   await expect(banner.locator('nav, p')).toHaveCount(0);
   await expect(banner.locator('strong')).toHaveText('static demo');
@@ -68,6 +227,74 @@ try {
   await expect(banner.getByRole('button')).toHaveCount(5);
   await expect(page.getByText('Playground', { exact: true })).toHaveCount(0);
   await expect(page.locator('.task-row')).toHaveCount(3);
+  await expect(page.locator('iframe[title="LaTeX compiler"]')).toHaveCount(1);
+  await expect.poll(() => page.frame({ url: compilerUrl }).evaluate(() => window.warmups)).toBe(1);
+  assert.ok(compilerRequests.includes(compilerUrl), 'desktop startup warms up the compiler iframe');
+  // Exercise background warmup progress, accessibility semantics, contrast, completion/failure clearing, and joining via click.
+  {
+    const bridge = page.frame({ url: compilerUrl });
+    const compileTrigger = page.locator('.compile-button'), progressBar = page.locator('progress.sr-only');
+    await bridge.evaluate(() => window.warmup('init'));
+    await expect(compileTrigger).toHaveAttribute('data-downloading', 'true');
+    await expect(compileTrigger).toBeEnabled();
+    await expect(compileTrigger).not.toHaveClass(/compile-button-pill/);
+    await expect(progressBar).toHaveAttribute('aria-label', 'Initializing LaTeX compiler…');
+    await expect(progressBar).toHaveAttribute('max', '100');
+    assert.equal(await progressBar.getAttribute('value'), null);
+    await bridge.evaluate(() => window.warmup('download', 0));
+    await expect(compileTrigger).toHaveClass(/compile-button-pill/);
+    await expect(compileTrigger).toContainText('0%');
+    await expect(progressBar).toHaveAttribute('aria-label', 'Downloading TeX packages…');
+    await expect(progressBar).toHaveAttribute('value', '0');
+    await expect(compileTrigger).toBeEnabled();
+    await bridge.evaluate(() => window.warmup('download', 42));
+    await expect(compileTrigger).toContainText('42%');
+    await expect(progressBar).toHaveAttribute('value', '42');
+    await expect(compileTrigger).toBeEnabled();
+    fs.mkdirSync('test-results', { recursive: true });
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme);
+      await expect.poll(() => compileTrigger.evaluate(element => {
+        const channels = color => color.match(/[\d.]+/g).map(Number);
+        const luminance = rgb => rgb.slice(0, 3).map(value => {
+          const channel = value / 255;
+          return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+        }).reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+        const bg = channels(getComputedStyle(element).backgroundColor);
+        const fg = channels(getComputedStyle(element.querySelector('.compile-percent')).color);
+        if ((bg[3] ?? 1) < 0.99 || (fg[3] ?? 1) < 0.99) return 0;
+        const background = luminance(bg), foreground = luminance(fg);
+        return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+      }), { message: `${colorScheme}: compile-percent contrast must be >= 4.5` }).toBeGreaterThanOrEqual(4.5);
+      await page.screenshot({ path: `test-results/compile-pill-${colorScheme}.png` });
+    }
+    await page.emulateMedia({ colorScheme: 'light' });
+    // Background warmup completion or failure emits ready and clears progress cleanly.
+    await bridge.evaluate(() => window.warmup('ready'));
+    await expect(compileTrigger).not.toHaveAttribute('data-downloading', 'true');
+    await expect(progressBar).toHaveCount(0);
+    await expect(compileTrigger).toHaveAttribute('data-state', 'ready');
+    await expect(compileTrigger).toBeEnabled();
+    // Clicking the pill mid-warmup joins the download, advances to 100%, transitions to compile, and finishes cleanly.
+    await bridge.evaluate(() => window.warmup('download', 42));
+    await expect(compileTrigger).toContainText('42%');
+    await expect(compileTrigger).toBeEnabled();
+    await compileTrigger.click();
+    await expect(compileTrigger).toBeDisabled();
+    await expect(compileTrigger).toHaveAttribute('data-state', 'building');
+    await expect.poll(() => bridge.evaluate(() => Boolean(window.request))).toBe(true);
+    await bridge.evaluate(() => jobs.get(request.id).progress('download', 100));
+    await expect(compileTrigger).toContainText('100%');
+    await expect(progressBar).toHaveAttribute('value', '100');
+    await bridge.evaluate(() => jobs.get(request.id).progress('compile'));
+    await expect(compileTrigger).not.toHaveAttribute('data-downloading', 'true');
+    await expect(progressBar).toHaveCount(0);
+    await expect(compileTrigger).toHaveAttribute('data-state', 'building');
+    await bridge.evaluate(pdfData => jobs.get(request.id).finish({ pdf: pdfData, log: 'Output written on main.pdf (2 pages).' }), baseline);
+    await expect(compileTrigger).toHaveAttribute('data-state', 'ready');
+    await expect(compileTrigger).toBeEnabled();
+  }
   // Hover and keyboard focus must keep every part of a menu command legible.
   for (const colorScheme of ['light', 'dark']) {
     await page.emulateMedia({ colorScheme });
@@ -360,6 +587,7 @@ try {
   await page.screenshot({ path: 'test-results/playground-mobile-diff.png' });
   await Promise.all([page.waitForEvent('load'), reset.click()]);
   await expect(page.getByRole('region', { name: 'PDF preview', exact: true })).toBeVisible();
+  await expect(page.locator('iframe[title="LaTeX compiler"]')).toHaveCount(0);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await expect(input).toHaveValue('');
   await showSidebar();
@@ -370,16 +598,18 @@ try {
   await openTask('example-math');
   await expect(page.locator('.review-draft-note')).toHaveCount(0);
   await expect(review.locator('.change[data-state="pending"]')).toHaveCount(mathBlocks);
+  await openManuscript();
+  await checkCompiler();
   await showSidebar();
   await page.locator('.sidebar').getByRole('button', { name: /^Version Management/ }).click();
   const git = page.locator('.git-workspace');
-  await expect(git.locator('.git-file')).toHaveCount(3);
+  await expect(git.locator('.git-file')).toHaveCount(1);
   await expect.poll(toolbarLines).toBe('44');
   await expect(download).not.toBeVisible();
   await git.getByRole('button', { name: 'Stage main.tex', exact: true }).click();
-  await expect(git.getByRole('group', { name: 'Staged changes', exact: true }).locator('.git-file')).toHaveCount(2);
+  await expect(git.getByRole('group', { name: 'Staged changes', exact: true }).locator('.git-file')).toHaveCount(1);
   await git.getByRole('group', { name: 'Staged changes', exact: true }).getByRole('button', { name: 'main.tex', exact: true }).click();
-  await expect(git.locator('.git-file-preview')).toContainText('Papilot brings PDF notes');
+  await expect(git.locator('.git-file-preview')).toContainText('Mark the PDF.');
   await page.screenshot({ path: 'test-results/demo-git-diff.png' });
   await git.getByRole('button', { name: 'Unstage main.tex', exact: true }).click();
   await git.locator('.git-detail-switcher').getByRole('button', { name: 'Version history', exact: true }).click();
@@ -409,10 +639,36 @@ try {
   await Promise.all([page.waitForEvent('load'), reset.click()]);
   await expect(input).toBeVisible();
   await expect(git).toHaveCount(0);
+  await expect(page.locator('.compile-button[data-downloading="true"]')).toHaveCount(0);
+  await expect(page.locator('progress.sr-only')).toHaveCount(0);
+  await expect(page.locator('.manuscript-note[role="status"]')).toHaveCount(0);
+  await expect(page.locator('.pdf-view .textLayer').first()).toContainText('Papilot brings');
+  // Reset during an active background warmup clears the pill and progress semantics cleanly.
+  await expect.poll(() => page.frame({ url: compilerUrl })?.evaluate(() => window.warmups)).toBe(1);
+  await page.frame({ url: compilerUrl }).evaluate(() => window.warmup('download', 42));
+  await expect(page.locator('.compile-button')).toContainText('42%');
+  await expect(page.locator('progress.sr-only')).toHaveAttribute('value', '42');
+  await Promise.all([page.waitForEvent('load'), reset.click()]);
+  await expect(page.locator('.compile-button[data-downloading="true"]')).toHaveCount(0);
+  await expect(page.locator('progress.sr-only')).toHaveCount(0);
   await page.locator('.sidebar').getByRole('button', { name: /^Version Management/ }).click();
-  await expect(git.locator('.git-file')).toHaveCount(3);
+  await expect(git.locator('.git-file')).toHaveCount(0);
   await expect(git.locator('.git-version-row')).toHaveCount(3);
   await openManuscript();
+  // Reset while a build and a debounced editor draft are both pending.
+  await page.locator('.repo-files-trigger').click();
+  await page.locator('.repo-entry').filter({ hasText: 'main.tex' }).click();
+  const source = page.locator('.source-panel .cm-content');
+  await expect(source).toContainText('Papilot brings');
+  await page.locator('.compile-button').click();
+  await expect(page.locator('.compile-button')).toContainText('42%');
+  await source.press('ControlOrMeta+Home');
+  await page.keyboard.insertText('% Unsaved draft');
+  await Promise.all([page.waitForEvent('load'), reset.click()]);
+  await expect(page.locator('.pdf-view .textLayer').first()).toContainText('Papilot brings');
+  await expect(page.locator('.compile-button[data-downloading="true"]')).toHaveCount(0);
+  await expect(page.locator('.manuscript-note[role="status"]')).toHaveCount(0);
+  assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('playground:papilot:source-draft:playground-paper:'))), []);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(banner).toBeVisible();
   await expect(reset).toBeInViewport();
@@ -433,6 +689,44 @@ try {
   await expect(download).toBeVisible();
   await download.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(input).toHaveValue('Run my own custom task');
+  // Narrow mobile navigation must never overflow with long translations, a selected-note badge, and the 100% pill.
+  {
+    const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'fr-FR' });
+    mobile.on('request', request => { if (new URL(request.url()).pathname.includes('/api/')) apiRequests.push(request.url()); });
+    const tab = await mobile.newPage();
+    tab.on('pageerror', error => errors.push(error.message));
+    tab.on('response', response => { if (response.status() >= 400) failed.push(`${response.status()} ${response.url()}`); });
+    await mockCompiler(tab);
+    await tab.goto(origin + '/demo');
+    await expect(tab.locator('.view-selector')).toContainText('Nouvelle tâche');
+    await tab.locator('.note-tag[data-note="note-quick"]').click();
+    await tab.locator('.note-send').click();
+    await expect(tab.locator('.view-selector .view-count')).toBeVisible();
+    await tab.locator('.compile-button').click();
+    await expect.poll(() => tab.frame({ url: compilerUrl })?.evaluate(() => Boolean(window.request))).toBe(true);
+    await tab.frame({ url: compilerUrl }).evaluate(() => jobs.get(request.id).progress('download', 100));
+    await expect(tab.locator('.compile-button')).toContainText('100%');
+    await expect(tab.locator('progress.sr-only')).toHaveAttribute('value', '100');
+    for (const width of [360, 375, 390]) {
+      await tab.setViewportSize({ width, height: 844 });
+      const fits = await tab.evaluate(() => {
+        const nav = document.querySelector('.workspace-navigation');
+        const selector = nav.querySelector('.view-selector').getBoundingClientRect();
+        const badge = nav.querySelector('.view-count').getBoundingClientRect();
+        const pill = nav.querySelector('.compile-button-pill').getBoundingClientRect();
+        const end = nav.querySelector('.workspace-nav-end').getBoundingClientRect();
+        return {
+          docFits: document.documentElement.scrollWidth <= innerWidth,
+          navFits: nav.scrollWidth <= nav.clientWidth,
+          pillFits: pill.left >= selector.right - 0.5 && pill.right <= end.right + 0.5 && end.right <= innerWidth + 0.5,
+          badgeVisible: badge.width > 0 && badge.right <= selector.right + 0.5,
+        };
+      });
+      assert.deepEqual(fits, { docFits: true, navFits: true, pillFits: true, badgeVisible: true }, `fr ${width}px mobile navigation fits with 100% pill`);
+      if (width === 360) await tab.screenshot({ path: 'test-results/playground-mobile-fr-pill-360.png' });
+    }
+    await mobile.close();
+  }
   // A review iframe must use the same tab-local state as its parent, even when
   // durable storage is denied or has no space. Remounting it preserves decisions.
   for (const failure of ['blocked', 'full']) {
@@ -446,7 +740,13 @@ try {
     const tab = await temporary.newPage();
     tab.on('pageerror', error => errors.push(error.message));
     tab.on('response', response => { if (response.status() >= 400) failed.push(`${response.status()} ${response.url()}`); });
+    await mockCompiler(tab);
     await tab.goto(origin + '/demo');
+    await tab.locator('.compile-button').click();
+    await expect(tab.locator('.compile-button')).toContainText('42%');
+    await tab.frame({ url: compilerUrl }).evaluate(pdf => jobs.get(request.id).finish({ pdf, log: 'Success' }), pdf);
+    await expect(tab.locator('.compile-button')).toHaveAttribute('data-state', 'ready');
+    await expect(tab.locator('.pdf-view .textLayer').first()).toContainText('Mark the PDF.');
     const clarity = tab.locator('[data-task="example-clarity"]');
     const comparison = tab.frameLocator('iframe.review-frame');
     await clarity.locator('.task-link').click();
@@ -466,7 +766,7 @@ try {
   assert.deepEqual(apiRequests, [], 'static playground must never contact /api');
   assert.deepEqual(failed, [], 'all static assets resolve under /demo/');
   assert.deepEqual(errors, []);
-  console.log('PASS: precise notes, prepared tasks and note-to-diff links, review decisions, model controls, local Git diff/stage/commit/sync/restore/history, demo reset, dismissible banner, download gates, mobile layout and zero API requests.');
+  console.log('PASS: lazy browser compilation, SyncTeX, problems, recovery, precise notes, prepared tasks and note-to-diff links, review decisions, model controls, local Git diff/stage/commit/sync/restore/history, demo reset, dismissible banner, download gates, mobile layout and zero API requests.');
 } catch (error) {
   await page.screenshot({ path: 'test-results/playground-failure.png' });
   const changes = await page.frameLocator('iframe.review-frame').locator('.change').evaluateAll(elements => elements.map(el => ({ data: { ...el.dataset }, classes: el.className, round: el.ownerDocument.documentElement.dataset.papilotRound }))).catch(() => []);

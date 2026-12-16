@@ -1,18 +1,13 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, Notification, screen, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, screen, session, shell } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
-import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { backendEnvironment, desktopRelaunchOptions, layerFiles, refreshWindowsPath, startBackend, startServer, switchServer, writeJson, type Bundle } from './runtime.js';
 import { activateDesktopInstaller, createElectronFetch, detectDesktopInstall, openDownloadedInstaller, stageDesktopInstaller, type StagedInstaller } from './desktop-update.js';
 import { isUpdateCanceled } from './update-download.mjs';
 import { desktopNotifications } from './notifications.js';
-import { chooseEnvironment, type EnvironmentRequest } from './environment-window.js';
-import { prepareWsl, startWsl, linuxPath } from './wsl.js';
-import { environmentName, readEnvironment, saveEnvironment, type Environment, type EnvironmentAppearance } from './environment.js';
-import { reconnectExistingSsh, startSsh, type SshConnection } from './ssh.js';
-import { DESKTOP_TOKEN } from './ssh-proxy.js';
-import { promptSsh } from './ssh-auth-window.js';
+import { chooseEnvironment } from './environment-window.js';
+import { readEnvironment, saveEnvironment, prepareWsl, startWsl, linuxPath, type Environment } from './wsl.js';
 import { overleafSignIn } from './overleaf-sign-in.js';
 import { typelessControl } from './typeless-control.js';
 import { detectWindowButtons, windowButtonsArgument, type WindowButtons } from './window-buttons.js';
@@ -27,13 +22,8 @@ if (process.platform === 'win32') app.setAppUserModelId('ai.papilot.desktop');
 if (process.env.PAPILOT_DESKTOP_DATA) app.setPath('userData', path.resolve(process.env.PAPILOT_DESKTOP_DATA));
 let window: BrowserWindow | null = null;
 let backend: ReturnType<typeof startBackend> | Awaited<ReturnType<typeof startWsl>> | undefined;
-let remote: SshConnection | undefined;
-let remoteSession: Electron.Session | undefined;
-let sshAuthParent: BrowserWindow | undefined;
-const remoteStartup = new AbortController();
 let environment: Environment = { kind: 'native' };
 let quitting = false, stopping = false, stopped = false, switching = false, origin = '';
-let openingRemote = false;
 const notifications = desktopNotifications({
   supported: () => Notification.isSupported(),
   create: options => {
@@ -103,8 +93,7 @@ function showWindow() {
       : process.platform === 'linux' ? path.join(nix && process.env.PAPILOT_DESKTOP_ROOT ? process.env.PAPILOT_DESKTOP_ROOT : app.isPackaged ? process.resourcesPath : path.resolve(fileURLToPath(new URL('../..', import.meta.url))), 'desktop/assets/icon.png') : undefined,
     show: false, backgroundColor: '#ffffff', webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true,
       preload: fileURLToPath(new URL('./preload.cjs', import.meta.url)),
-      ...(remoteSession ? { session: remoteSession } : {}),
-      additionalArguments: [...(windowButtons ? [windowButtonsArgument(windowButtons)] : []), ...(remoteSession ? ['--papilot-ssh-window'] : [])] } });
+      additionalArguments: windowButtons ? [windowButtonsArgument(windowButtons)] : [] } });
   // A pop-out of the workspace, such as the source editor, opens as a framed
   // window where it was last closed; any other window opens in the browser.
   const places = popoutPlaces(app.getPath('userData'));
@@ -142,6 +131,13 @@ function showWindow() {
     if (new URL(url).origin !== origin) { event.preventDefault(); external(url); }
   });
   window.webContents.on('will-attach-webview', event => event.preventDefault());
+  // Forward hardware/mouse browser-back & browser-forward commands to the
+  // renderer's PDF jump history instead of navigating the desktop shell.
+  window.on('app-command', (event, command) => {
+    if (command !== 'browser-backward' && command !== 'browser-forward') return;
+    event.preventDefault();
+    window?.webContents.send('papilot:navigate', command === 'browser-backward' ? 'back' : 'forward');
+  });
   // macOS keeps tasks running after Close. Keep their notification observer too.
   window.on('close', event => {
     if (process.platform === 'darwin' && !quitting) { event.preventDefault(); window?.hide(); }
@@ -161,11 +157,9 @@ else {
   openLink(process.argv.find(arg => arg.startsWith('papilot://')));
   if (app.isPackaged && !nix) app.setAsDefaultProtocolClient('papilot');
   app.on('activate', showWindow);
-  app.on('window-all-closed', () => { if (process.platform !== 'darwin' && !openingRemote && !switching) app.quit(); });
+  app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
   app.on('before-quit', event => {
     quitting = true;
-    remoteStartup.abort();
-    void remote?.stop();
     notifications.close();
     if (stopped || !backend) return;
     event.preventDefault();
@@ -177,28 +171,21 @@ else {
   });
   void app.whenReady().then(async () => {
     const data = app.getPath('userData'), log = path.join(app.getPath('logs'), 'backend.log');
-    const wslAssets = process.env.PAPILOT_DESKTOP_LINUX_PAYLOAD || (app.isPackaged ? path.join(process.resourcesPath, 'wsl') : path.resolve(fileURLToPath(new URL('../wsl', import.meta.url))));
-    let appearance: EnvironmentAppearance | undefined;
-    const environmentAppearance = () => appearance ?? { locale: app.getLocale(), dark: nativeTheme.shouldUseDarkColors };
-    const openEnvironment = (error?: string) => chooseEnvironment({ parent: window || undefined, current: readEnvironment(data) || (process.platform === 'win32' ? null : { kind: 'native' }), assets: wslAssets, root: app.isPackaged ? path.join(process.resourcesPath, 'server') : path.resolve(fileURLToPath(new URL('../..', import.meta.url))), error, appearance: environmentAppearance(),
-      apply: async (value, request) => {
+    const wslAssets = app.isPackaged ? path.join(process.resourcesPath, 'wsl') : path.resolve(fileURLToPath(new URL('../wsl', import.meta.url)));
+    const openEnvironment = (error?: string) => chooseEnvironment({ parent: window || undefined, current: readEnvironment(data), assets: wslAssets, root: app.isPackaged ? path.join(process.resourcesPath, 'server') : path.resolve(fileURLToPath(new URL('../..', import.meta.url))), data, error,
+      apply: async value => {
         if (backend && !await backend.idle()) throw new Error('Finish or stop running tasks and builds before switching environments.');
-        if (value.kind === 'ssh') return connectRemote(value, request);
         saveEnvironment(data, value);
-        switching = true;
-        return () => {
-          const relaunch = desktopRelaunchOptions();
-          if (relaunch) app.relaunch(relaunch);
-          else app.relaunch();
-          app.quit();
-        };
+        const relaunch = desktopRelaunchOptions();
+        if (relaunch) app.relaunch(relaunch);
+        else app.relaunch();
+        app.quit();
       },
     });
-    type AppEvent = Pick<Electron.IpcMainInvokeEvent, 'sender' | 'senderFrame'>;
-    const appPage = (event: AppEvent) => window && event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame && event.senderFrame && new URL(event.senderFrame.url).origin === origin ? window : null;
-    ipcMain.handle('papilot:typeless-status', event => process.platform === 'darwin' && environment.kind !== 'ssh' && appPage(event) ? typeless.status() : { status: 'unavailable' });
+    const appPage = (event: Electron.IpcMainInvokeEvent) => window && event.sender === window.webContents && event.senderFrame === window.webContents.mainFrame && event.senderFrame && new URL(event.senderFrame.url).origin === origin;
+    ipcMain.handle('papilot:typeless-status', event => process.platform === 'darwin' && appPage(event) ? typeless.status() : { status: 'unavailable' });
     ipcMain.handle('papilot:typeless-shortcut', async (event, inputId: unknown) => {
-      if (process.platform !== 'darwin' || environment.kind === 'ssh' || !appPage(event) || typeof inputId !== 'string' || inputId.length > 200) return { status: 'unavailable' };
+      if (process.platform !== 'darwin' || !appPage(event) || typeof inputId !== 'string' || inputId.length > 200) return { status: 'unavailable' };
       if (typelessSending) return { status: 'busy' };
       typelessSending = true;
       const contents = event.sender, swallow = (event: Electron.Event) => event.preventDefault();
@@ -216,23 +203,17 @@ else {
         if (!contents.isDestroyed()) { contents.removeListener('before-input-event', swallow); contents.setIgnoreMenuShortcuts(false); }
       }
     });
-    const rememberAppearance = (value: unknown) => {
-      if (value && typeof value === 'object' && 'locale' in value && typeof value.locale === 'string'
-        && /^[a-z]{2,8}(?:-[a-z0-9]{2,8}){0,3}$/i.test(value.locale) && 'dark' in value && typeof value.dark === 'boolean') {
-        appearance = { locale: value.locale, dark: value.dark };
-      }
-    };
-    ipcMain.on('papilot:environment-appearance', (event, value: unknown) => { if (appPage(event)) rememberAppearance(value); });
-    ipcMain.handle('papilot:open-environment', (event, value: unknown) => {
-      if (appPage(event)) { rememberAppearance(value); openEnvironment(); }
-    });
+    ipcMain.handle('papilot:open-environment', event => { if (process.platform === 'win32' && appPage(event)) openEnvironment(); });
     ipcMain.handle('papilot:take-new-paper', event => { if (!appPage(event)) return null; const choice = pendingTemplate; pendingTemplate = null; return choice; });
-    ipcMain.handle('papilot:current-environment', event => appPage(event) ? environmentName(environment) : '');
-    ipcMain.handle('papilot:ssh-reconnect', event => appPage(event) && environment.kind === 'ssh' && remote ? remote.reconnect() : false);
-    const saved = readEnvironment(data);
-    if (saved) environment = saved;
+    ipcMain.handle('papilot:current-environment', event => appPage(event) ? environment.kind === 'wsl' ? `WSL · ${environment.distribution}` : 'Windows' : '');
+    if (process.platform === 'win32') {
+      const saved = readEnvironment(data);
+      if (!saved) { openEnvironment(); return; }
+      environment = saved;
+    }
     ipcMain.handle('papilot:notify', (event, alert: unknown) => {
-      if (!appPage(event)) return false;
+      if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) return false;
+      if (!event.senderFrame || new URL(event.senderFrame.url).origin !== origin) return false;
       return notifications.show(alert);
     });
     const choosePath = async (parent: BrowserWindow, options: Pick<Electron.OpenDialogOptions, 'properties' | 'filters'>) => {
@@ -245,20 +226,20 @@ else {
     // A Markdown file opens on its own, without its folder (see documents.ts).
     const chooseMarkdown = (parent: BrowserWindow) => choosePath(parent, { properties: ['openFile'], filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }] });
     ipcMain.handle('papilot:overleaf-sign-in', async (event, server: unknown) => {
-      const parent = appPage(event);
-      if (!parent || environment.kind === 'ssh' || typeof server !== 'string') return null;
-      try { return await overleafSignIn(new URL(server).origin, parent); } catch { return null; }
+      if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) return null;
+      if (!event.senderFrame || new URL(event.senderFrame.url).origin !== origin || typeof server !== 'string') return null;
+      try { return await overleafSignIn(new URL(server).origin, window); } catch { return null; }
     });
     ipcMain.handle('papilot:choose-directory', async event => {
-      const parent = appPage(event);
-      return parent && environment.kind !== 'ssh' ? chooseDirectory(parent) : null;
+      if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) return null;
+      if (!event.senderFrame || new URL(event.senderFrame.url).origin !== origin) return null;
+      return chooseDirectory(window);
     });
     // Like an editor's File › Open Paper…: the chosen folder opens as a paper.
     const openFolder = async (markdown = false) => {
       showWindow();
       const target = window;
       if (!target || !target.webContents.getURL().startsWith(origin + '/')) return;
-      if (environment.kind === 'ssh') { target.webContents.send('papilot:open-folder'); return; }
       try {
         const folder = await (markdown ? chooseMarkdown : chooseDirectory)(target);
         if (folder && window === target) target.webContents.send('papilot:open-folder', folder);
@@ -269,11 +250,11 @@ else {
       for (const child of popouts.keys()) if (!child.isDestroyed()) { child.webContents.setZoomFactor(factor); if (slimPopouts.has(child)) child.setWindowButtonPosition(trafficLights(factor)); }
     });
     ipcMain.on('papilot:window', (event, action: unknown) => {
-      const target = appPage(event);
-      if (!target) return;
-      if (action === 'minimize') target.minimize();
-      else if (action === 'maximize') { if (target.isMaximized()) target.unmaximize(); else target.maximize(); }
-      else if (action === 'close') target.close();
+      if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) return;
+      if (!event.senderFrame || new URL(event.senderFrame.url).origin !== origin) return;
+      if (action === 'minimize') window.minimize();
+      else if (action === 'maximize') { if (window.isMaximized()) window.unmaximize(); else window.maximize(); }
+      else if (action === 'close') window.close();
     });
     const root = nix && process.env.PAPILOT_DESKTOP_ROOT ? process.env.PAPILOT_DESKTOP_ROOT : app.isPackaged ? path.join(process.resourcesPath, 'server') : path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
     const node = nix ? process.env.PAPILOT_DESKTOP_NODE : app.isPackaged ? path.join(process.resourcesPath, 'runtime/bin', process.platform === 'win32' ? 'node.exe' : 'node') : process.env.PAPILOT_DESKTOP_NODE;
@@ -322,8 +303,11 @@ else {
     }
     // A stable localhost origin preserves renderer drafts and preferences.
     const portFile = path.join(data, environment.kind === 'wsl' ? `desktop-port-wsl-${Buffer.from(environment.distribution).toString('hex')}.json` : 'desktop-port.json');
-    const readPort = (file: string) => { const value = read(file); return Number.isInteger(value) && value > 0 && value < 65536 ? Number(value) : 0; };
-    let port = readPort(portFile);
+    let port = 0;
+    try {
+      const saved = JSON.parse(fs.readFileSync(portFile, 'utf8'));
+      if (Number.isInteger(saved) && saved > 0 && saved < 65536) port = saved;
+    } catch { /* first launch */ }
     // Run startup host probes concurrently so update capability detection adds no launch latency.
     const canHostInstall = Boolean(bundle.fingerprint) && process.env.PAPILOT_INSTALL_METHOD !== 'managed';
     const [proxy, inheritedEnv, desktopInstall] = await Promise.all([
@@ -381,7 +365,7 @@ else {
         { id: 'close-window', role: 'close', label: 'Close Window', accelerator: 'CmdOrCtrl+Shift+W' },
         ...(process.platform === 'darwin' ? [] : [{ role: 'quit' as const }]),
       ] },
-      { label: 'Environment', submenu: [{ label: 'Change Environment…', click: () => openEnvironment() }] },
+      ...(process.platform === 'win32' ? [{ label: 'Environment', submenu: [{ label: environment.kind === 'wsl' ? `WSL · ${environment.distribution}…` : 'Windows…', click: () => openEnvironment() }] }] : []),
       { role: 'editMenu' },
       // Zoom steps the interface size saved in Settings › Appearance, so the
       // setting, the menu and the next launch agree.
@@ -517,85 +501,9 @@ else {
       windowButtons = await windowButtonsLayout;
       if (url !== origin) { const moved = Boolean(origin); origin = url; if (moved) void window?.loadURL(origin); }
     };
-    async function connectRemote(value: Extract<Environment, { kind: 'ssh' }>, request?: EnvironmentRequest) {
-      if (openingRemote || switching) throw new Error('An environment is already opening.');
-      const signal = request ? AbortSignal.any([remoteStartup.signal, request.signal]) : remoteStartup.signal;
-      const previousAuthParent = sshAuthParent;
-      openingRemote = true;
-      sshAuthParent = request?.parent;
-      let connection: SshConnection | undefined;
-      try {
-        const reused = await reconnectExistingSsh({
-          currentEnvironment: environment,
-          currentOrigin: origin,
-          remote,
-          target: value,
-          signal,
-          progress: request?.progress,
-          whenUploading: request?.whenUploading,
-          allowInstall: true,
-        });
-        if (reused !== 'not-applicable') {
-          openingRemote = false;
-          sshAuthParent = previousAuthParent;
-          return showWindow;
-        }
-        const profile = createHash('sha256').update(value.host).digest('hex');
-        const remotePort = path.join(data, `desktop-port-ssh-${profile}.json`);
-        const helper = app.getAppPath().endsWith('.asar') ? app.getAppPath() + '.unpacked' : app.getAppPath();
-        const next = connection = await startSsh({ host: value.host, assets: wslAssets, port: readPort(remotePort), log, signal, progress: request?.progress, whenUploading: request?.whenUploading,
-          auth: { directory: helper, node: node!, ask: (prompt, promptSignal) => {
-            const parent = sshAuthParent && !sshAuthParent.isDestroyed() ? sshAuthParent : window ?? undefined;
-            return promptSsh(value.host, prompt, promptSignal, environmentAppearance(), parent);
-          } },
-          reconnected: () => { if (remote === next && window && !window.isDestroyed()) window.webContents.send('papilot:ssh-reconnected'); } });
-        signal.throwIfAborted();
-        const partition = session.fromPartition(`persist:papilot-ssh-${profile}-${next.workspace}`);
-        fs.writeFileSync(remotePort, JSON.stringify(Number(new URL(next.origin).port)), { mode: 0o600 });
-        windowButtons = await windowButtonsLayout;
-        if (backend && !await backend.idle()) throw new Error('Finish or stop running tasks and builds before switching environments.');
-        signal.throwIfAborted();
-        request?.beginActivation();
-        switching = true;
-        await backend?.stop(); backend = undefined;
-        await remote?.stop();
-        saveEnvironment(data, value);
-        partition.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-        partition.setPermissionCheckHandler(() => false);
-        partition.webRequest.onBeforeSendHeaders({ urls: ['http://127.0.0.1/*'] }, (details, callback) => {
-          if (new URL(details.url).origin === next.origin && (!details.initiatorOrigin || details.initiatorOrigin === next.origin)) {
-            details.requestHeaders[DESKTOP_TOKEN] = next.key;
-          }
-          callback({ requestHeaders: details.requestHeaders });
-        });
-        // These actions drive the local file picker and installer. Switching
-        // back to a local environment relaunches with a fresh application menu.
-        for (const id of ['open-markdown', 'check-updates']) {
-          const item = Menu.getApplicationMenu()?.getMenuItemById(id);
-          if (item) item.enabled = false;
-        }
-        remoteSession = partition;
-        environment = value;
-        remote = next;
-        origin = next.origin;
-        return () => {
-          window?.destroy();
-          showWindow();
-          openingRemote = switching = false;
-          sshAuthParent = previousAuthParent;
-        };
-      } catch (error) {
-        await connection?.stop();
-        openingRemote = switching = false;
-        sshAuthParent = previousAuthParent;
-        throw error;
-      }
-    }
     // Legacy npm activations (updates/active.json) are never used.
-    if (!saved && process.platform === 'win32') { openEnvironment(); return; }
     try {
-      if (environment.kind === 'ssh') (await connectRemote(environment))();
-      else if (environment.kind === 'wsl') {
+      if (environment.kind === 'wsl') {
         // After a Windows installer update, the bundled WSL server archive ID changed;
         // run the idempotent WSL preparation step before starting the new runtime.
         if (pendingWslResult?.phase === 'updated') {
@@ -612,9 +520,7 @@ else {
         server = await startServer(data, bundle, launch);
       }
     } catch (error) {
-      if (quitting) return;
-      if (process.platform !== 'win32' && environment.kind !== 'ssh') throw error;
-      await remote?.stop(); remote = undefined;
+      if (process.platform !== 'win32') throw error;
       await backend?.stop(); backend = undefined;
       openEnvironment(error instanceof Error ? error.message : String(error)); return;
     }

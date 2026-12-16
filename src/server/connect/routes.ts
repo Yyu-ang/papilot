@@ -266,7 +266,7 @@ export async function registerConnectRoutes(
   };
 
   // Authenticated management routes for the Papilot UI.
-  app.get('/api/connect/status', async () => connect.status());
+  app.get('/api/connect/status', async () => connect.checkedStatus());
 
   app.get('/api/connect/oauth/session', async (request, reply) => {
     assertLocalRequest(request);

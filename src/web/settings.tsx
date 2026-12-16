@@ -4,7 +4,6 @@ import { BrandIcon } from './brand-icon.tsx';
 import { PapilotMark } from './papilot-mark.tsx';
 import { ChipSelect } from './chip-select.tsx';
 import { keepDialogFocus } from './focus.ts';
-import { openDesktopEnvironment, useDesktopEnvironment } from './desktop-chrome.tsx';
 import { LANGUAGES, browserLanguage, errorText, setLanguage, t, useLanguage, type LanguageChoice } from './i18n.ts';
 import { NotificationSettings } from './notification-settings.tsx';
 import { browserStorage, storageKey } from './storage.ts';
@@ -22,7 +21,7 @@ import { ShortcutSettings } from './shortcut-settings.tsx';
 import { QuickNoteSettings } from './quick-note-settings.tsx';
 import { AboutSettings, LicenseSettings } from './about-settings.tsx';
 import { DiagnosticsSettings, type DiagnosticsSettingsProps } from './diagnostics-settings.tsx';
-import { ToolRequirement, type RequirementsState } from './system-requirements.tsx';
+import { ToolRequirement, type GitRequirementActions, type RequirementsState } from './system-requirements.tsx';
 import { LatexSettings } from './latex-settings.tsx';
 import { ExperimentSettings } from './experiment-settings.tsx';
 import { UpdateSettings, type UpdateApi } from './update-notice.tsx';
@@ -31,6 +30,7 @@ import { MemorySettings, type MemorySettingsOptions } from './memory-settings.ts
 import type { CollaborationSettingsProps } from './collaboration-settings.tsx';
 import type { ChatgptProSettingsProps } from './chatgpt-pro-settings.tsx';
 import { ModelDefaultSettings, type ModelDefaultSettingsProps } from './model-default-settings.tsx';
+import { WorkspaceSettings, type WorkspaceSettingsOptions } from './workspace-settings.tsx';
 import { ActivitySettings, type LoadActivity } from './activity-settings.tsx';
 import { OverleafAccounts } from './overleaf.tsx';
 import { ZoteroSettings, type ZoteroApi } from './zotero-settings.tsx';
@@ -47,7 +47,7 @@ type SettingsEntry = { page: SettingsPage; label: string; icon: string; keywords
 // Shared with the review page's bibliography checks.
 const REFERENCE_CHECKS = 'papilot:review:references';
 
-export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppearance, onClose, diagnostics, requirements, skills, activity, updates, modelDefaults, workflow, chatgptPro, overleaf, zotero, connect, commitWriter, conflictWriter, refreshUsage, memory, host, singleAgent = false, initialPage = 'general', initialPageSeq = 0 }: AppearanceSettingsProps & { onClose: () => void; diagnostics?: DiagnosticsSettingsProps; requirements?: { state: RequirementsState; online: boolean }; skills?: SkillLibraryOptions; activity?: LoadActivity; memory?: MemorySettingsOptions; updates?: UpdateApi; modelDefaults: ModelDefaultSettingsProps; commitWriter?: CommitMessageChoice; conflictWriter: CommitMessageChoice; refreshUsage?: RefreshUsage; workflow?: CollaborationSettingsProps; chatgptPro?: ChatgptProSettingsProps; overleaf?: { api: UpdateApi; state: OverleafState | undefined }; zotero?: ZoteroApi; connect?: { state: ConnectState; api: ConnectApi; onChanged: () => Promise<void> }; host?: HostChrome; singleAgent?: boolean; initialPage?: SettingsInitialPage; initialPageSeq?: number }) {
+export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppearance, onClose, diagnostics, requirements, skills, activity, updates, modelDefaults, workflow, chatgptPro, overleaf, zotero, connect, commitWriter, conflictWriter, refreshUsage, memory, host, workspace, singleAgent = false, initialPage = 'general', initialPageSeq = 0 }: AppearanceSettingsProps & { onClose: () => void; diagnostics?: DiagnosticsSettingsProps; requirements?: { state: RequirementsState; online: boolean } & GitRequirementActions; skills?: SkillLibraryOptions; activity?: LoadActivity; memory?: MemorySettingsOptions; updates?: UpdateApi; modelDefaults: ModelDefaultSettingsProps; commitWriter?: CommitMessageChoice; conflictWriter: CommitMessageChoice; refreshUsage?: RefreshUsage; workflow?: CollaborationSettingsProps; chatgptPro?: ChatgptProSettingsProps; overleaf?: { api: UpdateApi; state: OverleafState | undefined }; zotero?: ZoteroApi; connect?: { state: ConnectState; api: ConnectApi; onChanged: () => Promise<void> }; host?: HostChrome; singleAgent?: boolean; workspace?: WorkspaceSettingsOptions; initialPage?: SettingsInitialPage; initialPageSeq?: number }) {
   const hosted = Boolean(host);
   const dialog = useRef<HTMLDialogElement>(null);
   const skillControls = useRef<SkillLibraryControls>(null);
@@ -68,7 +68,8 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
     }
   }, [initialPage, initialPageSeq]);
   const [query, setQuery] = useState('');
-  const { name: environment } = useDesktopEnvironment();
+  const [environment, setEnvironment] = useState('');
+  useEffect(() => { if (window.papilotDesktop?.platform === 'win32') void window.papilotDesktop.environment?.().then(setEnvironment); }, []);
   const [checkReferences, setCheckReferences] = useState(() => browserStorage.getItem(REFERENCE_CHECKS) !== 'off');
   useEffect(() => {
     const syncReferences = (event: StorageEvent) => {
@@ -234,11 +235,12 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
               <ChipSelect label={t('Language')} value={choice} onChange={value => setLanguage(value as LanguageChoice)} options={[{ value: 'system', label: t('Browser default ({language})', { language: browserName }) }, ...LANGUAGES.map(item => ({ value: item.id, label: item.name }))]}/>
             </div>
             <ModelDefaultSettings {...modelDefaults} singleAgent={singleAgent}/>
-            {window.papilotDesktop?.openEnvironment && <div className="settings-row settings-choice">
-              <div className="settings-text"><span className="settings-name">{t('Environment')}</span>{environment && <p>{environment}</p>}</div>
-              <button type="button" onClick={() => void openDesktopEnvironment()}>{t('Change…')}</button>
+            {window.papilotDesktop?.platform === 'win32' && <div className="settings-row settings-choice">
+              <div className="settings-text"><span className="settings-name">{t('Environment')}</span><p>{environment || 'Windows / WSL'}</p></div>
+              <button type="button" onClick={() => void window.papilotDesktop?.openEnvironment?.()}>{t('Change…')}</button>
             </div>}
           </section>
+          {workspace && <WorkspaceSettings {...workspace}/>}
         </div>}
         {resolvedPage === 'connect' && connect && !hosted && <ConnectSettings connect={connect.state} api={connect.api} onChanged={connect.onChanged} onOpenAccount={() => goTo('connect-account')}/>}
         {resolvedPage === 'connect-account' && connect && !hosted && <AccountSettingsPage connect={connect.state} api={connect.api} onChanged={connect.onChanged} onBack={() => goTo('connect')}/>}

@@ -2,6 +2,7 @@ import {
   Fragment,
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -41,6 +42,7 @@ const stateRoute = (round?: number | null) => {
 import { EFFECTS_EVENT, EFFECTS_STORAGE, readExpandedEffects } from "./effect-preferences.ts";
 import { LAYOUT_STORAGE, readLayout, saveLayout, type ReviewLayout } from "./layout-preference.ts";
 import { holdReader } from "./reader-handoff.ts";
+import type { PdfReaderCrop } from "./pdf-reader.ts";
 import { language, locale, t, tn, withLanguage } from "./i18n.ts";
 import {
   ConfirmReferences,
@@ -51,7 +53,7 @@ import {
 } from "./references.tsx";
 import { bindingLabel, readShortcuts, resolveShortcuts, shortcutAction, SHORTCUT_EVENT, SHORTCUT_STORAGE } from "./shortcuts.ts";
 import { sendsMessage } from "./send-key.ts";
-import { CURRENT_CHANGE_EVENT, DECIDE_EVENT, OPEN_SOURCE_EVENT, RETRY_COMPARISON_EVENT, REVIEW_CHANGES_EVENT, SELECT_SOURCE_EVENT, SOURCE_SAVED_EVENT, UNDO_EVENT, type CurrentChange, type DecideChange, type OpenSource, type ReviewChanges, type SelectSource, type SourceSaved } from "./review-events.ts";
+import { CURRENT_CHANGE_EVENT, DECIDE_EVENT, OPEN_SOURCE_EVENT, RETRY_COMPARISON_EVENT, REVIEW_ACTION_EVENT, REVIEW_CHANGES_EVENT, SELECT_SOURCE_EVENT, SOURCE_SAVED_EVENT, UNDO_EVENT, type CurrentChange, type DecideChange, type OpenSource, type ReviewAction, type ReviewChanges, type SelectSource, type SourceSaved } from "./review-events.ts";
 import { DecisionQueue, Unreachable, reviewResponseError, withQueued, type QueuedDecision } from "./decision-queue.ts";
 import {
   STATE,
@@ -113,7 +115,7 @@ type Composer = {
 };
 // A decision shown at once and confirmed later: the change it was made on,
 // the toast for the review it completed, and a comment's stored draft.
-type Queued = QueuedDecision & { kind: Kind; stop: number; done: string; noteKey?: string; draft?: string };
+type Queued = QueuedDecision & { kind: Kind; stop: number; done: string; noteKey?: string; draft?: string; hadFocus?: boolean; focusToken?: number };
 const actionId = () =>
   crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(20)), byte => byte.toString(16).padStart(2, '0')).join('');
 function readStorage<T>(key: string, fallback: T): T {
@@ -266,6 +268,8 @@ export function ReviewApp({
     // How the current change was reached, for the workspace: picked by the
     // author, followed while scrolling, or asked for from the source editor.
     reached = useRef<CurrentChange["from"]>("scroll"),
+    interactionToken = useRef(0),
+    programmaticFocus = useRef(false),
     snapshot = useRef({ state, detail: publishedDetail, busy, composer, current, open: openSource }),
     // Polls again at once, after the last queued decision is confirmed.
     pollNow = useRef(() => {}),
@@ -374,9 +378,13 @@ export function ReviewApp({
     return () => query.removeEventListener("change", changed);
   }, []);
   const [compareUnavailable, setCompareUnavailable] = useState(false);
+  const [pdfCrop, setPdfCrop] = useState<PdfReaderCrop>([0, 0, 1, 1]);
+  const applyPdfCrop = useCallback((next: PdfReaderCrop) => {
+    setPdfCrop((previous) => previous.every((value, index) => value === next[index]) ? previous : next);
+  }, []);
   // Side by side, the author may deselect every change.
   const nothingSelected = useRef(false);
-  const selectUnitHandler = useRef<(stop: number, unit?: string) => void>(() => {});
+  const selectUnitHandler = useRef<(stop: number, unit?: string, scroll?: boolean) => void>(() => {});
   useEffect(() => {
     const changed = (event: Event) => setNoteFocus((event as CustomEvent).detail || null);
     const groupsChanged = (event: Event) => {
@@ -393,8 +401,8 @@ export function ReviewApp({
       if (transition) { setComposer(null); setConfirm(null); setOpenSource(new Set()); }
     };
     const pickUnit = (event: Event) => {
-      const detail = (event as CustomEvent<{ stop: number; unit?: string }>).detail;
-      if (detail && Number.isInteger(detail.stop)) selectUnitHandler.current(detail.stop, detail.unit);
+      const detail = (event as CustomEvent<{ stop: number; unit?: string; scroll?: boolean }>).detail;
+      if (detail && Number.isInteger(detail.stop)) selectUnitHandler.current(detail.stop, detail.unit, detail.scroll);
     };
     window.addEventListener("papilot:option-preview", preview);
     window.addEventListener("papilot:note-focus", changed);
@@ -581,9 +589,23 @@ export function ReviewApp({
     if (!response.ok) throw reviewResponseError(response.status, value.error || `HTTP ${response.status}`);
     return value as T;
   }
-  function select(index: number, scroll = true) {
+  useEffect(() => {
+    const bumpFocus = () => { if (!programmaticFocus.current) interactionToken.current++; };
+    const bumpPointer = () => { interactionToken.current++; };
+    document.addEventListener("focusin", bumpFocus, true);
+    document.addEventListener("pointerdown", bumpPointer, true);
+    return () => {
+      document.removeEventListener("focusin", bumpFocus, true);
+      document.removeEventListener("pointerdown", bumpPointer, true);
+    };
+  }, []);
+  function isEditableFocused() {
+    const active = document.activeElement;
+    return active instanceof HTMLElement && (active.matches("input,textarea,select") || active.isContentEditable);
+  }
+  function select(index: number, scroll = true, focus = true, guardToken?: number) {
     if (index < 0 || index >= stops.length) return;
-    if (scroll && reached.current !== "source") reached.current = "pick";
+    if (scroll && reached.current !== "source" && reached.current !== "advance") reached.current = "pick";
     if (scroll) returning.current = null;
     setCurrent(index);
     store(placeKey, {
@@ -597,7 +619,11 @@ export function ReviewApp({
           `[data-stop="${index}"]`,
         );
         if (article) reveal(article, "smooth");
-        article?.focus({ preventScroll: true });
+        if (!focus || !article) return;
+        if (guardToken !== undefined && (!document.hasFocus() || interactionToken.current !== guardToken || isEditableFocused())) return;
+        programmaticFocus.current = true;
+        try { article.focus({ preventScroll: true }); }
+        finally { programmaticFocus.current = false; }
       });
     }
   }
@@ -669,7 +695,7 @@ export function ReviewApp({
       const request = (event as CustomEvent<DecideChange & { again?: boolean }>).detail, { round, changes: ids, action } = request;
       if (detail?.round !== round || !["accept", "reject", "comment"].includes(action)) return;
       const kind = action as Kind;
-      if (kind !== "comment") { void decide(kind, targets(ids, kind)); return; }
+      if (kind !== "comment") { void decide(kind, targets(ids, kind), "", false, false); return; }
       // A comment belongs to its card, which becomes current first.
       const index = stops.findIndex((stop) => stop.units.some((id) => ids.includes(id)));
       if (index >= 0 && index !== current && !request.again) {
@@ -719,7 +745,7 @@ export function ReviewApp({
       // Only a line in or right beside a change has one.
       if (best < 0 || distance > 1 || best === current) return;
       reached.current = "source";
-      select(best);
+      select(best, true, false);
     };
     window.addEventListener(SELECT_SOURCE_EVENT, choose);
     return () => window.removeEventListener(SELECT_SOURCE_EVENT, choose);
@@ -1140,12 +1166,17 @@ export function ReviewApp({
         .then((value) => setOptionBlocks((prev) => ({ ...prev, [key]: value })), () => {});
     }
   }, [detail, placed, variants, changes, live, previewing, building]);
-  // Clear stale selectedUnit if its unit disappeared or its block resolved.
+  const fullPaper = Boolean(detail?.pdf) && !detail?.sourceOnly && !detail?.rendering && placeable(placed),
+    paperView = fullPaper && !paperUnavailable,
+    canCompare = paperView && Boolean(detail?.pdfBefore) && !compareUnavailable && !phoneDock && !narrow,
+    compare = canCompare && chosenLayout === "side-by-side";
+  // Clear stale selectedUnit if its unit disappeared, its block resolved, or
+  // side-by-side mode is shown (which has no per-unit chip selector).
   const multiUnitAt = (index: number) => {
     const meta = blockUnitStatic.get(index),
       block = placed[index]?.block,
       stop = stops[index];
-    if (!meta || !block || !stop || block.waiting || focused) return null;
+    if (compare || !meta || !block || !stop || block.waiting || focused) return null;
     const status = stopState(block.units, decisions),
       reviewed = !pendingUnits(stop, decisions).length,
       expanded = browsing || index === linkedChange || block.units.some((id) => again.has(id)),
@@ -1184,16 +1215,21 @@ export function ReviewApp({
     if (!meta || !meta.subUnits.includes(selectedUnit.unit)) {
       setSelectedUnit(null);
     }
-  }, [selectedUnit, blockUnitStatic, stops, decisions, changes, history, linkedChange, mixedPreviews]);
+  }, [selectedUnit, compare, blockUnitStatic, stops, decisions, changes, history, linkedChange, mixedPreviews]);
   const unitActionRefs = useRef({ current, composer, select });
   unitActionRefs.current = { current, composer, select };
-  selectUnitHandler.current = (stop, unit) => {
+  selectUnitHandler.current = (stop, unit, scroll = true) => {
     if (stop < 0 || stop >= stops.length) return;
+    window.dispatchEvent(new CustomEvent<ReviewAction>(REVIEW_ACTION_EVENT, { detail: { kind: "unit" } }));
     reached.current = "pick";
-    select(stop, true);
+    select(stop, scroll);
+    if (!scroll) {
+      returning.current = null;
+      scrollUntil.current = Date.now() + 300;
+    }
     const meta = blockUnitStatic.get(stop);
     const resolved = unit ? (meta?.unitToGroup.get(unit) ?? unit) : undefined;
-    if (resolved && meta?.subUnits.includes(resolved)) {
+    if (!compare && resolved && meta?.subUnits.includes(resolved)) {
       setSelectedUnit({ stop, unit: resolved });
     }
   };
@@ -1222,6 +1258,7 @@ export function ReviewApp({
         reached.current = "pick";
         live.select(stop, false);
       }
+      window.dispatchEvent(new CustomEvent<ReviewAction>(REVIEW_ACTION_EVENT, { detail: { kind: "unit" } }));
       setSelectedUnit({ stop, unit, side });
     },
     [],
@@ -1237,6 +1274,7 @@ export function ReviewApp({
     chosen = targets(stops[current]?.units ?? [], kind),
     body = "",
     confirmed = false,
+    focusAfter = true,
   ): Promise<boolean> {
     // A comment written while a newer round arrived goes out on the round it
     // was written on: the server carries it to the same change there.
@@ -1257,7 +1295,7 @@ export function ReviewApp({
       }
     }
     // The review moves on at once; the server confirms decisions in order.
-    const entry: Queued = { id: actionId(), kind, round: detail.round, changes: chosen, body, stop: current, done: "", ...(kind === "reject" && focused && noteFocus?.key ? { noteKey: noteFocus.key } : {}) };
+    const entry: Queued = { id: actionId(), kind, round: detail.round, changes: chosen, body, stop: current, done: "", hadFocus: focusAfter && document.hasFocus(), focusToken: interactionToken.current, ...(kind === "reject" && focused && noteFocus?.key ? { noteKey: noteFocus.key } : {}) };
     // A comment's draft stays stored until the server has the comment.
     if (kind === "comment" && composer) {
       entry.draft = composer.key;
@@ -1270,6 +1308,7 @@ export function ReviewApp({
         ? (kind === "accept" ? t("All changes are staged.") : "")
         : focused ? t("Review complete") : t("All changes reviewed. Your decisions are saved.");
     epoch.current++;
+    window.dispatchEvent(new CustomEvent<ReviewAction>(REVIEW_ACTION_EVENT, { detail: { kind } }));
     queue.current!.push(entry);
     setQueued(queue.current!.pending);
     setSettling(true);
@@ -1291,7 +1330,7 @@ export function ReviewApp({
       ].find((id) => id !== activeUnit && stopState(currentMeta.groupMembers.get(id) ?? [id], after) === "pending");
       setSelectedUnit(nextUnit ? { stop: current, unit: nextUnit } : null);
     }
-    if (target >= 0 && target !== current) select(target);
+    if (target >= 0 && target !== current) { reached.current = "advance"; select(target, true, focusAfter); }
     if (target < 0 && !browsing) setCurrent(-1);
     return true;
   }
@@ -1327,7 +1366,10 @@ export function ReviewApp({
         : error.message;
       setToast(message);
       // Back to the change whose decision failed, still undecided.
-      if (entry.round === snapshot.current.detail?.round && stops[entry.stop]) select(entry.stop);
+      if (entry.round === snapshot.current.detail?.round && stops[entry.stop]) {
+        reached.current = "advance";
+        select(entry.stop, true, Boolean(entry.hadFocus), entry.focusToken);
+      }
       if (entry.kind === "comment" && entry.draft && !snapshot.current.composer) { setDraft(entry.body); setComposer({ changes: entry.changes, stop: entry.stop, key: entry.draft }); }
       pollNow.current();
     },
@@ -1339,16 +1381,20 @@ export function ReviewApp({
       return;
     // The latest decision has not been sent yet: it is simply dropped, and
     // nothing reaches the server or compiles.
+    const shouldFocus = document.hasFocus();
+    const token = interactionToken.current;
     const withdrawn = queue.current!.withdraw();
     if (withdrawn) {
+      window.dispatchEvent(new CustomEvent<ReviewAction>(REVIEW_ACTION_EVENT, { detail: { kind: "undo" } }));
       epoch.current++;
       setQueued(queue.current!.pending);
       if (withdrawn.draft) store(withdrawn.draft, withdrawn.body);
       setHistory(false);
-      if (withdrawn.round === detail?.round && stops[withdrawn.stop]) select(withdrawn.stop);
+      if (withdrawn.round === detail?.round && stops[withdrawn.stop]) { reached.current = "advance"; select(withdrawn.stop, true, shouldFocus, token); }
       setToast(changes ? t("Revert undone. The changes are back in your files.") : t("Last decision undone. The restored changes need review again."));
       return;
     }
+    window.dispatchEvent(new CustomEvent<ReviewAction>(REVIEW_ACTION_EVENT, { detail: { kind: "undo" } }));
     epoch.current++;
     setBusy(true);
     snapshot.current.busy = true;
@@ -1376,7 +1422,7 @@ export function ReviewApp({
         s.units.some((id) => next.restored.includes(id)),
       );
       setHistory(false);
-      if (target >= 0) select(target);
+      if (target >= 0) { reached.current = "advance"; select(target, true, shouldFocus, token); }
       setToast(
         changes
           ? t("Revert undone. The changes are back in your files.")
@@ -1469,10 +1515,11 @@ export function ReviewApp({
   }
   async function copy(index: number) {
     if (!detail || !state) return;
-    // Only text selected in this change describes it.
+    // Only text selected in this change describes it; side by side, text
+    // selected on either compared page describes it too.
     const selection = window.getSelection(),
-      change = document.querySelector(`.change[data-stop="${index}"]`),
-      selected = selection && change?.contains(selection.anchorNode) && change.contains(selection.focusNode) ? selection.toString().trim() : "",
+      container = document.querySelector(`.change[data-stop="${index}"]`) ?? (compare ? document.querySelector(".compare") : null),
+      selected = selection && container?.contains(selection.anchorNode) && container.contains(selection.focusNode) ? selection.toString().trim() : "",
       known = stops[index].units.map((id) => units.get(id)!).filter(Boolean);
     const reference = copyReference(
       state.title,
@@ -1525,7 +1572,7 @@ export function ReviewApp({
       if (typing || help || confirm || window.getSelection()?.toString()) return;
       if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "z") {
         event.preventDefault();
-        void undo();
+        if (!event.repeat) void undo();
         return;
       }
       if (composer) return;
@@ -1544,6 +1591,7 @@ export function ReviewApp({
           const nextPos = pos + (event.key === "ArrowRight" ? 1 : -1);
           if (nextPos >= 0 && nextPos < currentMeta.subUnits.length) {
             event.preventDefault();
+            window.dispatchEvent(new CustomEvent<ReviewAction>(REVIEW_ACTION_EVENT, { detail: { kind: "unit" } }));
             setSelectedUnit({ stop: current, unit: currentMeta.subUnits[nextPos] });
             return;
           }
@@ -1585,18 +1633,22 @@ export function ReviewApp({
           void decideUnit("reject", current, focusedUnit, currentMeta.subUnits);
         else void decide("reject");
       } else if (action === 'comment') beginComposer(activeUnitGroup ? targets(activeUnitGroup, "comment") : undefined);
-      else if (action === 'next')
+      else if (action === 'next') {
+        window.dispatchEvent(new CustomEvent<ReviewAction>(REVIEW_ACTION_EVENT, { detail: { kind: "next" } }));
         select(adjacent(current, 1));
-      else if (action === 'previous')
+      } else if (action === 'previous') {
+        window.dispatchEvent(new CustomEvent<ReviewAction>(REVIEW_ACTION_EVENT, { detail: { kind: "previous" } }));
         select(adjacent(current, -1));
-      else if (action === 'pending') select(nextPending(stops, decisions, current, focused));
-      else if (action === 'source') toggleSource(current);
+      } else if (action === 'pending') {
+        window.dispatchEvent(new CustomEvent<ReviewAction>(REVIEW_ACTION_EVENT, { detail: { kind: "pending" } }));
+        select(nextPending(stops, decisions, current, focused));
+      } else if (action === 'source') toggleSource(current);
       else if (action === 'undo') void undo();
       else if (action === 'help') showHelp();
     };
     window.addEventListener("keydown", listener);
     return () => window.removeEventListener("keydown", listener);
-  }, [state, queued, detail, current, busy, composer, draft, help, confirm, history, shortcuts, noteFocus, noteGroups, selectedUnit, optionPreview]);
+  }, [state, queued, detail, current, busy, composer, draft, help, confirm, history, shortcuts, noteFocus, noteGroups, selectedUnit, optionPreview, compare]);
   function onScroll() {
     if (
       !paper.current ||
@@ -1642,11 +1694,18 @@ export function ReviewApp({
         previewing &&
           optionPreview?.key &&
           units.some((id) => !optionPreview.units?.length || optionPreview.units.includes(id)),
-      );
+      ),
+      optionUnits =
+        optionActive && optionPreview?.units?.length
+          ? [...new Set(optionPreview.units)]
+          : units;
     const renderDecisionButtons = (list: Kind[]) =>
       list.map((kind) => {
         const keys = shortcuts[kind === "unstage" ? "accept" : kind],
-          count = targets(units, kind).length,
+          count =
+            optionActive && optionPreview?.units?.length
+              ? optionUnits.length
+              : targets(units, kind).length,
           rawHostLock = lockOf(state, kind),
           lock = optionActive ? (rawHostLock ? t(rawHostLock) : null) : actionLock(kind),
           optionDisabled = optionActive
@@ -1663,7 +1722,7 @@ export function ReviewApp({
             title={
               lock ||
               [
-                label(kind) + (!focusedUnit && count > 1 && kind !== "comment" ? ` (${count})` : ""),
+                label(kind) + ((!focusedUnit || optionActive) && count > 1 && kind !== "comment" ? ` (${count})` : ""),
                 keys.map(bindingLabel).join(" / "),
               ]
                 .filter(Boolean)
@@ -1689,7 +1748,7 @@ export function ReviewApp({
             }}
           >
             {label(kind)}
-            {!focusedUnit && count > 1 && kind !== "comment" ? ` (${count})` : ""}
+            {(!focusedUnit || optionActive) && count > 1 && kind !== "comment" ? ` (${count})` : ""}
           </button>
         );
       });
@@ -2101,8 +2160,13 @@ export function ReviewApp({
         data-state={status}
         data-resolved={resolved}
         tabIndex={-1}
-        onClick={() => {
+        onClick={(event) => {
           if (!block.units.some(inFocus) || composer || (!expanded && reviewed)) return;
+          if (window.getSelection()?.toString()) return;
+          const target = event.target instanceof Element ? event.target : null;
+          if (target?.closest('.review-note-layer, .review-note-tag, .review-region-capture, .review-point-capture, .review-select-menu, .review-comment')) return;
+          if (document.documentElement.dataset.reviewTool === "magic" && target?.closest(".pdf-strip")) return;
+          window.dispatchEvent(new CustomEvent<ReviewAction>(REVIEW_ACTION_EVENT, { detail: { kind: "pick" } }));
           reached.current = "pick";
           if (index !== current) select(index, false);
           else announce(index, defaultUnitAt(index));
@@ -2466,10 +2530,6 @@ export function ReviewApp({
   // not placed again on every render.
   const compareChanges = useMemo(() => placed.map(compareChange),
     [placed, previewing, optionPreview, optionBlocks, variants, decisions, mixedPreviews, changes, history, stops, detail]);
-  const fullPaper = Boolean(detail?.pdf) && !detail?.sourceOnly && !detail?.rendering && placeable(placed),
-    paperView = fullPaper && !paperUnavailable,
-    canCompare = paperView && Boolean(detail?.pdfBefore) && !compareUnavailable && !phoneDock && !narrow,
-    compare = canCompare && chosenLayout === "side-by-side";
   useEffect(() => { setCompareUnavailable(false); }, [detail?.round, detail?.pdfBefore]);
   // Switching layouts hands the workspace's page controls from one view's
   // reader to the other's without clearing them; a new round still clears
@@ -3042,16 +3102,20 @@ export function ReviewApp({
                       restorePlace={linkedChange < 0}
                       before={detail.pdfBefore!}
                       after={detail.pdf!}
+                      beforeSvg={detail.pdfBeforeSvg}
+                      afterSvg={detail.pdfSvg}
                       resource={resource}
                       files=""
                       changes={compareChanges}
                       current={current}
                       states={(at) => stopState(stops[at]?.units ?? [], decisions)}
                       controls={(at) => actionBar(at, true)}
-                      onSelect={(at) => { if (!composer && at !== current) { reached.current = "pick"; select(at, false); } }}
+                      onSelect={(at) => { if (!composer && at !== current) { window.dispatchEvent(new CustomEvent<ReviewAction>(REVIEW_ACTION_EVENT, { detail: { kind: "pick" } })); reached.current = "pick"; select(at, false); } }}
                       onDeselected={(value) => { nothingSelected.current = value; }}
                       scrollRoot={paper}
                       readingPlace={`${placeKey}:compare:${detail.round}`}
+                      crop={pdfCrop}
+                      onCrop={applyPdfCrop}
                       onReady={(restored) => {
                         if (restored) return;
                         const article = paper.current?.querySelector<HTMLElement>(`[data-stop="${snapshot.current.current}"]`);
@@ -3074,6 +3138,8 @@ export function ReviewApp({
                   scrollRoot={paper}
                   place={`${placeKey}:pdf:${detail.round}`}
                   restorePlace={linkedChange < 0}
+                  crop={pdfCrop}
+                  onCrop={applyPdfCrop}
                   onReady={restored => {
                     if (restored) return;
                     const article = paper.current?.querySelector<HTMLElement>(
@@ -3160,7 +3226,10 @@ export function ReviewApp({
           decisions={decisions}
           current={current}
           disabled={Boolean(composer)}
-          onSelect={select}
+          onSelect={(index) => {
+            window.dispatchEvent(new CustomEvent<ReviewAction>(REVIEW_ACTION_EVENT, { detail: { kind: "pick" } }));
+            select(index);
+          }}
         />
       </div>
       {composer && (

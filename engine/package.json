@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
+    "build:svg-wasm": "cargo build --manifest-path wasm/hayro-svg/Cargo.toml --target wasm32-unknown-unknown --release && node -e \"require('node:fs').copyFileSync('wasm/hayro-svg/target/wasm32-unknown-unknown/release/hayro_svg_wasm.wasm', 'src/render/hayro-svg.wasm')\" && node wasm/hayro-svg/collect-notices.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node ../scripts/with-test-worktrees.mjs test:unit",
     "test:unit": "vitest run",
@@ -20,6 +21,7 @@
     "format": "prettier --write src tests scripts examples/demo.ts *.ts *.json"
   },
   "dependencies": {
+    "@embedpdf/pdfium": "2.15.1",
     "@fastify/compress": "^9.3.1",
     "@fastify/static": "^10.1.11",
     "commander": "^15.1.0",
@@ -27,7 +29,6 @@
     "diff": "^9.0.0",
     "fastify": "^5.12.8",
     "katex": "^0.19.1",
-    "mupdf": "1.28.6",
     "proper-lockfile": "^4.1.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -45,6 +46,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "fast-check": "^4.11.0",
+    "pdf-lib": "1.17.1",
     "pdfjs-dist": "^6.5.438",
     "prettier": "^3.10.2",
     "typescript": "^7.0.2",

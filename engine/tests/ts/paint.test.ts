@@ -1,3 +1,4 @@
+import { pdfBytes, type Resources } from "../pdf.ts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,43 +8,13 @@ import { Strips } from "../../src/render/inline.ts";
 import { changesOf, shownBy, renderPlace } from "../../src/render/effects.ts";
 import type { Build } from "../../src/render/locate.ts";
 import { afterEach, expect, it } from "vitest";
-import { mupdf, PdfDocument } from "../../src/render/pdf.ts";
+import { PdfDocument } from "../../src/render/pdf.ts";
 import { paintChanges } from "../../src/render/paint.ts";
 const documents: PdfDocument[] = [];
-function collectPdfObjects(value: unknown, out = new Set<mupdf.PDFObject>()) {
-  if (value instanceof mupdf.PDFObject) out.add(value);
-  else if (value && typeof value === "object")
-    for (const child of Object.values(value)) collectPdfObjects(child, out);
-  return out;
-}
-function pdf(
-  content: string,
-  resources:
-    | Record<string, unknown>
-    | ((doc: mupdf.PDFDocument) => Record<string, unknown>) = {},
-) {
-  const doc = new mupdf.PDFDocument(),
-    font = new mupdf.Font("Helvetica"),
-    ref = doc.addSimpleFont(font),
-    extra = typeof resources === "function" ? resources(doc) : resources,
-    page = doc.addPage(
-      [0, 0, 300, 300],
-      0,
-      {
-        Font: { F: ref },
-        ...extra,
-      },
-      content,
-    );
-  doc.insertPage(-1, page);
-  page.destroy();
-  const buffer = doc.saveToBuffer("");
-  const value = new PdfDocument(buffer.asUint8Array());
-  buffer.destroy();
-  for (const obj of collectPdfObjects(extra)) obj.destroy();
-  ref.destroy();
-  font.destroy();
-  doc.destroy();
+function pdf(content: string, resources?: Resources) {
+  const value = new PdfDocument(
+    pdfBytes([content], [300, 300], "Helvetica", resources),
+  );
   documents.push(value);
   return value;
 }
@@ -134,17 +105,18 @@ it.each([
 it("detects changed pixels in an image and ignores unchanged image translations", () => {
   const image = (blue: boolean, shift = 0) =>
     pdf(`q 50 0 0 40 ${40 + shift} 100 cm /Im Do Q`, (doc) => {
-      const pixmap = new mupdf.Pixmap(
-        mupdf.ColorSpace.DeviceRGB,
-        [0, 0, 2, 2],
-        false,
+      const pixels = new Uint8Array(12).fill(255);
+      pixels.set(blue ? [0, 0, 255] : [255, 0, 0]);
+      const ref = doc.register(
+        doc.stream(pixels, {
+          Type: "XObject",
+          Subtype: "Image",
+          Width: 2,
+          Height: 2,
+          ColorSpace: "DeviceRGB",
+          BitsPerComponent: 8,
+        }),
       );
-      pixmap.clear(255);
-      pixmap.getPixels().set(blue ? [0, 0, 255] : [255, 0, 0]);
-      const image = new mupdf.Image(pixmap),
-        ref = doc.addImage(image);
-      image.destroy();
-      pixmap.destroy();
       return { XObject: { Im: ref } };
     });
   expect(paintChanges(image(false), image(true))).toHaveLength(1);
@@ -153,13 +125,15 @@ it("detects changed pixels in an image and ignores unchanged image translations"
 it("respects transparent groups and zero alpha without discarding their operations", () => {
   const group = (content: string, alpha: number) =>
     pdf("/G gs /Form Do", (doc) => {
-      const form = doc.addStream(content, {
-        Type: "XObject",
-        Subtype: "Form",
-        BBox: [0, 0, 300, 300],
-        Resources: {},
-        Group: { S: "Transparency", CS: "DeviceRGB", I: true },
-      });
+      const form = doc.register(
+        doc.stream(content, {
+          Type: "XObject",
+          Subtype: "Form",
+          BBox: [0, 0, 300, 300],
+          Resources: {},
+          Group: { S: "Transparency", CS: "DeviceRGB", I: true },
+        }),
+      );
       return {
         XObject: { Form: form },
         ExtGState: { G: { ca: alpha, CA: alpha } },
@@ -187,13 +161,15 @@ it("finds a changed clip but ignores paint outside an unchanged clip", () => {
 it("compares final soft-mask coverage and suppresses fully masked paint changes", () => {
   const masked = (content: string, coverage: number) =>
     pdf("/G gs " + content, (doc) => {
-      const mask = doc.addStream(`${coverage} g 0 0 300 300 re f`, {
-        Type: "XObject",
-        Subtype: "Form",
-        BBox: [0, 0, 300, 300],
-        Resources: {},
-        Group: { S: "Transparency", CS: "DeviceRGB", I: true },
-      });
+      const mask = doc.register(
+        doc.stream(`${coverage} g 0 0 300 300 re f`, {
+          Type: "XObject",
+          Subtype: "Form",
+          BBox: [0, 0, 300, 300],
+          Resources: {},
+          Group: { S: "Transparency", CS: "DeviceRGB", I: true },
+        }),
+      );
       return { ExtGState: { G: { SMask: { S: "Luminosity", G: mask } } } };
     });
   expect(paintChanges(masked(red, 1), masked(blue, 1))).toHaveLength(1);
@@ -339,8 +315,9 @@ it.each([20, 290])(
       expect((image.left ?? 0) + image.width).toBeGreaterThanOrEqual(5 + width);
       const svg = fs.readFileSync(path.join(folder, image.src), "utf8");
       expect(svg).toContain(
-        'viewBox="0 0 ' + image.width + " " + image.height + '"',
+        `viewBox="${image.left ?? 0} ${image.top ?? 0} ${image.width} ${image.height}"`,
       );
+      expect(svg).toContain(`width="${image.width}" height="${image.height}"`);
       const pixels = next
         .page(0)
         .raster(
@@ -462,18 +439,22 @@ it("lets independently clipped PDF coordinate frames reflow separately", () => {
   const forms = (dy: number) =>
     pdf(`q 1 0 0 1 0 ${dy} cm /A Do Q /B Do`, (doc) => ({
       XObject: {
-        A: doc.addStream("1 0 0 rg 40 100 40 20 re f", {
-          Type: "XObject",
-          Subtype: "Form",
-          BBox: [35, 95, 85, 125],
-          Resources: {},
-        }),
-        B: doc.addStream("0 0 1 rg 180 100 40 20 re f", {
-          Type: "XObject",
-          Subtype: "Form",
-          BBox: [175, 95, 225, 125],
-          Resources: {},
-        }),
+        A: doc.register(
+          doc.stream("1 0 0 rg 40 100 40 20 re f", {
+            Type: "XObject",
+            Subtype: "Form",
+            BBox: [35, 95, 85, 125],
+            Resources: {},
+          }),
+        ),
+        B: doc.register(
+          doc.stream("0 0 1 rg 180 100 40 20 re f", {
+            Type: "XObject",
+            Subtype: "Form",
+            BBox: [175, 95, 225, 125],
+            Resources: {},
+          }),
+        ),
       },
     }));
   expect(paintChanges(forms(0), forms(20))).toEqual([]);

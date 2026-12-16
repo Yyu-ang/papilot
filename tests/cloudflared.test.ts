@@ -21,6 +21,19 @@ import { CloudflaredSupervisor, installCloudflaredBinary, resolveCloudflaredBina
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+// In the disposable backend, pause after the OS starts the detached child
+// but before spawn returns. The test kills the backend as soon as the target
+// writes its PID. The backend cannot help register the target in this window.
+const pauseOnSpawn = (argument: '--version' | 'tunnel') => `
+  import { ChildProcess } from 'node:child_process';
+  const start = ChildProcess.prototype.spawn;
+  ChildProcess.prototype.spawn = function (options) {
+    const result = start.call(this, options);
+    if (this.pid && options.args.includes(${JSON.stringify(argument)})) process.kill(process.pid, 'SIGSTOP');
+    return result;
+  };
+`;
+
 function normalizeTestPath(filePath: string): string {
   const resolved = path.resolve(filePath);
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
@@ -104,7 +117,7 @@ test('resolveCloudflaredBinary prioritizes override > managed > bundled > PATH a
   const fallbackPathBin = makeFakeCloudflared(fallbackPathDir, { version: '2026.8.2' });
 
   // 1. Bundled binary is discovered when usable and no override/managed exists.
-  const fromBundled = resolveCloudflaredBinary(dataDir, {
+  const fromBundled = await resolveCloudflaredBinary(dataDir, {
     PATH: fallbackPathDir,
     PAPILOT_BUNDLED_CLOUDFLARED_PATH: bundledBin,
   });
@@ -125,7 +138,7 @@ test('resolveCloudflaredBinary prioritizes override > managed > bundled > PATH a
     ...(process.platform !== 'win32' ? [nonExecBundled] : []),
   ];
   for (const candidate of unusableCandidates) {
-    const res = resolveCloudflaredBinary(dataDir, {
+    const res = await resolveCloudflaredBinary(dataDir, {
       PATH: [brokenPathDir, fallbackPathDir].join(path.delimiter),
       PAPILOT_BUNDLED_CLOUDFLARED_PATH: candidate,
     });
@@ -139,7 +152,7 @@ test('resolveCloudflaredBinary prioritizes override > managed > bundled > PATH a
 
   // 3. Runnable binary with unrecognized version string still resolves with version: null.
   const customOutputBin = makeFakeCloudflared(path.join(tmp, 'custom-ver'), { rawOutput: 'custom-dev-build' });
-  const customRes = resolveCloudflaredBinary(dataDir, {
+  const customRes = await resolveCloudflaredBinary(dataDir, {
     PATH: fallbackPathDir,
     PAPILOT_BUNDLED_CLOUDFLARED_PATH: customOutputBin,
   });
@@ -150,7 +163,7 @@ test('resolveCloudflaredBinary prioritizes override > managed > bundled > PATH a
   }
 
   // 4. Supplied env.PATH is honored without mutating process.env.PATH (including skipping earlier broken PATH entries).
-  const fromEnvPath = resolveCloudflaredBinary(dataDir, { PATH: [brokenPathDir, fallbackPathDir].join(path.delimiter) });
+  const fromEnvPath = await resolveCloudflaredBinary(dataDir, { PATH: [brokenPathDir, fallbackPathDir].join(path.delimiter) });
   assert.equal(fromEnvPath.available, true);
   if (fromEnvPath.available) {
     assert.equal(fromEnvPath.source, 'path');
@@ -160,7 +173,7 @@ test('resolveCloudflaredBinary prioritizes override > managed > bundled > PATH a
 
   // 5. Unusable managed binary does NOT shadow a working bundled binary.
   writeManagedCandidate(dataDir, { executable: false });
-  const fallbackToBundled = resolveCloudflaredBinary(dataDir, {
+  const fallbackToBundled = await resolveCloudflaredBinary(dataDir, {
     PATH: fallbackPathDir,
     PAPILOT_BUNDLED_CLOUDFLARED_PATH: bundledBin,
   });
@@ -172,7 +185,7 @@ test('resolveCloudflaredBinary prioritizes override > managed > bundled > PATH a
 
   // 6. Usable managed binary beats bundled binary.
   const managedPath = writeManagedCandidate(dataDir, { version: '2026.11.0', executable: true });
-  const fromManaged = resolveCloudflaredBinary(dataDir, {
+  const fromManaged = await resolveCloudflaredBinary(dataDir, {
     PATH: fallbackPathDir,
     PAPILOT_BUNDLED_CLOUDFLARED_PATH: bundledBin,
   });
@@ -184,7 +197,7 @@ test('resolveCloudflaredBinary prioritizes override > managed > bundled > PATH a
 
   // 7. Explicit override preserves precedence: unusable override reports actionable error and marks
   //    supported: false so Connect does not trigger pointless repeated managed downloads.
-  const badOverride = resolveCloudflaredBinary(dataDir, {
+  const badOverride = await resolveCloudflaredBinary(dataDir, {
     PATH: fallbackPathDir,
     PAPILOT_CLOUDFLARED_PATH: bundledDir,
     PAPILOT_BUNDLED_CLOUDFLARED_PATH: bundledBin,
@@ -196,7 +209,7 @@ test('resolveCloudflaredBinary prioritizes override > managed > bundled > PATH a
   }
 
   // 8. Valid explicit override beats both managed and bundled binaries.
-  const fromOverride = resolveCloudflaredBinary(dataDir, {
+  const fromOverride = await resolveCloudflaredBinary(dataDir, {
     PATH: fallbackPathDir,
     PAPILOT_CLOUDFLARED_PATH: overrideBin,
     PAPILOT_BUNDLED_CLOUDFLARED_PATH: bundledBin,
@@ -225,7 +238,7 @@ test('resolveCloudflaredBinary prioritizes override > managed > bundled > PATH a
     let overrideProbeChildPid = 0;
     try {
       const startBundled = Date.now();
-      const fallbackAfterHang = resolveCloudflaredBinary(
+      const fallbackAfterHang = await resolveCloudflaredBinary(
         emptyDataDir,
         {
           PATH: fallbackPathDir,
@@ -250,7 +263,7 @@ test('resolveCloudflaredBinary prioritizes override > managed > bundled > PATH a
 
       fs.rmSync(probeChildPidFile, { force: true });
       const startOverride = Date.now();
-      const overrideAfterHang = resolveCloudflaredBinary(
+      const overrideAfterHang = await resolveCloudflaredBinary(
         emptyDataDir,
         {
           PATH: fallbackPathDir,
@@ -284,8 +297,8 @@ test('resolveCloudflaredBinary prioritizes override > managed > bundled > PATH a
     //             both the detached probe wrapper AND its child worker under /bin/sh and /bin/dash.
     const probeShells = ['/bin/sh', ...(fs.existsSync('/bin/dash') ? ['/bin/dash'] : [])];
     const cloudflaredUrl = pathToFileURL(path.join(REPO_ROOT, 'src', 'server', 'connect', 'cloudflared.ts')).href;
-    for (const posixShell of probeShells) {
-      const shellTag = path.basename(posixShell);
+    for (const posixShell of probeShells) for (const duringSpawn of [false, true]) {
+      const shellTag = path.basename(posixShell) + (duringSpawn ? '-during-spawn' : '');
       const probeDataDir = path.join(tmp, `data-probe-kill-${shellTag}`);
       const probeWrapperPidFile = path.join(tmp, `probe-kill-wrap-${shellTag}.pid`);
       const probeWorkerPidFile = path.join(tmp, `probe-kill-worker-${shellTag}.pid`);
@@ -303,7 +316,8 @@ test('resolveCloudflaredBinary prioritizes override > managed > bundled > PATH a
           '--import', 'tsx',
           '-e',
           `import { resolveCloudflaredBinary } from ${JSON.stringify(cloudflaredUrl)};
-           resolveCloudflaredBinary(${JSON.stringify(probeDataDir)}, { PAPILOT_CLOUDFLARED_PATH: ${JSON.stringify(probeBin)} }, { probeTimeoutMs: 10000, posixShell: ${JSON.stringify(posixShell)} });`,
+           ${duringSpawn ? pauseOnSpawn('--version') : ''}
+           await resolveCloudflaredBinary(${JSON.stringify(probeDataDir)}, { PAPILOT_CLOUDFLARED_PATH: ${JSON.stringify(probeBin)} }, { probeTimeoutMs: 10000, posixShell: ${JSON.stringify(posixShell)} });`,
         ],
         { detached: true, stdio: 'ignore' },
       );
@@ -334,6 +348,82 @@ test('resolveCloudflaredBinary prioritizes override > managed > bundled > PATH a
       }
     }
   }
+});
+
+test('a canceled check stops before scanning fallback paths', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-cf-cancel-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const controller = new AbortController();
+  const check = resolveCloudflaredBinary(dir, {
+    get PATH(): string { return assert.fail('a canceled check scanned PATH'); },
+  }, { signal: controller.signal });
+  controller.abort();
+  assert.equal((await check).available, false);
+});
+
+test('retry checks for a local installation after a missing result expires', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-cf-retry-'));
+  const binaryPath = path.join(dir, process.platform === 'win32' ? 'cloudflared.cmd' : 'cloudflared');
+  const supervisor = new CloudflaredSupervisor(dir, { env: { ...process.env, PAPILOT_CLOUDFLARED_PATH: binaryPath } });
+  t.after(async () => {
+    await supervisor.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  assert.equal((await supervisor.checkBinary())?.available, false);
+  makeFakeCloudflared(dir);
+  const later = Date.now() + 31_000;
+  t.mock.method(Date, 'now', () => later);
+  t.mock.method(https, 'get', () => assert.fail('the locally installed helper should avoid a download'));
+  const binary = await supervisor.installBinary();
+  assert.ok(binary.available);
+  assert.equal(binary.source, 'override');
+});
+
+test('a pending version check cannot start an unlinked connector or survive shutdown', async t => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-cf-startup-'));
+  const pidFile = path.join(tmp, 'probe.pid');
+  const release = path.join(tmp, 'release');
+  const script = path.join(tmp, 'probe.cjs');
+  const win = process.platform === 'win32';
+  const binary = path.join(tmp, win ? 'cloudflared.cmd' : 'cloudflared');
+  fs.writeFileSync(script, `
+    const fs = require('node:fs');
+    fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+    const timer = setInterval(() => {
+      if (!fs.existsSync(${JSON.stringify(release)})) return;
+      clearInterval(timer);
+      console.log('cloudflared version ${CLOUDFLARED_VERSION}');
+    }, 20);
+  `);
+  fs.writeFileSync(binary, win ? `@echo off\r\n"${process.execPath}" "${script}"\r\n`
+    : `#!/bin/sh\nexec "${process.execPath}" "${script}"\n`, { mode: 0o755 });
+  const supervisor = new CloudflaredSupervisor(tmp, { env: { ...process.env, PAPILOT_CLOUDFLARED_PATH: binary } });
+  t.after(async () => {
+    fs.writeFileSync(release, '');
+    await supervisor.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  const config = { providerKind: 'cloudflare_tunnel' as const, connectorToken: 'test-token', tunnelId: 't1', tunnelName: 'example' };
+  const start = supervisor.applyConfig(config);
+  assert.ok(await waitForPidFile(pidFile));
+  assert.equal(supervisor.status().state, 'starting');
+  const stop = supervisor.applyConfig(null);
+  fs.writeFileSync(release, '');
+  assert.equal((await start).pid, null, 'Unlink must supersede the pending launch');
+  assert.equal((await stop).state, 'disabled');
+  assert.equal(supervisor.status().cloudflared.available, true);
+
+  fs.rmSync(pidFile);
+  fs.rmSync(release);
+  const retry = supervisor.applyConfig(config);
+  const pid = await waitForPidFile(pidFile);
+  assert.ok(pid > 0, 'A fresh launch rechecks the cached executable');
+  await supervisor.close();
+  assert.equal((await retry).pid, null);
+  assert.equal(await waitForProcessExit(pid), true, 'Shutdown must terminate a pending version probe');
+  assert.equal(supervisor.status().cloudflared.available, true, 'Cancellation leaves the last checked status intact');
+  await assert.rejects(supervisor.installBinary(), { message: 'The server is shutting down.' });
 });
 
 test('resolveHttpsProxyForUrl handles HTTPS_PROXY, ALL_PROXY, IPv6, bracketed ports, and wildcard NO_PROXY rules', () => {
@@ -678,7 +768,7 @@ test('CloudflaredSupervisor terminates wrapper descendants, escalates SIGTERM-ig
         tunnelId: 'tun_stubborn',
         tunnelName: 'stubborn-test',
       });
-      assert.ok(status.state === 'starting' || status.state === 'connected');
+      assert.ok(status.state === 'starting' || status.state === 'connected', `Expected connector to start, got ${JSON.stringify(status)}`);
       workerPid = await waitForPidFile(pidFile);
       assert.ok(workerPid > 0);
       await supervisor.close();
@@ -826,11 +916,12 @@ test('CloudflaredSupervisor terminates wrapper descendants, escalates SIGTERM-ig
     for (const posixShell of shells) {
       const shellTag = path.basename(posixShell);
 
-      // 5a. Direct forced backend SIGKILL while connector is running.
-      {
-        const dataDir = path.join(tmp, `data-forced-${shellTag}`);
-        const pidFile = path.join(tmp, `connector-${shellTag}.pid`);
-        const connectorPath = path.join(tmp, `standin-cloudflared-${shellTag}`);
+      // 5a. Direct forced backend SIGKILL, including before spawn returns.
+      for (const duringSpawn of [false, true]) {
+        const tag = shellTag + (duringSpawn ? '-during-spawn' : '');
+        const dataDir = path.join(tmp, `data-forced-${tag}`);
+        const pidFile = path.join(tmp, `connector-${tag}.pid`);
+        const connectorPath = path.join(tmp, `standin-cloudflared-${tag}`);
         fs.writeFileSync(
           connectorPath,
           `#!/bin/sh\nif [ "$1" = "--version" ]; then\n  echo "cloudflared version ${CLOUDFLARED_VERSION}"\n  exit 0\nfi\necho $$ > ${JSON.stringify(pidFile)}\nexec "${process.execPath}" -e "process.on('SIGTERM', () => {}); setInterval(() => {}, 60000);"\n`,
@@ -842,6 +933,7 @@ test('CloudflaredSupervisor terminates wrapper descendants, escalates SIGTERM-ig
             '--import', 'tsx',
             '-e',
             `import { CloudflaredSupervisor } from ${JSON.stringify(supervisorUrl)};
+             ${duringSpawn ? pauseOnSpawn('tunnel') : ''}
              const sup = new CloudflaredSupervisor(${JSON.stringify(dataDir)}, { env: { ...process.env, PAPILOT_CLOUDFLARED_PATH: ${JSON.stringify(connectorPath)} }, posixShell: ${JSON.stringify(posixShell)} });
              await sup.applyConfig({ providerKind: 'cloudflare_tunnel', connectorToken: 'tok', tunnelId: 't1', tunnelName: 'n1' });
              setInterval(() => {}, 60_000);`,
@@ -851,12 +943,12 @@ test('CloudflaredSupervisor terminates wrapper descendants, escalates SIGTERM-ig
         let connectorPid = 0;
         try {
           connectorPid = await waitForPidFile(pidFile);
-          assert.ok(connectorPid > 0, `Detached backend (${shellTag}) must launch stand-in connector`);
+          assert.ok(connectorPid > 0, `Detached backend (${tag}) must launch stand-in connector`);
           terminateTree(backend, 'SIGKILL');
           assert.equal(
             await waitForProcessExit(connectorPid, 3000),
             true,
-            `Connector under ${shellTag} must die immediately when backend is SIGKILLed`,
+            `Connector under ${tag} must die immediately when backend is SIGKILLed`,
           );
         } finally {
           try { terminateTree(backend, 'SIGKILL'); } catch { /* ignore */ }
@@ -1143,7 +1235,7 @@ test('CloudflaredSupervisor terminates wrapper descendants, escalates SIGTERM-ig
               const pid = Number(match[1]);
               const ppid = Number(match[2]);
               const args = match[3] || '';
-              if (ppid === process.pid && args.includes('papilot-cloudflared-watchdog') && args.includes(String(connectorPid))) {
+              if (ppid === process.pid && args.includes('papilot-cloudflared-watchdog')) {
                 watchdogPid = pid;
                 break;
               }

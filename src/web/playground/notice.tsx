@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { keepDialogFocus } from '../focus.ts';
-import { useLanguage } from '../i18n.ts';
+import { t, useLanguage } from '../i18n.ts';
 import './style.css';
 import { Icon } from '../icons.tsx';
 import { browserStorage } from '../storage.ts';
@@ -16,6 +16,8 @@ export function PlaygroundNotice() {
   const zh = language.startsWith('zh');
   const reset = async () => {
     setResetting(true);
+    // Flush pending edits before reset clears drafts, ahead of pagehide.
+    window.dispatchEvent(new Event('papilot:playground-reset'));
     await playgroundApi('/playground/reset', {});
     window.location.reload();
   };
@@ -35,10 +37,12 @@ export function PlaygroundNotice() {
   const star = <a className="button secondary compact demo-star" href="https://github.com/PapilotAI/papilot" target="_blank" rel="noreferrer"><Icon name="star" size={14}/><span>{zh ? '在 GitHub 点 Star' : 'Star on GitHub'}</span></a>;
   return <>
     {!dismissed && <div className="playground-notice" role="region" aria-label="Demo">
-      <div className="demo-heading">{zh ? '这是一个' : 'This is a '}<strong>{zh ? '静态演示' : 'static demo'}</strong>{zh ? '，不包含实时 LaTeX 编译和 AI 智能体。要在自己的论文上使用，请' : ' without live LaTeX compilation or AI agents. To try it on your own paper, please '}<a className="demo-download-link" aria-label={zh ? '下载 Papilot' : 'Download Papilot'} href="https://papilot.ai/#download" target="_blank" rel="noreferrer">{zh ? '下载 Papilot' : 'download Papilot'}</a>{zh ? '。' : '.'}</div>
+      <div className="demo-heading">{t('This {demo} compiles LaTeX in your browser. {download} to run AI agents on your own paper.').split(/(\{demo\}|\{download\})/).map(part =>
+        part === '{demo}' ? <strong key={part}>{t('static demo')}</strong>
+          : part === '{download}' ? <a key={part} className="demo-download-link" href="https://papilot.ai/#download" target="_blank" rel="noreferrer">{t('Download Papilot')}</a> : part)}</div>
       <div className="demo-bar-links"><DemoDownloads zh={zh}/>{star}</div>
       <div className="demo-actions">
-        <button type="button" className="button compact demo-reset" aria-label={zh ? '重置演示' : 'Reset demo'} title={zh ? '重置演示' : 'Reset demo'} disabled={resetting} onClick={() => void reset()}><Icon name="refresh" size={15}/><span>{zh ? '重置演示' : 'Reset demo'}</span></button>
+        <button type="button" className="button compact demo-reset" aria-label={t('Reset demo')} title={t('Reset demo')} disabled={resetting} onClick={() => void reset()}><Icon name="refresh" size={15}/><span>{t('Reset demo')}</span></button>
         <button className="icon-button" aria-label={zh ? '关闭演示提示' : 'Dismiss demo notice'} title={zh ? '关闭演示提示' : 'Dismiss demo notice'} onClick={() => { browserStorage.setItem('papilot:demo-notice-dismissed', 'true'); setDismissed(true); }}><Icon name="close" size={14}/></button>
       </div>
     </div>}

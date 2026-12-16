@@ -74,7 +74,131 @@ const relaySettings: RelayConfiguration.RelayConfiguration["Service"] = {
   managedEndpointNamespace: undefined,
 };
 
-describe("device listing compatibility", () => {
+describe("client compatibility", () => {
+  const clientApp = (
+    devices: ReadonlyArray<RelayClientDeviceRecord>,
+    override: number | null,
+    unlink = layerRelayUnlinkTest(),
+  ) => {
+    const layerHandlers = RelayHttpApi.layerClientApi.pipe(
+      HttpRouter.provideRequest(unlink),
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(RelayConfiguration.RelayConfiguration, relaySettings),
+          NodeCryptoLayer.layer,
+          Layer.mock(RelayTokens.RelayTokens, { resolveDpopAccessTokenScopes: () => null }),
+          Layer.mock(EnvironmentLinker.EnvironmentLinker, {}),
+          unlink,
+          Layer.mock(Devices.Devices, {
+            listForUser: ({ userId }) => {
+              expect(userId).toBe("user-1");
+              return Effect.succeed(devices);
+            },
+          }),
+          Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
+          Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {
+            getOverride: () => Effect.succeed(override),
+          }),
+          Layer.mock(HostRequests.HostRequests, {}),
+          Layer.mock(SettingsSync.SettingsSync, {}),
+          Layer.mock(ActivitySync.ActivitySync, {}),
+          Layer.mock(AccountDeletion.AccountDeletion, {}),
+        ),
+      ),
+      Layer.provideMerge(
+        Layer.succeed(RelayClientAuth, {
+          clientBearer: (effect) =>
+            Effect.provideService(effect, RelayClientPrincipal, {
+              userId: "user-1",
+              token: "test-token",
+            }),
+        }),
+      ),
+    );
+    return Effect.acquireRelease(
+      Effect.sync(() =>
+        HttpRouter.toWebHandler(
+          HttpApiBuilder.layer(HttpApi.make("RelayApi").add(RelayApi.groups.client)).pipe(
+            Layer.provide(layerHandlers),
+            Layer.provide(HttpServer.layerServices),
+          ),
+          { disableLogger: true },
+        ),
+      ),
+      (app) => Effect.promise(() => app.dispose()),
+    );
+  };
+
+  it.effect("reports the host limit to clients that still assume three by default", () =>
+    Effect.gen(function* () {
+      for (const override of [null, 5]) {
+        const app = yield* clientApp([], override);
+        const response = yield* Effect.promise(() =>
+          app.handler(
+            new Request("https://relay.example.test/v1/client/t3chat-link", {
+              headers: { authorization: "Bearer test-token" },
+            }),
+          ),
+        );
+        expect(response.status).toBe(200);
+        expect(yield* Effect.promise(() => response.json())).toEqual({
+          available: false,
+          link: null,
+          maxTunnelsOverride: override ?? 1,
+        });
+      }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { linked: true, fails: false },
+    { linked: false, fails: false },
+    { linked: true, fails: true },
+  ])("forces tunnel cleanup on DELETE (linked=$linked, fails=$fails)", ({ linked, fails }) =>
+    Effect.gen(function* () {
+      const deprovision = vi.fn(() =>
+        fails
+          ? Effect.fail(
+              new ManagedEndpointProvider.ManagedEndpointDeprovisioningFailed({
+                userId: "user-1",
+                environmentId: "environment-1",
+                stage: "delete-tunnel",
+                cause: new Error("unavailable"),
+              }),
+            )
+          : Effect.succeed(true),
+      );
+      const app = yield* clientApp(
+        [],
+        null,
+        layerRelayUnlinkTest({
+          getForUser: () => Effect.succeed(linked ? linkedEnvironmentRecord : null),
+          revokeForUser: () => Effect.succeed(true),
+          prepareDeprovision: () => Effect.succeed(deprovisionTarget),
+          deprovision,
+        }),
+      );
+      const response = yield* Effect.promise(() =>
+        app.handler(
+          new Request("https://relay.example.test/v1/client/environment-links/environment-1", {
+            method: "DELETE",
+            headers: { authorization: "Bearer test-token" },
+          }),
+        ),
+      );
+      expect(deprovision).toHaveBeenCalledWith({
+        userId: "user-1",
+        environmentId: "environment-1",
+        target: deprovisionTarget,
+        forceDisconnect: true,
+      });
+      expect(response.status).toBe(fails ? 500 : 200);
+      expect(yield* Effect.promise(() => response.json())).toMatchObject(
+        fails ? { code: "internal_error", reason: "upstream_unavailable" } : { ok: linked },
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("keeps v1 iOS-only while v2 returns every platform for the same account", () => {
     const iphone: RelayClientDeviceRecord = {
       deviceId: "iphone",
@@ -100,61 +224,8 @@ describe("device listing compatibility", () => {
       iosMajorVersion: null,
       androidApiLevel: 36,
     };
-    const layerHandlers = RelayHttpApi.layerClientApi.pipe(
-      HttpRouter.provideRequest(
-        Layer.mergeAll(
-          Layer.mock(EnvironmentCredentials.EnvironmentCredentials, {}),
-          Layer.mock(EnvironmentLinks.EnvironmentLinks, {}),
-          Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {}),
-          Layer.mock(RelayDb.RelayTransactions, {}),
-          Layer.mock(HookInbox.HookInbox, {}),
-        ),
-      ),
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.succeed(RelayConfiguration.RelayConfiguration, relaySettings),
-          NodeCryptoLayer.layer,
-          Layer.mock(RelayTokens.RelayTokens, { resolveDpopAccessTokenScopes: () => null }),
-          Layer.mock(EnvironmentLinker.EnvironmentLinker, {}),
-          Layer.mock(EnvironmentLinks.EnvironmentLinks, {}),
-          Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {}),
-          Layer.mock(Devices.Devices, {
-            listForUser: ({ userId }) => {
-              expect(userId).toBe("user-1");
-              return Effect.succeed([iphone, android]);
-            },
-          }),
-          Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
-          Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
-          Layer.mock(HostRequests.HostRequests, {}),
-          Layer.mock(SettingsSync.SettingsSync, {}),
-          Layer.mock(ActivitySync.ActivitySync, {}),
-          Layer.mock(AccountDeletion.AccountDeletion, {}),
-        ),
-      ),
-      Layer.provideMerge(
-        Layer.succeed(RelayClientAuth, {
-          clientBearer: (effect) =>
-            Effect.provideService(effect, RelayClientPrincipal, {
-              userId: "user-1",
-              token: "test-token",
-            }),
-        }),
-      ),
-    );
     return Effect.gen(function* () {
-      const app = yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          HttpRouter.toWebHandler(
-            HttpApiBuilder.layer(HttpApi.make("RelayApi").add(RelayApi.groups.client)).pipe(
-              Layer.provide(layerHandlers),
-              Layer.provide(HttpServer.layerServices),
-            ),
-            { disableLogger: true },
-          ),
-        ),
-        (app) => Effect.promise(() => app.dispose()),
-      );
+      const app = yield* clientApp([iphone, android], null);
       for (const [version, devices] of [
         ["v1", [iphone]],
         ["v2", [iphone, android]],
@@ -620,6 +691,20 @@ const linkedEnvironmentRecord = {
   linkedAt: "2026-07-28T00:00:00.000Z",
 } as const;
 
+const deprovisionTarget = {
+  userId: "user-1",
+  environmentId: "environment-1",
+  hostname: "environment-1.example.test",
+  tunnelId: "tunnel-1",
+  tunnelName: "environment-1-tunnel",
+  dnsRecordId: "dns-1",
+  readyAt: "2026-07-28T00:00:00.000Z",
+  origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+  updatedAt: "generation-before-unlink",
+  generation: 1,
+  tunnelReleasedAt: null,
+} satisfies ManagedEndpointProvider.ManagedEndpointDeprovisionTarget;
+
 describe("relay managed tunnel recovery", () => {
   it.effect("binds recovery requests to the host, cloud user, and T3 service origin", () =>
     Effect.gen(function* () {
@@ -937,6 +1022,57 @@ describe("relay managed tunnel recovery", () => {
 });
 
 describe("relay environment unlink", () => {
+  it.effect("leaves a replacement link alone when revocation loses the public key match", () =>
+    Effect.gen(function* () {
+      const deprovision = vi.fn(() => Effect.succeed(true));
+      const revoked = yield* unlinkEnvironmentRecord({
+        userId: "user-1",
+        environmentId: "environment-1",
+        forceDisconnect: true,
+      }).pipe(
+        Effect.provide(
+          layerRelayUnlinkTest({
+            getForUser: () => Effect.succeed(linkedEnvironmentRecord),
+            revokeForUser: (input) => {
+              expect(input.environmentPublicKey).toBe(linkedEnvironmentRecord.environmentPublicKey);
+              return Effect.succeed(false);
+            },
+            revokeCredential: () => Effect.die("unexpected credential revocation"),
+            prepareDeprovision: () => Effect.succeed(deprovisionTarget),
+            deprovision,
+          }),
+        ),
+      );
+      expect(revoked).toBe(false);
+      expect(deprovision).not.toHaveBeenCalled();
+    }),
+  );
+
+  it.effect("does not disconnect a newer allocation while its link is still being written", () =>
+    Effect.gen(function* () {
+      const deprovision = vi.fn(() => Effect.succeed(false));
+      const prepareDeprovision = vi.fn(() =>
+        Effect.succeed({ ...deprovisionTarget, tunnelId: "new-tunnel", generation: 2 }),
+      ).mockReturnValueOnce(Effect.succeed(deprovisionTarget));
+      yield* unlinkEnvironmentRecord({
+        userId: "user-1",
+        environmentId: "environment-1",
+        forceDisconnect: true,
+      }).pipe(
+        Effect.provide(
+          layerRelayUnlinkTest({
+            getForUser: () => Effect.succeed(null),
+            prepareDeprovision,
+            deprovision,
+          }),
+        ),
+      );
+      expect(deprovision).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ target: deprovisionTarget }),
+      );
+    }),
+  );
+
   it.effect(
     "drops the unlinked endpoint's held webhooks, even if clearing or teardown fails",
     () => {
@@ -1005,19 +1141,6 @@ describe("relay environment unlink", () => {
 
   it.effect("commits database revocation before deprovisioning the managed endpoint", () => {
     const calls: Array<string> = [];
-    const deprovisionTarget = {
-      userId: "user-1",
-      environmentId: "environment-1",
-      hostname: "environment-1.example.test",
-      tunnelId: "tunnel-1",
-      tunnelName: "environment-1-tunnel",
-      dnsRecordId: "dns-1",
-      readyAt: "2026-07-28T00:00:00.000Z",
-      origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
-      updatedAt: "generation-before-unlink",
-      generation: 1,
-      tunnelReleasedAt: null,
-    } satisfies ManagedEndpointProvider.ManagedEndpointDeprovisionTarget;
 
     return Effect.gen(function* () {
       expect(

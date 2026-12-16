@@ -38,8 +38,28 @@ async function reading<T>(work: (open: (file: string) => Document) => Promise<T>
 // worker's idle exit frees them all.
 interface OpenBuild { stamp: string; document?: Document; synctex?: SynctexIndex }
 const builds = new Map<string, OpenBuild>(), KEPT = 2;
+interface OpenSvgDoc { stamp: string; document: Document }
+const svgDocs = new Map<string, OpenSvgDoc>(), KEPT_SVG = 4;
 const stampOf = (file: string) => { try { const stat = fs.statSync(file); return `${stat.size}:${stat.mtimeMs}`; } catch { return ''; } };
 const closeBuild = (build: OpenBuild) => { build.document?.close(); build.synctex?.close(); };
+function openedSvg(pdf: string): Document {
+  const stamp = stampOf(pdf);
+  let entry = svgDocs.get(pdf);
+  if (entry && entry.stamp !== stamp) {
+    entry.document.close();
+    svgDocs.delete(pdf);
+    entry = undefined;
+  }
+  if (!entry) entry = { stamp, document: new PdfDocument(pdf) };
+  svgDocs.delete(pdf);
+  svgDocs.set(pdf, entry);
+  for (const [old, evicted] of svgDocs) {
+    if (svgDocs.size <= KEPT_SVG) break;
+    svgDocs.delete(old);
+    evicted.document.close();
+  }
+  return entry.document;
+}
 function opened({ pdf, root, cwd }: { pdf: string; root?: string; cwd?: string }) {
   const key = JSON.stringify([pdf, root, cwd]), base = pdf.replace(/\.pdf$/i, '');
   const stamp = [pdf, `${base}.synctex.gz`, `${base}.synctex`].map(stampOf).join('|');
@@ -64,6 +84,11 @@ function opened({ pdf, root, cwd }: { pdf: string; root?: string; cwd?: string }
 }
 
 const operations = {
+  svgPage: ({ pdf, page }: { pdf: string; page: number }) => {
+    const document = openedSvg(pdf);
+    if (!Number.isInteger(page) || page < 0 || page >= document.length) return null;
+    return document.pageSvg(page);
+  },
   differences: (request: HistoryPdfRequest) => historyPdfDifferences(engine, request),
   sectionHeadings: (compiled: CompiledPaper) => reading(async open => readSectionHeadings(open(compiled.pdf), compiled)),
   sectionNotes: ({ compiled, key, notes, headings }: { compiled: CompiledPaper; key: string; notes: Annotation[]; headings: SectionHeading[] }) => reading(async open => {
