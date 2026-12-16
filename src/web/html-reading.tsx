@@ -121,9 +121,10 @@ body.papilot-hand:active{cursor:grabbing}
 body.papilot-region{cursor:crosshair;touch-action:none;user-select:none;-webkit-user-select:none}
 body.papilot-region [data-papilot-file][data-papilot-lines]{cursor:crosshair}
 .papilot-region-box{position:fixed;z-index:9999;pointer-events:none;border:2px solid ${accent};border-radius:4px;background:color-mix(in srgb,${accent} 16%,transparent)}
-.papilot-inflight{cursor:pointer}
-[data-papilot-inflight]::before{content:attr(data-papilot-inflight);display:inline-block;margin-right:.5em;padding:.05em .45em;
-  border-radius:999px;background:#9333ea;color:#fff;font-size:.72em;font-weight:600;vertical-align:super;white-space:nowrap}
+.papilot-inflight-tag{display:inline-block;margin-right:.5em;padding:.05em .45em;border:0;cursor:pointer;
+  border-radius:999px;background:#9333ea;color:#fff;font:inherit;font-size:.72em;font-weight:600;vertical-align:super;white-space:nowrap}
+.papilot-inflight-tag::before{content:attr(data-label)}
+.papilot-inflight-tag:focus-visible{outline:2px solid #9333ea;outline-offset:1px}
 @keyframes papilot-flash{0%,60%{background:color-mix(in srgb,#eab308 45%,transparent)}100%{background:transparent}}
 .papilot-flash{animation:papilot-flash 1.6s ease-out;border-radius:4px}
 @media (prefers-reduced-motion:reduce){.papilot-flash{animation:none;outline:2px solid #eab308;outline-offset:2px}}
@@ -160,6 +161,8 @@ interface FrameHandlers {
   onPeekLeave: () => void;
   peekEnabled: () => boolean;
   onEvidence: (ids: string[]) => void;
+  /** The in-flight pill itself: open its task, as the PDF tag does. */
+  onInFlight: (taskId: string) => void;
 }
 interface HtmlPlace { fraction: number; anchor?: HtmlAnchor; offset?: number }
 function anchorOf(element: Element | null): HtmlAnchor | null {
@@ -354,6 +357,14 @@ function prepareDocument(doc: Document, size: number, handlers: () => FrameHandl
     });
     doc.addEventListener('click', event => {
       const target = event.target as Element;
+      // Only the pill opens the in-flight task; the rest of its passage
+      // stays clickable for the passage's own notes.
+      const flightTag = target.closest?.('.papilot-inflight-tag') as HTMLElement | null;
+      if (flightTag) {
+        event.preventDefault(); event.stopPropagation();
+        if (flightTag.dataset.task) handlers().onInFlight(flightTag.dataset.task);
+        return;
+      }
       const evidenceTag = target.closest?.('.papilot-evidence-tag') as HTMLElement | null;
       if (evidenceTag) {
         event.preventDefault(); event.stopPropagation();
@@ -377,7 +388,10 @@ function prepareDocument(doc: Document, size: number, handlers: () => FrameHandl
         handlers().onImage((image as HTMLImageElement).currentSrc || (image as HTMLImageElement).src, (image as HTMLImageElement).alt || '');
         return;
       }
-      if (link) {
+      // Links navigate only under Select/Hand. A marking tool owns the
+      // click, as on the PDF, so a linked passage can still be annotated:
+      // fall through to the passage tap below instead of following it.
+      if (link && (handlers().tool() === 'select' || handlers().tool() === 'hand')) {
         // References and citations jump inside the document and enter the
         // jump history, so Back returns here; anything else (another
         // origin, another path, a modified click) opens a tab instead of
@@ -409,7 +423,8 @@ function prepareDocument(doc: Document, size: number, handlers: () => FrameHandl
         window.open(link.href, '_blank', 'noopener');
         return;
       }
-      if (link) return;
+      // A marking tool's click on a link must not follow it either.
+      if (link) event.preventDefault();
       // The region tool only marks by dragging a box; a plain tap is not a note.
       if (handlers().tool() === 'region') return;
       // A tap on a stamped passage opens its note sheet; a live selection is
@@ -517,6 +532,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const [locked, setLocked] = useState<number | null>(null);
   const [wheel, setWheel] = useState<{ x: number; y: number; draft: Draft } | null>(null);
   const [markError, setMarkError] = useState('');
+  const [jumpNotice, setJumpNotice] = useState('');
   const [dismissed, setDismissed] = useState<Annotation | null>(null);
   const [editingNote, setEditingNote] = useState<{ id: string; value: string } | null>(null);
   const [busyNote, setBusyNote] = useState('');
@@ -540,6 +556,10 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const findMarks = useRef<HTMLElement[][]>([]);
   const [matchIndex, setMatchIndex] = useState(0);
   const findInput = useRef<HTMLInputElement>(null);
+  // One jump-history entry per find session: the place find started from,
+  // recorded on the first jump far enough to count (the PDF's pending
+  // find origin). Stepping between matches never adds entries.
+  const findOrigin = useRef<{ from: number | null; recorded: boolean }>({ from: null, recorded: false });
   const rootRef = useRef<HTMLDivElement>(null);
   const railRef = useRef<PdfToolRailHandle>(null);
   // Whether this view was the last one interacted with, for Ctrl/⌘+F with
@@ -698,9 +718,6 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       if (spaceUsedRef.current && Date.now() - spaceEndedRef.current < 350) return;
       if (toolRef.current === 'select' && tap.image) { setZoom(tap.image); return; }
       if (toolRef.current === 'select') {
-        // The purple in-flight bar opens its task, as its PDF tag does.
-        const flight = inFlightMarks.find(item => item.note.source?.file === tap.anchor.file && overlaps(item.note.source.lines, tap.anchor.lines));
-        if (flight && onOpenTask) { onOpenTask(flight.taskId); return; }
         // Select only opens the sheet where notes already sit, listing
         // them; a plain passage is just deselected, no sheet.
         const placed = notes.filter(note => note.source?.file === tap.anchor.file && overlaps(note.source.lines, tap.anchor.lines));
@@ -726,6 +743,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     onPeekLeave: () => { clearTimeout(peekLeave.current); peekLeave.current = setTimeout(() => setPeek(null), 300); },
     peekEnabled: () => toolRef.current === 'select' && !draft && !wheel,
     onEvidence: ids => { if (ids.length) setEvidenceOpen(ids); },
+    onInFlight: taskId => onOpenTask?.(taskId),
   };
   const marksRef = useRef({ notes, savedHere, cards, active, inFlightMarks, evidence });
   marksRef.current = { notes, savedHere, cards, active, inFlightMarks, evidence };
@@ -751,12 +769,21 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       element.classList.toggle('papilot-deleted', placed.some(note => note.kind === 'delete'));
       const flight = flying.find(mark => mark.note.source?.file === anchor.file && overlaps(mark.note.source.lines, anchor.lines));
       element.classList.toggle('papilot-inflight', Boolean(flight));
-      if (flight) {
-        element.setAttribute('data-papilot-inflight', '\u25b6 ' + t('Review'));
-        element.setAttribute('title', `${flight.title} \u00b7 ${flightStatus(flight)}`);
-      } else {
-        element.removeAttribute('data-papilot-inflight');
-        element.removeAttribute('title');
+      // The pill is a real button so only it opens the task; its label is
+      // CSS content, keeping the passage's quoted text clean.
+      let pill = element.querySelector(':scope > .papilot-inflight-tag') as HTMLButtonElement | null;
+      if (!flight) pill?.remove();
+      else {
+        if (!pill) {
+          pill = doc.createElement('button');
+          pill.type = 'button';
+          pill.className = 'papilot-inflight-tag';
+          element.prepend(pill);
+        }
+        pill.dataset.task = flight.taskId;
+        pill.dataset.label = '\u25b6 ' + t('Review');
+        pill.title = `${flight.title} \u00b7 ${flightStatus(flight)}`;
+        pill.setAttribute('aria-label', `${t('Review')} \u00b7 ${flight.title} \u00b7 ${flightStatus(flight)}`);
       }
       // Citation-check marks beside their paragraph, as in the PDF margin:
       // one dot per checked citation, coloured by verdict; clicking opens
@@ -937,11 +964,12 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     else stack.push(stop);
     if (stack.length > 50) stack.splice(0, stack.length - 50);
   };
-  const recordJump = (from: number, to: number) => {
-    if (Math.abs(to - from) <= jumpThreshold()) return;
+  const recordJump = (from: number, to: number): boolean => {
+    if (Math.abs(to - from) <= jumpThreshold()) return false;
     pushStop(navStack.current.back, from);
     navStack.current.forward = [];
     setNavTick(v => v + 1);
+    return true;
   };
   const cancelRestore = () => {
     restoringRef.current = false;
@@ -1107,6 +1135,14 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     onSelectNote?.(next);
     locateNote(next);
   }, [sheetLocked, suggestions, suggestionId, onSelectNote, locateNote]);
+  // Escape closes the card (saving an open edit first); handleKey owns it
+  // so focus inside the frame closes the card too, not just deselects.
+  const closeSuggestion = () => {
+    if (!suggestion) return;
+    const close = () => { setSuggestionId(''); setEditingNote(null); onDeselect?.(); };
+    if (editingNote?.id === suggestion.id) void saveEdit(suggestion, 'keep').then(close);
+    else close();
+  };
   // Arrow keys step through suggestions while the card is open, as on the
   // PDF. A keyboard module elsewhere can drive the same navigation by
   // dispatching window CustomEvent('papilot:html-suggestion-nav',
@@ -1116,15 +1152,6 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     if (!suggestion) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      if (event.key === 'Escape') {
-        const target = event.target as Element | null;
-        if (target?.closest('input,textarea,select,[contenteditable]')) return;
-        event.preventDefault(); event.stopPropagation();
-        const close = () => { setSuggestionId(''); setEditingNote(null); onDeselect?.(); };
-        if (editingNote?.id === suggestion.id) void saveEdit(suggestion, 'keep').then(close);
-        else close();
-        return;
-      }
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       const target = event.target as Element | null;
       if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="combobox"],[role="menu"],[role="listbox"]')) return;
@@ -1143,7 +1170,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       window.removeEventListener('papilot:html-suggestion-nav', onEvent);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [suggestion, stepSuggestion, editingNote]);
+  }, [suggestion, stepSuggestion]);
   // Escape while the sheet is open saves the draft, as the PDF card does,
   // wherever focus sits: the editor's own handler covers its textarea, this
   // covers the rest of the parent page, and handleKey covers the frame and
@@ -1211,7 +1238,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       // Script/style text is not reading matter; a formula's TeX annotation
       // and KaTeX's visual duplicate would double-count its text, and the
       // evidence badges are interface, not manuscript.
-      if (!parent || parent.closest('script,style,noscript,textarea,annotation,.katex-html,.papilot-evidence-tag,mark.papilot-find'))
+      if (!parent || parent.closest('script,style,noscript,textarea,annotation,.katex-html,.papilot-evidence-tag,.papilot-inflight-tag,mark.papilot-find'))
         continue;
       nodes.push(node as Text);
       segments.push({ text: node.nodeValue || '', breakBefore: breakBefore && segments.length > 0 });
@@ -1272,8 +1299,14 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     const rect = range.getBoundingClientRect();
     const max = Math.max(0, el.scrollHeight - el.clientHeight);
     if (!max) return;
-    const centred = (el.scrollTop + rect.top + rect.height / 2 - el.clientHeight / 2) / max;
-    goFraction(Math.min(1, Math.max(0, centred)));
+    const centred = Math.min(1, Math.max(0,
+      (el.scrollTop + rect.top + rect.height / 2 - el.clientHeight / 2) / max));
+    const origin = findOrigin.current;
+    if (!origin.recorded) {
+      origin.from ??= scrollFraction();
+      if (recordJump(origin.from, centred)) origin.recorded = true;
+    }
+    goFraction(centred, false);
   };
   const runFind = useCallback((text: string) => {
     setQuery(text);
@@ -1313,10 +1346,12 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const closeFind = () => {
     const doc = frame.current?.contentDocument;
     if (doc) clearFind(doc);
+    findOrigin.current = { from: null, recorded: false };
     setFindOpen(false); setQuery(''); setMatches([]); setMatchIndex(0);
     focusFrame();
   };
   const openFind = () => {
+    if (!findOpen) findOrigin.current = { from: null, recorded: false };
     setFindOpen(true);
     requestAnimationFrame(() => { findInput.current?.focus(); findInput.current?.select(); });
   };
@@ -1372,7 +1407,13 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   useImperativeHandle(ref, () => ({
     showSource: (file, line, end) => {
       const element = elementForSource(file, [line, Math.max(line, end ?? line)], true);
-      if (!element) return false;
+      if (!element) {
+        // A place the reading view does not carry (a .bib entry, say)
+        // must not fail silently.
+        setJumpNotice(`${t('Source unavailable')}: ${file}:${line}`);
+        return false;
+      }
+      setJumpNotice('');
       goElement(element);
       flash(element);
       return true;
@@ -1559,7 +1600,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     if (source === 'parent') {
       const inside = Boolean(target && rootRef.current?.contains(target));
       const neutral = !target || target === document.body || target === document.documentElement;
-      if (!inside && !neutral && !(modal && event.key === 'Escape')) return false;
+      if (!inside && !neutral && !((modal || suggestion) && event.key === 'Escape')) return false;
       // Ctrl/⌘+F with neutral focus belongs to the last view touched.
       if (neutral && !inside && !ownedRef.current && isFindShortcut(event)) return false;
     }
@@ -1596,6 +1637,9 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       else if (showCards) { setShowCards(false); focusFrame(); }
       else if (findOpen) closeFind();
       else if (offer) setOffer(null);
+      // The suggestion card closes before Escape unlocks the magic pen or
+      // returns to Select, wherever focus sits.
+      else if (suggestion) closeSuggestion();
       else if (locked !== null) setLocked(null);
       else if (tool !== 'select') chooseTool('select');
       else if (active) onDeselect?.();
@@ -1884,6 +1928,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       onQuery={runFind} onNext={stepFind} onClose={closeFind}/>}
     {lockedStamp && <div className="stamp-lock html-reading-lock" role="status"><Icon name="toolMagic" size={14}/><span>{t('Magic pen: {name}', { name: lockedStamp.label })}</span><button type="button" onClick={() => setLocked(null)} title={t('Unlock (Esc)')} aria-label={t('Unlock quick note')}><Icon name="close" size={12}/></button></div>}
     {markError && <div className="pdf-suggestion-undo html-reading-toast" role="alert">{markError}<button type="button" onClick={() => setMarkError('')}>{t('Close')}</button></div>}
+    {jumpNotice && <div className="pdf-suggestion-undo html-reading-toast" role="status">{jumpNotice}<button type="button" onClick={() => setJumpNotice('')}>{t('Close')}</button></div>}
     {dismissed && <div className="pdf-suggestion-undo html-reading-toast" role="status">{dismissed.aiReview ? t('Suggestion ignored.') : t('Note deleted.')}<button type="button" disabled={sheetLocked} onClick={() => { void noteActions?.restore(dismissed); setDismissed(null); }}>{t('Undo')}</button></div>}
     {banner && <div className="manuscript-note html-reading-banner" role="status">
       <span>{banner}</span>
