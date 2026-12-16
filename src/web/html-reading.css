@@ -1,0 +1,16 @@
+/* The HTML reading view: toolbar, status line and the framed document fill
+   the manuscript panel; the document itself is styled from html-reading.tsx. */
+.html-reading{display:flex;flex:1;flex-direction:column;min-height:0;background:var(--bg)}
+.html-reading-frame{flex:1;width:100%;min-height:0;border:0;background:var(--pdf-page)}
+.html-reading-banner{display:flex;align-items:center;gap:10px}
+.html-reading-banner .note-link{flex-shrink:0;color:inherit;font-weight:500;text-decoration:underline;text-underline-offset:2px}
+.html-reading-size{display:inline-grid;grid-template-columns:repeat(2,1fr);gap:0;padding:2px;border-radius:6px;background:var(--bg-muted);flex-shrink:0}
+.html-reading-size>button{display:flex;align-items:center;justify-content:center;height:24px;min-width:32px;padding:0 8px;border-radius:var(--r);font-size:12px;font-weight:600;color:var(--text-2);white-space:nowrap;transition:background-color .15s,color .15s}
+.html-reading-size>button:hover:not(:disabled){color:var(--text)}
+.html-reading-size>button:disabled{opacity:.4}
+.html-reading-actions{display:flex;gap:8px;margin-top:14px}
+.html-reading-actions .button{border-color:var(--line-strong);background:var(--bg);color:var(--text)}
+.html-reading-actions .button:hover{background:var(--bg-hover)}
+.html-reading-zoom{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:16px;background:var(--scrim);cursor:zoom-out}
+.html-reading-zoom>img{max-width:100%;max-height:100%;object-fit:contain;background:#fff;border-radius:6px;box-shadow:var(--float)}
+.html-reading-zoom-close{position:absolute;top:12px;right:12px;width:36px;height:36px;background:var(--raised);color:var(--text);box-shadow:var(--shadow-sm)}

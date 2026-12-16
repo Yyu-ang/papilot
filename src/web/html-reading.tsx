@@ -1,0 +1,224 @@
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Icon } from './icons.tsx';
+import { t } from './i18n.ts';
+import { browserStorage } from './storage.ts';
+import './html-reading.css';
+
+// The manuscript as a single HTML column, for reading on a phone. The server
+// builds the document (LaTeXML) and serves it same-origin with its assets
+// rewritten; this view polls the build state, shows the last good build while
+// a new one runs, and frames the result without scripts. Same-origin access
+// lets the parent set the reading size and theme inside the frame, keep wide
+// formulas and tables scrolling sideways, and open figures full-screen.
+// Mirrors HtmlReadingState in src/shared.ts; defined locally until the server
+// side lands so the two changes merge without touching the shared file.
+export interface HtmlReadingState {
+  status: 'ready' | 'building' | 'failed' | 'unsupported' | 'unavailable';
+  key?: string;
+  error?: string;
+  builtAt?: number;
+  stale?: boolean;
+  document?: string;
+}
+
+const SIZE_KEY = 'papilot:html-reading-size';
+const SIZES = [70, 80, 90, 100, 110, 125, 140, 160, 180];
+function savedSize(): number {
+  const value = Number(browserStorage.getItem(SIZE_KEY));
+  return SIZES.includes(value) ? value : 100;
+}
+
+// Reading styles injected into the framed document: one centred column, the
+// reader's text size, sideways scrolling for wide material, and the workspace
+// theme's colours so the page matches the interface around it (including in
+// Safari, where an iframe's prefers-color-scheme follows the system, not the
+// embedding page). Paragraphs keep a papilot-para class so a later change can
+// anchor notes to them.
+function readingStyle(): string {
+  const root = getComputedStyle(document.documentElement);
+  const dark = document.documentElement.dataset.theme === 'dark';
+  const page = root.getPropertyValue('--pdf-page').trim() || (dark ? '#292929' : '#ffffff');
+  const text = root.getPropertyValue('--text').trim() || (dark ? '#f0f0f0' : '#1e1e1e');
+  const accent = root.getPropertyValue('--accent').trim() || '#0b8af0';
+  const line = root.getPropertyValue('--line').trim() || (dark ? '#444444' : '#e6e6e6');
+  return `
+:root{color-scheme:${dark ? 'dark' : 'light'}}
+html{background:${page}}
+body{max-width:44rem;margin:0 auto;padding:1.25rem 1.1rem 4rem;background:${page};color:${text};
+  font-size:calc(1.0625rem * var(--papilot-reading-scale,1));line-height:1.65;overflow-wrap:break-word}
+.ltx_page_main,.ltx_page_content,.ltx_document{max-width:100%!important;width:auto!important;margin-inline:auto}
+a{color:${accent}}
+img,svg,video{max-width:100%;height:auto}
+img{cursor:zoom-in${dark ? ';background:#fff;border-radius:4px' : ''}}
+.papilot-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:1em 0}
+.papilot-scroll>table{margin:0 auto}
+table{border-collapse:collapse}
+th,td{border-color:${line}}
+.math.display,.katex-display,mjx-container[display="true"],.ltx_equation,.ltx_eqn_table{
+  display:block;overflow-x:auto;overflow-y:hidden;padding:.35em 0;-webkit-overflow-scrolling:touch}
+pre{overflow-x:auto}
+`;
+}
+
+function prepareDocument(doc: Document, size: number, onImage: (src: string, alt: string) => void) {
+  doc.documentElement.style.setProperty('--papilot-reading-scale', String(size / 100));
+  let style = doc.getElementById('papilot-reading-style') as HTMLStyleElement | null;
+  if (!style) {
+    style = doc.createElement('style');
+    style.id = 'papilot-reading-style';
+    doc.head.append(style);
+  }
+  style.textContent = readingStyle();
+  for (const paragraph of doc.querySelectorAll('p')) paragraph.classList.add('papilot-para');
+  // A wide table scrolls inside its own box instead of stretching the column.
+  for (const table of doc.querySelectorAll('table')) {
+    if (table.parentElement?.classList.contains('papilot-scroll')) continue;
+    const box = doc.createElement('div');
+    box.className = 'papilot-scroll';
+    table.replaceWith(box);
+    box.append(table);
+  }
+  if (!doc.documentElement.dataset.papilotReading) {
+    doc.documentElement.dataset.papilotReading = '1';
+    doc.addEventListener('click', event => {
+      const target = event.target as Element;
+      const image = target.closest?.('img');
+      if (image) {
+        event.preventDefault();
+        onImage((image as HTMLImageElement).currentSrc || (image as HTMLImageElement).src, (image as HTMLImageElement).alt || '');
+        return;
+      }
+      // References and citations stay in the document; links out open a tab
+      // instead of replacing the reading view inside the frame.
+      const link = target.closest?.('a[href]') as HTMLAnchorElement | null;
+      if (link && /^https?:\/\//i.test(link.href) && new URL(link.href).origin !== location.origin) {
+        event.preventDefault();
+        window.open(link.href, '_blank', 'noopener');
+      }
+    });
+  }
+}
+
+export function HtmlReading({ projectId, buildKey, load, lead, tools, onBackToPdf }: {
+  projectId: string;
+  /** The PDF build on screen; a new build may mean a new reading view. */
+  buildKey?: string;
+  load: () => Promise<HtmlReadingState>;
+  lead?: ReactNode;
+  tools?: ReactNode;
+  onBackToPdf: () => void;
+}) {
+  const [state, setState] = useState<HtmlReadingState | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [shownKey, setShownKey] = useState('');
+  const [size, setSize] = useState(savedSize);
+  const [zoom, setZoom] = useState<{ src: string; alt: string } | null>(null);
+  const [retry, setRetry] = useState(0);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
+  const zoomRef = useRef(setZoom);
+  zoomRef.current = setZoom;
+
+  useEffect(() => {
+    let cancelled = false, timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      try {
+        const next = await load();
+        if (cancelled) return;
+        setLoadError('');
+        setState(next);
+        if (next.key && (next.status === 'ready' || next.status === 'building')) setShownKey(next.key);
+        if (next.status === 'building' || next.stale || (next.status === 'ready' && !next.key)) timer = setTimeout(poll, 2000);
+      } catch (error) {
+        if (cancelled) return;
+        setLoadError(error instanceof Error ? error.message : String(error));
+        timer = setTimeout(poll, 5000);
+      }
+    };
+    void poll();
+    return () => { cancelled = true; clearTimeout(timer); };
+    // A new PDF build or an explicit retry asks the server again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, buildKey, retry]);
+
+  const applyToFrame = useCallback(() => {
+    const doc = frame.current?.contentDocument;
+    if (doc?.body) prepareDocument(doc, sizeRef.current, (src, alt) => zoomRef.current({ src, alt }));
+  }, []);
+
+  // Text size and theme reach into the frame without reloading it.
+  useEffect(() => {
+    browserStorage.setItem(SIZE_KEY, String(size));
+    const doc = frame.current?.contentDocument;
+    doc?.documentElement.style.setProperty('--papilot-reading-scale', String(size / 100));
+  }, [size]);
+  useEffect(() => {
+    const observer = new MutationObserver(applyToFrame);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'style'] });
+    return () => observer.disconnect();
+  }, [applyToFrame]);
+  useEffect(() => {
+    if (!zoom) return;
+    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setZoom(null); };
+    window.addEventListener('keydown', close);
+    return () => window.removeEventListener('keydown', close);
+  }, [zoom]);
+
+  const stepSize = (direction: 1 | -1) => {
+    const index = SIZES.indexOf(size);
+    setSize(SIZES[Math.min(SIZES.length - 1, Math.max(0, index + direction))]!);
+  };
+
+  const status = state?.status;
+  const blocked = status === 'failed' || status === 'unsupported' || status === 'unavailable' || Boolean(loadError && !shownKey);
+  const banner = shownKey && status === 'building'
+    ? t('Updating the HTML reading view…')
+    : shownKey && state?.stale
+      ? t('Showing an earlier version while the reading view updates.')
+      : shownKey && status === 'failed'
+        ? state?.error || t('The HTML reading view could not be built.')
+        : '';
+  const blockedTitle = status === 'unsupported'
+    ? t('HTML reading is not supported for this document.')
+    : status === 'unavailable'
+      ? t('HTML reading is not available for this document.')
+      : t('The HTML reading view could not be built.');
+
+  return <div className="html-reading">
+    <div className="pdf-toolbar manuscript-lead" role="toolbar" aria-label={t('HTML reading controls')}>
+      {lead}
+      <div className="pdf-toolbar-spacer"/>
+      <div className="html-reading-size" role="group" aria-label={t('Text size')}>
+        <button type="button" aria-label={t('Smaller text')} title={t('Smaller text')} disabled={size === SIZES[0]} onClick={() => stepSize(-1)}>A−</button>
+        <button type="button" aria-label={t('Larger text')} title={t('Larger text')} disabled={size === SIZES[SIZES.length - 1]} onClick={() => stepSize(1)}>A+</button>
+      </div>
+      {tools}
+    </div>
+    {banner && <div className="manuscript-note html-reading-banner" role="status">
+      <span>{banner}</span>
+      {status === 'failed' && <button type="button" className="note-link" onClick={onBackToPdf}>{t('Back to PDF')}</button>}
+    </div>}
+    {shownKey && (!blocked || status === 'failed') ? <iframe ref={frame} className="html-reading-frame" title={t('HTML reading view')}
+        sandbox="allow-same-origin"
+        src={`/api/projects/${projectId}/manuscript/html/content?key=${encodeURIComponent(shownKey)}`}
+        onLoad={applyToFrame}/>
+      : blocked ? <div className="review-placeholder">
+          <div className="placeholder-icon"><Icon name="alert" size={22}/></div>
+          <h2>{blockedTitle}</h2>
+          {(state?.error || loadError) && <p>{state?.error || loadError}</p>}
+          <div className="html-reading-actions">
+            <button type="button" className="button" onClick={() => { setLoadError(''); setState(null); setRetry(value => value + 1); }}>{t('Try building again')}</button>
+            <button type="button" className="button" onClick={onBackToPdf}>{t('Back to PDF')}</button>
+          </div>
+        </div>
+      : <div className="review-placeholder">
+          <div className="placeholder-icon"><span className="spinner large"/></div>
+          <h2 role="status">{t('Preparing the HTML reading view…')}</h2>
+        </div>}
+    {zoom && <div className="html-reading-zoom" role="dialog" aria-modal="true" aria-label={t('Enlarged image')} onClick={() => setZoom(null)}>
+      <img src={zoom.src} alt={zoom.alt}/>
+      <button type="button" className="icon-button html-reading-zoom-close" aria-label={t('Close')} title={t('Close')} onClick={() => setZoom(null)}><Icon name="close" size={18}/></button>
+    </div>}
+  </div>;
+}
