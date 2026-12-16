@@ -51,7 +51,7 @@ import { SkillLibrary } from './skill-library.ts';
 import { registerMemoryRoutes } from './memory-routes.ts';
 import { registerThemeRoutes } from './themes.ts';
 import { type Listener, equals, getTunnelSession, guard } from './access.ts';
-import { isTaskReviewNote, isAgentId, isAnchorPrecision, isMarkKind, normalizeFavoriteModels, PRESET_QUICK_NOTES, QUICK_NOTE_LIMIT, validateQuickNotes, type AgentId, type AnchorPrecision, type Annotation, type EvidenceMark, type FollowUpBehavior, type LibraryReport, type AnnotationBatch, type AnnotationBatchResult, type NoteReturnState, type NoteSummary, type PdfAnnotationImportResult, type QuickNote, type SourceFile, type Task } from '../shared.ts';
+import { isTaskReviewNote, isAgentId, isAnchorPrecision, isMarkKind, readTextSpan, normalizeFavoriteModels, PRESET_QUICK_NOTES, QUICK_NOTE_LIMIT, validateQuickNotes, type AgentId, type AnchorPrecision, type Annotation, type EvidenceMark, type FollowUpBehavior, type LibraryReport, type AnnotationBatch, type AnnotationBatchResult, type NoteReturnState, type NoteSummary, type PdfAnnotationImportResult, type QuickNote, type SourceFile, type Task } from '../shared.ts';
 import type { SourceFileRead } from '../../engine/src/types.ts';
 import { parseGroupInstructions } from '../note-groups.ts';
 import { noteOptionContext, noteOptionsKey, replacesProposal } from './note-options.ts';
@@ -2414,6 +2414,9 @@ export async function buildApp(options: AppOptions) {
     if (b.kind !== undefined && !isMarkKind(b.kind)) throw new Error('Invalid kind of mark.');
     if (b.anchorPrecision !== undefined && !isAnchorPrecision(b.anchorPrecision)) throw new Error('Invalid anchor precision.');
     let anchorPrecision: AnchorPrecision | undefined = b.anchorPrecision;
+    // The quote's offsets inside its HTML element, when the client sent a
+    // well-formed span; a malformed one is dropped, never an error.
+    const textSpan = readTextSpan(b.textSpan);
     const bibNote = anchorPrecision === 'bib';
     // A quick note's name labels its mark; its comment is the instruction.
     const stamp = b.stamp === undefined ? '' : string(b.stamp, 'Quick note name', 40).replace(/[·\n]/g, ' ').trim();
@@ -2451,7 +2454,7 @@ export async function buildApp(options: AppOptions) {
     // exists; either way the document is filled when it can be known and
     // omitted when it cannot. A source note never needs the preview itself.
     const document = manuscripts.documentOf(project.id, key) ?? (htmlSource ? htmlReading.documentOf(project.id, key) : undefined);
-    const note = store.saveAnnotation({ id: randomUUID(), projectId: project.id, ...(document ? { document } : {}), key, page, rect: settledRect, ...(b.group ? { group: b.group } : {}), ...(b.kind ? { kind: b.kind } : {}), ...(stamp ? { stamp } : {}), ...(rects.length ? { rects } : {}), comment, quote: settled?.value.quote || selected, source: settled?.value.source ?? null, anchorPrecision: settled ? (settled.value.source ? anchorPrecision ?? 'exact' : 'quote') : anchorPrecision, createdAt: Date.now() });
+    const note = store.saveAnnotation({ id: randomUUID(), projectId: project.id, ...(document ? { document } : {}), key, page, rect: settledRect, ...(b.group ? { group: b.group } : {}), ...(b.kind ? { kind: b.kind } : {}), ...(stamp ? { stamp } : {}), ...(textSpan ? { textSpan } : {}), ...(rects.length ? { rects } : {}), comment, quote: settled?.value.quote || selected, source: settled?.value.source ?? null, anchorPrecision: settled ? (settled.value.source ? anchorPrecision ?? 'exact' : 'quote') : anchorPrecision, createdAt: Date.now() });
     store.recordActivity({
       key: `note:${note.id}`,
       at: note.createdAt,

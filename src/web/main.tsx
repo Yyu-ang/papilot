@@ -18,7 +18,7 @@ import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { ignorePattern } from '../commit.ts';
 import { effectiveServiceTier, modelServiceTier, normalizeFavoriteModels, AGENT_IDS, isAgentId, isManualAgent, isTaskReviewNote, taskFinished } from '../shared.ts';
-import type { AnchorPrecision, ChatgptProSettings as ChatgptProSettingsState, FavoriteModel, PendingRequest, TaskCommitReview, CompilerChoice, LatexInstallation, TypstInstallation, OpenAlexStatus, ZoteroStatus, AgentId, Annotation, AnnotationGroupEdit, AnnotationGroupState, AnnotationBatch, AnnotationBatchResult, NoteSection, PageReadingLayout, BuildRepairResult, MarkKind, GitDiff, GitFile, GitOverview, GitStatus, Manuscript, ManuscriptProblems, PdfAnnotationImportResult, Project, RuntimeStatus, Skill, Snapshot, Task, TimelineItem } from '../shared.ts';
+import type { AnchorPrecision, TextSpan, ChatgptProSettings as ChatgptProSettingsState, FavoriteModel, PendingRequest, TaskCommitReview, CompilerChoice, LatexInstallation, TypstInstallation, OpenAlexStatus, ZoteroStatus, AgentId, Annotation, AnnotationGroupEdit, AnnotationGroupState, AnnotationBatch, AnnotationBatchResult, NoteSection, PageReadingLayout, BuildRepairResult, MarkKind, GitDiff, GitFile, GitOverview, GitStatus, Manuscript, ManuscriptProblems, PdfAnnotationImportResult, Project, RuntimeStatus, Skill, Snapshot, Task, TimelineItem } from '../shared.ts';
 import { SkillPicker, skillName } from './skills.tsx';
 import { reviewDraft, useReviewDraft, reviewSubmission } from './review-draft.ts';
 import { ComposerDraft, sendsMessage, taskTitle, pendingReviewFeedback } from './composer.ts';
@@ -576,7 +576,7 @@ interface NoteActions {
   instructions: ReturnType<typeof useGroupInstructions>;
   group: NoteGroup | null;
   setGroup: (group: NoteGroup | null) => void;
-  add: (page: number, rect: Rect, rects: Rect[], quote: string, comment: string, group?: NoteGroup, options?: { reveal?: boolean; quote?: boolean; kind?: MarkKind; stamp?: string; key?: string; lines?: [number, number]; source?: { file: string; lines: [number, number] }; anchorPrecision?: AnchorPrecision; comparison?: Pick<GitPdfComparison, 'currentTree' | 'document'> }) => Promise<void>;
+  add: (page: number, rect: Rect, rects: Rect[], quote: string, comment: string, group?: NoteGroup, options?: { reveal?: boolean; quote?: boolean; kind?: MarkKind; stamp?: string; key?: string; lines?: [number, number]; source?: { file: string; lines: [number, number] }; anchorPrecision?: AnchorPrecision; textSpan?: TextSpan; comparison?: Pick<GitPdfComparison, 'currentTree' | 'document'> }) => Promise<void>;
   edit: (note: Annotation, comment: string) => Promise<void>;
   regroup: (note: Annotation, group: NoteGroup | null) => Promise<void>;
   regroupMany: (notes: Annotation[], group: NoteGroup | null) => Promise<void>;
@@ -1095,7 +1095,7 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
           has: note => actions.selection.has(note.id), toggle: note => actions.selection.set([note.id], !actions.selection.has(note.id)),
           disabled: actions.sending }}
         onSource={anchor => { void closeReadingNotes().then(ok => { if (!ok) return; setActive(''); source.reveal(anchor.file, anchor.lines, [anchor.lines]); showPanel('source'); }); }}
-        onAnnotate={(quote, comment, anchor, htmlKey, options) => actions.add(0, [0, 0, 1, 0.001], [], quote, comment, options?.group, { key: build?.key || htmlKey, source: { file: anchor.file, lines: anchor.lines }, reveal: false, kind: options?.kind, stamp: options?.stamp, quote: options?.quote, anchorPrecision: options?.anchorPrecision ?? anchor.anchorPrecision })}
+        onAnnotate={(quote, comment, anchor, htmlKey, options) => actions.add(0, [0, 0, 1, 0.001], [], quote, comment, options?.group, { key: build?.key || htmlKey, source: { file: anchor.file, lines: anchor.lines }, reveal: false, kind: options?.kind, stamp: options?.stamp, quote: options?.quote, anchorPrecision: options?.anchorPrecision ?? anchor.anchorPrecision, textSpan: options?.textSpan })}
         onViewInPdf={anchor => {
           // A note already placed on this passage lands on its PDF mark;
           // otherwise the PDF opens with the source at the passage's lines,
@@ -2461,7 +2461,7 @@ function App() {
       try {
         // The pages that were marked, which a newer pass may have replaced since.
         const kind = options?.kind, stamp = options?.stamp, binding = options?.comparison, lines = options?.lines, sourceAnchor = options?.source;
-        const note = await api<Annotation>(`/projects/${project.id}/annotations`, { key, page, rect, ...(sourceAnchor ? { quote, source: sourceAnchor } : lines ? { lines, quote } : rects.length ? { rects, quote } : kind === 'point' ? { quote } : {}), comment, ...(group ? { group } : {}), ...(kind ? { kind } : {}), ...(stamp ? { stamp } : {}), ...(options?.anchorPrecision ? { anchorPrecision: options.anchorPrecision } : {}), ...(binding ? { comparisonTree: binding.currentTree, comparisonDocument: binding.document } : {}) });
+        const note = await api<Annotation>(`/projects/${project.id}/annotations`, { key, page, rect, ...(sourceAnchor ? { quote, source: sourceAnchor } : lines ? { lines, quote } : rects.length ? { rects, quote } : kind === 'point' ? { quote } : {}), comment, ...(group ? { group } : {}), ...(kind ? { kind } : {}), ...(stamp ? { stamp } : {}), ...(options?.anchorPrecision ? { anchorPrecision: options.anchorPrecision } : {}), ...(options?.textSpan ? { textSpan: options.textSpan } : {}), ...(binding ? { comparisonTree: binding.currentTree, comparisonDocument: binding.document } : {}) });
         if (annotationHistory.current !== history) return;
         withNotes(list => [...list, note]);
         // A note made on earlier pages appears on the current ones once placed there.

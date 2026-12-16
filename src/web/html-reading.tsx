@@ -5,6 +5,7 @@ import { errorText, t } from './i18n.ts';
 import { browserStorage, onBrowserStorageWrite } from './storage.ts';
 import { migrateHtmlAnchors, pdfAnchorsKey, readPdfAnchors, savePdfAnchors, type PdfAnchor } from './pdf-anchors.ts';
 import { findInSegments, type FindSegment } from './html-find.ts';
+import { clearWordMarks, elementText, paintWordMarks, selectionSpan, spanFromCaret, type TextSpan, type WordNote } from './html-note-span.ts';
 import { AGENT_NAMES, isTaskReviewNote, type Annotation, type EvidenceMark, type HtmlReadingState, type InFlightMark, type MarkKind } from '../shared.ts';
 import { CitedSentence, VerdictLabel, verdictName, type EvidenceActions } from './evidence-marks.tsx';
 import type { NoteGroup } from '../note-groups.ts';
@@ -40,11 +41,15 @@ import './pdf-anchors.css';
 export type AnchorPrecision = 'exact' | 'bib' | 'generated' | 'section' | 'quote';
 export interface HtmlAnchor { file: string; lines: [number, number]; kind: string; anchorPrecision?: AnchorPrecision }
 interface Draft { anchor: HtmlAnchor; quote: string; kind?: MarkKind; opened?: number;
+  /** The marked words' offsets in the element's normalized text, when the
+   *  mark came from a selection or a point; whole-passage and region
+   *  marks carry none and stay element-level. */
+  textSpan?: TextSpan;
   /** The element(s) tapped/selected/boxed, so the sheet lists the notes
    *  the unified matcher placed there (see elementForNote). */
   element?: Element; elements?: Element[]; noteIds?: string[] }
 interface SelectionOffer extends Draft { x: number; y: number }
-export interface HtmlNoteOptions { group?: NoteGroup; stamp?: string; kind?: MarkKind; /** Include the new note in the task, like Enter in the PDF card. */ quote?: boolean; anchorPrecision?: AnchorPrecision }
+export interface HtmlNoteOptions { group?: NoteGroup; stamp?: string; kind?: MarkKind; /** Include the new note in the task, like Enter in the PDF card. */ quote?: boolean; anchorPrecision?: AnchorPrecision; textSpan?: TextSpan }
 export interface HtmlNoteActions {
   edit: (note: Annotation, comment: string) => Promise<void>;
   remove: (note: Annotation) => Promise<void>;
@@ -112,7 +117,15 @@ pre{overflow-x:auto}
 [data-papilot-file][data-papilot-lines]{cursor:pointer;border-radius:4px}
 .ltx_bibitem,.ltx_toc li,[data-papilot-note-ids],[data-papilot-notes]{cursor:pointer}
 [data-papilot-file][data-papilot-lines]:active{background:color-mix(in srgb,${accent} 14%,transparent)}
-.papilot-annotated{background:color-mix(in srgb,${accent} 9%,transparent);box-shadow:inset 3px 0 ${accent};padding-left:.45em}
+.papilot-annotated{background:color-mix(in srgb,${accent} 4%,transparent)}
+.papilot-annotated-element{box-shadow:inset 3px 0 ${accent};padding-left:.45em}
+mark.papilot-note{background:color-mix(in srgb,${accent} 28%,transparent);color:inherit;padding:0;border-radius:2px;cursor:pointer}
+mark.papilot-note-group{background:color-mix(in srgb,#eab308 38%,transparent)}
+mark.papilot-note-delete{background:color-mix(in srgb,#dc2626 18%,transparent);text-decoration:line-through;text-decoration-thickness:2px}
+mark.papilot-note-point{background:transparent;box-shadow:inset 0 -2px ${accent};border-radius:0}
+mark.papilot-note-active{background:color-mix(in srgb,${accent} 48%,transparent);outline:2px solid ${accent};outline-offset:1px}
+.papilot-note-math{background:color-mix(in srgb,${accent} 28%,transparent);border-radius:2px;cursor:pointer}
+.papilot-note-math.papilot-note-delete{background:color-mix(in srgb,#dc2626 18%,transparent)}
 [data-papilot-notes]::after{content:attr(data-papilot-notes);display:inline-block;margin-left:.5em;padding:.05em .45em;
   border-radius:999px;background:${accent};color:#fff;font-size:.72em;font-weight:600;vertical-align:super;white-space:nowrap}
 .papilot-changed{box-shadow:inset 3px 0 #d97706;padding-left:.45em}
@@ -204,6 +217,24 @@ function pointQuoteOf(doc: Document, stamped: Element, clientX: number, clientY:
   } catch { return fallback; }
 }
 
+/** A sticky point's quote plus the neighbouring word's span. */
+function pointMarkOf(doc: Document, stamped: Element, clientX: number, clientY: number):
+  { quote: string; textSpan?: TextSpan } {
+  const quote = pointQuoteOf(doc, stamped, clientX, clientY);
+  try {
+    const anyDoc = doc as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null;
+      caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null };
+    let node: Node | null = null, offset = 0;
+    const range = anyDoc.caretRangeFromPoint?.(clientX, clientY);
+    if (range) { node = range.startContainer; offset = range.startOffset; }
+    else { const pos = anyDoc.caretPositionFromPoint?.(clientX, clientY); if (pos) { node = pos.offsetNode; offset = pos.offset; } }
+    if (!node || !stamped.contains(node)) return { quote };
+    const { nodes, normalized } = elementText(stamped);
+    const segment = nodes.indexOf(node as Text);
+    if (segment < 0) return { quote };
+    return { quote, textSpan: spanFromCaret(normalized, segment, offset) };
+  } catch { return { quote }; }
+}
 // --- Annotating unstamped passages ---
 // The stamper skips the bibliography, contents, page header/footer, index
 // and lists of figures/tables, and anything it could not match. A note
@@ -692,7 +723,15 @@ function prepareDocument(doc: Document, size: number, wide: boolean, handlers: (
       // through to a fresh note on the borrowed anchor, whatever tool is
       // up. The parent resolves the ids against the shared notes list.
       const badged = target.closest?.('[data-papilot-note-ids]');
-      const noteIds = badged?.getAttribute('data-papilot-note-ids')?.split(' ').filter(Boolean)
+      // Clicking a word highlight (or a highlighted formula) under Select
+      // opens that note, not every note on the passage.
+      const wordMark = handlers().tool() === 'select'
+        ? target.closest?.('mark.papilot-note,[data-papilot-note-mark]') : null;
+      const markIds = wordMark
+        ? [(wordMark as HTMLElement).dataset.papilotNoteId
+          || wordMark.getAttribute('data-papilot-note-mark')?.split(' ')[0]].filter(Boolean) as string[]
+        : [];
+      const noteIds = markIds.length ? markIds : badged?.getAttribute('data-papilot-note-ids')?.split(' ').filter(Boolean)
         .map(id => { try { return decodeURIComponent(id); } catch { return id; } });
       if (badged && noteIds?.length && !badged.matches('[data-papilot-file][data-papilot-lines]')) {
         if (handlers().tool() === 'hand') return;
@@ -706,20 +745,22 @@ function prepareDocument(doc: Document, size: number, wide: boolean, handlers: (
       const stamped = target.closest?.('[data-papilot-file][data-papilot-lines]');
       const anchor = stamped ? anchorOf(stamped) : null;
       if (stamped && anchor) {
+        const pointMark = handlers().tool() === 'point' ? pointMarkOf(doc, stamped, event.clientX, event.clientY) : null;
         handlers().onTap({ anchor, quote: quoteOf(stamped), element: stamped,
-          ...(badged === stamped && noteIds?.length ? { noteIds } : {}),
-          ...(handlers().tool() === 'point' ? { pointQuote: pointQuoteOf(doc, stamped, event.clientX, event.clientY) } : {}), ...point, ...imageInfo });
+          ...(noteIds?.length && (badged === stamped || markIds.length) ? { noteIds } : {}),
+          ...(pointMark ? { pointQuote: pointMark.quote, textSpan: pointMark.textSpan } : {}), ...point, ...imageInfo });
         return;
       }
       if (handlers().tool() === 'hand') return;
       const draft = fallbackDraft(doc, target);
       if (!draft) { handlers().onUnanchored(); return; }
+      const pointMark = handlers().tool() === 'point' && draft.anchor.anchorPrecision !== 'bib'
+        ? pointMarkOf(doc, draft.element, event.clientX, event.clientY) : null;
       handlers().onTap({ anchor: draft.anchor, quote: draft.quote, element: draft.element,
-        ...(badged === draft.element && noteIds?.length ? { noteIds } : {}),
+        ...(noteIds?.length && (badged === draft.element || markIds.length) ? { noteIds } : {}),
         // A sticky point quotes around the tap, except on a bibliography
         // entry, whose quote stays the whole entry.
-        ...(handlers().tool() === 'point' && draft.anchor.anchorPrecision !== 'bib'
-          ? { pointQuote: pointQuoteOf(doc, draft.element, event.clientX, event.clientY) } : {}), ...point, ...imageInfo });
+        ...(pointMark ? { pointQuote: pointMark.quote, textSpan: pointMark.textSpan } : {}), ...point, ...imageInfo });
     });
     // Selected text offers a note on the passage it sits in. The offer is
     // placed in the parent page, so the frame's offset is added here.
@@ -738,10 +779,16 @@ function prepareDocument(doc: Document, size: number, wide: boolean, handlers: (
         if (live && element && !draft) handlers().onUnanchored();
         return;
       }
-      const rect = selection.getRangeAt(0).getBoundingClientRect();
+      const range = selection.getRangeAt(0);
+      const rect = range.getBoundingClientRect();
       const box = frame()?.getBoundingClientRect();
-      handlers().onSelection({ anchor: anchor || draft!.anchor, quote: anchor ? quote.slice(0, 500) : draft!.quote,
-        element: draft?.element || element?.closest('[data-papilot-file][data-papilot-lines]') || undefined,
+      const host = draft?.element || element?.closest('[data-papilot-file][data-papilot-lines]') || undefined;
+      const finalQuote = anchor ? quote.slice(0, 500) : draft!.quote;
+      // Offsets only when the stored quote is the selection itself (a
+      // bibliography selection quotes its whole entry instead).
+      const textSpan = host && finalQuote === quote.slice(0, 500) ? selectionSpan(host, range) : undefined;
+      handlers().onSelection({ anchor: anchor || draft!.anchor, quote: finalQuote,
+        element: host, ...(textSpan ? { textSpan } : {}),
         x: (box?.left ?? 0) + rect.left + rect.width / 2, y: (box?.top ?? 0) + rect.top });
     };
     doc.addEventListener('selectionchange', () => { clearTimeout(timer); timer = setTimeout(offerSelection, 250); });
@@ -812,7 +859,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const [showCards, setShowCards] = useState(false);
   // Notes saved here mark their passage at once, before the shared notes
   // list comes back with the source anchor on the saved note.
-  const [savedHere, setSavedHere] = useState<{ key: string; quote: string; element?: Element }[]>([]);
+  const [savedHere, setSavedHere] = useState<{ key: string; quote: string; element?: Element; textSpan?: TextSpan; kind?: MarkKind; group?: NoteGroup }[]>([]);
   // The same marking tools as the PDF rail, adapted to stamped passages.
   const [tool, setTool] = useState<PdfTool>('select');
   const toolRef = useRef(tool); toolRef.current = tool;
@@ -886,8 +933,10 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     setMarkError('');
     try {
       await onAnnotate(draft.quote, comment, draft.anchor, shownKey,
-        { ...options, anchorPrecision: draft.anchor.anchorPrecision ?? 'exact' });
-      setSavedHere(current => [...current, { key: anchorKey(draft.anchor), quote: draft.quote, element: draft.element }]);
+        { ...options, ...(draft.textSpan ? { textSpan: draft.textSpan } : {}),
+          anchorPrecision: draft.anchor.anchorPrecision ?? 'exact' });
+      setSavedHere(current => [...current, { key: anchorKey(draft.anchor), quote: draft.quote, element: draft.element,
+        textSpan: draft.textSpan, kind: options?.kind ?? draft.kind, group: options?.group }]);
     } catch (error) { setMarkError(error instanceof Error ? error.message : String(error)); }
   }, [onAnnotate, shownKey]);
   const openDraft = useCallback((next: Draft) => {
@@ -927,10 +976,14 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     // frame's own selection offer.
     const draft = !anchor && element ? fallbackDraft(doc, element, quote.slice(0, 500)) : null;
     if (!anchor && !draft) return null;
-    const rect = selection.getRangeAt(0).getBoundingClientRect();
+    const range = selection.getRangeAt(0);
+    const rect = range.getBoundingClientRect();
     const box = frame.current?.getBoundingClientRect();
-    return { anchor: anchor || draft!.anchor, quote: anchor ? quote.slice(0, 500) : draft!.quote,
-      element: draft?.element || element?.closest('[data-papilot-file][data-papilot-lines]') || undefined,
+    const host = draft?.element || element?.closest('[data-papilot-file][data-papilot-lines]') || undefined;
+    const finalQuote = anchor ? quote.slice(0, 500) : draft!.quote;
+    const textSpan = host && finalQuote === quote.slice(0, 500) ? selectionSpan(host, range) : undefined;
+    return { anchor: anchor || draft!.anchor, quote: finalQuote,
+      element: host, ...(textSpan ? { textSpan } : {}),
       x: (box?.left ?? 0) + rect.left + rect.width / 2, y: (box?.top ?? 0) + rect.top };
   }, []);
   const clearFrameSelection = useCallback(() => {
@@ -1024,7 +1077,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       const doc = frame.current?.contentDocument;
       const at = tap.element && doc && (toolRef.current === 'select' || tap.noteIds?.length)
         ? notesAtElement(notes, assignNotes(notes, candidatesFor(doc)), tap.element) : [];
-      const placed = notes.filter(note => tap.noteIds?.includes(note.id) || at.includes(note));
+      const placed = notes.filter(note => tap.noteIds?.includes(note.id) || at.includes(note))
+        .sort((a, b) => Number(tap.noteIds?.includes(b.id) || false) - Number(tap.noteIds?.includes(a.id) || false));
       const unstampedBadged = Boolean(tap.noteIds?.length
         && tap.anchor.anchorPrecision && tap.anchor.anchorPrecision !== 'exact');
       if (toolRef.current === 'select' || unstampedBadged) {
@@ -1080,6 +1134,10 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     const doc = frame.current?.contentDocument;
     if (!doc?.body) return;
     const { notes: current, savedHere: local, cards: changed, active: activeId, inFlightMarks: flying, evidence: checked } = marksRef.current;
+    // Word marks are repainted from scratch each sync: unwrap first so
+    // removed notes leave nothing behind and marks never nest deeper
+    // with every render.
+    let wordMarksChanged = clearWordMarks(doc);
     const candidates = candidatesFor(doc);
     const byElement = new Map<Element, Annotation[]>();
     for (const [id, element] of assignNotes(current, candidates)) {
@@ -1092,19 +1150,33 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       if (element && !flightByElement.has(element)) flightByElement.set(element, mark);
     }
     const applyBadge = (element: Element, placed: Annotation[], anchor: HtmlAnchor | null) => {
-      const extra = local.filter(entry => (entry.element && doc.contains(entry.element)
+      const extras = local.filter(entry => (entry.element && doc.contains(entry.element)
         ? entry.element === element
         : anchor !== null && entry.key === anchorKey(anchor))
-        && !placed.some(note => note.quote === entry.quote)).length;
-      const count = placed.length + extra;
+        && !placed.some(note => note.quote === entry.quote));
+      const count = placed.length + extras.length;
+      // The marked words themselves carry the highlight; the element
+      // keeps only the count badge and a faint wash. Notes that cannot
+      // be placed on words (region, whole passage, quote not found)
+      // keep the element bar, and an unplaced delete keeps its
+      // whole-element strikethrough.
+      const wordNotes: WordNote[] = [...placed,
+        ...extras.map((entry, index) => ({ id: `local-${index}`, quote: entry.quote,
+          textSpan: entry.textSpan, kind: entry.kind, group: entry.group }))];
+      const painted = wordNotes.length ? paintWordMarks(element, wordNotes, activeId) : new Set<string>();
+      if (painted.size) wordMarksChanged = true;
+      const elementLevel = wordNotes.some(note => !painted.has(note.id));
       element.classList.toggle('papilot-annotated', count > 0);
+      element.classList.toggle('papilot-annotated-element', elementLevel);
       if (count > 0) element.setAttribute('data-papilot-notes', `\u270e ${count}`);
       else element.removeAttribute('data-papilot-notes');
       if (placed.length) element.setAttribute('data-papilot-note-ids',
         placed.map(note => encodeURIComponent(note.id)).join(' '));
       else element.removeAttribute('data-papilot-note-ids');
-      element.classList.toggle('papilot-active', placed.some(note => note.id === activeId));
-      element.classList.toggle('papilot-deleted', placed.some(note => note.kind === 'delete'));
+      element.classList.toggle('papilot-active',
+        placed.some(note => note.id === activeId && !painted.has(note.id)));
+      element.classList.toggle('papilot-deleted',
+        wordNotes.some(note => note.kind === 'delete' && !painted.has(note.id)));
     };
     const applyFlight = (element: Element) => {
       const flight = flightByElement.get(element);
@@ -1174,6 +1246,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       applyBadge(target, byElement.get(target) || [], null);
       applyFlight(target);
     }
+    // Wrapping and unwrapping rebuilt text nodes the find cache points at.
+    if (wordMarksChanged) findSegments.current = null;
   }, []);
   useEffect(() => { syncMarks(); }, [notes, savedHere, cards, shownKey, active, inFlightMarks, evidence, syncMarks]);
   // Local save badges retire once the note list carries the note, and a
@@ -1212,8 +1286,10 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     try {
       await onAnnotate(draft.quote, text, draft.anchor, shownKey,
         { ...(draft.kind ? { kind: draft.kind } : {}), ...(action === 'quote' ? { quote: true } : {}),
+          ...(draft.textSpan ? { textSpan: draft.textSpan } : {}),
           anchorPrecision: draft.anchor.anchorPrecision ?? 'exact' });
-      setSavedHere(current => [...current, { key: anchorKey(draft.anchor), quote: draft.quote, element: draft.element }]);
+      setSavedHere(current => [...current, { key: anchorKey(draft.anchor), quote: draft.quote, element: draft.element,
+        textSpan: draft.textSpan, kind: draft.kind }]);
       closeDraft();
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : String(error));
@@ -2356,7 +2432,9 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         </div>}
     {offer && !draft && <button type="button" className="html-reading-offer"
       style={{ left: Math.min(Math.max(offer.x, 56), window.innerWidth - 56), top: Math.max(offer.y - 44, 8) }}
-      onClick={() => openDraft({ anchor: offer.anchor, quote: offer.quote, ...(tool === 'point' ? { kind: 'point' as const } : {}) })}>
+      onClick={() => openDraft({ anchor: offer.anchor, quote: offer.quote, element: offer.element,
+        ...(offer.textSpan ? { textSpan: offer.textSpan } : {}),
+        ...(tool === 'point' ? { kind: 'point' as const } : {}) })}>
       {t('Add note')}</button>}
     {(draft || showCards) && <div className="html-reading-scrim" aria-hidden="true"
       onClick={() => { if (draft) void saveDraft('close'); else setShowCards(false); }}/>}

@@ -1300,9 +1300,12 @@ test('an HTML note is placed on the latest PDF build, keeping its precision', as
     const created = await post({
       key: 'html-key', source: { file: 'sections/intro.tex', lines: [1, 2] },
       quote: 'Repeated passage about tunnels and segments.', comment: 'Tighten this.', anchorPrecision: 'section',
+      textSpan: { start: 9, end: 16, before: 'Repeated ', after: ' about tunnels' },
     });
     assert.equal(created.statusCode, 200, created.body);
     assert.equal(created.json().anchorPrecision, 'section');
+    assert.deepEqual(created.json().textSpan, { start: 9, end: 16, before: 'Repeated ', after: ' about tunnels' },
+      'the word offsets are stored with the note');
     const id = created.json().id;
     await until(() => f.store.annotation('thesis', id).key === 'build-key');
     const stored = f.store.annotation('thesis', id);
@@ -1311,7 +1314,14 @@ test('an HTML note is placed on the latest PDF build, keeping its precision', as
     assert.deepEqual(stored.rects, [[0.1, 0.2, 0.9, 0.3]]);
     assert.equal(stored.anchorPrecision, 'section', 'placing the note does not upgrade a section anchor');
     assert.equal(stored.comment, 'Tighten this.');
-    assert.equal(asked.length, 1);
+    assert.deepEqual(stored.textSpan, { start: 9, end: 16, before: 'Repeated ', after: ' about tunnels' },
+      'placing the note on the PDF keeps its word offsets');
+    const malformed = await post({
+      key: 'html-key', source: { file: 'sections/intro.tex', lines: [2, 2] },
+      quote: 'Repeated passage.', comment: 'Still saved.', textSpan: { start: 9, end: 3 },
+    });
+    assert.equal(malformed.statusCode, 200, malformed.body);
+    assert.equal(malformed.json().textSpan, undefined, 'a malformed span is dropped, not an error');
     assert.equal((asked[0] as { input: string }).input, path.join(paper, 'sections', 'intro.tex'));
     assert.deepEqual((asked[0] as { lines: number[] }).lines, [1, 2]);
   } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
