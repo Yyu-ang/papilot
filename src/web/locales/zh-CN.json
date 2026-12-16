@@ -1127,5 +1127,7 @@
   "{title} · Review": "{title} · 审阅",
   "{tokens} of {window} tokens": "{tokens} / {window} 个 token",
   "§{number} {title}": "§{number} {title}",
-  "↑ parent · Esc cancel": "↑ 扩大到父元素 · Esc 取消"
+  "↑ parent · Esc cancel": "↑ 扩大到父元素 · Esc 取消",
+  "This part of the HTML view cannot be annotated yet. Switch to PDF to mark it.": "HTML 视图的这一部分还不能批注，请切到 PDF 标记。",
+  "Notes are being sent; wait a moment and try again.": "笔记正在发送，请稍等再试。"
 }

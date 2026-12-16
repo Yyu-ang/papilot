@@ -1724,22 +1724,25 @@ export async function buildApp(options: AppOptions) {
   // phones. The state route starts the conversion when needed; content and
   // assets serve one finished conversion by its source-fingerprint key.
   const htmlReading = new HtmlReading();
-  app.get<{ Params: { id: string }; Querystring: { document?: string } }>('/api/projects/:id/manuscript/html', project(), async request => {
+  app.get<{ Params: { id: string }; Querystring: { document?: string; retry?: string } }>('/api/projects/:id/manuscript/html', project(), async request => {
     const current = store.project(request.params.id);
     const document = await requestedDocument(request) ?? await manuscripts.document(current.id, current.path);
-    return htmlReading.state(current.id, current.path, document);
+    return htmlReading.state(current.id, current.path, document, request.query.retry === '1');
   });
   app.get<{ Params: { id: string }; Querystring: { key?: string } }>('/api/projects/:id/manuscript/html/content', project(), async (request, reply) => {
     const current = store.project(request.params.id);
-    const html = await htmlReading.content(current.id, String(request.query.key || ''), current.path);
-    if (html === null) throw Object.assign(new Error('That HTML conversion is no longer available. Refresh the paper.'), { statusCode: 404 });
+    const served = await htmlReading.content(current.id, String(request.query.key || ''), current.path);
+    if (served === null) throw Object.assign(new Error('That HTML conversion is no longer available. Refresh the paper.'), { statusCode: 404 });
     return reply.type('text/html; charset=utf-8')
       .header('X-Content-Type-Options', 'nosniff')
       // allow-same-origin (without allow-scripts) keeps the frame same-origin
       // so the reader can style it and resize text, while scripts stay off.
       .header('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self'; sandbox allow-same-origin")
-      .header('Cache-Control', 'private, max-age=31536000, immutable')
-      .send(html);
+      .header('X-Papilot-Anchors', served.anchored ? '1' : '0')
+      // An unanchored copy must not be cached forever: fixing the sources
+      // or the anchor index has to be able to replace it under the same key.
+      .header('Cache-Control', served.anchored ? 'private, max-age=31536000, immutable' : 'private, no-store')
+      .send(served.html);
   });
   app.get<{ Params: { id: string }; Querystring: { key?: string; path?: string } }>('/api/projects/:id/manuscript/html/asset', project(), async (request, reply) => {
     const current = store.project(request.params.id);

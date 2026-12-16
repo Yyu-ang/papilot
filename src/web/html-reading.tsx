@@ -54,7 +54,7 @@ const anchorKey = (anchor: HtmlAnchor) => `${anchor.file}:${anchor.lines[0]}-${a
 const sameFile = (a: string, b: string) => a === b || a.endsWith('/' + b) || b.endsWith('/' + a);
 
 /** What the page can ask of the reading view: show a source place in it. */
-export interface HtmlReadingHandle { showSource: (file: string, line: number, end?: number) => boolean }
+export interface HtmlReadingHandle { showSource: (file: string, line: number, end?: number) => boolean; save: () => Promise<boolean> }
 
 // Saved places are the PDF view's anchors, shared: one list per manuscript
 // (see pdf-anchors.ts), bound here to the source passage nearest the top of
@@ -144,6 +144,7 @@ interface FrameHandlers {
   onTap: (tap: TapInfo) => void;
   onRegion: (draft: Draft, point: { x: number; y: number }) => void;
   onSelection: (offer: SelectionOffer | null) => void;
+  onUnanchored: () => void;
   onScroll: () => void;
   tool: () => PdfTool;
   /** A key pressed while focus is inside the frame; true when handled. */
@@ -194,8 +195,9 @@ function pointQuoteOf(doc: Document, stamped: Element, clientX: number, clientY:
   } catch { return fallback; }
 }
 
-function prepareDocument(doc: Document, size: number, handlers: () => FrameHandlers, frame: () => HTMLIFrameElement | null) {
+function prepareDocument(doc: Document, size: number, wide: boolean, handlers: () => FrameHandlers, frame: () => HTMLIFrameElement | null) {
   doc.documentElement.style.setProperty('--papilot-reading-scale', String(size / 100));
+  doc.documentElement.style.setProperty('--papilot-column', wide ? 'none' : '44rem');
   let style = doc.getElementById('papilot-reading-style') as HTMLStyleElement | null;
   if (!style) {
     style = doc.createElement('style');
@@ -270,7 +272,7 @@ function prepareDocument(doc: Document, size: number, handlers: () => FrameHandl
       });
       const leaf = hit.filter(element => !hit.some(other => other !== element && element.contains(other)));
       const anchors = leaf.map(element => anchorOf(element)).filter((anchor): anchor is HtmlAnchor => Boolean(anchor));
-      if (!leaf.length || !anchors.length) return;
+      if (!leaf.length || !anchors.length) { handlers().onUnanchored(); return; }
       const first = anchors[0]!;
       const anchor = anchors.every(item => item.file === first.file)
         ? { ...first, lines: [Math.min(...anchors.map(item => item.lines[0])), Math.max(...anchors.map(item => item.lines[1]))] as [number, number] }
@@ -383,7 +385,7 @@ function prepareDocument(doc: Document, size: number, handlers: () => FrameHandl
       const point = { x: (box?.left ?? 0) + event.clientX, y: (box?.top ?? 0) + event.clientY };
       const link = target.closest?.('a[href]') as HTMLAnchorElement | null;
       const modified = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button === 1;
-      if (image && !anchorOf(target) && !modified) {
+      if (image && !anchorOf(target) && !modified && (handlers().tool() === 'select' || handlers().tool() === 'hand')) {
         event.preventDefault();
         handlers().onImage((image as HTMLImageElement).currentSrc || (image as HTMLImageElement).src, (image as HTMLImageElement).alt || '');
         return;
@@ -441,6 +443,7 @@ function prepareDocument(doc: Document, size: number, handlers: () => FrameHandl
         }
       }
       const anchor = stamped ? anchorOf(stamped) : null;
+      if (!stamped && handlers().tool() !== 'select' && handlers().tool() !== 'hand') handlers().onUnanchored();
       if (stamped && anchor) handlers().onTap({ anchor, quote: quoteOf(stamped),
         ...(handlers().tool() === 'point' ? { pointQuote: pointQuoteOf(doc, stamped, event.clientX, event.clientY) } : {}), ...point,
         ...(image ? { image: { src: (image as HTMLImageElement).currentSrc || (image as HTMLImageElement).src, alt: (image as HTMLImageElement).alt || '' } } : {}) });
@@ -453,7 +456,7 @@ function prepareDocument(doc: Document, size: number, handlers: () => FrameHandl
       const node = selection?.anchorNode;
       const element = node instanceof Element ? node : node?.parentElement;
       const anchor = handlers().tool() !== 'region' && quote.length >= 2 && selection && !selection.isCollapsed ? anchorOf(element ?? null) : null;
-      if (!anchor || !selection) { handlers().onSelection(null); return; }
+      if (!anchor || !selection) { handlers().onSelection(null); if (quote.length >= 2 && selection && !selection.isCollapsed) handlers().onUnanchored(); return; }
       const rect = selection.getRangeAt(0).getBoundingClientRect();
       const box = frame()?.getBoundingClientRect();
       handlers().onSelection({ anchor, quote: quote.slice(0, 500),
@@ -470,7 +473,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   place: string;
   /** The PDF build on screen; a new build may mean a new reading view. */
   buildKey?: string;
-  load: () => Promise<HtmlReadingState>;
+  load: (retry?: boolean) => Promise<HtmlReadingState>;
   lead?: ReactNode;
   tools?: ReactNode;
   onBackToPdf: () => void;
@@ -500,9 +503,11 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   evidence?: EvidenceMark[];
   evidenceActions?: EvidenceActions;
   evidenceFocus?: { id: string; at: number } | null;
+  /** Report an open draft/edit so history locks, as the PDF card does. */
+  onEditing?: (editing: boolean) => void;
 }>(function HtmlReading({ projectId, place, buildKey, load, lead, tools, onBackToPdf, notes = [], onAnnotate, onViewInPdf, loadDiffs, onOpenChanges,
   active = '', locate, onSelectNote, onDeselect, group = null, onGroupChange, history, markingDisabled, onSource, noteActions, inFlightMarks = [], onOpenTask,
-  evidence = [], evidenceActions, evidenceFocus }, ref) {
+  evidence = [], evidenceActions, evidenceFocus, onEditing }, ref) {
   const [state, setState] = useState<HtmlReadingState | null>(null);
   const [loadError, setLoadError] = useState('');
   const [shownKey, setShownKey] = useState('');
@@ -515,6 +520,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const zoomRef = useRef(setZoom);
   zoomRef.current = setZoom;
   const [draft, setDraft] = useState<Draft | null>(null);
+  const draftRef = useRef<Draft | null>(null); draftRef.current = draft;
   const [comment, setComment] = useState('');
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
@@ -536,6 +542,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const [dismissed, setDismissed] = useState<Annotation | null>(null);
   const [editingNote, setEditingNote] = useState<{ id: string; value: string } | null>(null);
   const [busyNote, setBusyNote] = useState('');
+  useEffect(() => { onEditing?.(Boolean(draft || editingNote || busyNote)); return () => onEditing?.(false); }, [draft, editingNote, busyNote, onEditing]);
   const [suggestionId, setSuggestionId] = useState('');
   const draftSeq = useRef(0);
   const typelessPending = useRef<{ current: boolean } | null>(null);
@@ -549,6 +556,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const [, setNavTick] = useState(0);
   const [findOpen, setFindOpen] = useState(false);
   const [wide, setWide] = useState(false);
+  const wideRef = useRef(false); wideRef.current = wide;
   const [query, setQuery] = useState('');
   const [matches, setMatches] = useState<Range[]>([]);
   // The framed document's text segments, cached per document for find.
@@ -604,7 +612,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     setComment(''); setSaveError(''); setEditingNote(null); setOffer(null); setSuggestionId('');
   }, []);
   const mark = useCallback((draft: Draft, chosen: PdfTool, point?: { x: number; y: number }) => {
-    if (!onAnnotate || markingDisabled) return;
+    if (!onAnnotate) return;
+    if (markingDisabled) { setJumpNotice(t('Notes are being sent; wait a moment and try again.')); return; }
     if (chosen === 'delete') { void saveNote(draft, '', { kind: 'delete' }); return; }
     if (chosen === 'source') { onSource?.(draft.anchor); return; }
     if (chosen === 'magic') {
@@ -622,10 +631,6 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     if (next === 'magic') loadStamps();
     if (next !== 'magic') setLocked(null);
   }, []);
-  const lockSlot = useCallback((slot: number | null) => {
-    if (slot === null || !stamps[slot]) { setLocked(null); return; }
-    loadStamps(); setWheel(null); setTool('magic'); setLocked(slot);
-  }, [stamps]);
   // The frame's live selection as a markable draft, read synchronously so a
   // tool or number key pressed right after selecting still sees it.
   const currentSelection = useCallback((): SelectionOffer | null => {
@@ -670,6 +675,15 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     }
   }, [locked, stamps, currentSelection, markingDisabled, saveNote, clearFrameSelection]);
 
+  const lockSlot = useCallback((slot: number | null) => {
+    if (slot === null || !stamps[slot]) { setLocked(null); return; }
+    const selection = currentSelection();
+    loadStamps(); setWheel(null); setTool('magic'); setLocked(slot);
+    if (selection && !markingDisabled) {
+      void saveNote(selection, stamps[slot].instruction, { stamp: stamps[slot].label });
+      clearFrameSelection();
+    }
+  }, [stamps, currentSelection, markingDisabled, saveNote, clearFrameSelection]);
   // Helpers defined further down (navigation, find, keys) reach the frame
   // through this ref, refreshed every render.
   const lateRef = useRef<{
@@ -738,6 +752,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       else if (chosen === 'note' && group) { mark(next, chosen, next); setOffer(null); }
       else setOffer(next);
     },
+    onUnanchored: () => setJumpNotice(t('This part of the HTML view cannot be annotated yet. Switch to PDF to mark it.')),
     onPeek: next => { clearTimeout(peekLeave.current); setPeek(next); },
     // A short bridge lets the pointer cross from the link to the preview.
     onPeekLeave: () => { clearTimeout(peekLeave.current); peekLeave.current = setTimeout(() => setPeek(null), 300); },
@@ -816,13 +831,21 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     }
   }, []);
   useEffect(() => { syncMarks(); }, [notes, savedHere, cards, shownKey, active, inFlightMarks, evidence, syncMarks]);
+  // Local save badges retire once the note list carries the note, and a
+  // deleted note's badge goes with it instead of haunting the passage.
+  useEffect(() => {
+    setSavedHere(current => current.filter(entry => !notes.some(note => note.quote === entry.quote)));
+  }, [notes]);
+  useEffect(() => {
+    if (dismissed && notes.some(note => note.id === dismissed.id)) setDismissed(null);
+  }, [notes, dismissed]);
 
   const refreshCards = useCallback(async () => {
     if (!loadDiffs) return;
     try {
       const diffs = await loadDiffs();
       setCards(diffs.flatMap(entry => changeCards(entry.path, entry.diff)));
-    } catch { /* The cards are an entry point; Changes mode reports errors. */ }
+    } catch (error) { setMarkError(error instanceof Error ? error.message : String(error)); }
   }, [loadDiffs]);
   useEffect(() => { void refreshCards(); }, [refreshCards, buildKey]);
 
@@ -897,7 +920,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     let cancelled = false, timer: ReturnType<typeof setTimeout> | undefined;
     const poll = async () => {
       try {
-        const next = await load();
+        const next = await load(retry > 0);
         if (cancelled) return;
         setLoadError('');
         setState(next);
@@ -933,9 +956,11 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const applyToFrame = useCallback(() => {
     const doc = frame.current?.contentDocument;
     if (doc?.body) {
-      prepareDocument(doc, sizeRef.current, () => handlersRef.current, () => frame.current);
+      prepareDocument(doc, sizeRef.current, wideRef.current, () => handlersRef.current, () => frame.current);
       doc.body.classList.toggle('papilot-region', toolRef.current === 'region');
       syncMarks();
+      if (!doc.querySelector('[data-papilot-file]'))
+        setJumpNotice(t('This part of the HTML view cannot be annotated yet. Switch to PDF to mark it.'));
       setOutline([...doc.querySelectorAll('h1,h2,h3,h4')].map((heading, index) => ({
         title: (heading.textContent || '').replace(/\s+/g, ' ').trim(),
         level: Number(heading.tagName[1]) - 1, page: index + 1, top: null, dest: index,
@@ -1405,6 +1430,11 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   // A compilation problem (or any source place) shown in the reading view:
   // scroll its passage into view and flash it, as showPlace does on the PDF.
   useImperativeHandle(ref, () => ({
+    save: async () => {
+      if (editingNote && suggestion && editingNote.id === suggestion.id) await saveEdit(suggestion, 'keep');
+      if (draft && comment.trim()) { await saveDraft('close'); return !draftRef.current; }
+      return true;
+    },
     showSource: (file, line, end) => {
       const element = elementForSource(file, [line, Math.max(line, end ?? line)], true);
       if (!element) {
@@ -1434,6 +1464,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     }
   };
   const addBookmark = () => {
+    if (!shownKey || !frame.current?.contentDocument?.body) { setJumpNotice(t('Contents will appear when the PDF is ready.')); return; }
     // Bind to the stamped passage at the top of the view, like the PDF
     // anchor binds to the source under the page's top.
     const doc = frame.current?.contentDocument;
@@ -1812,7 +1843,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         const isRenaming = renaming?.id === bookmark.id, note = bookmarkNote(bookmark);
         return <li key={bookmark.id} className="pdf-anchor-row"
           onBlur={event => { if (renaming?.id === bookmark.id && !event.currentTarget.contains(event.relatedTarget as Node | null)) finishRename(); }}>
-          <span className="pdf-anchor-page" aria-hidden="true">{index + 1}</span>
+          <span className="pdf-anchor-page" aria-hidden="true">{bookmark.fraction !== undefined ? Math.round(bookmark.fraction * 100) + '%' : '—'}</span>
           {isRenaming ? <input autoFocus className="pdf-anchor-name" aria-label={t('Edit anchor: {name}', { name: bookmark.name })} value={renaming.name}
             onFocus={event => event.currentTarget.select()}
             onChange={event => setRenaming({ id: bookmark.id, name: event.target.value })}
@@ -1896,7 +1927,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     }}>
     <div className="pdf-toolbar manuscript-lead" role="toolbar" aria-label={t('HTML reading controls')}>
       {lead}
-      <PdfContents outline={outline} section={section} ready={Boolean(shownKey)}
+      <PdfContents outline={outline} section={outline.findIndex(item => item.dest === section)} ready={Boolean(shownKey)} showPage={false}
         onSelect={item => goElement(frame.current?.contentDocument?.querySelectorAll('h1,h2,h3,h4')[item.dest as number])}/>
       <PdfHistoryControls canBack={navStack.current.back.length > 0} canForward={navStack.current.forward.length > 0}
         onBack={() => travel('back')} onForward={() => travel('forward')}/>
@@ -1929,13 +1960,13 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     {lockedStamp && <div className="stamp-lock html-reading-lock" role="status"><Icon name="toolMagic" size={14}/><span>{t('Magic pen: {name}', { name: lockedStamp.label })}</span><button type="button" onClick={() => setLocked(null)} title={t('Unlock (Esc)')} aria-label={t('Unlock quick note')}><Icon name="close" size={12}/></button></div>}
     {markError && <div className="pdf-suggestion-undo html-reading-toast" role="alert">{markError}<button type="button" onClick={() => setMarkError('')}>{t('Close')}</button></div>}
     {jumpNotice && <div className="pdf-suggestion-undo html-reading-toast" role="status">{jumpNotice}<button type="button" onClick={() => setJumpNotice('')}>{t('Close')}</button></div>}
-    {dismissed && <div className="pdf-suggestion-undo html-reading-toast" role="status">{dismissed.aiReview ? t('Suggestion ignored.') : t('Note deleted.')}<button type="button" disabled={sheetLocked} onClick={() => { void noteActions?.restore(dismissed); setDismissed(null); }}>{t('Undo')}</button></div>}
+    {dismissed && <div className="pdf-suggestion-undo html-reading-toast" role="status">{dismissed.aiReview ? t('Suggestion ignored.') : t('Note deleted.')}<button type="button" disabled={sheetLocked} onClick={() => { const note = dismissed; void noteActions?.restore(note).then(() => setDismissed(null)).catch(error => setMarkError(error instanceof Error ? error.message : String(error))); }}>{t('Undo')}</button><button type="button" onClick={() => setDismissed(null)}>{t('Close')}</button></div>}
     {banner && <div className="manuscript-note html-reading-banner" role="status">
       <span>{banner}</span>
       {status === 'failed' && <button type="button" className="note-link" onClick={onBackToPdf}>{t('Back to PDF')}</button>}
     </div>}
     {shownKey && (!blocked || status === 'failed') ? <div className="pdf-body html-reading-body">
-        {onAnnotate && <PdfToolRail controller={railRef} tool={spaceHand ? 'hand' : tool} onTool={chooseTool} group={group} onGroup={onGroupChange}
+        {onAnnotate && <PdfToolRail controller={railRef} tool={spaceHand ? 'hand' : tool} onTool={pickToolKey} group={group} onGroup={onGroupChange}
           disabled={markingDisabled} editing={Boolean(draft)} stamps={stamps} locked={locked} onLock={lockSlot}
           history={history} sourceTool={Boolean(onSource)}
           anchors={anchorsRail}/>}
@@ -1949,7 +1980,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
           <h2>{blockedTitle}</h2>
           {(state?.error || loadError) && <p>{state?.error ? errorText(state.error) : loadError}</p>}
           <div className="html-reading-actions">
-            <button type="button" className="button" onClick={() => { setLoadError(''); setState(null); setRetry(value => value + 1); }}>{t('Try building again')}</button>
+            {status !== 'unsupported' && <button type="button" className="button" onClick={() => { setLoadError(''); setState(null); setRetry(value => value + 1); }}>{t('Try building again')}</button>}
             <button type="button" className="button" onClick={onBackToPdf}>{t('Back to PDF')}</button>
           </div>
         </div>
@@ -1959,7 +1990,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         </div>}
     {offer && !draft && <button type="button" className="html-reading-offer"
       style={{ left: Math.min(Math.max(offer.x, 56), window.innerWidth - 56), top: Math.max(offer.y - 44, 8) }}
-      onClick={() => openDraft({ anchor: offer.anchor, quote: offer.quote })}>
+      onClick={() => openDraft({ anchor: offer.anchor, quote: offer.quote, ...(tool === 'point' ? { kind: 'point' as const } : {}) })}>
       {t('Annotate')}</button>}
     {(draft || showCards) && <div className="html-reading-scrim" aria-hidden="true"
       onClick={() => { if (draft) void saveDraft('close'); else setShowCards(false); }}/>}
@@ -1978,7 +2009,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       {saveError && <p className="inline-error" role="alert">{saveError}</p>}
       <div className="html-reading-sheet-actions">
         {onViewInPdf && <button type="button" className="button ghost compact"
-          onClick={() => { const anchor = draft.anchor; closeDraft(); onViewInPdf(anchor); }}>{t('View in PDF')}</button>}
+          onClick={() => { const anchor = draft.anchor; void saveDraft('close').then(() => onViewInPdf(anchor)); }}>{t('View in PDF')}</button>}
         <span className="pdf-toolbar-spacer"/>
         <button type="button" className="button ghost compact" disabled={saving} onClick={closeDraft}>{t('Cancel')}</button>
         <button type="button" className="button compact html-reading-save" disabled={!comment.trim() || saving || sheetLocked}
@@ -1992,7 +2023,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         {stampChip(suggestion)}
         <span className="pdf-toolbar-spacer"/>
         <button type="button" className="icon-button" aria-label={t('Close')} title={t('Close')}
-          onClick={() => { setSuggestionId(''); setEditingNote(null); onDeselect?.(); }}><Icon name="close" size={16}/></button>
+          onClick={closeSuggestion}><Icon name="close" size={16}/></button>
       </div>
       {suggestion.quote && <blockquote className="html-reading-quote">{suggestion.quote}</blockquote>}
       {editingNote?.id === suggestion.id ? noteEditForm(suggestion)
@@ -2016,7 +2047,9 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         <button type="button" className="icon-button" aria-label={t('Close')} onClick={() => setShowCards(false)}><Icon name="close" size={16}/></button>
       </div>
       <div className="html-reading-card-list">
-        {cards.map((card, index) => <article key={index} className="html-reading-card">
+        {cards.map((card, index) => <article key={index} className="html-reading-card" role="button" tabIndex={0}
+          onClick={() => { const element = elementForSource(card.file, card.lines, true); if (element) { setShowCards(false); goElement(element); flash(element); } else setJumpNotice(`${t('Source unavailable')}: ${card.file}:${card.lines[0]}`); }}
+          onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.currentTarget.click(); } }}>
           <header>{card.file}:{card.lines[0]}{card.lines[1] > card.lines[0] ? `-${card.lines[1]}` : ''}</header>
           {card.before && <div className="html-reading-card-side before"><span>{t('Before')}</span><p>{card.before}</p></div>}
           {card.after && <div className="html-reading-card-side after"><span>{t('After')}</span><p>{card.after}</p></div>}

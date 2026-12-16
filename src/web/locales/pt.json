@@ -2557,5 +2557,7 @@
   "§{number} {title}": "§{number} {title}",
   "↑ parent · Esc cancel": "↑ elemento pai · Esc cancelar",
   "−{n} line": "−{n} linha",
-  "−{n} lines": "−{n} linhas"
+  "−{n} lines": "−{n} linhas",
+  "This part of the HTML view cannot be annotated yet. Switch to PDF to mark it.": "Esta parte da vista HTML ainda não pode ser anotada. Mude para o PDF para marcá-la.",
+  "Notes are being sent; wait a moment and try again.": "As notas estão sendo enviadas; aguarde um momento e tente novamente."
 }

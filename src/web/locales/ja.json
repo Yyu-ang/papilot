@@ -2557,5 +2557,7 @@
   "§{number} {title}": "§{number} {title}",
   "↑ parent · Esc cancel": "↑ 親要素へ拡大 · Esc キャンセル",
   "−{n} line": "−{n} 行",
-  "−{n} lines": "−{n} 行"
+  "−{n} lines": "−{n} 行",
+  "This part of the HTML view cannot be annotated yet. Switch to PDF to mark it.": "HTML表示のこの部分にはまだ注釈できません。PDFに切り替えてマークしてください。",
+  "Notes are being sent; wait a moment and try again.": "ノートを送信中です。少し待ってからもう一度お試しください。"
 }

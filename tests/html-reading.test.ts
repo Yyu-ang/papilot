@@ -205,9 +205,10 @@ test('conversion runs once, caches by fingerprint, and serves stale while rebuil
   assert.equal(runs(), 1, 'a cache hit does not reconvert');
 
   const content = await reading.content('paper-1', ready.key!);
-  assert.ok(content && !content.includes('<script') && !content.includes('onclick'));
-  assert.ok(content!.includes(`/api/projects/paper-1/manuscript/html/asset?key=${ready.key}&amp;path=LaTeXML.css`));
-  assert.ok(content!.includes('path=figs%2Fplot%201.png'));
+  assert.ok(content && !content.html.includes('<script') && !content.html.includes('onclick'));
+  assert.equal(content!.anchored, false, 'no root, no anchors, and the caller is told');
+  assert.ok(content!.html.includes(`/api/projects/paper-1/manuscript/html/asset?key=${ready.key}&amp;path=LaTeXML.css`));
+  assert.ok(content!.html.includes('path=figs%2Fplot%201.png'));
 
   const css = await reading.asset('paper-1', ready.key!, 'LaTeXML.css');
   assert.equal(css?.mime, 'text/css; charset=utf-8');
@@ -404,10 +405,12 @@ fs.writeFileSync(dest, '<html><body><h2><span class="ltx_tag">1 </span>Introduct
 `);
   const ready = await untilState(reading, root, 'main.tex', 'ready');
   const anchored = await reading.content('paper-1', ready.key!, root);
-  assert.ok(anchored!.includes('data-papilot-file="main.tex" data-papilot-lines="3-3" data-papilot-kind="heading"'));
-  assert.ok(anchored!.includes('data-papilot-file="main.tex" data-papilot-lines="4-4" data-papilot-kind="para"'));
+  assert.ok(anchored!.html.includes('data-papilot-file="main.tex" data-papilot-lines="3-3" data-papilot-kind="heading"'));
+  assert.ok(anchored!.html.includes('data-papilot-file="main.tex" data-papilot-lines="4-4" data-papilot-kind="para"'));
   const plain = await reading.content('paper-1', ready.key!);
-  assert.ok(!plain!.includes('data-papilot-'), 'without the paper root the conversion serves unanchored');
+  assert.ok(!plain!.html.includes('data-papilot-'), 'without the paper root the conversion serves unanchored');
+  assert.equal(anchored!.anchored, true);
+  assert.equal(plain!.anchored, false);
   assert.equal(reading.documentOf('paper-1', ready.key!), 'main.tex',
     'a note keyed by the conversion still knows its document');
   assert.equal(reading.documentOf('paper-1', 'f'.repeat(32)), undefined);

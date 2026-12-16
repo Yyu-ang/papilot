@@ -260,7 +260,7 @@ export class HtmlReading {
 
   /** The reading state for a paper, starting a conversion when the sources
    *  have no finished one. Never waits for the conversion itself. */
-  async state(projectId: string, root: string, document: string | undefined): Promise<HtmlReadingState> {
+  async state(projectId: string, root: string, document: string | undefined, retry = false): Promise<HtmlReadingState> {
     if (!document) return { status: 'unsupported', error: 'This paper has no root document to convert to HTML.' };
     if (documentFormat(root, document) !== 'latex')
       return { status: 'unsupported', document, error: 'HTML reading is only available for LaTeX papers.' };
@@ -287,7 +287,7 @@ export class HtmlReading {
       return { status: 'building', document, ...staleState };
     }
     const failure = this.failures.get(slot);
-    if (failure?.key === key && Date.now() - failure.at < FAILURE_RETRY_MS)
+    if (!retry && failure?.key === key && Date.now() - failure.at < FAILURE_RETRY_MS)
       return { status: 'failed', document, error: failure.error, ...staleState };
 
     this.start(slot, projectId, root, document, key, resolved.converter);
@@ -369,7 +369,7 @@ export class HtmlReading {
   /** One finished conversion as a servable document, or null. With the
    *  paper's root, block elements carry source anchors matched against the
    *  current sources; anchoring failure never blocks reading. */
-  async content(projectId: string, key: string, root?: string): Promise<string | null> {
+  async content(projectId: string, key: string, root?: string): Promise<{ html: string; anchored: boolean } | null> {
     const dir = this.buildDir(projectId, key);
     if (!dir) return null;
     const html = await fs.promises.readFile(path.join(dir, 'index.html'), 'utf8').catch(() => null);
@@ -380,9 +380,10 @@ export class HtmlReading {
         const meta = JSON.parse(await fs.promises.readFile(path.join(dir, 'meta.json'), 'utf8')) as BuildMeta;
         if (meta.key === key && meta.projectId === projectId && meta.document)
           anchors = buildHtmlSourceIndex(root, meta.document);
-      } catch { /* unanchored reading beats no reading */ }
+      } catch { /* unanchored reading beats no reading, but say so */ }
     }
-    return sanitizeHtml(html, this.assetUrl(projectId, key), anchors);
+    const clean = sanitizeHtml(html, this.assetUrl(projectId, key), anchors);
+    return { html: clean, anchored: clean.includes('data-papilot-file') };
   }
 
   /** The root document one finished conversion was built from, when the

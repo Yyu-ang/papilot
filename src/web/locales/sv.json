@@ -2557,5 +2557,7 @@
   "§{number} {title}": "§{number} {title}",
   "↑ parent · Esc cancel": "↑ förälder · Esc avbryt",
   "−{n} line": "−{n} rad",
-  "−{n} lines": "−{n} rader"
+  "−{n} lines": "−{n} rader",
+  "This part of the HTML view cannot be annotated yet. Switch to PDF to mark it.": "Den här delen av HTML-vyn kan inte annoteras ännu. Byt till PDF för att markera den.",
+  "Notes are being sent; wait a moment and try again.": "Anteckningarna skickas; vänta en stund och försök igen."
 }
