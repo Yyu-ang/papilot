@@ -4,6 +4,10 @@ Notable changes to Papilot, newest first. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- Install Papilot as an app on your phone: the workspace now ships a web app manifest and a service worker that caches only the static shell (never `/api/` data), and **Settings → About Papilot** offers **Install Papilot on your phone** when the browser allows it. Installation requires a secure context, so it works over Papilot Connect (HTTPS) or localhost, but not over plain HTTP on a LAN address, where Papilot keeps running as a normal web page.
+
 ## [0.18.0] - 2026-12-17
 
 Browse academic publishers inside Papilot Desktop with a **Built-in Browser**, **Academic Readers**, institutional Library PDF import, and webpage element picking; navigate everywhere with the global **Command Palette** (`⌘K` / `Ctrl+K`); unify the workspace under a cohesive design language with custom / VS Code themes, a conversation timeline minimap, and follow-up message **Queue / Steer**; export and round-trip standard ISO 32000 PDF annotations; speed up writing with LaTeX/Typst autocomplete, focus-scoped Chat Search & Annotations, CLI composer history, OpenAlex API keys, a redesigned agent/model picker with **Supervised** permissions, and true 1:1 two-column inline PDF reviews. See the [release notes](docs/releases/0.18.0/release-notes.md) for update instructions.

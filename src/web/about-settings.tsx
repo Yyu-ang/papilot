@@ -4,6 +4,7 @@ import type { LicenseNotice } from '../license-info.ts';
 import { Icon } from './icons.tsx';
 import { t } from './i18n.ts';
 import { PapilotMark } from './papilot-mark.tsx';
+import { useInstallPrompt } from './pwa.ts';
 import { versionLabel } from './update-notice.tsx';
 import './settings.css';
 
@@ -14,6 +15,7 @@ export function SettingsLink({ href, icon, title, detail }: { href: string; icon
 }
 
 export function AboutSettings({ onLicenses }: { onLicenses: () => void }) {
+  const { canInstall, install } = useInstallPrompt();
   return <div className="about-settings settings-page">
     <section className="settings-card settings-card-body">
     <div className="settings-product">
@@ -21,6 +23,11 @@ export function AboutSettings({ onLicenses }: { onLicenses: () => void }) {
       <div><div className="settings-product-name">Papilot <span className="settings-version" title={info.version}>v{versionLabel(info.version)}</span></div><p>{t('A workspace for your documents.')}</p></div>
     </div>
     </section>
+    {canInstall && <section className="settings-card settings-resources">
+      <button type="button" className="settings-navigation-row settings-resource" onClick={() => void install()}>
+        <Icon name="download" size={18}/><span><strong>{t('Install Papilot on your phone')}</strong><small>{t('Add Papilot to your home screen for quick access.')}</small></span><Icon name="chevronRight" size={15}/>
+      </button>
+    </section>}
     <section className="settings-card settings-resources">
       <SettingsLink href={info.repository} icon="github" title={t('GitHub repository')} detail={new URL(info.repository).pathname.slice(1)}/>
       <SettingsLink href={info.issues} icon="chat" title={t('Feedback & issues')}/>
