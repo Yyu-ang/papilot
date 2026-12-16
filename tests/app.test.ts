@@ -1327,6 +1327,74 @@ test('an HTML note is placed on the latest PDF build, keeping its precision', as
   } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
 });
 
+test('an HTML word selection is narrowed to its printed words on the PDF', async () => {
+  const f = await fixture();
+  const paper = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-html-narrow-'));
+  try {
+    fs.writeFileSync(path.join(paper, 'main.tex'),
+      'Papilot is a personal workspace for tunnels and segments.\n');
+    f.store.saveProject({ id: 'thesis', name: 'Thesis', path: paper, createdAt: 1 });
+    const asked: { quote?: string; narrow?: { quote: string; before?: string; after?: string } }[] = [];
+    f.manuscripts.paperBuild = () => ({ pdf: path.join(paper, 'main.pdf'), root: paper, cwd: undefined, sourceDir: '', builtAt: 1, pages: 9, key: 'build-key' });
+    // The first placement narrows; later ones report the words not found.
+    f.manuscripts.placePassage = async request => {
+      asked.push(request);
+      return asked.length === 1
+        ? { page: 0, rect: [0.2, 0.26, 0.45, 0.28], rects: [[0.2, 0.26, 0.45, 0.28]], narrowed: true }
+        : { page: 0, rect: [0.14, 0.26, 0.84, 0.47], rects: [[0.14, 0.26, 0.84, 0.47]], narrowed: false };
+    };
+    const post = (payload: Record<string, unknown>) =>
+      f.local.inject({ method: 'POST', url: '/api/projects/thesis/annotations', headers: f.as, payload });
+
+    const word = await post({
+      key: 'html-key', source: { file: 'main.tex', lines: [1, 1] },
+      quote: 'personal workspace for', comment: 'Tighten this.',
+      textSpan: { start: 13, end: 35, before: 'Papilot is a ', after: ' tunnels' },
+    });
+    assert.equal(word.statusCode, 200, word.body);
+    await until(() => f.store.annotation('thesis', word.json().id).key === 'build-key');
+    const storedWord = f.store.annotation('thesis', word.json().id);
+    assert.deepEqual(asked[0].narrow, { quote: 'personal workspace for', before: 'Papilot is a ', after: ' tunnels' },
+      'the selection and its context are sent for narrowing');
+    assert.deepEqual(storedWord.rects, [[0.2, 0.26, 0.45, 0.28]], 'the PDF mark covers the selected words');
+    assert.equal(storedWord.anchorPrecision, 'exact');
+
+    // A delete mark whose words the PDF text cannot find keeps the
+    // passage box, lowered to quote precision.
+    const missed = await post({
+      key: 'html-key', source: { file: 'main.tex', lines: [1, 1] }, kind: 'delete',
+      quote: 'personal workspace for', comment: '',
+      textSpan: { start: 13, end: 35, before: 'Papilot is a ', after: ' tunnels' },
+    });
+    assert.equal(missed.statusCode, 200, missed.body);
+    await until(() => f.store.annotation('thesis', missed.json().id).key === 'build-key');
+    const storedMissed = f.store.annotation('thesis', missed.json().id);
+    assert.deepEqual(storedMissed.rect, [0.14, 0.26, 0.84, 0.47]);
+    assert.equal(storedMissed.anchorPrecision, 'quote', 'an un-narrowed word mark is marked approximate');
+
+    // A sticky point narrows to the word its caret split, recovered
+    // from beside the ‸ in its quote by the span's length.
+    const sticky = await post({
+      key: 'html-key', source: { file: 'main.tex', lines: [1, 1] }, kind: 'point',
+      quote: 'Papilot is a personal work ‸ space for tunnels', comment: 'Here.',
+      textSpan: { start: 22, end: 31, before: 'personal ', after: ' for tunnels' },
+    });
+    assert.equal(sticky.statusCode, 200, sticky.body);
+    await until(() => f.store.annotation('thesis', sticky.json().id).key === 'build-key');
+    assert.equal(asked.at(-1)?.narrow?.quote, 'workspace');
+
+    // A whole-passage note carries no span and is not narrowed.
+    const whole = await post({
+      key: 'html-key', source: { file: 'main.tex', lines: [1, 1] },
+      quote: 'Papilot is a personal workspace for tunnels and segments.', comment: 'Tighten this.',
+    });
+    assert.equal(whole.statusCode, 200, whole.body);
+    await until(() => f.store.annotation('thesis', whole.json().id).key === 'build-key');
+    assert.equal(asked.at(-1)?.narrow, undefined);
+    assert.equal(f.store.annotation('thesis', whole.json().id).anchorPrecision, 'exact');
+  } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
+});
+
 test('an HTML note that cannot be placed keeps its kind, or falls back to its quote', async () => {
   const f = await fixture();
   const paper = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-html-unplaced-'));

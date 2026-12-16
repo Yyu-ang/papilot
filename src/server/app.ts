@@ -447,6 +447,23 @@ export async function buildApp(options: AppOptions) {
   const isFakeRect = (rect: Annotation['rect']) => rect[0] === 0 && rect[1] === 0 && rect[2] === 1 && rect[3] === 0.001;
   const keepsPrecision = (precision?: AnchorPrecision) =>
     precision === 'bib' || precision === 'generated' || precision === 'section';
+  // A selection or sticky point carries a textSpan; whole-passage and
+  // region marks carry none and keep their element box on the PDF. A
+  // sticky point's quote names the words around the tap with ‸ where it
+  // fell, so its marked word is recovered from beside the marker: the
+  // span's length tells a word the caret split in two from the word
+  // before or after a boundary caret.
+  const narrowWords = (note: Annotation): string | null => {
+    if (!note.textSpan) return null;
+    if (note.kind !== 'point') return note.quote.trim() || null;
+    const at = note.quote.indexOf('‸');
+    if (at < 0) return null;
+    const headWord = /([\p{L}\p{N}]+)\s*$/u.exec(note.quote.slice(0, at))?.[1] ?? '';
+    const tailWord = /^\s*([\p{L}\p{N}]+)/u.exec(note.quote.slice(at + 1))?.[1] ?? '';
+    const length = note.textSpan.end - note.textSpan.start;
+    return [headWord + tailWord, tailWord, headWord].find(word => word.length === length)
+      || tailWord || headWord || null;
+  };
   // A bibliography note whose entry was not found in any .bib file is
   // lowered to `quote`, but its quote still names the printed entry
   // (`[1] Author, Title. Cited by: §12.1.`), so it is placed with the
@@ -490,7 +507,11 @@ export async function buildApp(options: AppOptions) {
       else if (precision === 'bib') precision = 'quote';
     }
     const build = manuscripts.paperBuild(projectId, note.document ?? document);
-    let place: { page: number; rect: Annotation['rect'] } | null = null;
+    // A word selection is narrowed to its printed words; a bibliography
+    // note keeps its own entry search, and a whole passage or region
+    // keeps the element box SyncTeX names.
+    const words = bibNote ? null : narrowWords(note);
+    let place: { page: number; rect: Annotation['rect']; rects?: Annotation['rect'][]; narrowed?: boolean } | null = null;
     if (build?.pdf.endsWith('.pdf')) {
       if (bibNote) place = await placeBibOnPdf(build, root, note).catch(() => null);
       else if (source) {
@@ -502,7 +523,10 @@ export async function buildApp(options: AppOptions) {
             from + Math.round(index * (count - 1) / Math.max(1, asked - 1))))];
           place = await manuscripts.placePassage({
             pdf: build.pdf, input, lines, near: note.page || 0,
-            ...(note.quote ? { quote: note.quote } : {}), root: build.root, cwd: build.cwd,
+            ...(words
+              ? { narrow: { quote: words, before: note.textSpan?.before, after: note.textSpan?.after } }
+              : note.quote ? { quote: note.quote } : {}),
+            root: build.root, cwd: build.cwd,
           }).catch(() => null);
         }
       }
@@ -514,8 +538,12 @@ export async function buildApp(options: AppOptions) {
     if (place) {
       store.saveAnnotation({
         ...current, ...(build?.key ? { key: build.key } : {}), ...(source ? { source } : {}),
-        page: place.page, rect: place.rect, rects: [place.rect],
-        anchorPrecision: bibNote ? precision ?? 'bib' : keepsPrecision(current.anchorPrecision) ? current.anchorPrecision : 'exact',
+        page: place.page, rect: place.rect, rects: place.rects?.length ? place.rects : [place.rect],
+        // Words the PDF text could not narrow to keep the passage box at
+        // quote precision: the mark is approximate, the quote names it.
+        anchorPrecision: bibNote ? precision ?? 'bib'
+          : keepsPrecision(current.anchorPrecision) ? current.anchorPrecision
+          : words && !place.narrowed ? 'quote' : 'exact',
       });
       return true;
     }
