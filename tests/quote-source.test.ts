@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { findQuoteSource } from '../src/server/manuscript.ts';
+import { bibQuoteFragments, findBibEntrySource, findBibliographyCommand, findQuoteSource } from '../src/server/manuscript.ts';
 
 function paper(t: { after: (fn: () => void) => void }) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-quote-source-'));
@@ -69,4 +69,50 @@ test('a quote that is too short or stands nowhere finds nothing', async t => {
   assert.equal(await findQuoteSource(root, 'This sentence was never written in the paper.'), null);
   assert.equal(await findQuoteSource(path.join(root, 'missing'), 'The segment joints govern the ring.'), null,
     'a missing paper folder is not an error');
+});
+
+test('a printed bibliography entry is found in the .bib file by author and title', async t => {
+  const { root, write } = paper(t);
+  write('appendix/reference.tex', 'A table of segment types and their joint counts.\n');
+  write('refs.bib',
+    '@article{barth2019tunnels,\n' +
+    '  author = {Barth, Adam and Doe, Jane},\n' +
+    '  title = {Longitudinal stiffness of segmental tunnel rings},\n' +
+    '  journal = {Tunnelling Journal},\n' +
+    '  year = {2019},\n' +
+    '}\n' +
+    '@article{barth2021joints,\n' +
+    '  author = {Barth, Adam},\n' +
+    '  title = {Joint opening under earth pressure},\n' +
+    '  year = {2021},\n' +
+    '}\n' +
+    '@book{smith2018rings,\n' +
+    '  author = {Smith, John},\n' +
+    '  title = {Longitudinal stiffness of segmental tunnel rings},\n' +
+    '  year = {2018},\n' +
+    '}\n');
+  // As HTML reading quotes it: printed number first, citing sections last.
+  const found = await findBibEntrySource(root,
+    '[1] Adam Barth and Jane Doe. Longitudinal stiffness of segmental tunnel rings. Tunnelling Journal, 2019. Cited by: §12.1.');
+  assert.equal(found?.file, 'refs.bib');
+  assert.deepEqual(found?.lines, [1, 6], 'the whole entry, not the title line alone');
+  assert.match(found?.excerpt ?? '', /@article\{barth2019tunnels,/);
+  assert.match(found?.excerpt ?? '', /year = \{2019\}/);
+  // A citation key led quote names its entry directly.
+  const keyed = await findBibEntrySource(root, '[@barth2021joints] [2] Adam Barth. Joint opening under earth pressure. 2021.');
+  assert.deepEqual(keyed?.lines, [7, 11]);
+  // An entry the .bib files do not hold is not invented.
+  assert.equal(await findBibEntrySource(root, '[9] Nobody Here. A study of nothing in particular. Cited by: §1.'), null);
+  assert.equal(await findBibEntrySource(path.join(root, 'missing'), '[1] Adam Barth. Longitudinal stiffness.'), null);
+});
+
+test('the bibliography command and PDF search fragments come from the quote and sources', async t => {
+  const { root, write } = paper(t);
+  write('main.tex', '\\documentclass{article}\n\\begin{document}\nText.\n% \\bibliography{old}\n\\bibliography{refs}\n\\end{document}\n');
+  write('appendix/reference.tex', 'A table. \\printbibliography\n');
+  assert.deepEqual(await findBibliographyCommand(root), { file: 'main.tex', lines: [5, 5] },
+    'the root document wins and a commented command does not count');
+  const fragments = bibQuoteFragments('[1] Adam Barth and Jane Doe. Longitudinal stiffness of segmental tunnel rings. Cited by: §12.1.');
+  assert.equal(fragments[0], 'Longitudinal stiffness of segmental tunnel rings');
+  assert.ok(fragments.every(fragment => !fragment.includes('Cited by')));
 });
