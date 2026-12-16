@@ -15,6 +15,7 @@ import qwen from './brand-icons/qwen.svg';
 import opencode from './brand-icons/opencode.svg';
 import qoder from './brand-icons/qoder.svg';
 import codebuddy from './brand-icons/codebuddy.svg';
+import hermes from './brand-icons/hermes.svg';
 import workbuddy from './brand-icons/workbuddy.svg';
 import git from './brand-icons/git.svg';
 import latex from './brand-icons/latex.svg';
@@ -31,7 +32,7 @@ import { PapilotMark } from './papilot-mark.tsx';
 import { Icon } from './icons.tsx';
 import './brand-icon.css';
 
-const marks = { collaboration: papilot, chatgpt: openai, papilot, pi, codex, claude, cursor, copilot, grok, antigravity, kimi, glm, zcode, deepseek, qwen, opencode, qoder, codebuddy, workbuddy, git, latex, openai, gemini, openrouter, mistral, minimax, arxiv, overleaf, github, zotero };
+const marks = { collaboration: papilot, chatgpt: openai, papilot, pi, codex, claude, cursor, copilot, grok, antigravity, kimi, glm, zcode, deepseek, qwen, opencode, qoder, codebuddy, hermes, workbuddy, git, latex, openai, gemini, openrouter, mistral, minimax, arxiv, overleaf, github, zotero };
 export type Brand = keyof typeof marks;
 
 // Decorative beside a visible name. Local assets work offline and inherit theme colors.
