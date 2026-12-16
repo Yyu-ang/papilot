@@ -32,7 +32,7 @@ import { browserStorage, getActiveRemoteScope, setActiveRemoteScope, storageKey 
 import { requestId } from './request-id.ts';
 import { readPlace, savePlace } from './places.ts';
 import { ModeSwitch, type PdfMode } from './mode-switch.tsx';
-import { HtmlReading } from './html-reading.tsx';
+import { HtmlReading, type HtmlReadingHandle } from './html-reading.tsx';
 import type { HtmlReadingState } from '../shared.ts';
 import { ReviewFrame, type ReviewSources } from './review-frame.tsx';
 import { AiReviewView } from './ai-review.tsx';
@@ -936,6 +936,12 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
   useEffect(() => {
     const mark = evidenceFocus && evidence.find(item => item.id === evidenceFocus.id);
     if (!evidenceFocus || !mark) return;
+    if (modeRef.current === 'html') {
+      if (window.matchMedia('(max-width: 680px)').matches) setView('pdf');
+      setShownEvidence(evidenceFocus);
+      onEvidenceShown?.();
+      return;
+    }
     setMode('pdf');
     if (window.matchMedia('(max-width: 680px)').matches) setView('pdf');
     setShownEvidence(evidenceFocus);
@@ -956,6 +962,7 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
   }, [project.id, shownDocument]);
   const [readingNotes, setReadingNotes] = useState(false);
   const [htmlLocate, setHtmlLocate] = useState<{ id: string; at: number } | null>(null);
+  const htmlView = useRef<HtmlReadingHandle>(null);
   useEffect(() => { if (notesRequest) { showMode('pdf'); setReadingNotes(true); } }, [notesRequest]);
   useEffect(() => { if (returnedPlace) showMode('pdf'); }, [returnedPlace]);
   const notesPanel = useRef<NotesHandle>(null);
@@ -1007,7 +1014,17 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
   modeRef.current = mode;
   const problemsButton = !markdownDoc && <ProblemsButton ref={problems} counts={build?.problems} status={build?.status} failureId={build?.failureId} pdfKey={build?.key} logUrl={isPlayground ? playgroundLogUrl() : `/api/projects/${project.id}/manuscript/log`} diagnose={!build?.document || /\.tex$/i.test(build.document) ? diagnoseBuild : undefined}
     load={() => api<ManuscriptProblems>(`/projects/${project.id}/manuscript/problems`)}
-    onJump={problem => { if (problem.page === undefined || !problem.rect) return; if (phone()) setView('pdf'); const { page, rect } = problem; requestAnimationFrame(() => pdf.current?.showPlace(page, rect)); }}
+    canJump={mode === 'html' ? problem => Boolean(problem.file && problem.line) : undefined}
+    onJump={problem => {
+      if (phone()) setView('pdf');
+      if (mode === 'html') {
+        if (problem.file && problem.line) requestAnimationFrame(() => htmlView.current?.showSource(problem.file!, problem.line!, problem.end));
+        return;
+      }
+      if (problem.page === undefined || !problem.rect) return;
+      const { page, rect } = problem;
+      requestAnimationFrame(() => pdf.current?.showPlace(page, rect));
+    }}
     onFix={onFixProblems && ((list, diagnosis) => {
       const request = fixRequest(list);
       onFixProblems(diagnosis ? `Repair the project files in this task worktree as needed to resolve the errors. Preserve the scientific content.\n\nDiagnosis:\n${diagnosis}\n\n${request}` : request);
@@ -1049,7 +1066,7 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
   const readingNotesPanel = readingNotes && <><div aria-hidden="true" className="pdf-reading-notes-scrim" onClick={() => void closeReadingNotes()}/><aside className="pdf-reading-notes" style={libraryPlace()} aria-label={t('PDF note library')}><NotesPanel key={project.id + ':' + (manuscriptDocument(data) || '')} controller={notesPanel} notes={notes} sections={data?.noteSections} pageLayouts={data?.notePageLayouts} currentKey={build?.key} active={active} actions={actions} importNotes={!markdownDoc && build?.key ? importNotes : undefined} onShow={show} onAdded={() => void reviewAddedNotes()} onClose={() => void closeReadingNotes()}/></aside></>;
   return <>
     {mode === 'html' && latexDoc ? <section ref={pages} className="manuscript-pages" aria-label={t('HTML reading view')}>
-      <HtmlReading projectId={project.id} buildKey={build?.key} lead={switcher} tools={pdfTools} onBackToPdf={() => setMode('pdf')}
+      <HtmlReading ref={htmlView} projectId={project.id} buildKey={build?.key} lead={switcher} tools={pdfTools} onBackToPdf={() => setMode('pdf')}
         notes={notes} active={active} locate={htmlLocate}
         onSelectNote={note => { void closeReadingNotes().then(ok => { if (ok) setActive(note.id); }); }}
         onDeselect={() => setActive('')}
@@ -1071,6 +1088,8 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
           if (placed) { setActive(placed.id); requestAnimationFrame(() => pdf.current?.goToNote(placed)); }
           else { source.reveal(anchor.file, anchor.lines, [anchor.lines]); showPanel('source'); }
         }}
+        evidence={evidence.length && evidenceActions ? evidence : undefined}
+        evidenceActions={evidenceActions} evidenceFocus={shownEvidence}
         loadDiffs={async () => {
           const files = (git?.files || []).filter(file => /\.(tex|bib|md)$/i.test(file.path) && (file.staged || file.unstaged)).slice(0, 20);
           return Promise.all(files.map(async file => ({ path: file.path,
