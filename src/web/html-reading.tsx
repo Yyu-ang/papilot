@@ -2,7 +2,9 @@ import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayo
 import { createPortal } from 'react-dom';
 import { Icon } from './icons.tsx';
 import { errorText, t } from './i18n.ts';
-import { browserStorage } from './storage.ts';
+import { browserStorage, onBrowserStorageWrite } from './storage.ts';
+import { migrateHtmlAnchors, pdfAnchorsKey, readPdfAnchors, savePdfAnchors, type PdfAnchor } from './pdf-anchors.ts';
+import { findInSegments, type FindSegment } from './html-find.ts';
 import { AGENT_NAMES, isTaskReviewNote, type Annotation, type EvidenceMark, type HtmlReadingState, type InFlightMark, type MarkKind } from '../shared.ts';
 import { CitedSentence, VerdictLabel, verdictName, type EvidenceActions } from './evidence-marks.tsx';
 import type { NoteGroup } from '../note-groups.ts';
@@ -54,32 +56,12 @@ const sameFile = (a: string, b: string) => a === b || a.endsWith('/' + b) || b.e
 /** What the page can ask of the reading view: show a source place in it. */
 export interface HtmlReadingHandle { showSource: (file: string, line: number, end?: number) => boolean }
 
-// A saved place, as on the PDF: a name and where it was, bound to the source
-// passage nearest the top of the view so a rebuilt document relocates it by
-// source line. The scroll fraction is the fallback when the passage is gone.
-interface HtmlBookmark { id: string; name: string; fraction: number; source?: HtmlAnchor }
+// Saved places are the PDF view's anchors, shared: one list per manuscript
+// (see pdf-anchors.ts), bound here to the source passage nearest the top of
+// the view so a rebuilt document relocates it by source line, with the
+// scroll fraction as the fallback when the passage is gone.
 const bookmarkId = () => crypto.randomUUID?.()
   || Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
-function readBookmarks(key: string): HtmlBookmark[] {
-  try {
-    const value: unknown = JSON.parse(browserStorage.getItem(key) || '[]');
-    if (!Array.isArray(value)) return [];
-    const ids = new Set<string>();
-    return value.flatMap((item): HtmlBookmark[] => {
-      if (!item || typeof item !== 'object') return [];
-      const { id, name, fraction, source } = item as Partial<HtmlBookmark>;
-      if (typeof name !== 'string' || !name.trim() || !Number.isFinite(fraction)) return [];
-      const own = typeof id === 'string' && id && !ids.has(id) ? id : bookmarkId();
-      ids.add(own);
-      const bound = source && typeof source.file === 'string' && source.file
-        && Array.isArray(source.lines) && source.lines.length === 2
-        && source.lines.every(line => Number.isSafeInteger(line) && line > 0) && source.lines[1] >= source.lines[0]
-        ? { file: source.file, lines: source.lines as [number, number], kind: typeof source.kind === 'string' ? source.kind : 'para' }
-        : undefined;
-      return [{ id: own, name, fraction: Math.min(1, Math.max(0, fraction!)), ...(bound ? { source: bound } : {}) }];
-    });
-  } catch { return []; }
-}
 interface Peek { title: string; body: string; x: number; y: number; above: boolean }
 
 const SIZE_KEY = 'papilot:html-reading-size';
@@ -129,6 +111,8 @@ pre{overflow-x:auto}
 .papilot-active{background:color-mix(in srgb,${accent} 22%,transparent)!important;outline:2px solid ${accent};outline-offset:2px}
 mark.papilot-find{background:color-mix(in srgb,#eab308 45%,transparent);color:inherit;padding:0;border-radius:2px}
 mark.papilot-find-current{background:color-mix(in srgb,#f97316 60%,transparent);outline:2px solid #f97316}
+::highlight(papilot-find){background-color:color-mix(in srgb,#eab308 45%,transparent)}
+::highlight(papilot-find-current){background-color:color-mix(in srgb,#f97316 65%,transparent);text-decoration:underline 2px #f97316}
 .papilot-jump-target{outline:2px solid ${accent};outline-offset:3px;border-radius:4px}
 .papilot-inflight{box-shadow:inset 3px 0 #9333ea;padding-left:.45em}
 .papilot-deleted{text-decoration:line-through;text-decoration-thickness:2px}
@@ -178,7 +162,6 @@ interface FrameHandlers {
   onEvidence: (ids: string[]) => void;
 }
 interface HtmlPlace { fraction: number; anchor?: HtmlAnchor; offset?: number }
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function anchorOf(element: Element | null): HtmlAnchor | null {
   const stamped = element?.closest?.('[data-papilot-file][data-papilot-lines]');
   const file = stamped?.getAttribute('data-papilot-file'), range = stamped?.getAttribute('data-papilot-lines');
@@ -468,6 +451,8 @@ function prepareDocument(doc: Document, size: number, handlers: () => FrameHandl
 
 export const HtmlReading = forwardRef<HtmlReadingHandle, {
   projectId: string;
+  /** The manuscript's saved-place name, shared with the PDF view's anchors. */
+  place: string;
   /** The PDF build on screen; a new build may mean a new reading view. */
   buildKey?: string;
   load: () => Promise<HtmlReadingState>;
@@ -500,7 +485,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   evidence?: EvidenceMark[];
   evidenceActions?: EvidenceActions;
   evidenceFocus?: { id: string; at: number } | null;
-}>(function HtmlReading({ projectId, buildKey, load, lead, tools, onBackToPdf, notes = [], onAnnotate, onViewInPdf, loadDiffs, onOpenChanges,
+}>(function HtmlReading({ projectId, place, buildKey, load, lead, tools, onBackToPdf, notes = [], onAnnotate, onViewInPdf, loadDiffs, onOpenChanges,
   active = '', locate, onSelectNote, onDeselect, group = null, onGroupChange, history, markingDisabled, onSource, noteActions, inFlightMarks = [], onOpenTask,
   evidence = [], evidenceActions, evidenceFocus }, ref) {
   const [state, setState] = useState<HtmlReadingState | null>(null);
@@ -517,6 +502,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [comment, setComment] = useState('');
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [saveError, setSaveError] = useState('');
   const [offer, setOffer] = useState<SelectionOffer | null>(null);
   const [cards, setCards] = useState<HtmlChangeCard[]>([]);
@@ -548,7 +534,10 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const [findOpen, setFindOpen] = useState(false);
   const [wide, setWide] = useState(false);
   const [query, setQuery] = useState('');
-  const [matches, setMatches] = useState<HTMLElement[]>([]);
+  const [matches, setMatches] = useState<Range[]>([]);
+  // The framed document's text segments, cached per document for find.
+  const findSegments = useRef<{ doc: Document; nodes: Text[]; segments: FindSegment[] } | null>(null);
+  const findMarks = useRef<HTMLElement[][]>([]);
   const [matchIndex, setMatchIndex] = useState(0);
   const findInput = useRef<HTMLInputElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -567,8 +556,9 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const restoreTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const placeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const placeKey = 'html:' + projectId;
-  const bookmarkKey = 'papilot:html-anchors:' + projectId;
-  const [bookmarks, setBookmarks] = useState<HtmlBookmark[]>(() => readBookmarks(bookmarkKey));
+  const [bookmarks, setBookmarks] = useState<PdfAnchor[]>(() => migrateHtmlAnchors(place, projectId));
+  // A different manuscript or root document has its own list.
+  useEffect(() => { setBookmarks(migrateHtmlAnchors(place, projectId)); }, [place, projectId]);
   const [anchorsOpen, setAnchorsOpen] = useState(false);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   // Which saved places the current document still holds, by source line;
@@ -817,10 +807,12 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   // discarded either way, and a locked sheet keeps its text, as the PDF
   // card does while busy.
   const saveDraft = async (action: 'quote' | 'close') => {
-    if (!draft || !onAnnotate || saving || typelessPending.current?.current) return;
+    // Several Escape paths can reach here in one tick; save once.
+    if (!draft || !onAnnotate || savingRef.current || typelessPending.current?.current) return;
     const text = comment.trim();
     if (!text) { closeDraft(); return; }
     if (sheetLocked) return;
+    savingRef.current = true;
     setSaving(true); setSaveError('');
     try {
       await onAnnotate(draft.quote, text, draft.anchor, shownKey,
@@ -829,7 +821,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       closeDraft();
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : String(error));
-    } finally { setSaving(false); }
+    } finally { savingRef.current = false; setSaving(false); }
   };
   const noteNumber = (note: Annotation) => notes.findIndex(item => item.id === note.id) + 1;
   // Editing follows the PDF card: a delete mark's text is its replacement
@@ -904,6 +896,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
 
   const onFrameLoad = () => {
     applyToFrame();
+    // Which anchors this document still holds can only be read once it loads.
+    refreshRelocated();
     const note = locate ? notes.find(item => item.id === locate.id) : undefined;
     if (note) locateNote(note);
     else restorePlace();
@@ -1150,8 +1144,13 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [suggestion, stepSuggestion, editingNote]);
+  // Escape while the sheet is open saves the draft, as the PDF card does,
+  // wherever focus sits: the editor's own handler covers its textarea, this
+  // covers the rest of the parent page, and handleKey covers the frame and
+  // any other field. Layers above the sheet (image, anchors, wheel) still
+  // step back first, in handleKey's order.
   useEffect(() => {
-    if (!draft) return;
+    if (!draft || zoom || peek || evidenceOpen || anchorsOpen || wheel) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
       const target = event.target as Element | null;
@@ -1163,87 +1162,157 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     return () => window.removeEventListener('keydown', onKey);
     // saveDraft reads the current draft/comment; rebind when they change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft, comment, sheetLocked, saving]);
+  }, [draft, comment, sheetLocked, saving, zoom, peek, evidenceOpen, anchorsOpen, wheel]);
   // The region tool owns touch drags inside the frame.
   useEffect(() => {
     frame.current?.contentDocument?.body?.classList.toggle('papilot-region', tool === 'region');
   }, [tool, shownKey]);
 
-  // Find in the framed document, mirroring the PDF find bar: each match is
-  // a <mark> around the matched substring of a text node, so the count is
-  // matches, not passages, and one character is a valid query. Clearing
-  // unwraps the marks and normalises, leaving stamped passages untouched.
-  const clearFindMarks = (doc: Document) => {
+  // Find in the framed document, mirroring the PDF find bar: the text
+  // nodes are read as one stream (html-find.ts), so a phrase split by
+  // inline markup or running through a formula matches as it does in the
+  // PDF text layer, and the count is matches, not passages. Matches paint
+  // through the CSS Custom Highlight API, which leaves the document —
+  // formulas included — untouched; where it is unavailable, matched text
+  // outside maths and SVG is wrapped in <mark> instead.
+  const clearFind = (doc: Document) => {
+    const view = doc.defaultView as (Window & { CSS?: { highlights?: Map<string, unknown> } }) | null;
+    view?.CSS?.highlights?.delete('papilot-find');
+    view?.CSS?.highlights?.delete('papilot-find-current');
+    let unwrapped = false;
     for (const mark of doc.querySelectorAll('mark.papilot-find')) {
       const parent = mark.parentNode;
       mark.replaceWith(doc.createTextNode(mark.textContent || ''));
       parent?.normalize();
+      unwrapped = true;
     }
+    // Unwrapping rebuilt the text nodes the cached segments point at.
+    if (unwrapped) findSegments.current = null;
+    findMarks.current = [];
+  };
+  const collectFindSegments = (doc: Document) => {
+    if (findSegments.current?.doc === doc) return findSegments.current;
+    const filter = doc.defaultView?.NodeFilter ?? NodeFilter;
+    const blocks = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'BR', 'DD', 'DETAILS', 'DIV', 'DL', 'DT',
+      'FIELDSET', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER', 'HR',
+      'LI', 'MAIN', 'NAV', 'OL', 'P', 'PRE', 'SECTION', 'TABLE', 'TD', 'TH', 'TR', 'UL']);
+    const walker = doc.createTreeWalker(doc.body, filter.SHOW_ELEMENT | filter.SHOW_TEXT);
+    const nodes: Text[] = [], segments: FindSegment[] = [];
+    let breakBefore = false;
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (node.nodeType === 1) {
+        const element = node as Element;
+        if (blocks.has(element.tagName) || (element.tagName === 'math' && element.getAttribute('display') === 'block'))
+          breakBefore = true;
+        continue;
+      }
+      const parent = (node as Text).parentElement;
+      // Script/style text is not reading matter; a formula's TeX annotation
+      // and KaTeX's visual duplicate would double-count its text, and the
+      // evidence badges are interface, not manuscript.
+      if (!parent || parent.closest('script,style,noscript,textarea,annotation,.katex-html,.papilot-evidence-tag,mark.papilot-find'))
+        continue;
+      nodes.push(node as Text);
+      segments.push({ text: node.nodeValue || '', breakBefore: breakBefore && segments.length > 0 });
+      breakBefore = false;
+    }
+    findSegments.current = { doc, nodes, segments };
+    return findSegments.current;
+  };
+  const paintFind = (doc: Document, ranges: Range[], current: number) => {
+    const view = doc.defaultView as (Window & {
+      CSS?: { highlights?: Map<string, unknown> };
+      Highlight?: new (...ranges: Range[]) => { priority: number };
+    }) | null;
+    if (!view?.CSS?.highlights || !view.Highlight) return false;
+    view.CSS.highlights.delete('papilot-find');
+    view.CSS.highlights.delete('papilot-find-current');
+    if (ranges.length) {
+      const all = new view.Highlight(...ranges);
+      all.priority = 0;
+      view.CSS.highlights.set('papilot-find', all);
+      const active = new view.Highlight(ranges[current]!);
+      active.priority = 1;
+      view.CSS.highlights.set('papilot-find-current', active);
+    }
+    return true;
+  };
+  // The <mark> fallback: wrap each matched segment from the end of the
+  // document backwards so earlier offsets stay put, skipping segments
+  // inside maths or SVG where a mark would break the rendering.
+  const wrapFindMarks = (doc: Document, found: ReturnType<typeof findInSegments>,
+    nodes: Text[], current: number) => {
+    findMarks.current = found.map(() => []);
+    const pieces = found.flatMap((match, index) => {
+      const list: { index: number; node: Text; from: number; to: number }[] = [];
+      for (let segment = match.startSegment; segment <= match.endSegment; segment++) {
+        const node = nodes[segment]!;
+        if (node.parentElement?.closest('math,svg')) continue;
+        list.push({
+          index, node,
+          from: segment === match.startSegment ? match.startOffset : 0,
+          to: segment === match.endSegment ? match.endOffset : (node.nodeValue || '').length,
+        });
+      }
+      return list;
+    }).filter(piece => piece.to > piece.from).reverse();
+    for (const piece of pieces) {
+      const range = doc.createRange();
+      range.setStart(piece.node, piece.from);
+      range.setEnd(piece.node, piece.to);
+      const mark = doc.createElement('mark');
+      mark.className = 'papilot-find' + (piece.index === current ? ' papilot-find-current' : '');
+      try { range.surroundContents(mark); findMarks.current[piece.index]!.push(mark); } catch { /* A segment boundary moved; the count still stands. */ }
+    }
+  };
+  const goRange = (range: Range) => {
+    const el = frame.current?.contentDocument?.documentElement;
+    if (!el) return;
+    const rect = range.getBoundingClientRect();
+    const max = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (!max) return;
+    const centred = (el.scrollTop + rect.top + rect.height / 2 - el.clientHeight / 2) / max;
+    goFraction(Math.min(1, Math.max(0, centred)));
   };
   const runFind = useCallback((text: string) => {
     setQuery(text);
     const doc = frame.current?.contentDocument;
     if (!doc?.body) { setMatches([]); setMatchIndex(0); return; }
-    clearFindMarks(doc);
-    const needle = text.trim();
-    if (!needle) { setMatches([]); setMatchIndex(0); return; }
-    const pattern = new RegExp(needle.split(/\s+/).map(escapeRegExp).join('\\s+'), 'gi');
-    const filter = doc.defaultView?.NodeFilter ?? NodeFilter;
-    const walker = doc.createTreeWalker(doc.body, filter.SHOW_TEXT, {
-      acceptNode: node => {
-        const parent = node.parentElement;
-        if (!parent || !node.nodeValue?.trim()) return filter.FILTER_REJECT;
-        // Script/style text is not reading matter, and wrapping marks
-        // inside rendered maths or SVG would break their layout.
-        if (parent.closest('script,style,noscript,textarea,math,svg,.katex,mjx-container,mark.papilot-find'))
-          return filter.FILTER_REJECT;
-        return filter.FILTER_ACCEPT;
-      },
+    clearFind(doc);
+    if (!text.trim()) { setMatches([]); setMatchIndex(0); return; }
+    const { nodes, segments } = collectFindSegments(doc);
+    const found = findInSegments(segments, text);
+    const ranges = found.map(match => {
+      const range = doc.createRange();
+      range.setStart(nodes[match.startSegment]!, match.startOffset);
+      range.setEnd(nodes[match.endSegment]!, match.endOffset);
+      return range;
     });
-    const nodes: Text[] = [];
-    while (walker.nextNode()) nodes.push(walker.currentNode as Text);
-    const found: HTMLElement[] = [];
-    for (const node of nodes) {
-      const value = node.nodeValue || '';
-      pattern.lastIndex = 0;
-      let match: RegExpExecArray | null, last = 0, fragment: DocumentFragment | null = null;
-      while ((match = pattern.exec(value))) {
-        fragment ??= doc.createDocumentFragment();
-        if (match.index > last) fragment.append(doc.createTextNode(value.slice(last, match.index)));
-        const mark = doc.createElement('mark');
-        mark.className = 'papilot-find';
-        mark.textContent = match[0];
-        fragment.append(mark);
-        found.push(mark);
-        last = match.index + match[0].length;
-        if (!match[0].length) pattern.lastIndex++;
-      }
-      if (fragment) {
-        if (last < value.length) fragment.append(doc.createTextNode(value.slice(last)));
-        node.replaceWith(fragment);
-      }
-    }
-    setMatches(found);
-    if (!found.length) { setMatchIndex(0); return; }
+    setMatches(ranges);
+    if (!ranges.length) { setMatchIndex(0); return; }
     // Start at the first match at or below the top of the view, wrapping
     // to the first, as the PDF find starts from the current page.
-    let index = found.findIndex(mark => mark.getBoundingClientRect().top >= -4);
+    let index = ranges.findIndex(range => range.getBoundingClientRect().top >= -4);
     if (index < 0) index = 0;
     setMatchIndex(index);
-    found[index]!.classList.add('papilot-find-current');
-    goElement(found[index]);
+    if (!paintFind(doc, ranges, index)) wrapFindMarks(doc, found, nodes, index);
+    goRange(ranges[index]!);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const stepFind = (previous: boolean) => {
     if (!matches.length) return;
     const next = (matchIndex + (previous ? -1 : 1) + matches.length) % matches.length;
-    matches.forEach((element, index) => element.classList.toggle('papilot-find-current', index === next));
+    const doc = frame.current?.contentDocument;
+    if (doc && !paintFind(doc, matches, next))
+      findMarks.current.forEach((marks, index) =>
+        marks.forEach(mark => mark.classList.toggle('papilot-find-current', index === next)));
     setMatchIndex(next);
-    goElement(matches[next]);
+    goRange(matches[next]!);
   };
   const closeFind = () => {
     const doc = frame.current?.contentDocument;
-    if (doc) clearFindMarks(doc);
+    if (doc) clearFind(doc);
     setFindOpen(false); setQuery(''); setMatches([]); setMatchIndex(0);
     focusFrame();
   };
@@ -1252,19 +1321,23 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     requestAnimationFrame(() => { findInput.current?.focus(); findInput.current?.select(); });
   };
 
-  const saveBookmarks = useCallback((next: HtmlBookmark[]) => {
+  // Writes go through the shared list, re-read first so a change made in
+  // the PDF view or another tab is never overwritten by a stale copy.
+  const updateBookmarks = useCallback((change: (current: PdfAnchor[]) => PdfAnchor[]) => {
+    const next = change(readPdfAnchors(place));
+    savePdfAnchors(place, next);
     setBookmarks(next);
-    if (next.length) browserStorage.setItem(bookmarkKey, JSON.stringify(next));
-    else browserStorage.removeItem(bookmarkKey);
-  }, [bookmarkKey]);
+  }, [place]);
   useEffect(() => {
-    const sync = (event: StorageEvent) => {
-      if (event.key !== null && !event.key.endsWith(bookmarkKey)) return;
-      setBookmarks(readBookmarks(bookmarkKey));
+    const sync = () => setBookmarks(readPdfAnchors(place));
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== null && !event.key.endsWith(pdfAnchorsKey(place))) return;
+      sync();
     };
-    window.addEventListener('storage', sync);
-    return () => window.removeEventListener('storage', sync);
-  }, [bookmarkKey]);
+    const offWrite = onBrowserStorageWrite(key => { if (key === pdfAnchorsKey(place)) sync(); });
+    window.addEventListener('storage', onStorage);
+    return () => { window.removeEventListener('storage', onStorage); offWrite(); };
+  }, [place]);
   // The stamped passage a source place belongs to: an overlapping one, else
   // the nearest in the same file, so a moved paragraph still lands close.
   const elementForSource = useCallback((file: string, lines: [number, number], nearest = false) => {
@@ -1283,10 +1356,10 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   }, []);
   const refreshRelocated = useCallback(() => {
     if (!frame.current?.contentDocument?.body) return;
-    setRelocated(new Set(readBookmarks(bookmarkKey)
+    setRelocated(new Set(bookmarks
       .filter(bookmark => bookmark.source && elementForSource(bookmark.source.file, bookmark.source.lines))
       .map(bookmark => bookmark.id)));
-  }, [bookmarkKey, elementForSource]);
+  }, [bookmarks, elementForSource]);
   useEffect(() => { refreshRelocated(); }, [bookmarks, shownKey, refreshRelocated]);
   const flash = (element: Element) => {
     element.classList.remove('papilot-flash');
@@ -1305,12 +1378,19 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       return true;
     },
   }));
-  const jumpBookmark = (bookmark: HtmlBookmark) => {
+  const jumpBookmark = (bookmark: PdfAnchor) => {
     currentBookmark.current = bookmark.id;
     lastBookmarkRef.current = bookmarks.findIndex(item => item.id === bookmark.id);
+    // Locate by source passage; without one (or when it is gone from the
+    // document) the saved scroll fraction is the fallback, and a source
+    // with neither lands on the nearest passage in its file.
     const element = bookmark.source ? elementForSource(bookmark.source.file, bookmark.source.lines) : null;
     if (element) { goElement(element); flash(element); }
-    else goFraction(bookmark.fraction);
+    else if (bookmark.fraction !== undefined) goFraction(bookmark.fraction);
+    else if (bookmark.source) {
+      const near = elementForSource(bookmark.source.file, bookmark.source.lines, true);
+      if (near) { goElement(near); flash(near); }
+    }
   };
   const addBookmark = () => {
     // Bind to the stamped passage at the top of the view, like the PDF
@@ -1327,13 +1407,17 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     const heading = boundElement && /^H[1-6]$/.test(boundElement.tagName) ? quoteOf(boundElement) : '';
     const name = (heading || outline[section]?.title || (boundElement ? quoteOf(boundElement).slice(0, 60) : '')
       || t('Anchors') + ' ' + (bookmarks.length + 1)).slice(0, 80);
-    const bookmark: HtmlBookmark = { id: bookmarkId(), name, fraction: scrollFraction(), ...(bound ? { source: bound } : {}) };
+    const bookmark: PdfAnchor = {
+      id: bookmarkId(), name, fraction: scrollFraction(),
+      ...(bound ? { source: { file: bound.file, lines: bound.lines, kind: bound.kind,
+        ...(boundElement ? { quote: quoteOf(boundElement) } : {}) } } : {}),
+    };
     currentBookmark.current = bookmark.id;
     lastBookmarkRef.current = bookmarks.length;
-    saveBookmarks([...bookmarks, bookmark]);
+    updateBookmarks(current => [...current, bookmark]);
     if (anchorsOpen) anchorsFocus.current = anchorsId + '-' + bookmark.id;
   };
-  const removeBookmark = (bookmark: HtmlBookmark) => {
+  const removeBookmark = (bookmark: PdfAnchor) => {
     if (renaming?.id === bookmark.id) setRenaming(null);
     const index = bookmarks.findIndex(item => item.id === bookmark.id);
     const next = bookmarks[index + 1] || bookmarks[index - 1];
@@ -1342,22 +1426,34 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     if (currentBookmark.current === bookmark.id) currentBookmark.current = null;
     if (lastBookmarkRef.current !== null && lastBookmarkRef.current >= index)
       lastBookmarkRef.current = lastBookmarkRef.current === index ? null : lastBookmarkRef.current - 1;
-    saveBookmarks(bookmarks.filter(item => item.id !== bookmark.id));
+    updateBookmarks(current => current.filter(item => item.id !== bookmark.id));
   };
   const finishRename = (save = true) => {
     if (!renaming) return;
     if (save && renaming.name.trim())
-      saveBookmarks(bookmarks.map(bookmark => bookmark.id === renaming.id ? { ...bookmark, name: renaming.name.trim() } : bookmark));
+      updateBookmarks(current => current.map(bookmark => bookmark.id === renaming.id ? { ...bookmark, name: renaming.name.trim() } : bookmark));
     anchorsFocus.current = anchorsId + '-' + renaming.id;
     setRenaming(null);
+  };
+  // Where an anchor sits in this document, as a scroll fraction: its source
+  // passage when the document still holds it, else its saved fraction.
+  const bookmarkPlace = (bookmark: PdfAnchor) => {
+    const el = frame.current?.contentDocument?.documentElement;
+    const element = bookmark.source ? elementForSource(bookmark.source.file, bookmark.source.lines) : null;
+    if (el && element) {
+      const max = Math.max(1, el.scrollHeight - el.clientHeight);
+      return Math.min(1, Math.max(0, (el.scrollTop + element.getBoundingClientRect().top) / max));
+    }
+    return bookmark.fraction ?? 0;
   };
   // [ and ] step through the anchors in document order, wrapping, starting
   // from the last one visited or the nearest to the current place; the jump
   // itself is source-bound where the anchor carries a source.
   const travelBookmark = (direction: -1 | 1) => {
     if (!bookmarks.length) return;
+    const places = bookmarks.map(bookmarkPlace);
     const order = bookmarks.map((_, index) => index)
-      .sort((x, y) => bookmarks[x]!.fraction - bookmarks[y]!.fraction);
+      .sort((x, y) => places[x]! - places[y]!);
     const current = bookmarks.findIndex(bookmark => bookmark.id === currentBookmark.current);
     const last = current >= 0 ? current : lastBookmarkRef.current;
     let index: number;
@@ -1366,8 +1462,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       index = order[(at + direction + order.length) % order.length]!;
     } else {
       const fraction = scrollFraction();
-      const after = order.find(i => bookmarks[i]!.fraction > fraction + 0.001);
-      const before = [...order].reverse().find(i => bookmarks[i]!.fraction < fraction - 0.001);
+      const after = order.find(i => places[i]! > fraction + 0.001);
+      const before = [...order].reverse().find(i => places[i]! < fraction - 0.001);
       index = (direction === 1 ? after ?? order[0] : before ?? order[order.length - 1])!;
     }
     lastBookmarkRef.current = index;
@@ -1494,7 +1590,9 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       else if (evidenceOpen) setEvidenceOpen(null);
       else if (anchorsOpen) closeAnchors(true);
       else if (wheel) { setWheel(null); focusFrame(); }
-      else if (draft) { setDraft(null); focusFrame(); }
+      // Escape saves the open draft (empty text discards), as on the PDF,
+      // even when focus has left the sheet for the frame or another field.
+      else if (draft) { void saveDraft('close'); focusFrame(); }
       else if (showCards) { setShowCards(false); focusFrame(); }
       else if (findOpen) closeFind();
       else if (offer) setOffer(null);
@@ -1644,9 +1742,9 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       ? t('HTML reading is not available for this document.')
       : t('The HTML reading view could not be built.');
 
-  const bookmarkStale = (bookmark: HtmlBookmark) =>
+  const bookmarkStale = (bookmark: PdfAnchor) =>
     Boolean(bookmark.source && relocated && !relocated.has(bookmark.id));
-  const bookmarkNote = (bookmark: HtmlBookmark) => bookmarkStale(bookmark)
+  const bookmarkNote = (bookmark: PdfAnchor) => bookmarkStale(bookmark)
     ? t('Source unavailable') : bookmark.source?.file;
   const anchorsPanelContent = <div ref={anchorsPanel} id={anchorsId} popover={anchorsNative ? 'auto' : undefined}
       hidden={!anchorsNative && !anchorsOpen} role="dialog" aria-label={t('Anchors')} tabIndex={-1}

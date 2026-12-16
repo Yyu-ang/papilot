@@ -1066,7 +1066,7 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
   const readingNotesPanel = readingNotes && <><div aria-hidden="true" className="pdf-reading-notes-scrim" onClick={() => void closeReadingNotes()}/><aside className="pdf-reading-notes" style={libraryPlace()} aria-label={t('PDF note library')}><NotesPanel key={project.id + ':' + (manuscriptDocument(data) || '')} controller={notesPanel} notes={notes} sections={data?.noteSections} pageLayouts={data?.notePageLayouts} currentKey={build?.key} active={active} actions={actions} importNotes={!markdownDoc && build?.key ? importNotes : undefined} onShow={show} onAdded={() => void reviewAddedNotes()} onClose={() => void closeReadingNotes()}/></aside></>;
   return <>
     {mode === 'html' && latexDoc ? <section ref={pages} className="manuscript-pages" aria-label={t('HTML reading view')}>
-      <HtmlReading ref={htmlView} projectId={project.id} buildKey={build?.key} lead={switcher} tools={pdfTools} onBackToPdf={() => setMode('pdf')}
+      <HtmlReading ref={htmlView} projectId={project.id} place={place} buildKey={build?.key} lead={switcher} tools={pdfTools} onBackToPdf={() => setMode('pdf')}
         notes={notes} active={active} locate={htmlLocate}
         onSelectNote={note => { void closeReadingNotes().then(ok => { if (ok) setActive(note.id); }); }}
         onDeselect={() => setActive('')}

@@ -556,7 +556,7 @@ export const PdfView = forwardRef<PdfHandle, {
   }
   async function resolveAnchors(anchors: PdfAnchor[]) {
     const doc = loaded.current, key = shownRef.current.key;
-    const results: { id: string; place: SourcePlace | null }[] = await props.anchorApi!('resolve', { key, anchors: anchors.map(anchor => ({ id: anchor.id, source: anchor.source, near: anchor.page - 1 })) });
+    const results: { id: string; place: SourcePlace | null }[] = await props.anchorApi!('resolve', { key, anchors: anchors.map(anchor => ({ id: anchor.id, source: anchor.source, near: Math.max(0, (anchor.page ?? 1) - 1) })) });
     return Promise.all(results.map(async ({ id, place }) => {
       if (!place || !doc || place.page < 0 || place.page >= doc.numPages) return { id, position: null };
       const page = await doc.getPage(place.page + 1), viewport = fullPageViewport(page, { scale: 1 });
