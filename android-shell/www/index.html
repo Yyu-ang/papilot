@@ -447,7 +447,13 @@
         srv.lastUsed = Date.now(); save(servers);
         try { localStorage.setItem(OLD_KEY, srv.url); sessionStorage.setItem(OLD_KEY + '.launched', '1'); } catch (e) { /* ignore */ }
         $('ov-msg').textContent = '已连上 Papilot v' + r.version + '，正在打开工作区…';
-        setTimeout(function () { window.location.href = srv.url; }, 350);
+        setTimeout(function () {
+          // Cache-bust the shell navigation: a WebView that cached an older
+          // index.html would keep loading that build's assets after a server
+          // update, however fresh the server is.
+          var sep = srv.url.indexOf('?') >= 0 ? '&' : '?';
+          window.location.href = srv.url + sep + 'papilot_launch=' + Date.now();
+        }, 350);
       } else {
         $('ov-icon').hidden = true; $('ov-err').hidden = false; $('ov-bar').hidden = true;
         $('ov-retry').hidden = false;
