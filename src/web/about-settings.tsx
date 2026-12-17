@@ -18,7 +18,7 @@ export function AboutSettings({ onLicenses }: { onLicenses: () => void }) {
     <section className="settings-card settings-card-body">
     <div className="settings-product">
       <PapilotMark size={52}/>
-      <div><div className="settings-product-name">Papilot <span className="settings-version" title={info.version}>v{versionLabel(info.version)}</span></div><p>{t('A workspace for your documents.')}</p></div>
+      <div><div className="settings-product-name">Papilot <span className="settings-version" title={info.build ? `${info.version} (${info.build})` : info.version}>v{versionLabel(info.version)}{info.build ? ` · ${info.build}` : ''}</span></div><p>{t('A workspace for your documents.')}</p></div>
     </div>
     </section>
     <section className="settings-card settings-resources">

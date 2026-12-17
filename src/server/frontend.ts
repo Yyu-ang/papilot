@@ -53,13 +53,13 @@ export async function registerFrontend(app: FastifyInstance, root: string) {
     // hashes from an older build and the page comes up blank. Hashed assets
     // are immutable, so they can be cached forever.
     setHeaders: (reply, filePath) => {
-      if (filePath.endsWith('index.html')) reply.header('Cache-Control', 'no-cache');
+      if (filePath.endsWith('index.html') || filePath.endsWith('sw.js') || filePath.endsWith('.webmanifest')) reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache');
       else if (filePath.includes(`${path.sep}assets${path.sep}`)) reply.header('Cache-Control', 'public, max-age=31536000, immutable');
     },
   });
   app.setNotFoundHandler((request, reply) => {
     const pathname = new URL(request.url, 'http://localhost').pathname;
     if (NON_SPA_ROUTE.test(pathname)) return reply.code(404).send({ error: 'Not found' });
-    return reply.type('text/html').header('Cache-Control', 'no-cache').send(fs.readFileSync(path.join(root, 'index.html')));
+    return reply.type('text/html').header('Cache-Control', 'no-store').header('Pragma', 'no-cache').send(fs.readFileSync(path.join(root, 'index.html')));
   });
 }

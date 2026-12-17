@@ -16,7 +16,7 @@ import { PdfContents, PdfHistoryControls, PdfPageControls, PdfFind, PdfFindButto
 import { PdfAnchors, type PdfAnchorsHandle } from './pdf-anchors.tsx';
 import type { PdfAnchor, PdfPosition } from './pdf-anchors.ts';
 import { clampPdfHistory, createSideButtonDeduplicator, emptyPdfHistory, jumpThresholdForViewport, pdfDocumentIdentity, pdfHistoryMouseButtonDirection, pdfHistoryShortcutDirection, recordPdfJump, stepPdfHistory, type PdfJumpHistory } from './pdf-history.ts';
-import { readOutline, pdfZoom, PDF_ZOOM_STORAGE, type OutlineItem } from '../../engine/src/web/pdf-reader.ts';
+import { readOutline, pdfZoom, pdfEffectiveWidth, PHONE_PDF_MAX_WIDTH, PDF_ZOOM_STORAGE, type OutlineItem } from '../../engine/src/web/pdf-reader.ts';
 import { Icon } from './icons.tsx';
 import { browserStorage } from './storage.ts';
 import { isPlayground } from './playground-mode.ts';
@@ -313,6 +313,9 @@ export const PdfView = forwardRef<PdfHandle, {
   }, [layers]);
   const [pages, setPages] = useState(0), [page, setPage] = useState(1);
   const [zoom, setZoom] = useState({ value: 'page-width', scale: 1 });
+  // True only after the reader deliberately pinches/wheels in this session;
+  // a numeric scale without it is restored state and must not crop a phone.
+  const sessionZoom = useRef(false);
   const [loading, setLoading] = useState(true), [error, setError] = useState('');
   const [findOpen, setFindOpen] = useState(false), [query, setQuery] = useState(''), [matches, setMatches] = useState({ current: 0, total: 0 }), [notFound, setNotFound] = useState(false);
   const queryRef = useRef(query); queryRef.current = query;
@@ -626,7 +629,7 @@ export const PdfView = forwardRef<PdfHandle, {
       return draftText.current;
     },
     focus() { container.current?.focus({ preventScroll: true }); },
-    fitWidth() { const viewer = tools.current?.viewer; if (viewer && viewer.currentScaleValue !== 'page-width') viewer.currentScaleValue = 'page-width'; },
+    fitWidth() { sessionZoom.current = false; const viewer = tools.current?.viewer; if (viewer && viewer.currentScaleValue !== 'page-width') viewer.currentScaleValue = 'page-width'; },
     // Scroll to the section without pdf.js's link service, which focuses the
     // page's text layer the next time that page renders, possibly long after,
     // taking focus from wherever the author is by then.
@@ -816,7 +819,10 @@ export const PdfView = forwardRef<PdfHandle, {
       if (!keep && !returning && !box.clientHeight && place) returning = readPlace(place);
       // keep is this session's own zoom across a recompile; a stored numeric
       // zoom is not restored on phone-width containers (see pdfZoom).
-      viewer.currentScaleValue = keep ? pdfZoom(keep.scale) : pdfZoom(returning?.scale || browserStorage.getItem(PDF_ZOOM_STORAGE), box.clientWidth || window.innerWidth);
+      const width = pdfEffectiveWidth(box.clientWidth, window.innerWidth, window.visualViewport?.width);
+      viewer.currentScaleValue = keep && sessionZoom.current ? pdfZoom(keep.scale) : pdfZoom(returning?.scale || browserStorage.getItem(PDF_ZOOM_STORAGE), width);
+      // Clear a trapped stored zoom so no later open can restore it.
+      if (width && width <= PHONE_PDF_MAX_WIDTH) browserStorage.setItem(PDF_ZOOM_STORAGE, 'page-width');
       if (keep) { returning = undefined; box.scrollTop = keep.top; box.scrollLeft = keep.left; }
       else goBack();
       pagesReady.current = true;
@@ -838,8 +844,9 @@ export const PdfView = forwardRef<PdfHandle, {
       setZoom({ value: presetValue || String(scale), scale });
       // Phone-width pinch zoom is for this session only: persisting it would
       // reopen cropped with the zoom controls hidden (see pdfZoom).
-      if (presetValue) browserStorage.setItem(PDF_ZOOM_STORAGE, presetValue);
-      else if ((box.clientWidth || window.innerWidth) > 760) browserStorage.setItem(PDF_ZOOM_STORAGE, String(Math.round(scale * 100) / 100));
+      const width = pdfEffectiveWidth(box.clientWidth, window.innerWidth, window.visualViewport?.width);
+      if (presetValue) { if (!width || width > PHONE_PDF_MAX_WIDTH || presetValue === 'page-width') browserStorage.setItem(PDF_ZOOM_STORAGE, presetValue); }
+      else if (width && width > PHONE_PDF_MAX_WIDTH) browserStorage.setItem(PDF_ZOOM_STORAGE, String(Math.round(scale * 100) / 100));
     });
     // Resizing a panel does not resize the window. Reapply fit presets to the
     // viewer's actual bounds, while preserving an explicitly chosen percentage.
@@ -853,7 +860,9 @@ export const PdfView = forwardRef<PdfHandle, {
         // Refresh it before fitting, which restores that saved location.
         viewer.update();
         const scale = viewer.currentScaleValue;
-        if (scale === 'page-width' || scale === 'page-fit' || scale === 'page-height' || scale === 'auto') viewer.currentScaleValue = scale;
+        const width = pdfEffectiveWidth(box.clientWidth, window.innerWidth, window.visualViewport?.width);
+        if (width && width <= PHONE_PDF_MAX_WIDTH && !sessionZoom.current && scale !== 'page-width') viewer.currentScaleValue = 'page-width';
+        else if (scale === 'page-width' || scale === 'page-fit' || scale === 'page-height' || scale === 'auto') viewer.currentScaleValue = scale;
         goBack();
       });
     });
@@ -882,7 +891,7 @@ export const PdfView = forwardRef<PdfHandle, {
     const wheel = (e: WheelEvent) => {
       clearSmoothTarget();
       if (!e.ctrlKey && !e.metaKey) return;
-      e.preventDefault(); viewer.updateScale({ drawingDelay: 250, scaleFactor: Math.exp(-e.deltaY / 100), origin: [e.clientX, e.clientY] });
+      e.preventDefault(); sessionZoom.current = true; viewer.updateScale({ drawingDelay: 250, scaleFactor: Math.exp(-e.deltaY / 100), origin: [e.clientX, e.clientY] });
     };
     const clearSmooth = () => clearSmoothTarget();
     const clearSmoothPointer = (e: PointerEvent) => { if (!pdfHistoryMouseButtonDirection(e.button)) clearSmoothTarget(); };
@@ -893,7 +902,7 @@ export const PdfView = forwardRef<PdfHandle, {
       if (pinch === null || e.touches.length !== 2) return;
       e.preventDefault();
       const distance = spread(e.touches);
-      viewer.updateScale({ drawingDelay: 250, scaleFactor: distance / pinch, origin: [(e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2] });
+      sessionZoom.current = true; viewer.updateScale({ drawingDelay: 250, scaleFactor: distance / pinch, origin: [(e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2] });
       pinch = distance;
     };
     const touchEnd = (e: TouchEvent) => { if (e.touches.length < 2) pinch = null; };
