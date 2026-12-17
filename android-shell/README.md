@@ -35,6 +35,28 @@ cd android
 ./gradlew assembleDebug               # app/build/outputs/apk/debug/app-debug.apk
 ```
 
+Distributed APKs must be signed with the fixed Papilot key, not the
+machine-local debug key: a changed signature makes Android refuse to install
+over the previous version. Point the build at the keystore via environment
+(the key and its password never live in the repo):
+
+```sh
+export PAPILOT_KEYSTORE=/path/to/papilot-signing.keystore
+export PAPILOT_KEYSTORE_PASSWORD=...   # key password defaults to this
+export PAPILOT_KEY_ALIAS=papilot       # optional, this is the default
+./gradlew --no-daemon assembleDebug
+```
+
+On low-memory machines add `-Dorg.gradle.jvmargs=-Xmx1024m
+-Dorg.gradle.workers.max=1 -Dkotlin.compiler.execution.strategy=in-process`
+so the Gradle daemon is not OOM-killed mid-build. If the daemon dies with
+"Could not dispatch a message to the daemon" (broken pipe on the loopback
+socket), force IPv4 for both client and daemon:
+`GRADLE_OPTS=-Djava.net.preferIPv4Stack=true` and the same flag inside
+`-Dorg.gradle.jvmargs`. Never hand-repack a built APK (swap assets and
+re-sign): such a package can verify locally yet fail to install on device;
+always rebuild from source.
+
 `run sync` sets `NODE_PATH` so the Capacitor CLI finds `@capacitor/android`
 in `android-shell/node_modules` rather than a root `node_modules`.
 
