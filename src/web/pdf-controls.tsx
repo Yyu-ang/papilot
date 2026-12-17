@@ -66,6 +66,9 @@ export function PdfPageControls({ page, pages, zoom, preparing, onPage, onZoom, 
       {preparing !== undefined && <PdfPreparing since={preparing}/>}
       <button type="button" className="icon-button" aria-label={t('Next page')} disabled={page >= pages} onClick={() => onPage(page + 1)}><Icon name="chevronDown" size={16}/></button>
     </div>
+    {/* On phone-width toolbars the zoom controls are hidden, so a pinch
+        zoom needs its own visible way back to fit-width. */}
+    {zoom.value !== 'page-width' && zoom.value !== 'page-fit' && <button type="button" className="icon-button pdf-fit-width" aria-label={t('Fit width')} title={t('Fit width')} onClick={() => onZoom('page-width')}><Icon name="crop" size={16}/></button>}
     <div className="pdf-zoom">
       <button type="button" className="icon-button" aria-label={t('Zoom out')} title={t('Zoom out')} onClick={() => onZoomBy(1 / 1.1)}><Icon name="minus" size={16}/></button>
       <ChipSelect className="zoom-chip" label={t('Zoom')} value={value} options={options} onChange={onZoom}/>
