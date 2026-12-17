@@ -1301,6 +1301,16 @@ progress.pdf-preparing::-moz-progress-bar{background:none}
 .pdf-container .pdfViewer .canvasWrapper{filter:var(--pdf-filter)}
 .marking .pdf-container .textLayer{pointer-events:none}
 .note-layer{position:absolute;inset:0;z-index:10;pointer-events:none}
+/* Phone hard clamp: an uncropped page and its layers never exceed the
+   container, whatever scale state the device restored. The JS clamp in
+   pdf-view rescales pdf.js itself; this is the layout backstop so a wider
+   page cannot crop text or carry marks off-screen in the meantime. */
+@media(max-width:760px){
+  .pdf-view:not(.pdf-cropped) .pdf-container .pdfViewer .page{max-width:calc(100vw - 12px)}
+  .pdf-view:not(.pdf-cropped) .pdf-container .pdfViewer .page canvas,
+  .pdf-view:not(.pdf-cropped) .pdf-container .pdfViewer .page .textLayer,
+  .pdf-view:not(.pdf-cropped) .pdf-container .pdfViewer .page .note-layer{max-width:100%}
+}
 .note-mark{position:absolute;border-radius:2px;background:color-mix(in srgb,var(--accent) 18%,transparent);mix-blend-mode:multiply}
 .note-mark.active{background:color-mix(in srgb,var(--accent) 32%,transparent)}
 .note-mark.draft{background:color-mix(in srgb,var(--accent) 24%,transparent)}
