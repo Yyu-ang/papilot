@@ -14,6 +14,7 @@ import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.URLUtil;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.Toast;
 import androidx.activity.EdgeToEdge;
@@ -48,6 +49,11 @@ public class MainActivity extends BridgeActivity {
         hideSystemBars();
 
         WebView webView = getBridge().getWebView();
+        // The frontend is served by the user's server and updates there; a
+        // cached shell would pin the phone to an older build. Never serve
+        // the shell from cache, and drop whatever an older version stored.
+        webView.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
+        webView.clearCache(true);
         // A killed renderer (memory pressure while a PDF renders) otherwise
         // leaves a permanent white screen; reload the page it was showing.
         getBridge().addWebViewListener(new WebViewListener() {
