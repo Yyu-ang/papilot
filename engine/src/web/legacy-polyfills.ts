@@ -369,6 +369,9 @@ install(stringProto, 'toWellFormed', function toWellFormed(this: string) {
 });
 if (typeof URL !== 'undefined') {
   install(URL, 'canParse', (url: string, base?: string) => { try { new URL(url, base); return true; } catch { return false; } });
+  // URL.parse (Chrome 126): pdf.js calls it unguarded when opening a PDF
+  // ("Unable to open PDF: URL.parse is not a function" on the phone shell).
+  install(URL, 'parse', (url: string, base?: string) => { try { return new URL(url, base); } catch { return null; } });
 }
 install(Error, 'isError', (value: unknown) => value instanceof Error);
 
