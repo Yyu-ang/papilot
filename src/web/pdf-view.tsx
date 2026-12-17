@@ -814,7 +814,9 @@ export const PdfView = forwardRef<PdfHandle, {
     bus.on('pagesinit', () => {
       const keep = restore.current; restore.current = null;
       if (!keep && !returning && !box.clientHeight && place) returning = readPlace(place);
-      viewer.currentScaleValue = pdfZoom(keep?.scale || returning?.scale || browserStorage.getItem(PDF_ZOOM_STORAGE));
+      // keep is this session's own zoom across a recompile; a stored numeric
+      // zoom is not restored on phone-width containers (see pdfZoom).
+      viewer.currentScaleValue = keep ? pdfZoom(keep.scale) : pdfZoom(returning?.scale || browserStorage.getItem(PDF_ZOOM_STORAGE), box.clientWidth || window.innerWidth);
       if (keep) { returning = undefined; box.scrollTop = keep.top; box.scrollLeft = keep.left; }
       else goBack();
       pagesReady.current = true;
@@ -834,7 +836,10 @@ export const PdfView = forwardRef<PdfHandle, {
     bus.on('pagesloaded', () => { if (queryRef.current) search(false, false, queryRef.current, false); });
     bus.on('scalechanging', ({ scale, presetValue }: { scale: number; presetValue?: string }) => {
       setZoom({ value: presetValue || String(scale), scale });
-      if (presetValue) browserStorage.setItem(PDF_ZOOM_STORAGE, presetValue); else browserStorage.setItem(PDF_ZOOM_STORAGE, String(Math.round(scale * 100) / 100));
+      // Phone-width pinch zoom is for this session only: persisting it would
+      // reopen cropped with the zoom controls hidden (see pdfZoom).
+      if (presetValue) browserStorage.setItem(PDF_ZOOM_STORAGE, presetValue);
+      else if ((box.clientWidth || window.innerWidth) > 760) browserStorage.setItem(PDF_ZOOM_STORAGE, String(Math.round(scale * 100) / 100));
     });
     // Resizing a panel does not resize the window. Reapply fit presets to the
     // viewer's actual bounds, while preserving an explicitly chosen percentage.
