@@ -24,6 +24,18 @@ const DELETE_APIS = `
   if (typeof Blob !== 'undefined') delete Blob.prototype.bytes;
   if (typeof AbortSignal !== 'undefined') { delete AbortSignal.timeout; delete AbortSignal.any; }
   delete globalThis.structuredClone;
+  delete globalThis.Iterator; delete globalThis.AsyncIterator;
+  { const proto = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
+    for (const name of ['map','filter','take','drop','flatMap','toArray','forEach','some','every','find','reduce','join']) delete proto[name]; }
+  { const proto = Object.getPrototypeOf(Object.getPrototypeOf((async function* () {})()));
+    for (const name of ['map','filter','take','drop','flatMap','toArray','forEach','some','every','find','reduce']) delete proto[name]; }
+  delete Math.sumPrecise;
+  delete String.prototype.isWellFormed; delete String.prototype.toWellFormed;
+  delete URL.canParse; delete Error.isError;
+  delete ArrayBuffer.prototype.transfer; delete ArrayBuffer.prototype.transferToFixedLength;
+  delete Intl.Segmenter;
+  if (typeof Element !== 'undefined') delete Element.prototype.checkVisibility;
+  if (typeof HTMLElement !== 'undefined') { delete HTMLElement.prototype.showPopover; delete HTMLElement.prototype.hidePopover; delete HTMLElement.prototype.togglePopover; }
 `;
 
 fs.mkdirSync('test-results', { recursive: true });
@@ -84,6 +96,23 @@ try {
       responseBytes: [...await new Response(new Uint8Array([1, 2])).bytes()],
       abortAny: AbortSignal.any([new AbortController().signal]).aborted,
       structuredClone: structuredClone({ nested: [1] }).nested[0],
+      iteratorFrom: Iterator.from([1, 2, 3]).map(value => value * 2).filter(value => value > 2).toArray(),
+      iteratorJoin: [1, 2].values().join('-'),
+      iteratorReduce: Iterator.from([1, 2, 3]).take(2).reduce((a, b) => a + b),
+      asyncIterator: await AsyncIterator.from((async function* () { yield 1; yield 2; })()).map(value => value + 1).toArray(),
+      sumPrecise: Math.sumPrecise([1, 2, 3]),
+      wellFormed: 'a\uD800'.isWellFormed(),
+      toWellFormed: 'a\uD800'.toWellFormed(),
+      canParse: URL.canParse('https://example.com'),
+      isError: Error.isError(new Error('x')),
+      transfer: new Uint8Array(new Uint8Array([9]).buffer.transfer(2))[0],
+      segmenter: [...new Intl.Segmenter(undefined, { granularity: 'word' }).segment('hi there')].filter(part => part.isWordLike).length,
+      checkVisibility: (() => { const el = document.createElement('div'); el.textContent = 'x'; document.body.append(el); const visible = el.checkVisibility(); el.remove(); return visible; })(),
+      popover: (() => { const el = document.createElement('div'); el.setAttribute('popover', 'auto'); document.body.append(el);
+        const hiddenBefore = getComputedStyle(el).display === 'none';
+        el.showPopover(); const open = el.matches(':popover-open') && el.classList.contains('papilot-popover-open');
+        el.hidePopover(); const closed = !el.matches(':popover-open'); el.remove();
+        return hiddenBefore && open && closed; })(),
       workerAsset: workerAsset ?? null,
     };
   });
@@ -105,6 +134,19 @@ try {
   assert.deepEqual(checks.responseBytes, [1, 2]);
   assert.equal(checks.abortAny, false);
   assert.equal(checks.structuredClone, 1);
+  assert.deepEqual(checks.iteratorFrom, [4, 6]);
+  assert.equal(checks.iteratorJoin, '1-2');
+  assert.equal(checks.iteratorReduce, 3);
+  assert.deepEqual(checks.asyncIterator, [2, 3]);
+  assert.equal(checks.sumPrecise, 6);
+  assert.equal(checks.wellFormed, false);
+  assert.equal(checks.toWellFormed, 'a\uFFFD');
+  assert.equal(checks.canParse, true);
+  assert.equal(checks.isError, true);
+  assert.equal(checks.transfer, 9);
+  assert.equal(checks.segmenter, 2);
+  assert.equal(checks.checkVisibility, true);
+  assert.equal(checks.popover, true);
 
   // The stripped worker must still load its shims and announce readiness.
   const workerAsset = fs.readdirSync('dist/assets').find(name => name.startsWith('pdf-worker-') && name.endsWith('.js'));

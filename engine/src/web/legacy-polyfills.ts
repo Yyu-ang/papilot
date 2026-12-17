@@ -234,4 +234,272 @@ if (typeof globalThis.structuredClone !== 'function') {
   });
 }
 
+// Iterator global + helpers (Chrome 122). pdf.js touches
+// Iterator.prototype.join unguarded at module load, which killed the PDF
+// view on WebViews without the Iterator global even after the
+// Promise.withResolvers shim. Install the helpers on the intrinsic
+// %IteratorPrototype% so every built-in iterator gains them, and expose
+// the Iterator constructor (with Iterator.from) as a global.
+{
+  const iteratorPrototype = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
+  type Iter = Iterator<unknown>;
+  const wrap = (iterator: Iter): Iter => {
+    const wrapped = Object.create(iteratorPrototype) as Iter;
+    wrapped.next = (...args: [] | [unknown]) => iterator.next(...args);
+    if (iterator.return) wrapped.return = (value?: unknown) => iterator.return!(value);
+    if (iterator.throw) wrapped.throw = (error?: unknown) => iterator.throw!(error);
+    return wrapped;
+  };
+  const helpers: Record<string, AnyFn> = {
+    map(this: Iter, fn: (value: unknown, index: number) => unknown) {
+      const source = this; let index = 0;
+      return wrap({ next: () => { const r = source.next(); return r.done ? r : { value: fn(r.value, index++), done: false }; }, return: (v?: unknown) => source.return?.(v) ?? { value: v, done: true } });
+    },
+    filter(this: Iter, fn: (value: unknown, index: number) => unknown) {
+      const source = this; let index = 0;
+      return wrap({ next: () => { for (;;) { const r = source.next(); if (r.done || fn(r.value, index++)) return r; } }, return: (v?: unknown) => source.return?.(v) ?? { value: v, done: true } });
+    },
+    take(this: Iter, limit: number) {
+      const source = this; let remaining = Math.max(0, Math.trunc(limit) || 0);
+      return wrap({ next: () => remaining-- > 0 ? source.next() : (source.return?.(), { value: undefined, done: true }), return: (v?: unknown) => source.return?.(v) ?? { value: v, done: true } });
+    },
+    drop(this: Iter, count: number) {
+      const source = this; let remaining = Math.max(0, Math.trunc(count) || 0);
+      return wrap({ next: () => { while (remaining-- > 0) { const r = source.next(); if (r.done) return r; } return source.next(); }, return: (v?: unknown) => source.return?.(v) ?? { value: v, done: true } });
+    },
+    flatMap(this: Iter, fn: (value: unknown, index: number) => Iterable<unknown>) {
+      const source = this; let index = 0; let inner: Iter | null = null;
+      return wrap({ next: () => { for (;;) { if (inner) { const r = inner.next(); if (!r.done) return r; inner = null; } const r = source.next(); if (r.done) return r; inner = fn(r.value, index++)[Symbol.iterator]() as Iter; } }, return: (v?: unknown) => { inner?.return?.(); return source.return?.(v) ?? { value: v, done: true }; } });
+    },
+    toArray(this: Iter) { return [...this as unknown as Iterable<unknown>]; },
+    forEach(this: Iter, fn: (value: unknown, index: number) => void) { let i = 0; for (const v of this as unknown as Iterable<unknown>) fn(v, i++); },
+    some(this: Iter, fn: (value: unknown, index: number) => unknown) { let i = 0; for (const v of this as unknown as Iterable<unknown>) if (fn(v, i++)) return true; return false; },
+    every(this: Iter, fn: (value: unknown, index: number) => unknown) { let i = 0; for (const v of this as unknown as Iterable<unknown>) if (!fn(v, i++)) return false; return true; },
+    find(this: Iter, fn: (value: unknown, index: number) => unknown) { let i = 0; for (const v of this as unknown as Iterable<unknown>) if (fn(v, i++)) return v; return undefined; },
+    reduce(this: Iter, fn: (acc: unknown, value: unknown, index: number) => unknown, initial?: unknown) {
+      let acc = initial; let i = 0;
+      for (const v of this as unknown as Iterable<unknown>) { acc = i === 0 && arguments.length < 2 ? v : fn(acc, v, i); i++; }
+      if (i === 0 && arguments.length < 2) throw new TypeError('Reduce of empty iterator with no initial value');
+      return acc;
+    },
+    join(this: Iter, separator = ',') { return [...this as unknown as Iterable<unknown>].join(separator); },
+  };
+  for (const [name, fn] of Object.entries(helpers)) install(iteratorPrototype, name, fn);
+  if (typeof (globalThis as Record<string, unknown>).Iterator !== 'function') {
+    const IteratorCtor = function Iterator(this: unknown) {
+      if (!new.target) throw new TypeError("Constructor Iterator requires 'new'");
+      if ((new.target as unknown) === IteratorCtor) throw new TypeError('Iterator is an abstract constructor');
+    } as unknown as Record<string, unknown>;
+    Object.defineProperty(IteratorCtor, 'prototype', { value: iteratorPrototype });
+    Object.defineProperty(iteratorPrototype, 'constructor', { value: IteratorCtor, writable: true, configurable: true });
+    install(IteratorCtor, 'from', (source: Iterable<unknown> | Iter) => {
+      const iterator = (source as Iterable<unknown>)[Symbol.iterator]?.() ?? source as Iter;
+      return Object.getPrototypeOf(iterator) === iteratorPrototype || iterator instanceof (IteratorCtor as never) ? iterator : wrap(iterator as Iter);
+    });
+    Object.defineProperty(globalThis, 'Iterator', { value: IteratorCtor, writable: true, configurable: true });
+  }
+}
+
+// AsyncIterator global (Chrome 122 alongside Iterator helpers). Nothing in
+// the bundle calls it today; install the constructor + prototype helpers so
+// a future dependency cannot repeat the Iterator crash.
+{
+  const asyncGenPrototype = Object.getPrototypeOf((async function* () {})());
+  const asyncIteratorPrototype = Object.getPrototypeOf(asyncGenPrototype);
+  type AIter = AsyncIterator<unknown>;
+  const wrap = (iterator: AIter): AIter => {
+    const wrapped = Object.create(asyncIteratorPrototype) as AIter;
+    wrapped.next = (...args: [] | [unknown]) => iterator.next(...args);
+    if (iterator.return) wrapped.return = (value?: unknown) => iterator.return!(value);
+    if (iterator.throw) wrapped.throw = (error?: unknown) => iterator.throw!(error);
+    return wrapped;
+  };
+  const helpers: Record<string, AnyFn> = {
+    map(this: AIter, fn: (value: unknown, index: number) => unknown) {
+      const source = this; let index = 0;
+      return wrap({ next: async () => { const r = await source.next(); return r.done ? r : { value: await fn(r.value, index++), done: false }; } });
+    },
+    filter(this: AIter, fn: (value: unknown, index: number) => unknown) {
+      const source = this; let index = 0;
+      return wrap({ next: async () => { for (;;) { const r = await source.next(); if (r.done || await fn(r.value, index++)) return r; } } });
+    },
+    take(this: AIter, limit: number) {
+      const source = this; let remaining = Math.max(0, Math.trunc(limit) || 0);
+      return wrap({ next: async () => remaining-- > 0 ? source.next() : (await source.return?.(), { value: undefined, done: true }) });
+    },
+    drop(this: AIter, count: number) {
+      const source = this; let remaining = Math.max(0, Math.trunc(count) || 0);
+      return wrap({ next: async () => { while (remaining-- > 0) { const r = await source.next(); if (r.done) return r; } return source.next(); } });
+    },
+    toArray(this: AIter) { return (async () => { const out: unknown[] = []; for await (const v of this as unknown as AsyncIterable<unknown>) out.push(v); return out; })(); },
+    forEach(this: AIter, fn: (value: unknown, index: number) => unknown) { return (async () => { let i = 0; for await (const v of this as unknown as AsyncIterable<unknown>) await fn(v, i++); })(); },
+  };
+  for (const [name, fn] of Object.entries(helpers)) install(asyncIteratorPrototype, name, fn);
+  if (typeof (globalThis as Record<string, unknown>).AsyncIterator !== 'function') {
+    const AsyncIteratorCtor = function AsyncIterator(this: unknown) {
+      if (!new.target) throw new TypeError("Constructor AsyncIterator requires 'new'");
+      if ((new.target as unknown) === AsyncIteratorCtor) throw new TypeError('AsyncIterator is an abstract constructor');
+    } as unknown as Record<string, unknown>;
+    Object.defineProperty(AsyncIteratorCtor, 'prototype', { value: asyncIteratorPrototype });
+    install(AsyncIteratorCtor, 'from', (source: AsyncIterable<unknown> | AIter) => {
+      const iterator = (source as AsyncIterable<unknown>)[Symbol.asyncIterator]?.() ?? source as AIter;
+      return wrap(iterator as AIter);
+    });
+    Object.defineProperty(globalThis, 'AsyncIterator', { value: AsyncIteratorCtor, writable: true, configurable: true });
+  }
+}
+
+// Math.sumPrecise (Chrome 137): pdf.js calls it unguarded while rebuilding
+// embedded-font glyph tables. A plain sum is exact enough for the integer
+// sizes it totals.
+install(Math, 'sumPrecise', (values: Iterable<number>) => {
+  let sum = 0;
+  for (const value of values) sum += value;
+  return sum;
+});
+
+// String well-formedness (Chrome 111), URL.canParse (Chrome 120),
+// Error.isError (Chrome 134+): cheap to cover before a dependency uses them.
+const stringProto = String.prototype as unknown as Record<string, unknown>;
+install(stringProto, 'isWellFormed', function isWellFormed(this: string) {
+  return !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(String(this));
+});
+install(stringProto, 'toWellFormed', function toWellFormed(this: string) {
+  return String(this).replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
+});
+if (typeof URL !== 'undefined') {
+  install(URL, 'canParse', (url: string, base?: string) => { try { new URL(url, base); return true; } catch { return false; } });
+}
+install(Error, 'isError', (value: unknown) => value instanceof Error);
+
+// ArrayBuffer transfer (Chrome 114). pdf.js only probes `.resizable`
+// (guarded), but transfer is the natural next unguarded call.
+{
+  const bufferProto = ArrayBuffer.prototype as unknown as Record<string, unknown>;
+  install(bufferProto, 'transfer', function transfer(this: ArrayBuffer, newLength?: number) {
+    const copy = new ArrayBuffer(newLength ?? this.byteLength);
+    new Uint8Array(copy).set(new Uint8Array(this).subarray(0, copy.byteLength));
+    return copy;
+  });
+  install(bufferProto, 'transferToFixedLength', function transferToFixedLength(this: ArrayBuffer, newLength?: number) {
+    return (this as unknown as { transfer: (n?: number) => ArrayBuffer }).transfer(newLength);
+  });
+}
+
+// Intl.Segmenter is Chrome 87, so the Chrome-100 baseline has it; cover
+// even older WebViews with a grapheme/word approximation good enough for
+// pdf.js double-click word selection.
+if (typeof Intl !== 'undefined' && typeof (Intl as Record<string, unknown>).Segmenter !== 'function') {
+  class SegmenterShim {
+    #granularity: string;
+    constructor(_locales?: unknown, options?: { granularity?: string }) { this.#granularity = options?.granularity ?? 'grapheme'; }
+    segment(input: string) {
+      const text = String(input);
+      const parts: { segment: string; index: number; input: string; isWordLike?: boolean }[] = [];
+      if (this.#granularity === 'word') {
+        for (const match of text.matchAll(/[\p{L}\p{N}_]+|[^\p{L}\p{N}_]/gu)) {
+          parts.push({ segment: match[0], index: match.index, input: text, isWordLike: /[\p{L}\p{N}_]/u.test(match[0]) });
+        }
+      } else {
+        let index = 0;
+        for (const ch of text) {
+          const last = parts[parts.length - 1];
+          if (last && (/[\u0300-\u036F\uFE20-\uFE2F]/.test(ch) || ch === '\u200D' || last.segment.endsWith('\u200D'))) last.segment += ch;
+          else parts.push({ segment: ch, index, input: text });
+          index += ch.length;
+        }
+      }
+      return {
+        containing: (at: number) => parts.find((part) => at >= part.index && at < part.index + part.segment.length) ?? parts[parts.length - 1],
+        [Symbol.iterator]: () => parts[Symbol.iterator](),
+      };
+    }
+  }
+  Object.defineProperty(Intl, 'Segmenter', { value: SegmenterShim, writable: true, configurable: true });
+}
+
+// DOM fallbacks for the main thread (workers have no document). Popover
+// (Chrome 114) is used unguarded across menus: matches(':popover-open')
+// throws on old engines and showPopover/hidePopover do not exist. Degrade
+// to a class-toggled absolutely-positioned panel with toggle events.
+if (typeof document !== 'undefined' && typeof HTMLElement !== 'undefined'
+    && typeof (HTMLElement.prototype as unknown as Record<string, unknown>).showPopover !== 'function') {
+  const openClass = 'papilot-popover-open';
+  const style = document.createElement('style');
+  style.textContent = `[popover]:not(.${openClass}){display:none!important}`;
+  (document.head ?? document.documentElement).append(style);
+  const fireToggle = (element: HTMLElement, newState: string) => {
+    let event: Event;
+    try { event = new ToggleEvent('toggle', { newState, oldState: newState === 'open' ? 'closed' : 'open' } as ToggleEventInit); }
+    catch { event = new Event('toggle'); Object.assign(event, { newState, oldState: newState === 'open' ? 'closed' : 'open' }); }
+    element.dispatchEvent(event);
+  };
+  const elementProto = HTMLElement.prototype as unknown as Record<string, unknown>;
+  install(elementProto, 'showPopover', function showPopover(this: HTMLElement) {
+    if (this.classList.contains(openClass)) return;
+    this.classList.add(openClass);
+    fireToggle(this, 'open');
+  });
+  install(elementProto, 'hidePopover', function hidePopover(this: HTMLElement) {
+    if (!this.classList.contains(openClass)) return;
+    this.classList.remove(openClass);
+    fireToggle(this, 'closed');
+  });
+  install(elementProto, 'togglePopover', function togglePopover(this: HTMLElement, force?: boolean) {
+    const open = force ?? !this.classList.contains(openClass);
+    if (open) (this as unknown as { showPopover: () => void }).showPopover();
+    else (this as unknown as { hidePopover: () => void }).hidePopover();
+    return open;
+  });
+  const nativeMatches = Element.prototype.matches;
+  (Element.prototype as unknown as Record<string, unknown>).matches = function matches(this: Element, selector: string) {
+    if (selector.includes(':popover-open')) {
+      return nativeMatches.call(this, selector.replaceAll(':popover-open', `.${openClass}`));
+    }
+    return nativeMatches.call(this, selector);
+  };
+  // Light-dismiss: a click outside an open auto popover closes it.
+  document.addEventListener('pointerdown', (event) => {
+    for (const element of document.querySelectorAll<HTMLElement>(`[popover="auto"].${openClass}`)) {
+      if (!element.contains(event.target as Node)) (element as unknown as { hidePopover: () => void }).hidePopover();
+    }
+  }, true);
+}
+
+// Element.checkVisibility (Chrome 105), called unguarded in panel code.
+if (typeof Element !== 'undefined') {
+  install(Element.prototype as unknown as Record<string, unknown>, 'checkVisibility', function checkVisibility(this: Element, options?: { checkOpacity?: boolean; checkVisibilityCSS?: boolean; visibilityProperty?: boolean }) {
+    if (!this.isConnected || this.getClientRects().length === 0) return false;
+    const style = getComputedStyle(this);
+    if (style.display === 'none' || style.contentVisibility === 'hidden') return false;
+    if ((options?.checkVisibilityCSS ?? options?.visibilityProperty) && style.visibility !== 'visible') return false;
+    if (options?.checkOpacity && style.opacity === '0') return false;
+    return true;
+  });
+}
+
+// Dialog showModal: present in desktop Chrome since 37 but missing from
+// some Android WebViews. Fall back to a plain open dialog.
+if (typeof HTMLDialogElement !== 'undefined'
+    && typeof (HTMLDialogElement.prototype as unknown as Record<string, unknown>).showModal !== 'function') {
+  const dialogProto = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
+  install(dialogProto, 'showModal', function showModal(this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  install(dialogProto, 'show', function show(this: HTMLDialogElement) { this.setAttribute('open', ''); });
+  install(dialogProto, 'close', function close(this: HTMLDialogElement, returnValue?: string) {
+    if (returnValue !== undefined) this.returnValue = returnValue;
+    this.removeAttribute('open');
+    this.dispatchEvent(new Event('close'));
+  });
+}
+
+// CSS units newer than the baseline (dvh/svh, Chrome 108): the app shell
+// heights collapse without them, so pin them to vh when unsupported.
+// :has/color-mix/oklch/container queries only drop declarations and degrade
+// visually; they cannot crash the view.
+if (typeof document !== 'undefined' && typeof CSS !== 'undefined' && !CSS.supports('height: 100dvh')) {
+  const style = document.createElement('style');
+  style.textContent = '.app-shell,.main,.sidebar{height:100vh}.boot-splash{min-height:100vh}';
+  (document.head ?? document.documentElement).append(style);
+}
+
 export {};
