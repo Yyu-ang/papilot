@@ -1,3 +1,4 @@
+import '../../engine/src/web/legacy-polyfills.ts';
 import { createConversation, agentName, workingAgentName, ACTIVE, preparingLabel, touch } from './conversation.tsx';
 import '../../engine/src/web/legacy-storage.ts';
 import { TaskDocument } from './task-document.tsx';

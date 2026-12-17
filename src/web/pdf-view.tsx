@@ -7,7 +7,7 @@ import * as pdfjs from 'pdfjs-dist';
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { EventBus, FindState, LinkTarget, PDFFindController, PDFLinkService, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs';
 import viewerStyles from 'pdfjs-dist/web/pdf_viewer.css?inline';
-import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import worker from '../../engine/src/web/pdf-worker.ts?worker&url';
 import { isTaskReviewNote, type Annotation, type InFlightMark, type MarkKind, type SourcePlace } from '../shared.ts';
 import { loadStamps, useStamps, type Stamp } from './stamps.ts';
 import { StampWheel } from './stamp-wheel.tsx';
