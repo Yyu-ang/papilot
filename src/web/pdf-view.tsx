@@ -3,10 +3,10 @@ import { GroupPicker, GroupAction, groupName, groupStyle } from './note-groups.t
 import { flightStatus, tagLabel, tagSpots } from './note-marks.ts';
 import { forwardRef, Fragment, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import * as pdfjs from 'pdfjs-dist';
+import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
-import { EventBus, FindState, LinkTarget, PDFFindController, PDFLinkService, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs';
-import viewerStyles from 'pdfjs-dist/web/pdf_viewer.css?inline';
+import { EventBus, FindState, LinkTarget, PDFFindController, PDFLinkService, PDFViewer } from 'pdfjs-dist/legacy/web/pdf_viewer.mjs';
+import viewerStyles from 'pdfjs-dist/legacy/web/pdf_viewer.css?inline';
 import worker from '../../engine/src/web/pdf-worker.ts?worker&url';
 import { isTaskReviewNote, type Annotation, type InFlightMark, type MarkKind, type SourcePlace } from '../shared.ts';
 import { loadStamps, useStamps, type Stamp } from './stamps.ts';

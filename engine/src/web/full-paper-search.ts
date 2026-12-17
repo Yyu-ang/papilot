@@ -1,5 +1,5 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import { EventBus, FindState, PDFFindController, SimpleLinkService } from 'pdfjs-dist/web/pdf_viewer.mjs';
+import { EventBus, FindState, PDFFindController, SimpleLinkService } from 'pdfjs-dist/legacy/web/pdf_viewer.mjs';
 import { stripMatchesPhysicalPage } from './paper.ts';
 
 // Use PDF.js's matching engine in both readers (including accents and matches
