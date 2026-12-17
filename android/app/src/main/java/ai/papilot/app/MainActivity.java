@@ -12,6 +12,7 @@ import android.provider.MediaStore;
 import android.util.Base64;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.URLUtil;
 import android.webkit.WebView;
 import android.widget.Toast;
@@ -21,6 +22,7 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.WebViewListener;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
@@ -46,6 +48,16 @@ public class MainActivity extends BridgeActivity {
         hideSystemBars();
 
         WebView webView = getBridge().getWebView();
+        // A killed renderer (memory pressure while a PDF renders) otherwise
+        // leaves a permanent white screen; reload the page it was showing.
+        getBridge().addWebViewListener(new WebViewListener() {
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                String url = view.getUrl();
+                view.loadUrl(url != null ? url : LAUNCHER_URL);
+                return true;
+            }
+        });
         webView.addJavascriptInterface(new BlobDownloadBridge(), "PapilotShell");
         webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
             if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
