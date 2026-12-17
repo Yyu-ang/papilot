@@ -8,6 +8,8 @@ export interface LicenseNotice {
 
 export interface AppInfo {
   version: string;
+  /** Short build identifier (git commit) so a phone can confirm it runs the latest frontend. */
+  build?: string;
   repository: string;
   issues: string;
   license: string;

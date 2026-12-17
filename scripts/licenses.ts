@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,7 +40,11 @@ function repositoryUrl(repository: string | { url: string } | undefined): string
 
 export function appInfo(root = projectRoot): AppInfo {
   const pkg = readPackage(root);
-  return { version: pkg.version, repository: repositoryUrl(pkg.repository), issues: pkg.bugs.url, license: pkg.license, licenseText: readText(path.join(root, 'LICENSE')) };
+  let build = process.env.PAPILOT_BUILD_ID || '';
+  if (!build) {
+    try { build = execFileSync('git', ['-C', root, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(); } catch { build = ''; }
+  }
+  return { version: pkg.version, build, repository: repositoryUrl(pkg.repository), issues: pkg.bugs.url, license: pkg.license, licenseText: readText(path.join(root, 'LICENSE')) };
 }
 
 function resolvePackage(name: string, from: string): string | undefined {
