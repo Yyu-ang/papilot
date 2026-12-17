@@ -599,6 +599,24 @@ export async function buildApp(options: AppOptions) {
       return compiler();
     });
   });
+  // Geometry-only client diagnostics (viewport/container/page measurements,
+  // scale, crop, build, UA — never paper content). A phone reader cropped
+  // in ways simulation cannot reproduce reports its real numbers here; read
+  // them back with GET or from client-diagnostics.log in the data directory.
+  const clientDiagnostics = path.join(DATA, 'client-diagnostics.log');
+  app.post('/api/client-diagnostics', { config: { csrf: false } }, request => {
+    const body = request.body as Record<string, unknown> | null;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Invalid diagnostic report.');
+    const line = JSON.stringify({ at: new Date().toISOString(), ...body });
+    if (line.length > 8192) throw new Error('Invalid diagnostic report.');
+    fs.appendFileSync(clientDiagnostics, line + '\n');
+    return { ok: true };
+  });
+  app.get('/api/client-diagnostics', () => {
+    let lines: string[] = [];
+    try { lines = fs.readFileSync(clientDiagnostics, 'utf8').trim().split('\n').filter(Boolean).slice(-20); } catch { /* none reported yet */ }
+    return { reports: lines.map(line => { try { return JSON.parse(line); } catch { return line; } }) };
+  });
   app.post('/api/diagnostics', request => {
     const projectId = (request.body as { projectId?: unknown } | null)?.projectId;
     if (projectId !== undefined && (typeof projectId !== 'string' || !projectId || projectId.length > 64)) throw new Error('Select a valid paper to check.');
