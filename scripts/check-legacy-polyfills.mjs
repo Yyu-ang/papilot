@@ -31,7 +31,7 @@ const DELETE_APIS = `
     for (const name of ['map','filter','take','drop','flatMap','toArray','forEach','some','every','find','reduce']) delete proto[name]; }
   delete Math.sumPrecise;
   delete String.prototype.isWellFormed; delete String.prototype.toWellFormed;
-  delete URL.canParse; delete Error.isError;
+  delete URL.canParse; delete URL.parse; delete Error.isError;
   delete ArrayBuffer.prototype.transfer; delete ArrayBuffer.prototype.transferToFixedLength;
   delete Intl.Segmenter;
   if (typeof Element !== 'undefined') delete Element.prototype.checkVisibility;
@@ -104,6 +104,9 @@ try {
       wellFormed: 'a\uD800'.isWellFormed(),
       toWellFormed: 'a\uD800'.toWellFormed(),
       canParse: URL.canParse('https://example.com'),
+      urlParse: URL.parse('https://example.com/a?b=1')?.pathname,
+      urlParseInvalid: URL.parse('not a url'),
+      urlParseBase: URL.parse('c', 'https://example.com/a/b')?.href,
       isError: Error.isError(new Error('x')),
       transfer: new Uint8Array(new Uint8Array([9]).buffer.transfer(2))[0],
       segmenter: [...new Intl.Segmenter(undefined, { granularity: 'word' }).segment('hi there')].filter(part => part.isWordLike).length,
@@ -142,6 +145,9 @@ try {
   assert.equal(checks.wellFormed, false);
   assert.equal(checks.toWellFormed, 'a\uFFFD');
   assert.equal(checks.canParse, true);
+  assert.equal(checks.urlParse, '/a');
+  assert.equal(checks.urlParseInvalid, null);
+  assert.equal(checks.urlParseBase, 'https://example.com/a/c');
   assert.equal(checks.isError, true);
   assert.equal(checks.transfer, 9);
   assert.equal(checks.segmenter, 2);

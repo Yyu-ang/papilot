@@ -89,7 +89,7 @@ export function projectNote(note: Annotation, key: string, text: TextSpan[][]) {
 }
 
 export async function readPdf(pdf: ArrayBuffer, synctex?: ArrayBuffer) {
-  const { getDocument } = await import('pdfjs-dist');
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
   // PDF.js transfers the buffer to its worker. Keep the immutable blob for the viewer.
   const blob = new Blob([pdf], { type: 'application/pdf' }), key = bytesToHex(sha256(new Uint8Array(pdf)));
   const task = getDocument({ data: new Uint8Array(pdf) });
