@@ -5,15 +5,25 @@ export interface OutlineItem { title: string; level: number; dest: unknown; page
 export const DEFAULT_PDF_ZOOM = 'page-width';
 export const PDF_ZOOM_STORAGE = 'papilot:pdf-zoom';
 export const PDF_ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
-export function pdfZoom(value?: string | null, containerWidth?: number) {
-  if (value === 'page-width' || value === 'page-fit') return value;
-  // A numeric zoom is a pinch or desktop percentage. On a phone-width
-  // container the zoom controls are hidden, so restoring one (100% is
-  // already twice the screen) traps the reader on a cropped page with no
-  // way back to fit-width. Reopen fit-width there; in-session pinch zoom
-  // still works and is not restored across sessions.
-  if (value && Number(value) >= 0.1 && Number(value) <= 10 && !(containerWidth && containerWidth <= 760)) return value;
+export const PHONE_PDF_MAX_WIDTH = 760;
+/** Phone-width opening is unconditionally fit-width. Any persisted state —
+ *  numeric pinch zoom, page-fit/page-height/auto presets, or garbage from an
+ *  older build — can reopen cropped on a phone, where the zoom controls are
+ *  hidden and there is no way back. In-session pinch still works; it is
+ *  simply never the opening state. Desktop keeps its stored zoom. */
+export function pdfZoom(value?: string | number | null, containerWidth?: number) {
+  if (containerWidth && containerWidth <= PHONE_PDF_MAX_WIDTH) return DEFAULT_PDF_ZOOM;
+  if (value === 'page-width' || value === 'page-fit' || value === 'page-height' || value === 'auto') return value;
+  if (value !== null && value !== undefined && value !== '' && Number(value) >= 0.1 && Number(value) <= 10) return String(value);
   return DEFAULT_PDF_ZOOM;
+}
+/** Effective width for the phone check: the narrowest positive measurement.
+ *  A container measured before layout can report 0 or a desktop-like width;
+ *  the viewport cannot exceed the phone screen, so taking the minimum keeps
+ *  the check honest in both directions. */
+export function pdfEffectiveWidth(...widths: Array<number | undefined | null>) {
+  const positive = widths.filter((w): w is number => typeof w === 'number' && w > 0);
+  return positive.length ? Math.min(...positive) : undefined;
 }
 
 export async function readOutline(document: PDFDocumentProxy) {
