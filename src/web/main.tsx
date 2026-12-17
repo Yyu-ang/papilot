@@ -32,6 +32,7 @@ import { browserStorage, getActiveRemoteScope, setActiveRemoteScope, storageKey 
 import { requestId } from './request-id.ts';
 import { readPlace, savePlace } from './places.ts';
 import { ModeSwitch, type PdfMode } from './mode-switch.tsx';
+import { ErrorBoundary } from './error-boundary.tsx';
 import { ReviewFrame, type ReviewSources } from './review-frame.tsx';
 import { AiReviewView } from './ai-review.tsx';
 import { keepDialogFocus } from './focus.ts';
@@ -1050,12 +1051,12 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
           noteActions={pdfNoteActions(actions)}
           history={actions.history} onOpenTask={onOpenTask}
           onSource={isPhone ? undefined : lines => { showPanel('source'); source.reveal(build.document!, lines, []); }}/>
-        : build?.key ? <Suspense fallback={<div className="review-loading"><p role="status">{t('Opening the PDF…')}</p></div>}><PdfView key={place} ref={pdf} place={place} pdfKey={build.key} url={typstLiveUrl ?? pdfAsset(`/api/projects/${project.id}/manuscript.pdf?key=${build.key}`)} words={typstLiveUrl ? undefined : wordAsset(`/api/projects/${project.id}/manuscript/words?key=${build.key}`)} keyedNotes revealNote={returnedPlace} onNoteShown={onPlaceShown} notes={numbered} active={active} region={region} setRegion={setRegion} group={actions.group} onGroupChange={actions.setGroup} markingDisabled={actions.sending}
+        : build?.key ? <ErrorBoundary compact><Suspense fallback={<div className="review-loading"><p role="status">{t('Opening the PDF…')}</p></div>}><PdfView key={place} ref={pdf} place={place} pdfKey={build.key} url={typstLiveUrl ?? pdfAsset(`/api/projects/${project.id}/manuscript.pdf?key=${build.key}`)} words={typstLiveUrl ? undefined : wordAsset(`/api/projects/${project.id}/manuscript/words?key=${build.key}`)} keyedNotes revealNote={returnedPlace} onNoteShown={onPlaceShown} notes={numbered} active={active} region={region} setRegion={setRegion} group={actions.group} onGroupChange={actions.setGroup} markingDisabled={actions.sending}
           inFlightMarks={data?.inFlightMarks} onOpenTask={onOpenTask} margin={evidence.length && evidenceActions ? page => <PaperEvidence marks={evidence.filter(mark => mark.page === page)} actions={evidenceActions} focus={shownEvidence}/> : undefined}
           anchorApi={(action, body) => api(`/projects/${project.id}/manuscript/anchors${action === 'resolve' ? '/resolve' : ''}`, body)}
           history={actions.history} noteActions={pdfNoteActions(actions)} onDeselect={() => setActive('')}
           onCreate={actions.add} onSelect={async note => { if (await closeReadingNotes()) setActive(note.id); }} outline={outline} section={section} onOutline={setOutline} onSection={setSection} lead={switcher} tools={pdfTools}
-          onSource={async (target, key) => { if (!await closeReadingNotes()) return; setActive(''); showPanel('source'); void source.open(target, key); }} passage={source.passage}/></Suspense>
+          onSource={async (target, key) => { if (!await closeReadingNotes()) return; setActive(''); showPanel('source'); void source.open(target, key); }} passage={source.passage}/></Suspense></ErrorBoundary>
         : !error && build?.status !== 'failed' && <div className="review-placeholder"><div className="placeholder-icon"><span className="spinner large"/></div><h2>{markdownDoc ? t('Loading…') : t('Compiling the PDF…')}</h2></div>}
       {returnedPlace && active === returnedPlace && notes.some(note => note.id === returnedPlace && note.key !== build?.key) && <div className="manuscript-note" role="status"><NotePlacementWarning/></div>}
       {readingNotes && <><div aria-hidden="true" className="pdf-reading-notes-scrim" onClick={() => void closeReadingNotes()}/><aside className="pdf-reading-notes" style={libraryPlace()} aria-label={t('PDF note library')}><NotesPanel key={project.id + ':' + (manuscriptDocument(data) || '')} controller={notesPanel} notes={notes} sections={data?.noteSections} pageLayouts={data?.notePageLayouts} currentKey={build?.key} active={active} actions={actions} importNotes={!markdownDoc && build?.key ? importNotes : undefined} onShow={show} onAdded={() => void reviewAddedNotes()} onClose={() => void closeReadingNotes()}/></aside></>}
@@ -3795,4 +3796,4 @@ function Root() {
   return <App/>;
 }
 
-createRoot(document.getElementById('root')!).render(<StrictMode><Root/></StrictMode>);
+createRoot(document.getElementById('root')!).render(<StrictMode><ErrorBoundary><Root/></ErrorBoundary></StrictMode>);

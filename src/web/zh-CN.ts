@@ -1,6 +1,13 @@
 // Simplified Chinese for the workspace, keyed by the English text (see i18n.ts).
 // Chinese text keeps a space around numbers and Latin words: "修改 2", "PDF 批注".
 export const zhCN: Record<string, string> = {
+  'Something went wrong': '出了点问题',
+  'Updating Papilot…': '正在更新 Papilot…',
+  'Part of Papilot could not be downloaded. Check the connection, then reload.': 'Papilot 的一部分没能下载下来。检查连接后重新加载。',
+  'This view stopped working. Reloading usually fixes it; your papers and notes are saved on the server.': '这个视图停止工作了。重新加载通常能恢复；论文和批注都保存在服务器上。',
+  'Reload': '重新加载',
+  'Error details': '错误详情',
+  'Try again': '重试',
   'Restarted from': '原任务',
   'Replacement task': '替代任务',
   'Switch tasks and manuscript': '快速切换任务和稿件',

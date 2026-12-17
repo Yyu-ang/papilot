@@ -413,6 +413,10 @@ button.icon-button.compile-button-pill>svg.compile-ring{width:14px;height:14px;t
 .review-placeholder h2{font:500 15px/1.3 var(--sans);margin:0 0 6px;color:var(--text)}
 .review-placeholder p{font-size:12px;line-height:1.6;max-width:360px;margin:0;color:var(--text-2)}
 .review-placeholder>.button{margin-top:18px}
+.error-boundary-actions{display:flex;gap:8px;margin-top:18px}
+.error-boundary-actions .button{min-height:40px;padding:0 18px}
+.error-boundary-detail{margin-top:16px;max-width:420px;font-size:11px;color:var(--text-3);text-align:start}
+.error-boundary-detail pre{white-space:pre-wrap;word-break:break-word;margin:8px 0 0}
 .comparison-progress{width:min(100%,420px);font-size:12px;margin-top:18px}
 .comparison-build{margin-bottom:14px;text-align:start}
 .comparison-build-label,.comparison-pages{display:flex;align-items:center;justify-content:space-between;gap:12px}

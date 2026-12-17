@@ -8,4 +8,29 @@
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   document.querySelector('meta[name="theme-color"]').content = dark ? '#26272b' : '#ffffff';
 })();
-</script><style>html{background:#fff;color-scheme:light}html[data-theme="dark"]{background:#26272b;color-scheme:dark}</style></head><body><div id="root"></div><script type="module" src="/src/web/main.tsx"></script></body></html>
+</script><style>html{background:#fff;color-scheme:light}html[data-theme="dark"]{background:#26272b;color-scheme:dark}
+.boot-splash{min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;font:500 15px/1.4 system-ui,sans-serif;color:#55565c}
+html[data-theme="dark"] .boot-splash{color:#b8b9be}
+.boot-splash .boot-spin{width:28px;height:28px;border-radius:50%;border:3px solid rgba(127,127,140,.25);border-top-color:currentColor;animation:boot-spin .8s linear infinite}
+@keyframes boot-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.boot-splash .boot-spin{animation:none}}
+.boot-splash .boot-slow{display:none;font-size:13px;font-weight:400;text-align:center;padding:0 24px}
+.boot-splash.slow .boot-slow{display:block}
+.boot-splash button{min-height:40px;padding:0 18px;border-radius:8px;border:1px solid rgba(127,127,140,.4);background:transparent;color:inherit;font:inherit;cursor:pointer}
+</style></head><body><div id="root"><div class="boot-splash" role="status"><div class="boot-spin" aria-hidden="true"></div><div>Papilot</div><div class="boot-slow">Still loading — the connection may be slow.<br/><br/><button type="button" onclick="location.reload()">Reload</button></div></div></div><script>
+// The bundle is large and phones often reach Papilot over a slow relay, so
+// the splash above replaces a white screen until React mounts. If it is
+// still there after 20 s the download is stuck; offer a reload.
+setTimeout(() => { const splash = document.querySelector('.boot-splash'); if (splash) splash.classList.add('slow'); }, 20000);
+// A chunk that fails to preload (stale cache after an update, dropped
+// connection) reloads once instead of leaving a blank page.
+addEventListener('vite:preloadError', event => {
+  try {
+    const last = Number(sessionStorage.getItem('papilot:chunk-reload-at') || 0);
+    if (Date.now() - last < 60000) return;
+    sessionStorage.setItem('papilot:chunk-reload-at', String(Date.now()));
+  } catch { return; }
+  event.preventDefault();
+  location.reload();
+});
+</script><script type="module" src="/src/web/main.tsx"></script></body></html>
