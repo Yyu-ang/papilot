@@ -30,7 +30,7 @@ export function fullPaperReader(container: HTMLElement, root: HTMLElement, pdf: 
   let saved = read(key), position: Place | undefined, globalZoom: string | null = null;
   try { globalZoom = localStorage.getItem(PDF_ZOOM_STORAGE); } catch { /* Optional storage. */ }
   const savedPage = restore && saved ? Number(saved.anchor.split(':')[0]) + 1 : 1;
-  let state: PdfReaderState = { pages: pdf.numPages, page: Number.isInteger(savedPage) ? Math.max(1, Math.min(pdf.numPages, savedPage)) : 1, zoom: { value: pdfZoom(saved?.zoom || globalZoom), scale: 1 }, outline: [], section: -1, ...(preparing ? { preparing } : {}), pdf };
+  let state: PdfReaderState = { pages: pdf.numPages, page: Number.isInteger(savedPage) ? Math.max(1, Math.min(pdf.numPages, savedPage)) : 1, zoom: { value: pdfZoom(saved?.zoom || globalZoom, root.clientWidth || view.innerWidth), scale: 1 }, outline: [], section: -1, ...(preparing ? { preparing } : {}), pdf };
   // The pages of the version read: the full paper's, or side by side the new
   // version's, beside the old one's.
   const pages = () => [...container.querySelectorAll<HTMLElement>('[data-reader-page]')];
