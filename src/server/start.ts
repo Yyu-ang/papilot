@@ -12,6 +12,7 @@ import { Updates, type DesktopInstallerAsset, type DesktopInstallerBridge } from
 import { readJson } from '../../bin/installation.mjs';
 import { DESKTOP_ASSET_SUFFIXES, UpdateCanceledError, type DesktopAssetKey } from '../../bin/update-download.mjs';
 import { desktopDemo } from './desktop-demo.ts';
+import { LanAccess } from './lan.ts';
 import { ensureManagedGitOnStartup } from './managed-git.ts';
 import { CliRpcServer } from './cli-rpc.ts';
 import { createCliDispatcher } from './cli-handlers.ts';
@@ -178,6 +179,7 @@ const clearServerRuntimeFile = () => {
 let cliRpc: CliRpcServer | null = null;
 let app: Awaited<ReturnType<typeof buildApp>> | null = null;
 let connect: ConnectService | undefined;
+let lan: LanAccess | undefined;
 let localUrl: string;
 try {
   writeServerRuntimeFile(PORT, null);
@@ -193,9 +195,13 @@ try {
     })
     : undefined;
   let cliWired: { paperTools: PaperTools; library: LibraryAccess; syncDocument: (projectId: string) => void } | null = null;
+  lan = !hostChrome && !singlePaperPath && !process.env.PAPILOT_UPDATE_PROBE
+    ? new LanAccess(DATA, () => localListener.port)
+    : undefined;
   app = await buildApp({
     ...shared,
     ...(connect ? { connect } : {}),
+    ...(lan ? { lan } : {}),
     listener: localListener,
     onCliReady: wired => { cliWired = wired; },
   });
@@ -212,6 +218,11 @@ try {
   // Desktop requests an OS-assigned port. Keep Host/Origin checks exact after bind.
   localListener.port = Number(new URL(localUrl).port);
   writeServerRuntimeFile(localListener.port, connect?.identity.environmentId ?? null);
+  if (lan) void lan.startOnBoot().then(() => {
+    const status = lan!.status();
+    if (status.listening) console.log(`Local network access: ${status.addresses.join(', ') || `port ${status.port}`}`);
+    else if (status.enabled && status.error) console.error(`Local network access could not start: ${status.error}`);
+  });
 
   // Start dedicated loopback CLI RPC server (never published during update probes).
   if (!process.env.PAPILOT_UPDATE_PROBE && cliWired) {
@@ -245,6 +256,7 @@ try {
     cliRpc ? cliRpc.close() : Promise.resolve(),
     app ? app.close() : Promise.resolve(),
     connect ? connect.close() : Promise.resolve(),
+    lan ? lan.close() : Promise.resolve(),
   ]);
   try { store.close(); } catch { /* ignore */ }
   clearServerRuntimeFile();
@@ -273,6 +285,7 @@ function shutdown() {
   const agentsClosed = workspace.close();
   const connectClosed = connect ? connect.close() : Promise.resolve();
   const cliClosed = cliRpc ? cliRpc.close() : Promise.resolve();
+  if (lan) void lan.close();
   void manuscripts.stop().catch(() => undefined);
   const releaseAndExit = () => {
     clearServerRuntimeFile();

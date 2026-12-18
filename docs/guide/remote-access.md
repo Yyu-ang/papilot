@@ -6,6 +6,16 @@ If you already linked multiple hosts, they can all reconnect. Once you remove a 
 
 You can remove an online computer without shutting it down first. If Papilot asks you to retry, check **Linked computers** and retry only if the computer is still listed.
 
+## Local network access
+
+To open Papilot from a phone or another computer on the same network, without a Papilot Connect account:
+
+1. On the computer running Papilot, open **Settings → Papilot Connect** and turn on **Local network access**.
+2. On the phone or other computer, open one of the listed addresses (for example `http://192.168.1.20:7275`).
+3. Enter the pairing code shown in Settings. The code works once and expires after 10 minutes; generate a new one for each additional device.
+
+Paired devices stay paired until you revoke them under **Settings → Papilot Connect → Local network access**. The port defaults to 7275 and can be changed there; changing it disconnects paired devices until they open the new address. Local network access is off by default, works beside Papilot Connect, and its settings can only be changed from the computer itself. Traffic on the local network is plain HTTP, so only enable it on networks you trust, and turn it off when you no longer need it.
+
 ## Headless Linux servers with Papilot Connect
 
 To run Papilot on a headless workstation, GPU node, or remote Linux server without a local browser or desktop environment:

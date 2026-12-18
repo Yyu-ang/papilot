@@ -2504,5 +2504,22 @@
   "Switch document": "Trocar documento",
   "Switch model": "Trocar modelo",
   "View and layout": "Visualização e layout",
-  "Workspace navigation": "Navegação do espaço de trabalho"
+  "Workspace navigation": "Navegação do espaço de trabalho",
+  "Local network access": "Acesso pela rede local",
+  "Allow devices on this network": "Permitir dispositivos nesta rede",
+  "Open Papilot from a phone or another computer on the same network. Each device pairs once with a code; no account is needed.": "Abra o Papilot a partir de um telemóvel ou de outro computador na mesma rede. Cada dispositivo emparelha uma vez com um código; não é necessária conta.",
+  "Local network settings are only available on this computer.": "As definições de rede local só estão disponíveis neste computador.",
+  "Addresses": "Endereços",
+  "No network address found. Connect this computer to a network and reopen Settings.": "Nenhum endereço de rede encontrado. Ligue este computador a uma rede e reabra as Definições.",
+  "Pairing code": "Código de emparelhamento",
+  "Enter this code on the device within 10 minutes. It works once.": "Introduza este código no dispositivo dentro de 10 minutos. Só funciona uma vez.",
+  "Generate a code, then enter it on the device within 10 minutes. It works once.": "Gere um código e introduza-o no dispositivo dentro de 10 minutos. Só funciona uma vez.",
+  "New code": "Novo código",
+  "Generate code": "Gerar código",
+  "Port": "Porta",
+  "Paired devices use this port. Changing it disconnects them until they open the new address.": "Os dispositivos emparelhados usam esta porta. Alterá-la desliga-os até abrirem o novo endereço.",
+  "Paired devices": "Dispositivos emparelhados",
+  "Paired {date}": "Emparelhado em {date}",
+  "Revoke": "Revogar",
+  "Revoke all devices": "Revogar todos os dispositivos"
 }

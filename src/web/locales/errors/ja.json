@@ -723,5 +723,15 @@
   "npm is unavailable to Papilot.": "Papilot から npm を利用できません。",
   "too large": "サイズが大きすぎます",
   "unsupported index": "サポートされていないインデックスです",
-  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "「{file}」にヌルバイトが含まれています。テキストエディターで文字コードと内容を確認してください。"
+  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "「{file}」にヌルバイトが含まれています。テキストエディターで文字コードと内容を確認してください。",
+  "Choose a port between 1 and 65535.": "1 から 65535 の間のポートを選んでください。",
+  "That port is already used by Papilot itself. Choose another port.": "そのポートは Papilot 自体が使用しています。別のポートを選んでください。",
+  "Local network settings are only available on this computer.": "ローカルネットワークの設定はこのコンピューターでのみ利用できます。",
+  "Pair this device to access Papilot.": "Papilot にアクセスするにはこのデバイスをペアリングしてください。",
+  "Too many pairing attempts. Wait a few minutes and try again.": "ペアリングの試行回数が多すぎます。数分待ってからもう一度お試しください。",
+  "Invalid pairing request.": "ペアリングリクエストが無効です。",
+  "That pairing code is not correct.": "そのペアリングコードは正しくありません。",
+  "The pairing code has expired. Generate a new one in Settings.": "ペアリングコードの有効期限が切れています。設定で新しいコードを生成してください。",
+  "Papilot is not reachable on this computer.": "このコンピューターの Papilot に接続できません。",
+  "The request origin does not match.": "リクエストのオリジンが一致しません。"
 }

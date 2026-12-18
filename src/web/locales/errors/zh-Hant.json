@@ -723,5 +723,15 @@
   "npm is unavailable to Papilot.": "Papilot 無法使用 npm。",
   "too large": "過大",
   "unsupported index": "不支援的索引",
-  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "「{file}」含有空位元組。請用文字編輯器檢查檔案的編碼和內容。"
+  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "「{file}」含有空位元組。請用文字編輯器檢查檔案的編碼和內容。",
+  "Choose a port between 1 and 65535.": "請選擇 1 到 65535 之間的連接埠。",
+  "That port is already used by Papilot itself. Choose another port.": "該連接埠已被 Papilot 本身占用。請選擇其他連接埠。",
+  "Local network settings are only available on this computer.": "區域網路設定只能在這台電腦上修改。",
+  "Pair this device to access Papilot.": "先配對此裝置才能存取 Papilot。",
+  "Too many pairing attempts. Wait a few minutes and try again.": "配對嘗試次數過多。等幾分鐘再試。",
+  "Invalid pairing request.": "配對請求無效。",
+  "That pairing code is not correct.": "配對碼不正確。",
+  "The pairing code has expired. Generate a new one in Settings.": "配對碼已過期。在設定中產生新的。",
+  "Papilot is not reachable on this computer.": "無法連接這台電腦上的 Papilot。",
+  "The request origin does not match.": "請求來源不匹配。"
 }

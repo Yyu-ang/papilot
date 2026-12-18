@@ -2504,5 +2504,22 @@
   "Switch document": "문서 전환",
   "Switch model": "모델 전환",
   "View and layout": "보기 및 레이아웃",
-  "Workspace navigation": "작업 공간 탐색"
+  "Workspace navigation": "작업 공간 탐색",
+  "Local network access": "로컬 네트워크 액세스",
+  "Allow devices on this network": "이 네트워크의 기기 허용",
+  "Open Papilot from a phone or another computer on the same network. Each device pairs once with a code; no account is needed.": "같은 네트워크의 휴대폰이나 다른 컴퓨터에서 Papilot을 여세요. 각 기기는 코드로 한 번만 페어링하며 계정은 필요 없습니다.",
+  "Local network settings are only available on this computer.": "로컬 네트워크 설정은 이 컴퓨터에서만 사용할 수 있습니다.",
+  "Addresses": "주소",
+  "No network address found. Connect this computer to a network and reopen Settings.": "네트워크 주소를 찾을 수 없습니다. 이 컴퓨터를 네트워크에 연결하고 설정을 다시 여세요.",
+  "Pairing code": "페어링 코드",
+  "Enter this code on the device within 10 minutes. It works once.": "10분 이내에 기기에 이 코드를 입력하세요. 한 번만 사용할 수 있습니다.",
+  "Generate a code, then enter it on the device within 10 minutes. It works once.": "코드를 생성한 뒤 10분 이내에 기기에 입력하세요. 한 번만 사용할 수 있습니다.",
+  "New code": "새 코드",
+  "Generate code": "코드 생성",
+  "Port": "포트",
+  "Paired devices use this port. Changing it disconnects them until they open the new address.": "페어링된 기기는 이 포트를 사용합니다. 변경하면 새 주소를 열 때까지 연결이 끊깁니다.",
+  "Paired devices": "페어링된 기기",
+  "Paired {date}": "{date} 페어링됨",
+  "Revoke": "해제",
+  "Revoke all devices": "모든 기기 해제"
 }

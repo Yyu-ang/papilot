@@ -723,5 +723,15 @@
   "npm is unavailable to Papilot.": "npm är inte tillgängligt för Papilot.",
   "too large": "för stor",
   "unsupported index": "indexet stöds inte",
-  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "”{file}” innehåller nollbyte. Kontrollera kodningen och innehållet i en textredigerare."
+  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "”{file}” innehåller nollbyte. Kontrollera kodningen och innehållet i en textredigerare.",
+  "Choose a port between 1 and 65535.": "Välj en port mellan 1 och 65535.",
+  "That port is already used by Papilot itself. Choose another port.": "Den porten används redan av Papilot självt. Välj en annan port.",
+  "Local network settings are only available on this computer.": "Inställningar för lokalt nätverk är endast tillgängliga på den här datorn.",
+  "Pair this device to access Papilot.": "Para den här enheten för att komma åt Papilot.",
+  "Too many pairing attempts. Wait a few minutes and try again.": "För många parkopplingsförsök. Vänta några minuter och försök igen.",
+  "Invalid pairing request.": "Ogiltig parkopplingsbegäran.",
+  "That pairing code is not correct.": "Den parkopplingskoden är inte korrekt.",
+  "The pairing code has expired. Generate a new one in Settings.": "Parkopplingskoden har gått ut. Skapa en ny i Inställningar.",
+  "Papilot is not reachable on this computer.": "Papilot går inte att nå på den här datorn.",
+  "The request origin does not match.": "Begärans ursprung stämmer inte."
 }

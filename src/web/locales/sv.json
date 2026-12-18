@@ -2504,5 +2504,22 @@
   "Switch document": "Byt dokument",
   "Switch model": "Byt modell",
   "View and layout": "Vy och layout",
-  "Workspace navigation": "Arbetsytenavigering"
+  "Workspace navigation": "Arbetsytenavigering",
+  "Local network access": "Åtkomst via lokalt nätverk",
+  "Allow devices on this network": "Tillåt enheter på det här nätverket",
+  "Open Papilot from a phone or another computer on the same network. Each device pairs once with a code; no account is needed.": "Öppna Papilot från en telefon eller en annan dator på samma nätverk. Varje enhet paras en gång med en kod; inget konto behövs.",
+  "Local network settings are only available on this computer.": "Inställningar för lokalt nätverk är endast tillgängliga på den här datorn.",
+  "Addresses": "Adresser",
+  "No network address found. Connect this computer to a network and reopen Settings.": "Ingen nätverksadress hittades. Anslut den här datorn till ett nätverk och öppna Inställningar igen.",
+  "Pairing code": "Parkopplingskod",
+  "Enter this code on the device within 10 minutes. It works once.": "Ange den här koden på enheten inom 10 minuter. Den fungerar en gång.",
+  "Generate a code, then enter it on the device within 10 minutes. It works once.": "Skapa en kod och ange den på enheten inom 10 minuter. Den fungerar en gång.",
+  "New code": "Ny kod",
+  "Generate code": "Skapa kod",
+  "Port": "Port",
+  "Paired devices use this port. Changing it disconnects them until they open the new address.": "Parade enheter använder den här porten. Om du ändrar den kopplas de från tills de öppnar den nya adressen.",
+  "Paired devices": "Parade enheter",
+  "Paired {date}": "Parad {date}",
+  "Revoke": "Återkalla",
+  "Revoke all devices": "Återkalla alla enheter"
 }

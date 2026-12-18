@@ -723,5 +723,15 @@
   "npm is unavailable to Papilot.": "Papilot에서 npm을 사용할 수 없습니다.",
   "too large": "너무 큼",
   "unsupported index": "지원되지 않는 인덱스",
-  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "“{file}” 파일에 널 바이트가 있습니다. 텍스트 편집기에서 파일의 인코딩과 내용을 확인하세요."
+  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "“{file}” 파일에 널 바이트가 있습니다. 텍스트 편집기에서 파일의 인코딩과 내용을 확인하세요.",
+  "Choose a port between 1 and 65535.": "1에서 65535 사이의 포트를 선택하세요.",
+  "That port is already used by Papilot itself. Choose another port.": "그 포트는 Papilot 자체가 이미 사용 중입니다. 다른 포트를 선택하세요.",
+  "Local network settings are only available on this computer.": "로컬 네트워크 설정은 이 컴퓨터에서만 사용할 수 있습니다.",
+  "Pair this device to access Papilot.": "Papilot에 액세스하려면 이 기기를 페어링하세요.",
+  "Too many pairing attempts. Wait a few minutes and try again.": "페어링 시도가 너무 많습니다. 몇 분 기다렸다가 다시 시도하세요.",
+  "Invalid pairing request.": "잘못된 페어링 요청입니다.",
+  "That pairing code is not correct.": "그 페어링 코드가 올바르지 않습니다.",
+  "The pairing code has expired. Generate a new one in Settings.": "페어링 코드가 만료되었습니다. 설정에서 새 코드를 생성하세요.",
+  "Papilot is not reachable on this computer.": "이 컴퓨터의 Papilot에 연결할 수 없습니다.",
+  "The request origin does not match.": "요청 출처가 일치하지 않습니다."
 }

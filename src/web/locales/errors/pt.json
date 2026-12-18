@@ -723,5 +723,15 @@
   "npm is unavailable to Papilot.": "O npm não está disponível para o Papilot.",
   "too large": "muito grande",
   "unsupported index": "índice não suportado",
-  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "«{file}» contém bytes nulos. Verifique a codificação e o conteúdo num editor de texto."
+  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "«{file}» contém bytes nulos. Verifique a codificação e o conteúdo num editor de texto.",
+  "Choose a port between 1 and 65535.": "Escolha uma porta entre 1 e 65535.",
+  "That port is already used by Papilot itself. Choose another port.": "Essa porta já é usada pelo próprio Papilot. Escolha outra porta.",
+  "Local network settings are only available on this computer.": "As definições de rede local só estão disponíveis neste computador.",
+  "Pair this device to access Papilot.": "Emparelhe este dispositivo para aceder ao Papilot.",
+  "Too many pairing attempts. Wait a few minutes and try again.": "Demasiadas tentativas de emparelhamento. Aguarde alguns minutos e tente novamente.",
+  "Invalid pairing request.": "Pedido de emparelhamento inválido.",
+  "That pairing code is not correct.": "Esse código de emparelhamento não está correto.",
+  "The pairing code has expired. Generate a new one in Settings.": "O código de emparelhamento expirou. Gere um novo nas Definições.",
+  "Papilot is not reachable on this computer.": "O Papilot não está acessível neste computador.",
+  "The request origin does not match.": "A origem do pedido não corresponde."
 }

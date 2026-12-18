@@ -78,6 +78,7 @@ import { resolveHostChrome, type HostChromeConfig } from './host-chrome.ts';
 import type { ConnectService } from './connect/service.ts';
 import { isRemoteProxiedRequest, registerConnectRoutes } from './connect/routes.ts';
 import { isConnectTunnelRequest } from './security.ts';
+import { registerLanRoutes, type LanAccess } from './lan.ts';
 
 const importsByWorkspace = new WeakMap<Workspace, PaperImports>();
 const overleafByWorkspace = new WeakMap<Workspace, OverleafService>();
@@ -242,6 +243,7 @@ export interface AppOptions {
   singlePaper?: boolean;
   hostChrome?: HostChromeConfig | null;
   connect?: ConnectService;
+  lan?: LanAccess;
   /** Base retry backoff for transient review warm-up failures (default 15 s). */
   warmRetryMs?: number;
   /** Exposes wired server capabilities to the dedicated local CLI RPC server. */
@@ -404,6 +406,7 @@ export async function buildApp(options: AppOptions) {
     });
     await registerConnectRoutes(app, options.connect, options.csrf, () => listener.port);
   }
+  if (options.lan) registerLanRoutes(app, options.lan, () => listener.port);
   app.register(async uploads => {
     uploads.addContentTypeParser('application/octet-stream', (_request, payload, done) => done(null, payload));
     uploads.post<{ Params: { id: string } }>('/api/projects/:id/attachments', project(), async (request, reply) => {

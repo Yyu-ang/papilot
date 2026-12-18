@@ -1,0 +1,193 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import Fastify from 'fastify';
+import { LanAccess, registerLanRoutes } from '../src/server/lan.ts';
+import { guard } from '../src/server/access.ts';
+
+// A stand-in main server behind the real guard: loopback Host/Origin checks
+// and CSRF behave exactly as in production.
+async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-lan-'));
+  const csrf = 'test-csrf';
+  const app = Fastify({ logger: false });
+  const listener = { kind: 'local' as const, port: 0, publicOrigin: '', owner: '' };
+  guard(app, { listener, csrf });
+  app.get('/', async () => '<html>workspace</html>');
+  app.get('/api/health', async () => ({ ok: true, name: 'Papilot' }));
+  app.get('/api/state', async request => ({ host: request.headers.host, cookie: request.headers.cookie || null }));
+  app.post('/api/echo', async request => ({ body: request.body }));
+  app.get('/api/events', async (_request, reply) => {
+    reply.raw.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    reply.raw.write('data: one\n\n');
+    reply.raw.end('data: two\n\n');
+    return reply;
+  });
+  const lan = new LanAccess(dataDir, () => listener.port);
+  registerLanRoutes(app, lan, () => listener.port);
+  await app.listen({ host: '127.0.0.1', port: 0 });
+  listener.port = (app.server.address() as { port: number }).port;
+  t.after(async () => { await lan.close(); await app.close(); fs.rmSync(dataDir, { recursive: true, force: true }); });
+  const local = (route: string, body?: unknown) => fetch(`http://127.0.0.1:${listener.port}${route}`, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Papilot-Token': csrf },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  return { app, lan, listener, dataDir, local };
+}
+
+async function enableWithFreePort(f: Awaited<ReturnType<typeof fixture>>) {
+  // Port 0 is not a user choice; pick a free port first, then enable.
+  const probe = http.createServer();
+  await new Promise<void>(resolve => probe.listen(0, '127.0.0.1', resolve));
+  const port = (probe.address() as { port: number }).port;
+  await new Promise<void>(resolve => probe.close(() => resolve()));
+  await f.local('/api/lan', { port });
+  const response = await f.local('/api/lan', { enabled: true });
+  assert.equal(response.status, 200);
+  const status = await response.json() as any;
+  assert.equal(status.listening, true);
+  assert.match(status.pairingCode, /^\d{6}$/);
+  return status;
+}
+
+test('LAN access is off by default and refuses connections until enabled', async t => {
+  const f = await fixture(t);
+  const status = await (await f.local('/api/lan')).json() as any;
+  assert.equal(status.enabled, false);
+  assert.equal(status.listening, false);
+  assert.equal(status.port, 7275);
+  await assert.rejects(fetch(`http://127.0.0.1:${status.port}/api/health`));
+  // The local workspace is unaffected.
+  assert.equal((await fetch(`http://127.0.0.1:${f.listener.port}/api/health`)).status, 200);
+});
+
+test('unauthorized LAN requests get the pairing page, 401 for APIs, and health stays open', async t => {
+  const f = await fixture(t);
+  const status = await enableWithFreePort(f);
+  const base = `http://127.0.0.1:${status.port}`;
+  const page = await fetch(`${base}/`);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /Pair this device/);
+  const api = await fetch(`${base}/api/state`);
+  assert.equal(api.status, 401);
+  assert.equal((await api.json() as any).lanAuthRequired, true);
+  assert.equal((await fetch(`${base}/api/echo`, { method: 'POST', body: '{}' })).status, 401);
+  const health = await fetch(`${base}/api/health`);
+  assert.equal(health.status, 200);
+  assert.equal((await health.json() as any).ok, true);
+  // LAN settings are never reachable through the proxy, paired or not.
+  assert.equal((await fetch(`${base}/api/lan`)).status, 403);
+  assert.equal((await fetch(`${base}/api/%6can`)).status, 403);
+});
+
+test('pairing with the code grants page and API access; the code is one-time', async t => {
+  const f = await fixture(t);
+  const status = await enableWithFreePort(f);
+  const base = `http://127.0.0.1:${status.port}`;
+  const wrong = await fetch(`${base}/api/lan/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: status.pairingCode === '000000' ? '111111' : '000000' }) });
+  assert.equal(wrong.status, 401);
+  const paired = await fetch(`${base}/api/lan/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': 'Mozilla/5.0 (iPhone)' }, body: JSON.stringify({ code: status.pairingCode }) });
+  assert.equal(paired.status, 200);
+  const cookie = paired.headers.get('set-cookie') || '';
+  assert.match(cookie, /papilot_lan_session=plan_/);
+  assert.match(cookie, /HttpOnly/);
+  const session = cookie.split(';')[0];
+  // Reusing the consumed code fails.
+  const reuse = await fetch(`${base}/api/lan/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: status.pairingCode }) });
+  assert.equal(reuse.status, 401);
+  const page = await fetch(`${base}/`, { headers: { Cookie: session } });
+  assert.match(await page.text(), /workspace/);
+  const state = await (await fetch(`${base}/api/state`, { headers: { Cookie: session, 'X-Forwarded-For': '203.0.113.9', 'Cf-Ray': 'x' } })).json() as any;
+  assert.equal(state.host, `127.0.0.1:${f.listener.port}`);
+  assert.equal(state.cookie, null); // the LAN session cookie is not forwarded
+  // Mutations still need the workspace CSRF token, exactly as locally.
+  const noCsrf = await fetch(`${base}/api/echo`, { method: 'POST', headers: { Cookie: session, 'Content-Type': 'application/json', Origin: base }, body: '{"a":1}' });
+  assert.equal(noCsrf.status, 403);
+  const echo = await fetch(`${base}/api/echo`, { method: 'POST', headers: { Cookie: session, 'Content-Type': 'application/json', Origin: base, 'X-Papilot-Token': 'test-csrf' }, body: '{"a":1}' });
+  assert.equal(echo.status, 200);
+  // SSE streams through the proxy.
+  const events = await fetch(`${base}/api/events`, { headers: { Cookie: session } });
+  assert.match(await events.text(), /data: two/);
+  // A paired device still cannot change LAN settings.
+  assert.equal((await fetch(`${base}/api/lan`, { headers: { Cookie: session } })).status, 403);
+  const after = await (await f.local('/api/lan')).json() as any;
+  assert.equal(after.devices.length, 1);
+  assert.equal(after.devices[0].name, 'iPhone');
+  assert.equal(after.pairingCode, null);
+});
+
+test('repeated wrong codes are rate limited', async t => {
+  const f = await fixture(t);
+  const status = await enableWithFreePort(f);
+  const base = `http://127.0.0.1:${status.port}`;
+  const wrongCode = status.pairingCode === '000000' ? '111111' : '000000';
+  let last = 0;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    last = (await fetch(`${base}/api/lan/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: wrongCode }) })).status;
+  }
+  assert.equal(last, 429);
+  // Even the right code is refused while locked out.
+  const locked = await fetch(`${base}/api/lan/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: status.pairingCode }) });
+  assert.equal(locked.status, 429);
+  // Regenerating from this computer clears the lockout and invalidates the old code.
+  const regenerated = await (await f.local('/api/lan/pairing-code', {})).json() as any;
+  const oldCode = await fetch(`${base}/api/lan/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: status.pairingCode }) });
+  assert.equal(oldCode.status, regenerated.pairingCode === status.pairingCode ? 200 : 401);
+});
+
+test('revoking a device ends its access; turning LAN off refuses connections', async t => {
+  const f = await fixture(t);
+  const status = await enableWithFreePort(f);
+  const base = `http://127.0.0.1:${status.port}`;
+  const paired = await fetch(`${base}/api/lan/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: status.pairingCode }) });
+  const session = (paired.headers.get('set-cookie') || '').split(';')[0];
+  assert.equal((await fetch(`${base}/api/state`, { headers: { Cookie: session } })).status, 200);
+  const devices = (await (await f.local('/api/lan')).json() as any).devices;
+  await f.local('/api/lan/devices/revoke', { id: devices[0].id });
+  assert.equal((await fetch(`${base}/api/state`, { headers: { Cookie: session } })).status, 401);
+  await f.local('/api/lan', { enabled: false });
+  await assert.rejects(fetch(`${base}/api/health`));
+  // Local access keeps working throughout.
+  assert.equal((await fetch(`http://127.0.0.1:${f.listener.port}/api/state`)).status, 200);
+});
+
+test('port changes restart the listener and persist with the enabled state', async t => {
+  const f = await fixture(t);
+  const status = await enableWithFreePort(f);
+  const probe = http.createServer();
+  await new Promise<void>(resolve => probe.listen(0, '127.0.0.1', resolve));
+  const nextPort = (probe.address() as { port: number }).port;
+  await new Promise<void>(resolve => probe.close(() => resolve()));
+  const moved = await (await f.local('/api/lan', { port: nextPort })).json() as any;
+  assert.equal(moved.port, nextPort);
+  assert.equal(moved.listening, true);
+  await assert.rejects(fetch(`http://127.0.0.1:${status.port}/api/health`));
+  assert.equal((await fetch(`http://127.0.0.1:${nextPort}/api/health`)).status, 200);
+  const saved = JSON.parse(fs.readFileSync(path.join(f.dataDir, 'lan.json'), 'utf8'));
+  assert.equal(saved.enabled, true);
+  assert.equal(saved.port, nextPort);
+  assert.equal(fs.statSync(path.join(f.dataDir, 'lan.json')).mode & 0o777, 0o600);
+  // A fresh instance restores the enabled listener on boot.
+  await f.lan.close();
+  const restored = new LanAccess(f.dataDir, () => f.listener.port);
+  t.after(() => restored.close());
+  await restored.startOnBoot();
+  assert.equal(restored.status().listening, true);
+  assert.equal((await fetch(`http://127.0.0.1:${nextPort}/api/health`)).status, 200);
+});
+
+test('LAN settings require a local request and CSRF', async t => {
+  const f = await fixture(t);
+  // A Tailscale-style forwarded request is not local.
+  const forwarded = await fetch(`http://127.0.0.1:${f.listener.port}/api/lan`, { headers: { 'X-Forwarded-For': '100.64.0.2' } });
+  assert.equal(forwarded.status, 403);
+  const noCsrf = await fetch(`http://127.0.0.1:${f.listener.port}/api/lan`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"enabled":true}' });
+  assert.equal(noCsrf.status, 403);
+  const status = await (await f.local('/api/lan')).json() as any;
+  assert.equal(status.enabled, false);
+  assert.ok(Array.isArray(status.addresses));
+});

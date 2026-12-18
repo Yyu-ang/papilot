@@ -609,3 +609,9 @@
   .zotero-key-row .button{width:100%}
   .library-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr))}
 }
+.lan-settings{padding-top:8px}
+.lan-pairing-code{font-size:22px;font-weight:600;letter-spacing:.3em}
+.lan-port-input{width:96px;padding:7px 9px;border:1px solid color-mix(in srgb,var(--line) 70%,transparent);border-radius:8px;background:transparent;color:var(--text);font:inherit}
+.lan-device-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0}
+.lan-device-row small{display:block;color:var(--text-3)}
+.lan-revoke-all{margin-top:8px}

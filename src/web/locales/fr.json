@@ -2504,5 +2504,22 @@
   "Switch document": "Changer de document",
   "Switch model": "Changer de modèle",
   "View and layout": "Affichage et disposition",
-  "Workspace navigation": "Navigation dans l’espace de travail"
+  "Workspace navigation": "Navigation dans l’espace de travail",
+  "Local network access": "Accès au réseau local",
+  "Allow devices on this network": "Autoriser les appareils de ce réseau",
+  "Open Papilot from a phone or another computer on the same network. Each device pairs once with a code; no account is needed.": "Ouvrez Papilot depuis un téléphone ou un autre ordinateur sur le même réseau. Chaque appareil s’associe une fois avec un code ; aucun compte n’est requis.",
+  "Local network settings are only available on this computer.": "Les réglages du réseau local ne sont disponibles que sur cet ordinateur.",
+  "Addresses": "Adresses",
+  "No network address found. Connect this computer to a network and reopen Settings.": "Aucune adresse réseau trouvée. Connectez cet ordinateur à un réseau et rouvrez les Réglages.",
+  "Pairing code": "Code d’association",
+  "Enter this code on the device within 10 minutes. It works once.": "Saisissez ce code sur l’appareil sous 10 minutes. Il ne fonctionne qu’une fois.",
+  "Generate a code, then enter it on the device within 10 minutes. It works once.": "Générez un code, puis saisissez-le sur l’appareil sous 10 minutes. Il ne fonctionne qu’une fois.",
+  "New code": "Nouveau code",
+  "Generate code": "Générer un code",
+  "Port": "Port",
+  "Paired devices use this port. Changing it disconnects them until they open the new address.": "Les appareils associés utilisent ce port. Le changer les déconnecte jusqu’à ce qu’ils ouvrent la nouvelle adresse.",
+  "Paired devices": "Appareils associés",
+  "Paired {date}": "Associé le {date}",
+  "Revoke": "Révoquer",
+  "Revoke all devices": "Révoquer tous les appareils"
 }
