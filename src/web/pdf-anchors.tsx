@@ -75,8 +75,10 @@ export const PdfAnchors = forwardRef<PdfAnchorsHandle, {
     // (a title, say) still lands near its share of the document, the same
     // fraction fallback the HTML view uses in the other direction. Top is
     // in PDF points growing upwards, so the within-page share counts down
-    // from a typical page height.
-    if (ready && resolved === null && anchor.fraction !== undefined && pages > 0) {
+    // from a typical page height. An anchor captured in the PDF also carries
+    // a fraction, for the HTML view; here its saved page is the place, and a
+    // passage that is gone stays unavailable rather than landing nearby.
+    if (ready && resolved === null && !anchor.page && anchor.fraction !== undefined && pages > 0) {
       const at = anchor.fraction * pages;
       if (at >= pages) return { page: pages, left: 0, top: 0 };
       return { page: Math.floor(at) + 1, left: 0, top: (1 - (at - Math.floor(at))) * 800 };
