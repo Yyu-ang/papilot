@@ -30,6 +30,8 @@ test('source anchors follow insertions, local edits and moved passages, and refu
   assert.equal(followAnchor(survivor, adjacent, [2, 2], opcodes(survivor, adjacent)), null, 'which identical adjacent line was inserted is ambiguous');
   assert.equal(isSourceAnchor({ file: 'main.tex', revision: 'a'.repeat(64), lines: [1, 2] }), true);
   assert.equal(isSourceAnchor({ file: 'main.tex', revision: 'a'.repeat(64), lines: [0, 2] }), false);
+  assert.equal(isSourceAnchor({ file: 'main.tex', lines: [1, 2] }), true, 'an HTML-saved anchor names file and lines only');
+  assert.equal(isSourceAnchor({ file: 'main.tex', revision: 'not-a-hash', lines: [1, 2] }), false);
 });
 
 let latex = false;
@@ -82,6 +84,13 @@ test('saved TeX anchors survive re-pagination, source edits, reopening and delet
     const second = await settle();
     const positions = await resolveAnchors(manuscripts, store, 'paper', second, anchors);
     assert.deepEqual(positions.map(item => item.place?.page), [1, 1]);
+    // An anchor saved from the HTML view carries no revision; its lines are
+    // the current source's, and resolve as they stand.
+    const fromHtml = await resolveAnchors(manuscripts, store, 'paper', second,
+      [{ id: 'html', source: { file: 'sections/intro.tex', lines: [6, 6] }, near: 0 },
+       { id: 'gone', source: { file: 'sections/intro.tex', lines: [999, 999] }, near: 0 }]);
+    assert.equal(fromHtml[0].place?.page, 1, 'a revision-less source resolves against the current build');
+    assert.equal(fromHtml[1].place, null, 'lines past the end of the file do not resolve');
     const newText = search(second, 'pelicans');
     assert.ok(positions[0].place!.rect[1] <= newText.rect[1] + .02 && positions[0].place!.rect[3] >= newText.rect[3] - .02);
     // Reading anchors needs only the current build and the durable snapshot.
