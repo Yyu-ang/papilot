@@ -44,6 +44,25 @@ const styles = document.createElement('style');
 styles.textContent = scopePdfViewerStyles(viewerStyles);
 document.head.append(styles);
 
+// pdf.js sizes each page with the CSS round() function
+// (`round(down, var(--total-scale-factor) * 612px, var(--scale-round-x))`),
+// which only shipped in Chrome 125. On an older WebView (Chrome 117) the
+// inline width/height are dropped, the page collapses to the container
+// width by zero height, and the canvas, text and note layers collapse with
+// it — a blank reader with the number tags stranded at the top corners.
+// Where round() is missing, write the same dimensions as plain pixels from
+// each page view's viewport whenever the scale settles.
+const pageDimensionsNeedFallback = typeof CSS === 'undefined' || !CSS.supports?.('width', 'round(down, 10px, 1px)');
+function applyPageDimensions(viewer: PDFViewer) {
+  if (!pageDimensionsNeedFallback) return;
+  for (let index = 0; index < viewer.pagesCount; index++) {
+    const view = viewer.getPageView(index);
+    if (!view?.div || !view.viewport) continue;
+    view.div.style.width = `${Math.floor(view.viewport.width)}px`;
+    view.div.style.height = `${Math.floor(view.viewport.height)}px`;
+  }
+}
+
 export type { PdfTool } from './pdf-tool-rail.tsx';
 export type Rect = [number, number, number, number];
 export type { OutlineItem } from '../../engine/src/web/pdf-reader.ts';
@@ -710,7 +729,7 @@ export const PdfView = forwardRef<PdfHandle, {
       reported = key;
       fetch('/api/client-diagnostics', { method: 'POST', headers: { 'content-type': 'application/json' }, body: key, keepalive: true }).catch(() => {});
     };
-    const settle = (event: string) => requestAnimationFrame(() => requestAnimationFrame(() => reportGeometry(event)));
+    const settle = (event: string) => { applyPageDimensions(viewer); requestAnimationFrame(() => { applyPageDimensions(viewer); requestAnimationFrame(() => reportGeometry(event)); }); };
     bus.on('pagesinit', () => settle('pagesinit'));
     bus.on('pagerendered', () => settle('pagerendered'));
     bus.on('scalechanging', () => settle('scalechanging'));
@@ -921,14 +940,18 @@ export const PdfView = forwardRef<PdfHandle, {
     };
     const clearSmooth = () => clearSmoothTarget();
     const clearSmoothPointer = (e: PointerEvent) => { if (!pdfHistoryMouseButtonDirection(e.button)) clearSmoothTarget(); };
-    let pinch: number | null = null;
+    let pinch: number | null = null, pinchScale = 0;
     const spread = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
-    const touchStart = (e: TouchEvent) => { clearSmoothTarget(); if (e.touches.length === 2) pinch = spread(e.touches); };
+    const touchStart = (e: TouchEvent) => { clearSmoothTarget(); if (e.touches.length === 2) { pinch = spread(e.touches); pinchScale = viewer.currentScale; } };
     const touchMove = (e: TouchEvent) => {
       if (pinch === null || e.touches.length !== 2) return;
       e.preventDefault();
       const distance = spread(e.touches);
-      sessionZoom.current = true; viewer.updateScale({ drawingDelay: 250, scaleFactor: distance / pinch, origin: [(e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2] });
+      // A two-finger touch that barely moves is a tap or scroll, not a zoom:
+      // only mark the session zoomed once the scale really changes, so the
+      // phone fit-width restore is not disabled by an accidental touch.
+      viewer.updateScale({ drawingDelay: 250, scaleFactor: distance / pinch, origin: [(e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2] });
+      if (pinchScale && Math.abs(viewer.currentScale / pinchScale - 1) > 0.02) sessionZoom.current = true;
       pinch = distance;
     };
     const touchEnd = (e: TouchEvent) => { if (e.touches.length < 2) pinch = null; };
