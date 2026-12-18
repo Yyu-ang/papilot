@@ -14,6 +14,9 @@ const IDENTITY = {
   GIT_COMMITTER_EMAIL: "papilot@localhost",
 };
 export class GitError extends Error {}
+/** The full setup a missing-git-lfs error must name: installing the binary
+ *  alone does not configure the filters a paper needs. */
+const LFS_INSTALL = 'install Git LFS (https://git-lfs.com) and run "git lfs install" in the paper folder';
 /** A Git LFS pointer as stored in a Git blob: the file's content lives in
  *  the LFS object store, addressed by its SHA-256. */
 export interface LfsPointer { oid: string; size: number }
@@ -238,14 +241,25 @@ export class Repo {
   private requireLfs(file: string) {
     const binary = this.lfsBinary();
     if (!binary)
-      throw new GitError(`${file} is stored with Git LFS, but git-lfs is not installed. Install Git LFS (https://git-lfs.com), run "git lfs install", then retry.`);
+      throw new GitError(`${file} is stored with Git LFS, but git-lfs is not installed: ${LFS_INSTALL}, then retry.`);
     return binary;
   }
   private lfsObjectPath(oid: string) {
     return path.join(this.commonDir(), "lfs", "objects", oid.slice(0, 2), oid.slice(2, 4), oid);
   }
   private verifiedLfs = new Set<string>();
-  private fetchTried = false;
+  private lastLfsFetch = 0;
+  /** Whether an LFS fetch may run now. A failed fetch — or one that
+   *  predates newly pushed objects — must not latch for this Repo's
+   *  lifetime, since the review server keeps one Repo per paper; but a
+   *  paper with many missing figures must not refetch per file either,
+   *  so attempts cool down before the next try. */
+  private lfsFetchDue() {
+    const now = Date.now();
+    if (now - this.lastLfsFetch < 30_000) return false;
+    this.lastLfsFetch = now;
+    return true;
+  }
   private lfsObjectReady(pointer: LfsPointer) {
     try {
       const stat = fs.lstatSync(this.lfsObjectPath(pointer.oid));
@@ -267,7 +281,7 @@ export class Repo {
         hash.update(chunk.subarray(0, read));
     } finally { fs.closeSync(fd); }
     if (hash.digest("hex") !== pointer.oid)
-      throw new GitError(`The downloaded Git LFS content of ${file} is corrupt. Delete .git/lfs/objects and run "git lfs pull" in the paper folder, then retry.`);
+      throw new GitError(`The downloaded Git LFS content of ${file} is corrupt. Delete .git/lfs/objects and run "git lfs pull" in the paper folder, then retry; if git-lfs is not installed, ${LFS_INSTALL} first.`);
     this.verifiedLfs.add(pointer.oid);
   }
   /** The local LFS object for a pointer, fetched from the remote if needed.
@@ -276,7 +290,7 @@ export class Repo {
   async lfsObject(file: string, pointer: LfsPointer) {
     if (this.lfsObjectReady(pointer)) { this.verifyLfsObject(file, pointer); return this.lfsObjectPath(pointer.oid); }
     const binary = this.requireLfs(file);
-    if (!this.fetchTried) { this.fetchTried = true; await capture(binary, ["fetch", "--all"], { cwd: this.root, check: false }); }
+    if (this.lfsFetchDue()) await capture(binary, ["fetch", "--all"], { cwd: this.root, check: false });
     if (!this.lfsObjectReady(pointer))
       throw new GitError(`Could not download the Git LFS content of ${file}. Check the network and remote, run "git lfs pull" in the paper folder, then retry.`);
     this.verifyLfsObject(file, pointer);
@@ -285,9 +299,9 @@ export class Repo {
   private lfsObjectSync(file: string, pointer: LfsPointer, fetch = true) {
     if (this.lfsObjectReady(pointer)) { this.verifyLfsObject(file, pointer); return this.lfsObjectPath(pointer.oid); }
     if (!fetch)
-      throw new GitError(`The Git LFS content of ${file} is not downloaded yet. Run "git lfs pull" in the paper folder, then retry.`);
+      throw new GitError(`The Git LFS content of ${file} is not downloaded yet. Run "git lfs pull" in the paper folder, then retry; if git-lfs is not installed, ${LFS_INSTALL} first.`);
     const binary = this.requireLfs(file);
-    if (!this.fetchTried) { this.fetchTried = true; run(binary, ["fetch", "--all"], { cwd: this.root, check: false }); }
+    if (this.lfsFetchDue()) run(binary, ["fetch", "--all"], { cwd: this.root, check: false });
     if (!this.lfsObjectReady(pointer))
       throw new GitError(`Could not download the Git LFS content of ${file}. Check the network and remote, run "git lfs pull" in the paper folder, then retry.`);
     this.verifyLfsObject(file, pointer);
