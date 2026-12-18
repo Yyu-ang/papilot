@@ -1,5 +1,5 @@
 import { canonicalGroup, GROUP_INSTRUCTIONS, GROUP_NAMES, NOTE_GROUPS, type GroupInstructions } from './note-groups.ts';
-import type { Annotation, NoteAnchor, NoteSummary } from './shared.ts';
+import { isTaskReviewNote, type Annotation, type NoteAnchor, type NoteSection, type NoteSummary } from './shared.ts';
 export type { NoteSummary } from './shared.ts';
 
 // PDF and Markdown notes reach the agent as one plain-text message. The chat
@@ -14,6 +14,21 @@ const MARKS = 'A note headed "Delete" or "Replace" asks you to remove exactly th
 const MARKDOWN_MARKS = 'A note headed "Delete" or "Replace" asks you to remove exactly the marked text, or to put the given text in its place; change nothing else beyond what grammar and Markdown formatting then require.';
 const MARKDOWN_FILE = /\.(?:md|markdown)$/i;
 export const isMarkdownAnnotation = (note: Pick<Annotation, 'document' | 'source'>) => Boolean((note.document && MARKDOWN_FILE.test(note.document)) || (note.source && MARKDOWN_FILE.test(note.source.file)));
+// A note made in the HTML reading view (or on a Markdown document) is stored
+// with a placeholder PDF anchor — page 0 and the full-width hairline
+// [0, 0, 1, 0.001] — until the server places it on the PDF as well. That
+// placeholder is not a place on page 1: the PDF view must not draw a mark,
+// a number tag or a card for it, and jumps must go to the source anchor
+// instead. A real anchor the server derived from the source (however
+// approximate) has ordinary geometry and is drawn like any PDF-made note,
+// under the same number the note list and the HTML view give it.
+export function hasPdfAnchor(note: Pick<Annotation, 'page' | 'rect' | 'rects'> & { anchorPrecision?: string }): boolean {
+  if (note.anchorPrecision === 'none') return false;
+  if (!Number.isInteger(note.page) || note.page < 0) return false;
+  if (note.rects?.length) return true;
+  const [left, top, right, bottom] = note.rect;
+  return !(note.page === 0 && left <= 0.001 && top <= 0.001 && right >= 0.999 && bottom <= 0.002);
+}
 const marks = (notes: Pick<NoteSummary, 'kind'>[], markdown = false) => notes.some(note => note.kind) ? ` ${markdown ? MARKDOWN_MARKS : MARKS}` : '';
 // A note's heading ends with its color group, quick note name and kind, in that order.
 const heading = (note: NoteSummary) => `${note.where}${note.group ? ` · Color group: ${GROUP_NAMES[note.group]}` : ''}${note.stamp ? ` · Quick note: ${note.stamp}` : ''}${note.kind === 'delete' ? note.comment.trim() ? ' · Replace' : ' · Delete' : ''}`;
@@ -148,4 +163,48 @@ export function readNotesInstructions(text: string): NoteSummary[] | null {
     notes.push({ ...(context.length ? { context } : {}), ...(group ? { group } : {}), ...(deleting ? { kind: 'delete' as const } : point ? { kind: 'point' as const } : {}), ...(stamp ? { stamp: stamp[1] } : {}), where, quote, comment: text });
   }
   return notes.length ? notes : null;
+}
+
+// The notes "Copy as an AI prompt" exports: every note still on the paper.
+// There is no resolved flag — a handled note leaves the list — so what is
+// listed is unresolved by definition. A task's own review findings are not
+// the paper's notes and stay out; a suggestion copied onto the paper is in.
+export const exportableNotes = (notes: Annotation[]) => notes.filter(note => !note.deletedAt && !isTaskReviewNote(note));
+
+// All of the paper's notes as one prompt to paste into any AI, in the
+// interface language. A note with no PDF page (made in the HTML view, or on
+// a Markdown document) is located by its section and source anchor instead;
+// the source anchor rides along either way so the passage can be found in
+// the files. Returns '' when there is nothing to copy.
+export function annotationPrompt(notes: Annotation[], options: { sections?: NoteSection[]; chinese?: boolean } = {}): string {
+  const listed = exportableNotes(notes), zh = Boolean(options.chinese);
+  if (!listed.length) return '';
+  const sectionOf = (note: Annotation) =>
+    note.context?.find(line => line.startsWith('Section: '))?.slice('Section: '.length).trim()
+    || options.sections?.find(section => section.notes.includes(note.id))?.title;
+  const items = listed.map((note, index) => {
+    const place: string[] = [];
+    if (!isMarkdownAnnotation(note) && hasPdfAnchor(note)) place.push(zh ? `第${note.page + 1}页` : `Page ${note.page + 1}`);
+    else if (sectionOf(note)) place.push(zh ? `章节：${sectionOf(note)}` : `Section: ${sectionOf(note)}`);
+    if (note.source) place.push(`${note.source.file}:${note.source.lines[0]}${note.source.lines[1] !== note.source.lines[0] ? `–${note.source.lines[1]}` : ''}`);
+    const quote = note.quote.replace(/\s+/g, ' ').trim();
+    const marked = quote ? (zh ? `「${quote}」` : `"${quote}"`) : (zh ? '（标记区域，无原文引用）' : '(marked region, no quoted text)');
+    const said = note.comment.trim();
+    let body: string;
+    if (note.kind === 'delete')
+      body = said ? (zh ? `建议改法：将标记文字替换为「${said}」` : `Suggested change: replace the marked text with "${said}"`)
+        : (zh ? '批注：删除标记文字' : 'Note: delete the marked text');
+    else {
+      const kind = note.kind === 'point' ? (zh ? '插入点（‸ 处）' : 'insertion point (at ‸)') : '';
+      const stamp = note.stamp ? (zh ? `快捷批注「${note.stamp}」` : `quick note "${note.stamp}"`) : '';
+      const lead = [kind, stamp].filter(Boolean).join(zh ? '，' : ', ');
+      body = (zh ? '批注：' : 'Note: ') + (lead && said ? `${lead}：${said}` : lead || said || (zh ? '（无文字批注）' : '(no written note)'));
+    }
+    if (note.groupInstruction?.trim()) body += zh ? `（分组说明：${note.groupInstruction.trim()}）` : ` (group instruction: ${note.groupInstruction.trim()})`;
+    return `${index + 1}. [${place.join(' · ') || (zh ? '文档' : 'Document')}]${marked}— ${body}`;
+  });
+  const lead = zh
+    ? `请根据以下批注逐条修改论文，保留原意，逐条说明改了什么。\n以下共 ${listed.length} 条未解决批注：`
+    : `Please revise the paper according to the annotations below, one by one. Preserve the original meaning, and explain what you changed for each.\nThere ${listed.length === 1 ? 'is 1 unresolved annotation' : `are ${listed.length} unresolved annotations`}:`;
+  return `${lead}\n\n${items.join('\n')}`;
 }

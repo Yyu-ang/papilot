@@ -93,7 +93,7 @@ import { VersionHistory, type HistorySelection } from './git-history.tsx';
 import { HistoryComparison } from './history-comparison.tsx';
 import type { GitHistory, GitPdfComparison, GitVersion, GitVersionDetail } from '../shared.ts';
 import { citeRequest, LibraryPanel, problemCount, useLibrary, type LibraryFocus } from './library-panel.tsx';
-import { errorText, locale, t, tn, useLanguage } from './i18n.ts';
+import { errorText, language, locale, t, tn, useLanguage } from './i18n.ts';
 import { notificationState, notify, notifying, subscribeNotifications, taskAlerts } from './notifications.ts';
 import { Markdown } from './markdown.tsx';
 import { ComparisonProgress } from './comparison-progress.tsx';
@@ -131,7 +131,8 @@ const PlaygroundPresets = import.meta.env.MODE === 'playground' ? lazy(() => imp
 const PdfView = lazy(() => import('./pdf-view.tsx').then(module => ({ default: module.PdfView })));
 import { DocumentView, type DocumentViewHandle } from './document-view.tsx';
 import { useTypstLivePreview } from './typst-live.ts';
-import { isMarkdownAnnotation } from '../notes.ts';
+import { annotationPrompt, exportableNotes, isMarkdownAnnotation } from '../notes.ts';
+import { copyText } from './owner-window.ts';
 const isMarkdown = (file: string) => /\.(?:md|markdown)$/i.test(file);
 const isTypst = (file: string) => /\.typ$/i.test(file);
 
@@ -722,6 +723,9 @@ function NotesPanel({ notes, sections = [], pageLayouts, currentKey, active, act
   const list = useRef<HTMLElement>(null);
   const cards = useNoteCards(notes, actions, actions.onEditing);
   const [clearTarget, setClearTarget] = useState<AnnotationBatch | null>(null);
+  const [copyStatus, setCopyStatus] = useState<{ text: string; ok: boolean } | null>(null);
+  const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
   const [sortMode, setSortMode] = useState<NoteSortMode>(readNoteSort);
   const [sortAnnouncement, setSortAnnouncement] = useState('');
   useEffect(() => {
@@ -757,11 +761,27 @@ function NotesPanel({ notes, sections = [], pageLayouts, currentKey, active, act
   const batch = actions.batch, clearDisabled = !batch || batch.disabled || selectionLocked || (!batch.uncertain && !clearable.length);
   const clearLabel = batch?.uncertain ? t('Retry clearing annotations…') : t('Clear all annotations…');
   const unplacedSuggestions = notes.filter(note => note.aiReview && note.key !== currentKey);
+  const copyable = exportableNotes(notes).length;
+  const copyLabel = copyable ? t('Copy all unresolved notes as an AI prompt') : t('No notes to copy');
+  // Unsaved draft text is what the author sees, so it is what gets copied.
+  async function copyPrompt(button: HTMLElement) {
+    const current = notes.map(note => cards.drafts[note.id] ? { ...note, comment: cards.drafts[note.id].value } : note);
+    const prompt = annotationPrompt(current, { sections, chinese: language().startsWith('zh') });
+    if (!prompt) return;
+    const ok = await copyText(prompt, button);
+    setCopyStatus({ ok, text: ok
+      ? tn(exportableNotes(current).length, 'Copied {n} unresolved note as an AI prompt.', 'Copied {n} unresolved notes as an AI prompt.')
+      : t('Copy failed') });
+    clearTimeout(copyTimer.current);
+    copyTimer.current = setTimeout(() => setCopyStatus(null), 3000);
+  }
   const renderNote = (note: Annotation, index: number) => cards.card(note, index, { currentKey, active, showable, onShow, onToggle: () => toggle(note) });
   return <>
     <div className="pdf-reading-notes-head">
       <strong>{t('My notes')}</strong>
       <div className="pdf-reading-notes-actions">
+        <button type="button" className="icon-button notes-copy-trigger" aria-label={copyLabel} title={copyLabel}
+          disabled={!copyable} onClick={event => void copyPrompt(event.currentTarget)}><Icon name="copy" size={16}/></button>
         <button type="button" className="icon-button notes-sort-trigger"
           data-sort={sortMode} aria-label={sortLabel} title={sortLabel}
           onClick={() => chooseSort(nextSort)}><Icon name={sortIcon} size={16}/></button>
@@ -774,6 +794,9 @@ function NotesPanel({ notes, sections = [], pageLayouts, currentKey, active, act
       </div>
     </div>
     <p className="sr-only" role="status" aria-atomic="true">{sortAnnouncement}</p>
+    {copyStatus && <div className={'notes-import-status notes-copy-status' + (copyStatus.ok ? '' : ' failed')} role="status">
+      <Icon name={copyStatus.ok ? 'check' : 'alert'} size={14}/><span>{copyStatus.text}</span>
+    </div>}
     {importNotes && (importNotes.busy || importNotes.notice) && <div className="notes-import-status" role="status">
       {importNotes.busy
         ? <><span className="spinner"/><span>{t('Importing notes from PDF…')}</span></>
