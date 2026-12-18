@@ -23,6 +23,7 @@ import type { ServerResponse } from 'node:http';
 import { registerFrontend } from './frontend.ts';
 import type { Store } from './store.ts';
 import type { TaskNoteContext, Workspace } from './workspace.ts';
+import { applyWorkspaceDefault, readWorkspaceDefault, readWorkspacePath, writeWorkspaceDefault, writeWorkspacePath } from './workspace-path.ts';
 import { WriterAgent } from './writer/agent.ts';
 import { AGENT_TURN, reviewClient, retryReviewRead, allowedReviewRoute, rewriteReviewHtml, rewriteReviewJson, confirmedReviewResponse, annotateReviewState, taskRoute } from './review.ts';
 import { cancelProjectSpeculations, cancelSpeculativePapers, cancelTaskSpeculations, fullPaperPdf, fullPaperSource, invalidateRoundInfo, nextPaperPass, paperBuildPdf, paperPassPdf, releaseRoundSpeculation, rememberRoundInfo, reserveRoundSpeculation, retainedPaperBuild, retainedPaperPdf, speculateRound, speculateRoundPapers } from './pdf.ts';
@@ -78,6 +79,8 @@ import { OverleafService } from './overleaf/service.ts';
 import { registerOverleafRoutes } from './overleaf/routes.ts';
 import { resolveHostChrome, type HostChromeConfig } from './host-chrome.ts';
 import type { ConnectService } from './connect/service.ts';
+import { RemoteMcpService } from './remote-mcp.ts';
+import { RemoteSessionStore, type RemoteSession } from './remote-session-store.ts';
 import { isRemoteProxiedRequest, registerConnectRoutes } from './connect/routes.ts';
 import { isConnectTunnelRequest } from './security.ts';
 import { registerLanRoutes, type LanAccess } from './lan.ts';
@@ -248,11 +251,15 @@ export interface AppOptions {
   lan?: LanAccess;
   /** Base retry backoff for transient review warm-up failures (default 15 s). */
   warmRetryMs?: number;
+  remoteMcp?: RemoteMcpService;
 }
 
 // Serve the local workspace, including authenticated personal Tailscale access.
 export async function buildApp(options: AppOptions) {
   const { listener, store, workspace, manuscripts, serialGit } = options, connectReview = options.connectReview || reviewClient;
+  // The global default task worktrees folder chosen in Settings. Repositories
+  // with their own setting keep it; this only fills the shared fallback.
+  applyWorkspaceDefault(store);
   const changes = options.changes || new Changes(fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-changes-')));
   let inputHistory = inputHistoryByStore.get(store);
   if (!inputHistory) { inputHistory = new ServerInputHistory(store.file); inputHistoryByStore.set(store, inputHistory); }
@@ -337,6 +344,14 @@ export async function buildApp(options: AppOptions) {
   manuscripts.on('build-settings', buildSettingsChanged);
   app.addHook('onClose', async () => { manuscripts.off('build-settings', buildSettingsChanged); });
   guard(app, { listener, csrf: options.csrf, connect: options.connect });
+  // Remote MCP sessions outlive one task turn, so a cloud model can work on a
+  // paper across requests. Each token is scoped to one project.
+  const remoteSessions = new RemoteSessionStore(DATA);
+  const remoteMcp = options.remoteMcp ?? new RemoteMcpService({
+    store, workspace, manuscripts, serialGit, version: options.version,
+    readOnly: process.env.PAPILOT_MCP_READONLY === '1',
+    auditLog: `${DATA}/remote-mcp-audit.jsonl`,
+  });
   const updateRequests = new WeakMap<object, () => void>();
   app.addHook('onRequest', async (request, reply) => {
     if (!options.updates || !/^\/(api|review)\//.test(request.url) || /^\/api\/(?:updates(?:\/|$)|health(?:\?|$)|events(?:\?|$)|state(?:\?|$))/.test(request.url)) return;
@@ -405,6 +420,37 @@ export async function buildApp(options: AppOptions) {
     await registerConnectRoutes(app, options.connect, options.csrf, () => listener.port);
   }
   if (options.lan) registerLanRoutes(app, options.lan, () => listener.port);
+  // The remote MCP endpoint. It is stateless JSON-RPC over POST, like the
+  // streamable HTTP transport, and authenticates a long-lived bearer token
+  // rather than a task turn or a browser session. The token is checked in
+  // `onRequest`, which runs before the body is parsed, so a caller without a
+  // token never makes this server buffer a payload: the 16 MiB limit only
+  // applies to callers that already proved they hold a valid session.
+  const mcpSessions = new WeakMap<object, RemoteSession>();
+  app.post('/mcp', {
+    config: { csrf: false },
+    bodyLimit: 16 * 1024 * 1024,
+    onRequest: async (request, reply) => {
+      const token = /^Bearer\s+(.+)$/i.exec(String(request.headers.authorization || ''))?.[1];
+      const session = token ? remoteSessions.authenticate(token) : null;
+      if (!session) {
+        reply.header('WWW-Authenticate', 'Bearer');
+        return reply.code(401).send({ error: 'A valid remote MCP token is required.' });
+      }
+      remoteSessions.touch(session);
+      mcpSessions.set(request, session);
+    },
+  }, async (request, reply) => {
+    const session = mcpSessions.get(request)!;
+    let message: unknown = request.body;
+    if (typeof request.body === 'string') {
+      try { message = JSON.parse(request.body); } catch { return reply.code(400).send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error.' } }); }
+    }
+    const handled = await remoteMcp.handle(session, message);
+    return reply.code(handled.status).send(handled.body);
+  });
+  app.get('/mcp', { config: { csrf: false } }, async (_request, reply) =>
+    reply.code(405).header('Allow', 'POST').send({ error: 'This MCP endpoint serves stateless JSON-RPC over POST.' }));
   app.register(async uploads => {
     uploads.addContentTypeParser('application/octet-stream', (_request, payload, done) => done(null, payload));
     uploads.post<{ Params: { id: string } }>('/api/projects/:id/attachments', project(), async (request, reply) => {
@@ -1159,6 +1205,16 @@ export async function buildApp(options: AppOptions) {
   app.post<{ Params: { id: string } }>('/api/imports/:id/repair', request => { requireMultiPaper(); return imports!.build(request.params.id, (request.body || {}) as any, (root, error) => workspace.repairImport(root, error, { agent: agent((request.body as any)?.agent) })); });
   app.post<{ Params: { id: string } }>('/api/imports/:id/finish', request => { requireMultiPaper(); return imports!.finish(request.params.id, (root, name) => workspace.addProject(root, name)); });
   app.post<{ Params: { id: string } }>('/api/projects/:id/rename', project(), request => workspace.renameProject(request.params.id, string((request.body as any).name, 'Paper name', 120)));
+  // The folder new task worktrees are created in. Existing tasks keep the
+  // working copies they already have, so nothing has to be idle for this.
+  const repositories = () => store.projects().map(project => project.path);
+  app.get<{ Params: { id: string } }>('/api/projects/:id/workspace', project(), async request => readWorkspacePath(store.project(request.params.id).path, repositories()));
+  app.post<{ Params: { id: string } }>('/api/projects/:id/workspace', project(), async request =>
+    writeWorkspacePath(store.project(request.params.id).path, (request.body as any)?.worktrees, repositories()));
+  // The shared fallback for repositories without their own "worktrees"
+  // setting. It applies to later tasks only; existing ones keep their folders.
+  app.get('/api/workspace-default', () => readWorkspaceDefault(store));
+  app.post('/api/workspace-default', async request => writeWorkspaceDefault(store, (request.body as any)?.path));
   const paperIdle = (id: string) => { if (manuscripts.busyForProject(id) || changes.busyForProject(id)) throw Object.assign(new Error('Wait for this paper’s PDF build to finish before changing its path or removing it.'), { statusCode: 409 }); };
   const warmProjects = new Set<string>();
   const warmedRounds = new Set<string>();

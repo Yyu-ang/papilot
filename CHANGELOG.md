@@ -6,6 +6,9 @@ Notable changes to Papilot, newest first. The format follows [Keep a Changelog](
 
 ### Added
 
+- **Remote MCP endpoint** (`POST /mcp`): cloud models can open a session (`npm run mcp`) and call Papilot tools over HTTP with a revocable session.
+- **Custom task worktrees folder**: choose per-repository or a global default folder for task worktrees in Settings.
+- **Hermes Agent** in the local ACP agent settings.
 - **Local network access** in **Settings → Papilot Connect**: turn it on to open Papilot from a phone or another computer on the same network, without a Connect account. The settings page lists this computer's network addresses and a one-time pairing code (valid 10 minutes); each device pairs once and stays paired until you revoke it in Settings. The port defaults to 7275 and can be changed. Local network access is off by default, runs beside Papilot Connect, and its settings can only be changed from this computer.
 
 ### Fixed

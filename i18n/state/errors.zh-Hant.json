@@ -1,4 +1,19 @@
 {
+  "\"worktrees\" cannot contain control characters.": {
+    "revision": "e8fd1b3f583d08865ea2805d6fa7b76511173f1f39ec3af64a80f48fc3c89568",
+    "textHash": "0584a2f047dd94fe41b491c55ebd8534021234e4011276335e35f104dcecb63e",
+    "model": "manual"
+  },
+  "\"worktrees\" must be outside the repository.": {
+    "revision": "bd0756b5e21995eefb7d97553a20eadaa0f139fbbc35e594f7fefdb6db64e83c",
+    "textHash": "89e20636c1e5e6e7c99fefd15d432b4e03715e7edb53d0dec9b2d34ba4fd6936",
+    "model": "manual"
+  },
+  "\"worktrees\" must not be another Git repository.": {
+    "revision": "f5ca3b5a02f8f4cca5c38cf9589e64be7fd4ff3cd00ee524ca57d0aa35cf3499",
+    "textHash": "dae6a930ef3aa32717b2f09908ebdbdff4c265a23d493de2f46d149a7696e3c4",
+    "model": "manual"
+  },
   "A commit is already in progress. Wait for it to finish.": {
     "revision": "d28a65d46d8921fc10d4ed44ec6a4659e4c1291c706e04fb4aff19714ca7e6ed",
     "textHash": "12f4a83348bd396109647575fac2071a6c62bb0d43dbef83a552dca44834e2a0",
@@ -1646,6 +1661,16 @@
     "revision": "014c2ac5eed8b6ab546b5853b05ec26e09aee66f83042cdb5dddc3e736dfa093",
     "textHash": "6bafba2a5c31adb245e0349cb4e34a7206816f50d3408bcb04f31e1928586ff7",
     "model": "gemini-4-argon-medium"
+  },
+  "The default task worktrees folder must be outside the repository of every document.": {
+    "revision": "eab7576c002f5239f8c527a4046cd6261ed3b8acdec2115c1739d65ef7dee1d1",
+    "textHash": "10a6bc5f03305c71ddf185aaeb353b81edfe801e0c49178baa9d0f83b7e74af4",
+    "model": "manual"
+  },
+  "The default task worktrees folder must not be another Git repository.": {
+    "revision": "4b1d20c9d974c93f30cb8be2fe38d7ca78db8c8bb2ce415f9a2b9f32daed9a7b",
+    "textHash": "251f3fecf78378639fab212dae1124c8bbbecc3605ccf0605e43faf36d686969",
+    "model": "manual"
   },
   "The dev build needs at least 2 GB of free disk space. Free some space and retry.": {
     "revision": "7a195017f94532adbebd1af95327f639a31583711d341dc772608e5b01ac7ca9",

@@ -42,6 +42,7 @@ import { pageViewDir, ROOT, VERSION } from './paths.ts';
 import { prepareRepository } from './imports.ts';
 import { moveLegacyStates } from './state.ts';
 import { REFS } from '../../engine/src/core/git.ts';
+import { expandHome } from '../../engine/src/core/config.ts';
 import { pathIdentity, realPath } from './real-path.ts';
 import { findSkill, type SkillFile } from './skills.ts';
 import { buildFixPrompt, mergeReviewPrompt, reviewInstructions, skillPrompt, summarizeFeedback } from '../conversation.ts';
@@ -753,7 +754,7 @@ export class Workspace extends EventEmitter {
     this.agents = { papilot: others.papilot || new WriterAgent(), pi: others.pi || new PiAgent(), codex, claude: others.claude || new ClaudeAgent(), cursor: others.cursor || new CursorAgent(), copilot: others.copilot || new AcpAgent(ACP_PROFILES.copilot), grok: others.grok || new GrokAgent(), antigravity: others.antigravity || new AntigravityAgent(),
       kimi: others.kimi || new AcpAgent(ACP_PROFILES.kimi), glm: others.glm || new GlmAgent(), zcode: others.zcode || new ZCodeAgent(), deepseek: others.deepseek || new AcpAgent(ACP_PROFILES.deepseek),
       qwen: others.qwen || new AcpAgent(ACP_PROFILES.qwen), opencode: others.opencode || new AcpAgent(ACP_PROFILES.opencode),
-      qoder: others.qoder || new AcpAgent(ACP_PROFILES.qoder), codebuddy: others.codebuddy || new CodeBuddyAgent(), workbuddy: others.workbuddy || new WorkBuddyAgent(),
+      qoder: others.qoder || new AcpAgent(ACP_PROFILES.qoder), codebuddy: others.codebuddy || new CodeBuddyAgent(), hermes: others.hermes || new AcpAgent(ACP_PROFILES.hermes), workbuddy: others.workbuddy || new WorkBuddyAgent(),
       collaboration: others.collaboration || new CollaborationRuntime(this.collaborationHost()),
       chatgpt: others.chatgpt || new ManualAgent() };
     this.runtimes.collaboration.hidden = !this.collaborationEnabled;
@@ -1045,16 +1046,14 @@ export class Workspace extends EventEmitter {
     this.emit('change');
   }
   async projectRoot(input: string) {
-    const expanded = input.startsWith('~/') ? path.join(process.env.HOME!, input.slice(2)) : input;
-    const root = realPath(expanded);
+    const root = realPath(expandHome(input));
     const git = await execute('git', ['-C', root, 'rev-parse', '--show-toplevel']);
     if (realPath(git.stdout.trim()) !== root) throw new Error('Select the root directory of the Git repository.');
     await execute('git', ['-C', root, 'rev-parse', '--verify', 'HEAD']);
     return root;
   }
   async addProject(input: string, name?: string) {
-    const expanded = input.startsWith('~/') ? path.join(process.env.HOME!, input.slice(2)) : input;
-    await prepareRepository(realPath(expanded));
+    await prepareRepository(realPath(expandHome(input)));
     const root = await this.projectRoot(input);
     await moveLegacyStates([root]);
     const existing = this.projectByPath(root); if (existing) return existing;

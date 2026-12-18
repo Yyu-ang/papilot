@@ -33,7 +33,13 @@ const PUBLIC_CONNECT_TUNNEL_ROUTES = new Set([
   'POST /api/connect/remote-auth/poll',
   'POST /api/connect/remote-auth/cancel',
   'POST /oauth/token',
+  'POST /mcp',
 ]);
+
+/** Routes a Connect tunnel serves without its browser cookie, because each one
+ *  carries its own credential (`/mcp` checks a bearer token, the others mint one). */
+export const isPublicTunnelRoute = (method: string, matchedRoute: string | undefined) =>
+  Boolean(matchedRoute) && PUBLIC_CONNECT_TUNNEL_ROUTES.has(`${method} ${matchedRoute}`);
 
 function isPublicTunnelAssetOrShell(method: string, pathname: string, matchedRoute: string | undefined, is404: boolean): boolean {
   if (method !== 'GET' && method !== 'HEAD') return false;
@@ -76,7 +82,7 @@ export function guard(app: FastifyInstance, { listener, csrf, connect }: { liste
 
     if (connect && tunnelHost && isConnectTunnelRequest(request.headers, request.raw.socket.remoteAddress, tunnelHost)) {
       const publicRouteKey = matchedRoute && !rawPathname.includes('%') ? `${method} ${matchedRoute}` : '';
-      if ((publicRouteKey && PUBLIC_CONNECT_TUNNEL_ROUTES.has(publicRouteKey)) || isPublicTunnelAssetOrShell(method, rawPathname, matchedRoute, request.is404)) {
+      if ((publicRouteKey && isPublicTunnelRoute(method, matchedRoute)) || isPublicTunnelAssetOrShell(method, rawPathname, matchedRoute, request.is404)) {
         return;
       }
       const fullUrl = `https://${tunnelHost}${request.url}`;

@@ -25,10 +25,10 @@
 ### 智能体不可用、未登录或连接失败
 
 1. 打开 **Settings → Agents** 点开对应智能体卡片，查看服务端检测到的具体原因。
-2. 对于 CLI 智能体（`codex`、`claude`、`copilot`、`grok`、`agy`、`kimi`、`dsh`、`qwen`、`opencode`、`pi`、`qoder`、`codebuddy`），在 Papilot 主机终端执行其登录命令后回到卡片点击 **Reconnect**（或 **Refresh**）。注意：Cursor、Qoder、CodeBuddy、Antigravity 的图形 IDE 启动器不等同于各自的命令行 CLI。
+2. 对于 CLI 智能体（`codex`、`claude`、`copilot`、`grok`、`agy`、`kimi`、`dsh`、`qwen`、`opencode`、`pi`、`qoder`、`codebuddy`、`hermes`），在 Papilot 主机终端执行其登录命令后回到卡片点击 **Reconnect**（或 **Refresh**）。注意：Cursor、Qoder、CodeBuddy、Antigravity 的图形 IDE 启动器不等同于各自的命令行 CLI。
 3. 对于通过环境变量配置的密钥（`ANTHROPIC_API_KEY`、`CURSOR_API_KEY`、`ZHIPU_API_KEY` / `ZAI_API_KEY`、`XAI_API_KEY`）或自定义路径（`PAPILOT_*_BIN`），必须在启动 Papilot 的环境中设置并**重启 Papilot**——仅点 **Reconnect** 无法读取其他终端窗口里的环境变量。
 4. **网络代理**：若访问模型服务需要 HTTP 代理，请在启动环境中传入 `HTTP_PROXY` 和 `HTTPS_PROXY`，并务必加上 `NO_PROXY=localhost,127.0.0.1,::1` 以免本地审阅引擎通信被代理拦截（仅针对 Antigravity 的代理可设 `PAPILOT_AGY_PROXY`）。
-5. **无法发起 `/ai-review` 或生成提交说明**：`Qoder`、`CodeBuddy` 与 `WorkBuddy` 暂不支持只读沙盒模式；请同时连接任意支持只读模式的智能体（如 Papilot Writer、Codex 或 Claude）。
+5. **无法发起 `/ai-review` 或生成提交说明**：`Qoder`、`CodeBuddy`、`Hermes`、`WorkBuddy` 与 `ZCode` 暂不支持只读沙盒模式；请同时连接任意支持只读模式的智能体（如 Papilot Writer、Codex 或 Claude）。
 
 ### 审阅打不开或任务显示 Check status
 

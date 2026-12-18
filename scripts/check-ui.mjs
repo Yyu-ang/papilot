@@ -420,7 +420,7 @@ try {
   assert.deepEqual(diagnosticRequests, [{ projectId: task.projectId }, { projectId: task.projectId }]);
   assert.equal(await diagnostics.getByRole('heading', { name: 'Agent configuration', exact: true }).count(), 0);
   const agentCards = diagnostics.locator('.diagnostic-agent-card[data-agent]');
-  assert.deepEqual(await agentCards.locator('.diagnostic-agent-name').allTextContents(), ['Papilot Writer', 'Codex', 'Claude', 'Pi', 'Cursor', 'Copilot', 'Grok', 'Antigravity', 'Kimi', 'GLM', 'ZCode', 'DeepSeek', 'Qwen', 'OpenCode', 'Qoder', 'CodeBuddy', 'WorkBuddy']);
+  assert.deepEqual(await agentCards.locator('.diagnostic-agent-name').allTextContents(), ['Papilot Writer', 'Codex', 'Claude', 'Pi', 'Cursor', 'Copilot', 'Grok', 'Antigravity', 'Kimi', 'GLM', 'ZCode', 'DeepSeek', 'Qwen', 'OpenCode', 'Qoder', 'CodeBuddy', 'Hermes', 'WorkBuddy']);
   const availability = id => diagnostics.locator(`[data-agent="${id}"] .diagnostic-availability`);
   assert.equal(await availability('codex').innerText(), 'Ready');
   assert.equal(await availability('cursor').innerText(), 'Not detected');
