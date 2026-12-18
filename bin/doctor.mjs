@@ -321,6 +321,18 @@ export async function doctor(args) {
       if (atRoot) {
         const head = await command(git, ['-C', repo, 'rev-parse', '--verify', 'HEAD']);
         check('project.head', head.ok, 'error', head.ok ? 'The repository has an initial commit.' : 'The repository has no initial commit.', 'Create the first Git commit before adding this paper to Papilot.');
+        let usesLfs = false;
+        try {
+          usesLfs = fs.readFileSync(path.join(repo, '.gitattributes'), 'utf8').split('\n')
+            .some(line => !line.trimStart().startsWith('#') && /(?:^|\s)filter=lfs(?:\s|$)/.test(line));
+        } catch { /* No attributes file. */ }
+        if (usesLfs) {
+          const lfs = await tool('git-lfs', ['version'], 'Install Git LFS from https://git-lfs.com, run "git lfs install" in the paper folder, then rerun doctor.', 'project.lfs');
+          if (lfs) {
+            const filter = await command(git, ['-C', repo, 'config', '--get', 'filter.lfs.clean']);
+            check('project.lfs-filters', filter.ok, 'error', filter.ok ? 'Git LFS filters are configured for this paper.' : 'This paper stores files with Git LFS, but its filters are not configured.', 'Run "git lfs install" in the paper folder, then rerun doctor.');
+          }
+        }
         let settings = 'the settings.json in the papilot folder of its Git directory';
         try {
           const { register } = await import('tsx/esm/api');

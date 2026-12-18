@@ -429,7 +429,9 @@ export class PaperSync extends EventEmitter {
       const before = stat(this.root, file), data = read(this.root, file), after = stat(this.root, file);
       if (!data || !before || !after) return null;
       // A file as Papilot last wrote or read it needs no wait.
-      const known = this.seen.get(file), steady = before.size === after.size && before.mtimeMs === after.mtimeMs && before.size === data.length;
+      // Stat alone decides steadiness: an LFS-tracked file reads back larger
+      // than its pointer on disk, so sizes need not match the data.
+      const known = this.seen.get(file), steady = before.size === after.size && before.mtimeMs === after.mtimeMs;
       const settled = steady && ((known?.size === after.size && known.mtimeMs === after.mtimeMs) || Date.now() - after.mtimeMs > 150);
       if (settled || attempt >= 20) {
         const text = decode(data);
