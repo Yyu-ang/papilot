@@ -1846,6 +1846,8 @@ progress.pdf-preparing::-moz-progress-bar{background:none}
 .notes-import-status>svg{flex:none;color:var(--green)}
 .notes-import-status>span{flex:1;min-width:0;line-height:1.4}
 .notes-import-status>.icon-button{flex:none}
+.notes-copy-trigger:disabled{opacity:.32;cursor:default;background:transparent}
+.notes-copy-status.failed>svg{color:var(--red)}
 .clear-annotations-backdrop:modal,.clear-annotations-backdrop::backdrop{overscroll-behavior:contain}
 .clear-annotations-backdrop::backdrop{overflow:hidden}
 .clear-annotations-backdrop .delete-dialog p{font-size:13px;line-height:1.6;overflow-wrap:anywhere}

@@ -1142,5 +1142,9 @@
   "Use the conversation’s model and reasoning effort, or the new-task settings if none. An explicit choice applies only to commit messages and is saved in this browser.": "使用当前会话的模型和推理强度；没有会话时使用新任务设置。显式选择仅用于提交信息，并保存在此浏览器中。",
   "Uses Hermes Agent and the model providers configured in it.": "使用 Hermes Agent 及其中已配置的模型提供商。",
   "Where new task working copies go for documents that do not set their own folder. Existing tasks keep the folders they already have.": "未单独设置文件夹的文档，其新任务工作副本的存放位置。已有任务保留当前的文件夹。",
-  "Don't ask": "不再询问"
+  "Don't ask": "不再询问",
+  "Copy all unresolved notes as an AI prompt": "复制全部未解决批注为 AI 提示词",
+  "No notes to copy": "没有可复制的批注",
+  "Copied {n} unresolved note as an AI prompt.": "已复制 {n} 条未解决批注为 AI 提示词。",
+  "Copied {n} unresolved notes as an AI prompt.": "已复制 {n} 条未解决批注为 AI 提示词。"
 }

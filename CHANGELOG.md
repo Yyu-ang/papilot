@@ -2,6 +2,12 @@
 
 Notable changes to Papilot, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Copy notes as an AI prompt**: the note list header copies every unresolved note on the paper to the clipboard as one ready-to-paste prompt — page (or section and source anchor for HTML notes), quoted text, and the note or suggested change — in the interface language.
+
 ## [0.18.0-beta.yu.3] - 2026-12-18
 
 ### Fixed
