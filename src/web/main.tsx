@@ -3887,4 +3887,3 @@ function Root() {
 
 initPwa();
 createRoot(document.getElementById('root')!).render(<StrictMode><ErrorBoundary><Root/></ErrorBoundary></StrictMode>);
-createRoot(document.getElementById('root')!).render(<StrictMode><Root/></StrictMode>);
