@@ -2,11 +2,16 @@
 
 Notable changes to Papilot, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.18.0-beta.yu.2] - 2026-12-18
 
 ### Added
 
 - **Local network access** in **Settings → Papilot Connect**: turn it on to open Papilot from a phone or another computer on the same network, without a Connect account. The settings page lists this computer's network addresses and a one-time pairing code (valid 10 minutes); each device pairs once and stays paired until you revoke it in Settings. The port defaults to 7275 and can be changed. Local network access is off by default, runs beside Papilot Connect, and its settings can only be changed from this computer.
+
+### Fixed
+
+- Papilot Desktop now bundles the pinned latexml-oxide converter, so HTML reading works out of the box without installing anything or setting environment variables.
+- The review server falls back to a random port when its recorded port is refused (for example by a Windows reserved port range), instead of retrying the dead port.
 
 ## [0.18.0-beta.yu.1] - 2026-12-18
 
