@@ -34,6 +34,7 @@ import { resolvePdfDestination } from './pdf-destination.ts';
 import { isFindShortcut, pdfOwnsFind, trackFindScope } from './find-scope.ts';
 import { scopePdfViewerStyles } from './pdf-viewer-styles.ts';
 import info from 'virtual:papilot-info';
+import { clientDiagnosticsOn, reportClientDiagnostic } from './client-diagnostics.ts';
 
 pdfjs.GlobalWorkerOptions.workerSrc = worker;
 const CMapData = cMapData(import.meta.glob<string>('../../node_modules/pdfjs-dist/cmaps/*.bcmap', { eager: true, import: 'default', query: '?url&no-inline' }));
@@ -709,11 +710,13 @@ export const PdfView = forwardRef<PdfHandle, {
       annotationEditorMode: pdfjs.AnnotationEditorType.DISABLE, enableSelectionRendering: false, abortSignal: lifetime.signal };
     const viewer = new PDFViewer(viewerOptions);
     links.setViewer(viewer);
-    // Geometry-only diagnostics (no paper content): a cropped phone reader
+    // Geometry-only diagnostics (no paper content), off unless the server
+    // opted in with PAPILOT_CLIENT_DIAGNOSTICS=1: a cropped phone reader
     // that simulation cannot reproduce reports its real measurements, so the
     // next fix is based on the device's numbers instead of a guess.
     let reported = '';
     const reportGeometry = (event: string) => {
+      if (!clientDiagnosticsOn()) return;
       const page = viewer.pagesCount ? viewer.getPageView(Math.max(0, viewer.currentPageNumber - 1))?.div : undefined;
       const size = (element?: Element | null) => element ? { w: Math.round(element.getBoundingClientRect().width), h: Math.round(element.getBoundingClientRect().height),
         left: Math.round(element.getBoundingClientRect().left), top: Math.round(element.getBoundingClientRect().top) } : null;
@@ -727,7 +730,7 @@ export const PdfView = forwardRef<PdfHandle, {
       const key = JSON.stringify(body);
       if (key === reported) return;
       reported = key;
-      fetch('/api/client-diagnostics', { method: 'POST', headers: { 'content-type': 'application/json' }, body: key, keepalive: true }).catch(() => {});
+      reportClientDiagnostic(body);
     };
     const settle = (event: string) => { applyPageDimensions(viewer); requestAnimationFrame(() => { applyPageDimensions(viewer); requestAnimationFrame(() => reportGeometry(event)); }); };
     bus.on('pagesinit', () => settle('pagesinit'));

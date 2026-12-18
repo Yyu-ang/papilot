@@ -4,6 +4,11 @@ Notable changes to Papilot, newest first. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep the PDF reader working in older Android WebViews (Chrome 117 and similar): shim the newer JavaScript APIs pdf.js 6 calls unguarded (`Promise.withResolvers`, `Iterator`, `URL.parse`, and friends), load pdf.js's legacy build, scope its stylesheet by selector prefix instead of the `@scope` rule those WebViews drop wholesale, and size pages in plain pixels where CSS `round()` is missing, so pages no longer collapse to zero height and note marks stay on their page. A dropped lazy chunk or a slow compile no longer white-screens the app, hashed assets are cached immutably while the app shell is never cached, and phone readers always reopen fit-width instead of a trapped numeric zoom. ([#507](https://github.com/PapilotAI/papilot/pull/507))
+- Make the reader's geometry diagnostics opt-in: reports are sent and accepted only when the server runs with `PAPILOT_CLIENT_DIAGNOSTICS=1`, keep only whitelisted viewport/page measurements under the normal CSRF check, rotate under a size cap, and are readable only from the same computer. ([#507](https://github.com/PapilotAI/papilot/pull/507))
+
 ## [0.18.0] - 2026-12-17
 
 Browse academic publishers inside Papilot Desktop with a **Built-in Browser**, **Academic Readers**, institutional Library PDF import, and webpage element picking; navigate everywhere with the global **Command Palette** (`⌘K` / `Ctrl+K`); unify the workspace under a cohesive design language with custom / VS Code themes, a conversation timeline minimap, and follow-up message **Queue / Steer**; export and round-trip standard ISO 32000 PDF annotations; speed up writing with LaTeX/Typst autocomplete, focus-scoped Chat Search & Annotations, CLI composer history, OpenAlex API keys, a redesigned agent/model picker with **Supervised** permissions, and true 1:1 two-column inline PDF reviews. See the [release notes](docs/releases/0.18.0/release-notes.md) for update instructions.

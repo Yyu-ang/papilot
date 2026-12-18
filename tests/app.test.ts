@@ -68,6 +68,30 @@ test('closing the app ends an open workspace event stream', async () => {
   } finally { controller.abort(); await f.close(); }
 });
 
+test('client diagnostics stay off by default and keep CSRF and local-only reads when enabled', async () => {
+  const payload = { event: 'pagerendered', build: 'test', ua: 'test', inner: [355, 761], visual: null, dpr: 3.5,
+    container: [355, 700], scroll: [0, 0], scale: 0.58, scaleValue: 'page-width', sessionZoom: false,
+    storedZoom: null, crop: [0, 0, 1, 1], page: null, canvas: null, textLayer: null, noteLayer: null, mark: null, tag: null };
+  const off = await fixture();
+  try {
+    assert.equal(off.state.clientDiagnostics, undefined);
+    assert.equal((await off.local.inject({ method: 'POST', url: '/api/client-diagnostics', headers: off.as, payload })).statusCode, 404);
+    assert.equal((await off.local.inject({ url: '/api/client-diagnostics', headers: LOCAL })).statusCode, 404);
+  } finally { await off.close(); }
+  const on = await fixture(undefined, {}, { clientDiagnostics: true });
+  try {
+    assert.equal(on.state.clientDiagnostics, true);
+    // No CSRF token, no report: the route has no csrf opt-out.
+    assert.equal((await on.local.inject({ method: 'POST', url: '/api/client-diagnostics', headers: LOCAL, payload })).statusCode, 403);
+    assert.equal((await on.local.inject({ method: 'POST', url: '/api/client-diagnostics', headers: on.as, payload })).statusCode, 200);
+    const local = await on.local.inject({ url: '/api/client-diagnostics', headers: LOCAL });
+    assert.equal(local.statusCode, 200);
+    assert.equal(local.json().reports.at(-1).build, 'test');
+    const remote = await on.local.inject({ url: '/api/client-diagnostics', headers: { host: 'mini.example.ts.net:8443', 'tailscale-user-login': 'owner@example' } });
+    assert.equal(remote.statusCode, 403);
+  } finally { await on.close(); }
+});
+
 test('changing task pins updates shared state without changing task activity', async () => {
   const f = await fixture();
   try {
