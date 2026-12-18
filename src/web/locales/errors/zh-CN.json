@@ -222,6 +222,7 @@
   "Invalid DPoP htu URL.": "无效的 DPoP htu 地址。",
   "Invalid Pi thread ID.": "Pi 会话 ID 无效。",
   "Invalid agent.": "无效的智能体。",
+  "Invalid anchor precision.": "锚点精度无效。",
   "Invalid annotation batch.": "批注批次无效。",
   "Invalid annotation group.": "无效的批注组。",
   "Invalid annotation outcome.": "批注处理结果无效。",

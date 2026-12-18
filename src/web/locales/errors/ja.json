@@ -222,6 +222,7 @@
   "Invalid DPoP htu URL.": "無効な DPoP htu URL です。",
   "Invalid Pi thread ID.": "Pi スレッド ID が無効です。",
   "Invalid agent.": "無効なエージェントです。",
+  "Invalid anchor precision.": "アンカー精度が無効です。",
   "Invalid annotation batch.": "注釈の一括操作が無効です。",
   "Invalid annotation group.": "無効な注釈グループです。",
   "Invalid annotation outcome.": "注釈の処理結果が無効です。",

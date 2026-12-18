@@ -222,6 +222,7 @@
   "Invalid DPoP htu URL.": "유효하지 않은 DPoP htu URL입니다.",
   "Invalid Pi thread ID.": "Pi 스레드 ID가 올바르지 않습니다.",
   "Invalid agent.": "유효하지 않은 에이전트입니다.",
+  "Invalid anchor precision.": "유효하지 않은 앵커 정밀도입니다.",
   "Invalid annotation batch.": "주석 일괄 작업이 올바르지 않습니다.",
   "Invalid annotation group.": "유효하지 않은 주석 그룹입니다.",
   "Invalid annotation outcome.": "주석 처리 결과가 잘못되었습니다.",

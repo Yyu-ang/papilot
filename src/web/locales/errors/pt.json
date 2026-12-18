@@ -222,6 +222,7 @@
   "Invalid DPoP htu URL.": "URL htu de DPoP inválida.",
   "Invalid Pi thread ID.": "ID de conversa do Pi inválido.",
   "Invalid agent.": "Agente inválido.",
+  "Invalid anchor precision.": "Precisão da âncora inválida.",
   "Invalid annotation batch.": "Lote de anotações inválido.",
   "Invalid annotation group.": "Grupo de anotações inválido.",
   "Invalid annotation outcome.": "Resultado de anotação inválido.",
