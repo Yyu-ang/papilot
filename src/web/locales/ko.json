@@ -2521,5 +2521,6 @@
   "Paired devices": "페어링된 기기",
   "Paired {date}": "{date} 페어링됨",
   "Revoke": "해제",
-  "Revoke all devices": "모든 기기 해제"
+  "Revoke all devices": "모든 기기 해제",
+  "Traffic is plain HTTP, not encrypted. Only turn this on on a network you trust. A paired device has full access to all your workspaces, like this computer.": "트래픽은 암호화되지 않은 일반 HTTP입니다. 신뢰할 수 있는 네트워크에서만 켜세요. 페어링된 기기는 이 컴퓨터와 마찬가지로 모든 작업 공간에 완전히 접근할 수 있습니다."
 }

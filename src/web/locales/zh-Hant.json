@@ -2521,5 +2521,6 @@
   "Paired devices": "已配對裝置",
   "Paired {date}": "{date} 配對",
   "Revoke": "撤銷",
-  "Revoke all devices": "撤銷全部裝置"
+  "Revoke all devices": "撤銷全部裝置",
+  "Traffic is plain HTTP, not encrypted. Only turn this on on a network you trust. A paired device has full access to all your workspaces, like this computer.": "流量為明文 HTTP，未加密。只在可信網路中開啟。已配對裝置擁有全部工作區的完整權限，與這台電腦相同。"
 }

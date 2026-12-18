@@ -2521,5 +2521,6 @@
   "Paired devices": "Parade enheter",
   "Paired {date}": "Parad {date}",
   "Revoke": "Återkalla",
-  "Revoke all devices": "Återkalla alla enheter"
+  "Revoke all devices": "Återkalla alla enheter",
+  "Traffic is plain HTTP, not encrypted. Only turn this on on a network you trust. A paired device has full access to all your workspaces, like this computer.": "Trafiken är okrypterad HTTP. Slå bara på detta på ett nätverk du litar på. En parkopplad enhet har full åtkomst till alla dina arbetsytor, precis som den här datorn."
 }

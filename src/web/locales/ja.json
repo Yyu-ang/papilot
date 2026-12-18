@@ -2521,5 +2521,6 @@
   "Paired devices": "ペアリング済みデバイス",
   "Paired {date}": "{date} にペアリング",
   "Revoke": "取り消す",
-  "Revoke all devices": "すべてのデバイスを取り消す"
+  "Revoke all devices": "すべてのデバイスを取り消す",
+  "Traffic is plain HTTP, not encrypted. Only turn this on on a network you trust. A paired device has full access to all your workspaces, like this computer.": "通信は暗号化されていない平文HTTPです。信頼できるネットワークでのみ有効にしてください。ペアリング済みデバイスは、このコンピューターと同様に、すべてのワークスペースへ完全にアクセスできます。"
 }

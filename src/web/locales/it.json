@@ -2521,5 +2521,6 @@
   "Paired devices": "Dispositivi abbinati",
   "Paired {date}": "Abbinato il {date}",
   "Revoke": "Revoca",
-  "Revoke all devices": "Revoca tutti i dispositivi"
+  "Revoke all devices": "Revoca tutti i dispositivi",
+  "Traffic is plain HTTP, not encrypted. Only turn this on on a network you trust. A paired device has full access to all your workspaces, like this computer.": "Il traffico è HTTP non cifrato. Attivalo solo su una rete di cui ti fidi. Un dispositivo abbinato ha accesso completo a tutti i tuoi spazi di lavoro, come questo computer."
 }

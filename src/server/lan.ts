@@ -26,6 +26,10 @@ export const LAN_COOKIE = 'papilot_lan_session';
 const PAIRING_CODE_TTL_MS = 10 * 60 * 1000;
 const DEVICE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 const MAX_PAIR_FAILURES = 5;
+// A second, global budget: rotating source addresses must not multiply the
+// guesses against a 6-digit code, so failures from every address also count
+// toward one shared lockout.
+const MAX_GLOBAL_PAIR_FAILURES = 10;
 const PAIR_LOCK_MS = 5 * 60 * 1000;
 const MAX_PAIR_BODY_BYTES = 16 * 1024;
 
@@ -56,6 +60,23 @@ export interface LanStatus {
 }
 
 const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
+
+/** Addresses worth showing in Settings: private (RFC 1918), CGNAT/Tailscale
+ *  (100.64.0.0/10) and link-local (169.254.0.0/16). A public address on some
+ *  interface is never listed, so Settings does not invite pairing over the
+ *  internet; the plain-HTTP warning covers the rest. */
+export function isLanAddress(address: string): boolean {
+  const parts = address.split('.');
+  if (parts.length !== 4) return false;
+  const octets = parts.map(part => (/^\d{1,3}$/.test(part) ? Number(part) : NaN));
+  if (octets.some(octet => !Number.isInteger(octet) || octet > 255)) return false;
+  const [a, b] = octets;
+  return a === 10
+    || (a === 172 && b >= 16 && b <= 31)
+    || (a === 192 && b === 168)
+    || (a === 100 && b >= 64 && b <= 127)
+    || (a === 169 && b === 254);
+}
 
 function stripForwardedHeaders(headers: http.IncomingHttpHeaders): http.OutgoingHttpHeaders {
   const out: http.OutgoingHttpHeaders = {};
@@ -131,6 +152,7 @@ export class LanAccess {
   private sockets = new Set<net.Socket>();
   private pairing: { code: string; codeHash: string; expiresAtMs: number } | null = null;
   private failures = new Map<string, { count: number; lockedUntilMs: number }>();
+  private globalFailures = { count: 0, lockedUntilMs: 0 };
   private lastError: string | null = null;
   private lastPersistedSeen = new Map<string, number>();
 
@@ -169,7 +191,7 @@ export class LanAccess {
     const found: string[] = [];
     for (const entries of Object.values(os.networkInterfaces())) {
       for (const entry of entries || []) {
-        if (entry.family === 'IPv4' && !entry.internal && !found.includes(entry.address)) found.push(entry.address);
+        if (entry.family === 'IPv4' && !entry.internal && isLanAddress(entry.address) && !found.includes(entry.address)) found.push(entry.address);
       }
     }
     return found.sort();
@@ -232,7 +254,8 @@ export class LanAccess {
   regeneratePairingCode(): LanStatus {
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
     this.pairing = { code, codeHash: sha256Hex(code), expiresAtMs: Date.now() + PAIRING_CODE_TTL_MS };
-    this.failures.clear();
+    // Deliberately keep the failure counters and any lockout: issuing a new
+    // code must not hand an attacker a fresh guessing budget.
     return this.status();
   }
 
@@ -332,7 +355,7 @@ export class LanAccess {
     }
     const remote = request.socket.remoteAddress || 'unknown';
     const failure = this.failures.get(remote);
-    if (failure && failure.lockedUntilMs > Date.now()) {
+    if ((failure && failure.lockedUntilMs > Date.now()) || this.globalFailures.lockedUntilMs > Date.now()) {
       return this.json(response, 429, { error: 'Too many pairing attempts. Wait a few minutes and try again.' });
     }
     const body = await new Promise<string>((resolve, reject) => {
@@ -359,18 +382,28 @@ export class LanAccess {
     const expected = Buffer.from(pairing?.codeHash || sha256Hex(''));
     const matches = Boolean(pairing) && submitted.length === expected.length && timingSafeEqual(submitted, expected);
     if (!matches) {
-      const count = (failure?.count || 0) + 1;
-      this.failures.set(remote, { count, lockedUntilMs: count >= MAX_PAIR_FAILURES ? Date.now() + PAIR_LOCK_MS : 0 });
-      if (count >= MAX_PAIR_FAILURES) this.failures.set(remote, { count: 0, lockedUntilMs: Date.now() + PAIR_LOCK_MS });
-      return this.json(response, count >= MAX_PAIR_FAILURES ? 429 : 401, {
-        error: count >= MAX_PAIR_FAILURES
+      // Re-read: concurrent attempts may have counted while the body arrived.
+      const count = (this.failures.get(remote)?.count || 0) + 1;
+      const globalCount = this.globalFailures.count + 1;
+      const locked = count >= MAX_PAIR_FAILURES || globalCount >= MAX_GLOBAL_PAIR_FAILURES;
+      this.failures.set(remote, count >= MAX_PAIR_FAILURES
+        ? { count: 0, lockedUntilMs: Date.now() + PAIR_LOCK_MS }
+        : { count, lockedUntilMs: 0 });
+      this.globalFailures = globalCount >= MAX_GLOBAL_PAIR_FAILURES
+        ? { count: 0, lockedUntilMs: Date.now() + PAIR_LOCK_MS }
+        : { count: globalCount, lockedUntilMs: 0 };
+      return this.json(response, locked ? 429 : 401, {
+        error: locked
           ? 'Too many pairing attempts. Wait a few minutes and try again.'
           : pairing ? 'That pairing code is not correct.' : 'The pairing code has expired. Generate a new one in Settings.',
       });
     }
     // One-time code: consumed on success, a new one is generated in Settings.
+    // A correct code also clears the failure budgets; only someone holding
+    // the code can trigger that.
     this.pairing = null;
     this.failures.delete(remote);
+    this.globalFailures = { count: 0, lockedUntilMs: 0 };
     const token = `plan_${randomBytes(32).toString('base64url')}`;
     const now = Date.now();
     this.state.devices = this.state.devices.filter(device => device.expiresAtMs > now);

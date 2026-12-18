@@ -1108,5 +1108,6 @@
   "Paired devices": "已配对设备",
   "Paired {date}": "{date} 配对",
   "Revoke": "撤销",
-  "Revoke all devices": "撤销全部设备"
+  "Revoke all devices": "撤销全部设备",
+  "Traffic is plain HTTP, not encrypted. Only turn this on on a network you trust. A paired device has full access to all your workspaces, like this computer.": "流量为明文 HTTP，未加密。只在可信网络中开启。已配对设备拥有全部工作区的完整权限，与这台电脑相同。"
 }
