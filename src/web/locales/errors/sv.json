@@ -222,6 +222,7 @@
   "Invalid DPoP htu URL.": "Ogiltig DPoP htu-URL.",
   "Invalid Pi thread ID.": "Ogiltigt Pi-tråd-ID.",
   "Invalid agent.": "Ogiltig agent.",
+  "Invalid anchor precision.": "Ogiltig ankarprecision.",
   "Invalid annotation batch.": "Ogiltig grupp av annoteringar.",
   "Invalid annotation group.": "Ogiltig anteckningsgrupp.",
   "Invalid annotation outcome.": "Ogiltigt anteckningsresultat.",
