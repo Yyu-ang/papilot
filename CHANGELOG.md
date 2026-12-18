@@ -2,6 +2,12 @@
 
 Notable changes to Papilot, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.18.0-beta.yu.3] - 2026-12-18
+
+### Fixed
+
+- Privacy and delivery audit fixes: the Android launcher no longer ships a preset server address (and removes the old preset on upgrade), its file-download bridge only answers pages from servers you saved, the launcher is bilingual and can save an address that did not answer the health check; client geometry diagnostics are off unless `PAPILOT_CLIENT_DIAGNOSTICS=1`; local network access shows a plain-HTTP warning, locks pairing globally after repeated wrong codes, lists private addresses only, and is reachable without Connect; Git LFS fetch failures retry after a cooldown and `papilot doctor` sees LFS rules in subfolders; the HTML converter is part of the desktop shell fingerprint; remote MCP project listing no longer sends absolute paths.
+
 ## [0.18.0-beta.yu.2] - 2026-12-18
 
 ### Added

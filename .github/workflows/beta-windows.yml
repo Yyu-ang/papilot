@@ -23,6 +23,7 @@ jobs:
             package-lock.json
             engine/package-lock.json
       - run: npm ci
+      - run: npm run typecheck
       - name: Build Windows installer
         run: npm run desktop:build
       - name: List artifacts

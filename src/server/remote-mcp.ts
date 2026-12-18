@@ -99,7 +99,7 @@ export class RemoteMcpService {
     switch (name) {
       case 'project_list': {
         const projects = session.projectId === '*' ? this.deps.store.projects() : [this.deps.store.project(session.projectId)];
-        return projects.map(project => ({ id: project.id, name: project.name, path: project.path }));
+        return projects.map(project => ({ id: project.id, name: project.name }));
       }
       case 'compile': {
         const project = projectOf(this.deps, session, args.projectId);

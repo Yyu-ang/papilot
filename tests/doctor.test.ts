@@ -715,6 +715,9 @@ test('doctor reports the HTML reading converter and where it came from', async (
     assert.equal(bad.severity, 'warn');
     assert.match(bad.detail, /PAPILOT_LATEXML_OXIDE is set to/);
     assert.match(bad.fix ?? '', /unset it/);
+  } finally { f.cleanup(); }
+});
+
 test('doctor finds Git LFS rules in subfolder attributes and through check-attr', async () => {
   const f = fixture();
   try {
