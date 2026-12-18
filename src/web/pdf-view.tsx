@@ -32,15 +32,16 @@ import { PdfSelectionActions } from './pdf-selection-actions.tsx';
 import { PdfPeek } from './pdf-peek.tsx';
 import { resolvePdfDestination } from './pdf-destination.ts';
 import { isFindShortcut, pdfOwnsFind, trackFindScope } from './find-scope.ts';
+import { scopePdfViewerStyles } from './pdf-viewer-styles.ts';
 import info from 'virtual:papilot-info';
 
 pdfjs.GlobalWorkerOptions.workerSrc = worker;
 const CMapData = cMapData(import.meta.glob<string>('../../node_modules/pdfjs-dist/cmaps/*.bcmap', { eager: true, import: 'default', query: '?url&no-inline' }));
 
-// The pdf.js stylesheet also styles pdf.js's own app (.sidebar, .dialog) and
-// sets a dark color scheme on :root; keep all of it inside the viewer.
+// Keep pdf.js's stylesheet inside the viewer without @scope, which older
+// WebViews drop wholesale (see pdf-viewer-styles.ts).
 const styles = document.createElement('style');
-styles.textContent = `@scope (.pdf-view) {${viewerStyles.replaceAll(':root', ':scope').replace(/color-scheme:\s*light dark;?/g, '')}}`;
+styles.textContent = scopePdfViewerStyles(viewerStyles);
 document.head.append(styles);
 
 export type { PdfTool } from './pdf-tool-rail.tsx';
@@ -60,8 +61,7 @@ export interface Target { page: number; rect: Rect; rects: Rect[]; quote: string
 // A passage the viewer's owner is working on, marked on its page.
 export interface PdfPassage { page: number; marks: Rect[] }
 const unit = (value: number) => Math.min(1, Math.max(0, value));
-// Marks never draw outside their page, whatever a stored rect claims.
-const percent = ([x0, y0, x1, y1]: Rect): React.CSSProperties => { const left = unit(Math.min(x0, x1)), top = unit(Math.min(y0, y1)); return { left: `${left * 100}%`, top: `${top * 100}%`, width: `${(unit(Math.max(x0, x1)) - left) * 100}%`, height: `${(unit(Math.max(y0, y1)) - top) * 100}%` }; };
+const percent = ([x0, y0, x1, y1]: Rect): React.CSSProperties => ({ left: `${x0 * 100}%`, top: `${y0 * 100}%`, width: `${(x1 - x0) * 100}%`, height: `${(y1 - y0) * 100}%` });
 const bounds = (rects: Rect[]): Rect => [Math.min(...rects.map(r => r[0])), Math.min(...rects.map(r => r[1])), Math.max(...rects.map(r => r[2])), Math.max(...rects.map(r => r[3]))];
 const center = (rect: Rect): React.CSSProperties => ({ left: `${(rect[0] + rect[2]) * 50}%`, top: `${(rect[1] + rect[3]) * 50}%` });
 const typing = (target: EventTarget | null) => target instanceof Element && Boolean(target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="combobox"]'));
@@ -690,26 +690,6 @@ export const PdfView = forwardRef<PdfHandle, {
       annotationEditorMode: pdfjs.AnnotationEditorType.DISABLE, enableSelectionRendering: false, abortSignal: lifetime.signal };
     const viewer = new PDFViewer(viewerOptions);
     links.setViewer(viewer);
-    // Phone geometry is hard-clamped, not inferred: whatever state a device
-    // restored (stored zoom, crop, a viewport measured before layout), a
-    // phone-width page wider than its container is forced back to fit-width,
-    // and if pdf.js still renders it wider, scaled down by the exact ratio.
-    // An in-session pinch is the reader's own choice and is left alone.
-    let clamping = false;
-    const phoneWidth = () => pdfEffectiveWidth(box.clientWidth, window.innerWidth, window.visualViewport?.width);
-    const clampPhonePage = () => {
-      const width = phoneWidth();
-      if (clamping || sessionZoom.current || !width || width > PHONE_PDF_MAX_WIDTH || !box.clientWidth || !viewer.pagesCount) return;
-      const page = viewer.getPageView(Math.max(0, viewer.currentPageNumber - 1))?.div;
-      if (!page || page.clientWidth <= box.clientWidth + 2) return;
-      clamping = true;
-      try {
-        if (viewer.currentScaleValue !== 'page-width') viewer.currentScaleValue = 'page-width';
-        const fitted = viewer.getPageView(Math.max(0, viewer.currentPageNumber - 1))?.div;
-        if (fitted && fitted.clientWidth > box.clientWidth + 2 && viewer.currentScale > 0)
-          viewer.currentScaleValue = String(viewer.currentScale * (box.clientWidth - 12) / fitted.clientWidth);
-      } finally { clamping = false; }
-    };
     // Geometry-only diagnostics (no paper content): a cropped phone reader
     // that simulation cannot reproduce reports its real measurements, so the
     // next fix is based on the device's numbers instead of a guess.
@@ -730,7 +710,7 @@ export const PdfView = forwardRef<PdfHandle, {
       reported = key;
       fetch('/api/client-diagnostics', { method: 'POST', headers: { 'content-type': 'application/json' }, body: key, keepalive: true }).catch(() => {});
     };
-    const settle = (event: string) => requestAnimationFrame(() => { clampPhonePage(); requestAnimationFrame(() => { clampPhonePage(); reportGeometry(event); }); });
+    const settle = (event: string) => requestAnimationFrame(() => requestAnimationFrame(() => reportGeometry(event)));
     bus.on('pagesinit', () => settle('pagesinit'));
     bus.on('pagerendered', () => settle('pagerendered'));
     bus.on('scalechanging', () => settle('scalechanging'));
