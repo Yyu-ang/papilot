@@ -16,6 +16,11 @@ it("fingerprints build settings without including unrelated credentials", () => 
   expect(environmentVersion({ PATH: "/bin", TEXINPUTS: "one" })).not.toBe(
     environmentVersion({ PATH: "/bin", TEXINPUTS: "two" }),
   );
+  // Settings changes the app's shared task root; a review server that kept
+  // the old one must be replaced on the next connect.
+  expect(environmentVersion({ PATH: "/bin", PAPILOT_WORKTREES: "one" })).not.toBe(
+    environmentVersion({ PATH: "/bin", PAPILOT_WORKTREES: "two" }),
+  );
 });
 
 it("recognizes repository aliases when probing a running review server", async () => {

@@ -56,8 +56,12 @@ test('an implicit home directory inside the paper uses a sibling and keeps an ac
     fs.symlinkSync(inside, path.join(defaultHome, '.papilot', 'worktrees'), process.platform === 'win32' ? 'junction' : 'dir');
     home.mock.mockImplementation(() => defaultHome);
     assert.equal(loadProject(root).worktrees, fallback);
+    // A shared folder that resolves into the paper is a stored bad value: it
+    // must not keep the paper from opening, so the sibling default is used.
     process.env.PAPILOT_WORKTREES = path.join(defaultHome, '.papilot', 'worktrees');
-    assert.throws(() => loadProject(root), /outside the repository/);
+    const warn = t.mock.method(console, 'warn', () => {});
+    assert.equal(loadProject(root).worktrees, fallback);
+    assert.equal(warn.mock.callCount(), 1);
   } finally {
     if (original === undefined) delete process.env.PAPILOT_WORKTREES;
     else process.env.PAPILOT_WORKTREES = original;

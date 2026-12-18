@@ -1887,7 +1887,9 @@
   },
   "Could not reconnect. Check the server connection and try again.": {
     "revision": "488218bb9a90ed0651ad75748569eb120583cd1042b8a74f4634862f7bbf5fe9",
-    "translation": "e6ad130366d691e9dc2baede4850e3b2a3c5c8bed5ed86c59a93499dc84b18eb"
+    "translation": "e6ad130366d691e9dc2baede4850e3b2a3c5c8bed5ed86c59a93499dc84b18eb",
+    "textHash": "e6ad130366d691e9dc2baede4850e3b2a3c5c8bed5ed86c59a93499dc84b18eb",
+    "model": "gemini-4-argon-medium"
   },
   "Could not refresh the repository.": {
     "revision": "be4784f67a3bf2aadfcdeef27bb6a1ca35ca2c0b6f9d638b2db6a9f7363101db",
@@ -9280,5 +9282,152 @@
     "revision": "2fc9aaba664c08b6d1fa6a49ba671fc55e92f600038734f89433728cf08e8c9b",
     "textHash": "fc04590d09a60d894d1973be6f5528d56d87494c1a51481373f87cee488ad663",
     "model": "manual"
+  },
+  "A relative path is resolved from the repository folder and must stay outside it.": {
+    "model": "",
+    "prompt": "",
+    "textHash": "1059625ca127089f2d92dee09fb2fbe0850ca8ba1b0795660d427f874b94c033",
+    "revision": "713e721f19fb1920c60105bec203e967cc7a9cc789e314593cf1c037f447b1c6"
+  },
+  "A relative path such as ../papilot-worktrees resolves beside each project repository.": {
+    "model": "",
+    "prompt": "",
+    "textHash": "4e4c4d7c58fc4e1b4733f6c4e95840d8af57828a14008a914d06cf7d773ca2e9",
+    "revision": "fdda42d71017e4eb4cae0adb5edfb70895f0ee0dba1267d921113efc9e8d6f8d"
+  },
+  "After you mark text with the magic pen, its wheel offers these notes, clockwise from the top. Each is sent to the agent as the instruction for that text.": {
+    "revision": "63e86327cf5a2fd0cb2fea37fbd0aaaf17eeea299467c81368f3cf591b5a0e21",
+    "textHash": "8631990f1cf28cb5b62f6a0a7e2bc83124d3f47ce990fff35f6df9ea0a89ad3c",
+    "model": "gemini-4-argon-medium"
+  },
+  "Available levels depend on the selected model.": {
+    "revision": "191f399091b9aa9d7663d44e4ea3896f5a0289c95a5750234abfda73b5ceb572",
+    "textHash": "06056527fcefa4623da9ce400a0fce0bb89aeccf610212a421758415e11fff99",
+    "model": "gemini-4-argon-medium"
+  },
+  "Cancel": {
+    "revision": "9a155e7121ae215e7b98b24f225a8c661aec2cfd892181b41c9006a4d4141866",
+    "textHash": "46ad3916f6a0979841df9c4ba6f5310d34434d95024912df97b2eba644d0a60d",
+    "model": "Gemini 4 Carbon (Medium)"
+  },
+  "Check for updates to see the latest version.": {
+    "revision": "f5c2ba185b88664770e6941723161b4be4c80b187403eec23d5ec6ae4ec35e50",
+    "textHash": "6bb483708b813e8b03471d89b8b2401598f01e45717cfc2c16bd0959b7187e0c",
+    "model": "gemini-4-argon-medium"
+  },
+  "Checks citations and names tasks. Automatic uses each agent’s small model.": {
+    "revision": "5b796cfdbaf60448a1a79dc391ccafa988f61eac2264f2e2ebac9cdb553015ba",
+    "textHash": "9c1dfc81f21ae551d8cf3b1ab0ad6deebdb7764c08b55657ed914d54748c1bed",
+    "model": "gemini-4-argon-medium"
+  },
+  "Close agent details": {
+    "revision": "3253fe2458c588e7a6917c1db2a5db39232d3f070bc1b39926269e24cdfa4d9f",
+    "textHash": "e1f1ce03175ab0e67aaa9398d31db394321796897e5376144f891055a8c13bb2",
+    "model": "gemini-4-argon-medium"
+  },
+  "Find and show what each edit changes elsewhere, such as the uses of a macro and renumbered references. Off by default: each edit shows its own lines.": {
+    "revision": "df7b992b8984dc0c7c969ccf20649d382b2a98ec55607a79e73e42cd0ecabc77",
+    "textHash": "eebad74227fad77fa0afb3a8f623d5191d0a3d81e08adbf9fcfe8f2c5b09badd",
+    "model": "gemini-4-argon-medium"
+  },
+  "Get started and make Papilot your own.": {
+    "revision": "e031e291e5da7bc26a6bd7f10afd4e332a19f2f2fb6c175ca4594811bfce4b96",
+    "textHash": "af70a78d385cd06bea07d06b55fb582538b59e510666d89f3e4e8013e2da8f5b",
+    "model": "gemini-4-argon-medium"
+  },
+  "Help improve Papilot with code, docs, and ideas.": {
+    "revision": "9053d4dc180c10d5488736e3e5c16b83ff7efea5c5862d2834ddd0fbed8771e1",
+    "textHash": "19f972a670fa420996637c1ac9cb285e53c8d2d3ac9bff3cf7144a0c8e358369",
+    "model": "gemini-4-argon-medium"
+  },
+  "Match bibliography entries with your Zotero libraries by citation key, DOI or title, and use their PDFs. Zotero is never changed.": {
+    "revision": "4bef185608e7790773d6abd2c6c3d630265aa8f0d94282ed349f16c4272df94a",
+    "textHash": "1c2232dc2f4efa11e23944cd07c98855b93dbf08900242d62e163be0e9a07d76",
+    "model": "gemini-4-argon-medium"
+  },
+  "No workspace activity recorded in this period yet. Token usage, agent runs, review decisions and PDF annotations appear here automatically.": {
+    "revision": "7ea2cc4c0be6088b5b4ef7e8a94be82fdf04d9d1b9d389628690f203ec8dd23b",
+    "textHash": "a20ff6ba9a5fbfc4c5a0520eee6d382279ef00585a5b8f17e1e3162a748af009",
+    "model": "manual"
+  },
+  "Notify me about": {
+    "revision": "16121aa14e34b4b28361a7ef4363615d5369c0a57e9eec453a91659379ce299d",
+    "textHash": "03c0b5f4f6d77d8cf9ca9b8c37d3a2ba737fa6de8e7bed962bf25f81f12c8b18",
+    "model": "gemini-4-argon-medium"
+  },
+  "Number keys pick the same slots. Press one before marking to keep that note on the pen; 0 or Escape lets go.": {
+    "revision": "9fe0c9886e30d442f80d0f4635bbe94630dab5f1aa534892cb53d1869ebd1106",
+    "textHash": "3de92978d7fee1e2256eddbc3b3f944e01546bd9eb2b12ad2fc22b8e43c17671",
+    "model": "gemini-4-argon-medium"
+  },
+  "Papilot keeps this list for you, so your phone and computer offer the same notes.": {
+    "revision": "a4089272b91db65b69ea842f01fb3ec51b3d9a4fe62e5606d7898e2153c9cf27",
+    "textHash": "77f7f353aaa311426081bfb8e013699f9295a1f3def06329ec4a5bd2622aa05c",
+    "model": "gemini-4-argon-medium"
+  },
+  "Read, annotate, and revise your documents with AI, all in one place.": {
+    "revision": "2b31e6e76bc3a1944612d16e1664cf7769bbe9edf9cb150521c203cbe4cf626d",
+    "textHash": "0bc377cf4eec3335fce29f0a2582bec0b4192fb3bda286c45ffbfa6dc2e2359f",
+    "model": "Gemini 4 Carbon (Medium)"
+  },
+  "Ready to check for updates": {
+    "revision": "6ec4797d2d1e74ee8a195e09c908401667e1a4c39e9a45be33c9236b6644d43c",
+    "textHash": "75b3f6079c1529cb10af22b5c3f01d08f9e4e8a35134b8b6c96dea5130fab33d",
+    "model": "gemini-4-argon-medium"
+  },
+  "Report a bug or suggest an improvement.": {
+    "revision": "6ac4bc4ce30c47358c03a9d51287ae118d159ecfe56b8b93dbfca49b9660289e",
+    "textHash": "18748723447767c0571353ed8d012fa0bbdc945d476932c8fd084bc2e010bee1",
+    "model": "gemini-4-argon-medium"
+  },
+  "Reusable instructions for your revisions. Choose a skill from the / menu when starting a task.": {
+    "revision": "40cba08f7b298450edf8d3731ec6955ec1ccbb4184cc7c783c0bdfc9e62dce87",
+    "textHash": "98b8fd068eb05d5f3651fe49b8e287eab67509ca423e83b679a65c8764c60431",
+    "model": "gemini-4-argon-medium"
+  },
+  "See what changed in each release.": {
+    "revision": "b0b3d6bc36a8fbe0a68174dad697caec41e4fdb768a8b3c72674407210d3c892",
+    "textHash": "5b698f3310698739189c0a615d8de020a89167ad6618c680cbe61c6391193504",
+    "model": "gemini-4-argon-medium"
+  },
+  "Show fewer models": {
+    "revision": "01099dc91749710104d1f7f64f4c2ea7f152e152d602e9ee68928f242fb65a4a",
+    "textHash": "e2bffb240528a261d4ef3d358da93fe149dd7a2bafcc34f72cb964003daa849e",
+    "model": "gemini-4-argon-medium"
+  },
+  "Show {n} more models": {
+    "revision": "c754a0aa32c64dff30be651eb8ea5b6c2b3ceff2e551082565f574ce1f4fd74f",
+    "textHash": "9fd59e47d28cc18e7b899889a11ac45f025f5a63a853e745c75c673cd8fe7111",
+    "model": "gemini-4-argon-medium"
+  },
+  "This model uses its own reasoning settings.": {
+    "revision": "ccbf04fcc4ff8b050dc7590238c741f2afeb99d32b73fd308301f9cc6cefaf63",
+    "textHash": "041c7fb025a199c5981dd28065f599bc0c948f3e8763b994cab73e311899683b",
+    "model": "gemini-4-argon-medium"
+  },
+  "Use the conversation’s model and reasoning effort, or the new-task settings if none. An explicit choice applies only to commit messages and is saved in this browser.": {
+    "revision": "c46fa8b26c011aea3f53621dc7761dc61a2d28bf28e8c956990e0958828588c8",
+    "textHash": "2e7baca1dd275e29af9ca1798ce75d8d14e791c13bc026a5f4534024c7645730",
+    "model": "manual"
+  },
+  "Used for new tasks. Saved in this browser.": {
+    "revision": "b83515c96bea2d4c8697ea2c11f2a59c2272e26df241512d6e76e6a0e6705b28",
+    "textHash": "f473f847f2c6b357573e96db6891038fd147014b4344f741dad8efd11f823cbc",
+    "model": "gemini-4-argon-medium"
+  },
+  "Uses the current conversation or new-task settings. Your choice resolves Git conflicts and prepares merge suggestions for tasks that overlap the manuscript.": {
+    "revision": "cc19bbd6cd5676fd6eb9ef6c326a2ea9527f20c958391ea147bd5aee21f34385",
+    "textHash": "60e6e59aa3dd3bf62e014551b69c3bdc87e6964b190f1a829990559c9f6a3248",
+    "model": "gemini-4-argon-medium"
+  },
+  "You are using the latest version on this channel.": {
+    "revision": "ab1d6c3a7ef3da12113fbea289bae31a3dd0b9ef11cd6435483aebc249c424df",
+    "textHash": "bbb14050dddfad55825f01d7b4a8a2e59affaea2f113d35f8e7a3992a1624840",
+    "model": "gemini-4-argon-medium"
+  },
+  "{agent} is working · new instructions run next": {
+    "revision": "534ff687e2dc6e7c0beff2625911170a9e7c2da5c2877dacc4d56e276122cbf4",
+    "textHash": "9b280e3adc2fd56fa150332e239a30d30e98ec472d4f9e12e8a8936d10b669cd",
+    "model": "gemini-4-argon-medium"
   }
 }

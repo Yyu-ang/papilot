@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { beforeEach, afterEach, describe, it, expect } from "vitest";
+import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
 import { Fixture, METHOD, BODY, MAIN } from "./helpers.ts";
 import { cleanPath, merge3Async, within } from "../../src/core/git.ts";
 import { loadProject, detectMain } from "../../src/core/config.ts";
@@ -192,7 +192,7 @@ describe("configuration", () => {
     { engine: "tex" },
     { main: "missing.tex" },
     { source_dir: "other" },
-    { worktrees: "inside" },
+    { worktrees: 5 },
     ...[0, 9, true, "2", 1.5].map((build_workers) => ({ build_workers })),
     { figures: "no" },
     { preload: null },
@@ -201,6 +201,15 @@ describe("configuration", () => {
   ])("rejects invalid settings %j", (settings) => {
     f.write(".git/papilot/settings.json", JSON.stringify(settings));
     expect(() => loadProject(f.root)).toThrow();
+  });
+  it("keeps a paper loadable when its stored worktrees folder is inside the repository", () => {
+    f.write(".git/papilot/settings.json", JSON.stringify({ worktrees: "inside" }));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // The folder a checkout would commit into is replaced, not fatal: a bad
+    // stored value must not keep the paper from opening or compiling.
+    expect(loadProject(f.root).worktrees).toBeTruthy();
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
   it("does not silently ignore malformed JSON", () => {
     f.write(".git/papilot/settings.json", "{broken");
