@@ -29,7 +29,9 @@ let started = false;
 /** Register the shell service worker and capture the install prompt, if the
  *  browser offers either. Failures are silent: neither is load-bearing. */
 export function initPwa() {
-  if (started || isPlayground || typeof window === 'undefined') return;
+  // The desktop app is already installed and serves its own shell; a
+  // service worker there only risks stale-shell and restart surprises.
+  if (started || isPlayground || typeof window === 'undefined' || window.papilotDesktop) return;
   started = true;
   window.addEventListener('beforeinstallprompt', event => {
     // Keep the browser's own mini-infobar away; Settings → About Papilot

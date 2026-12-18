@@ -8,7 +8,7 @@
 //
 // Bump CACHE_VERSION whenever the shell file list below changes; activation
 // deletes every older papilot-shell-* cache.
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
 const CACHE = `papilot-shell-${CACHE_VERSION}`;
 const SHELL = [
   '/',
@@ -49,7 +49,10 @@ self.addEventListener('fetch', event => {
   // The API is live workspace data: never intercept, never cache.
   if (url.pathname.startsWith('/api/')) return;
 
-  if (request.mode === 'navigate') {
+  // Only the app shell's own navigations are ours. Embedded documents such
+  // as the /review/ viewer must load exactly as the server serves them;
+  // intercepting them would also cache their HTML as the shell.
+  if (request.mode === 'navigate' && (url.pathname === '/' || url.pathname === '/index.html')) {
     event.respondWith(
       fetch(request)
         .then(response => {
