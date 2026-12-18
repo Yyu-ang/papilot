@@ -1,10 +1,13 @@
 // Note marks must lay out against their page, not the scroll container.
-// Regression: pdf.js's stylesheet was wrapped in @scope, which Chrome 117
-// WebViews drop wholesale; .page lost position:relative, the note layer
-// took the container as its containing block, and highlights/tags landed
-// offset from the text. This opens the reader at a real phone size
-// (355x761, DPR 3.5) with stored rects and checks the layer, text layer
-// and marks all share the page's box, then clicks a number tag.
+// Regressions on a Chrome 117 WebView: pdf.js's stylesheet was wrapped in
+// @scope (Chrome 118+), so .page lost position:relative and marks laid out
+// against the container; and pdf.js sizes pages with CSS round()
+// (Chrome 125+), so the inline page width/height were dropped and the page
+// collapsed to container width by zero height. This opens the reader at a
+// real phone size (355x761, DPR 3.5) with stored rects, simulating the old
+// WebView by dropping round() dimensions the way its CSSOM does, and checks
+// the page, canvas, text layer, note layer and marks all share one box,
+// then clicks a number tag.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -45,6 +48,19 @@ const notes = [
 ];
 try {
   const context = await browser.newContext({ viewport: { width: 355, height: 761 }, deviceScaleFactor: 3.5, hasTouch: true, isMobile: true, locale: 'en-US' });
+  // Chrome 117 has no CSS round(): CSS.supports reports it missing, and a
+  // width/height containing round() plus var() is accepted by the CSSOM but
+  // invalid at computed-value time, so the property unsets to auto — the
+  // page fills the container width and collapses to zero height.
+  await context.addInitScript(() => {
+    const supports = CSS.supports.bind(CSS);
+    CSS.supports = (...args) => args.join(' ').includes('round(') ? false : supports(...args);
+    for (const property of ['width', 'height']) {
+      Object.defineProperty(CSSStyleDeclaration.prototype, property, { configurable: true, enumerable: true,
+        get() { return this.getPropertyValue(property); },
+        set(value) { this.setProperty(property, String(value).includes('round(') ? 'auto' : value); } });
+    }
+  });
   const page = await context.newPage();
   page.on('pageerror', error => errors.push(error.message));
   const state = { version: 'test', csrf: 'fixture', projects: [{ id: 'paper', name: '1', path: directory }], tasks: [], requests: [], runtime: { connected: true, authenticated: true, models: [] } };
@@ -86,6 +102,10 @@ try {
   const near = (a, b, label) => assert.ok(Math.abs(a - b) <= 2, `${label}: ${a} vs ${b}`);
   assert.equal(g.scoped, false, 'a style element still uses @scope');
   assert.equal(g.pagePosition, 'relative', '.page is not a positioning context');
+  assert.ok(g.page.height > 400, `page height collapsed: ${g.page.height}`);
+  near(g.canvas.height, g.page.height, 'canvas height');
+  near(g.textLayer.height, g.page.height, 'text layer height');
+  assert.ok(Math.abs(g.page.height / g.page.width - 842 / 595) < 0.01, `page aspect ${g.page.width}x${g.page.height}`);
   near(g.noteLayer.left, g.page.left, 'note layer left');
   near(g.noteLayer.top, g.page.top, 'note layer top');
   near(g.noteLayer.width, g.page.width, 'note layer width');
