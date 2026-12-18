@@ -1,6 +1,6 @@
 {
   "name": "papilot-android-shell",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Capacitor shell that loads a remote Papilot server in a WebView. The Papilot frontend itself is not bundled.",
   "scripts": {

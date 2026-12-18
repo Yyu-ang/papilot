@@ -4,6 +4,7 @@ import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -27,6 +28,9 @@ import com.getcapacitor.WebViewListener;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * Thin shell around a remote Papilot server.
@@ -41,6 +45,24 @@ public class MainActivity extends BridgeActivity {
 
     /** Local launcher origin served by Capacitor (see capacitor.config.json). */
     private static final String LAUNCHER_URL = "https://localhost/";
+
+    private static final String PREFS = "papilot_shell";
+    private static final String PREF_SERVER_ORIGINS = "server_origins";
+    /** Refuse absurd bridge payloads instead of decoding them into memory. */
+    private static final int MAX_BASE64_LENGTH = 96 * 1024 * 1024;
+
+    private static boolean zh() {
+        return Locale.getDefault().getLanguage().startsWith("zh");
+    }
+
+    private static String tr(String en, String zhText) {
+        return zh() ? zhText : en;
+    }
+
+    private Set<String> registeredOrigins() {
+        SharedPreferences prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        return new HashSet<>(prefs.getStringSet(PREF_SERVER_ORIGINS, new HashSet<>()));
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -71,7 +93,7 @@ public class MainActivity extends BridgeActivity {
             } else if (url != null && url.startsWith("blob:")) {
                 downloadBlob(webView, url, contentDisposition, mimeType);
             } else {
-                Toast.makeText(this, "This download is not supported in the app", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, tr("This download is not supported in the app", "应用内不支持这种下载"), Toast.LENGTH_LONG).show();
             }
         });
 
@@ -86,10 +108,10 @@ public class MainActivity extends BridgeActivity {
                     }
                     new AlertDialog.Builder(MainActivity.this)
                         .setTitle("Papilot")
-                        .setMessage("Leave Papilot, or connect to a different server?")
-                        .setPositiveButton("Exit", (dialog, which) -> finish())
-                        .setNeutralButton("Change server", (dialog, which) -> webView.loadUrl(LAUNCHER_URL))
-                        .setNegativeButton("Cancel", null)
+                        .setMessage(tr("Leave Papilot, or connect to a different server?", "退出 Papilot，还是换一台服务器连接？"))
+                        .setPositiveButton(tr("Exit", "退出"), (dialog, which) -> finish())
+                        .setNeutralButton(tr("Change server", "换服务器"), (dialog, which) -> webView.loadUrl(LAUNCHER_URL))
+                        .setNegativeButton(tr("Cancel", "取消"), null)
                         .show();
                 }
             }
@@ -124,7 +146,7 @@ public class MainActivity extends BridgeActivity {
         request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
         DownloadManager manager = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
         manager.enqueue(request);
-        Toast.makeText(this, "Downloading " + fileName, Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, tr("Downloading ", "正在下载 ") + fileName, Toast.LENGTH_SHORT).show();
     }
 
     /** blob: URLs only exist inside the page, so read the blob there and hand the bytes back. */
@@ -147,9 +169,49 @@ public class MainActivity extends BridgeActivity {
 
     public class BlobDownloadBridge {
 
+        /**
+         * Called by the launcher page for each server the user saved there.
+         * Registration is accepted only while the launcher itself is showing,
+         * so a remote page cannot register its own origin and then use the
+         * download bridge.
+         */
+        @JavascriptInterface
+        public void registerServer(String url) {
+            String origin = ServerOrigins.originOf(url);
+            if (origin == null) return;
+            runOnUiThread(() -> {
+                WebView webView = getBridge().getWebView();
+                if (!ServerOrigins.isLauncher(webView.getUrl())) return;
+                Set<String> origins = registeredOrigins();
+                if (origins.add(origin)) {
+                    getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .edit()
+                        .putStringSet(PREF_SERVER_ORIGINS, origins)
+                        .apply();
+                }
+            });
+        }
+
         @JavascriptInterface
         public void saveBase64File(String fileName, String mimeType, String base64) {
             runOnUiThread(() -> {
+                WebView webView = getBridge().getWebView();
+                if (!ServerOrigins.isRegisteredServer(webView.getUrl(), registeredOrigins())) {
+                    Toast.makeText(
+                        MainActivity.this,
+                        tr("Download blocked: unrecognized server", "已拦截下载：不是已保存的服务器"),
+                        Toast.LENGTH_LONG
+                    ).show();
+                    return;
+                }
+                if (base64 == null || base64.length() > MAX_BASE64_LENGTH) {
+                    Toast.makeText(
+                        MainActivity.this,
+                        tr("Download failed: file too large", "下载失败：文件过大"),
+                        Toast.LENGTH_LONG
+                    ).show();
+                    return;
+                }
                 try {
                     byte[] bytes = Base64.decode(base64, Base64.DEFAULT);
                     String safeName = new File(fileName == null || fileName.isEmpty() ? "papilot-download" : fileName).getName();
@@ -172,16 +234,28 @@ public class MainActivity extends BridgeActivity {
                             out.write(bytes);
                         }
                     }
-                    Toast.makeText(MainActivity.this, "Downloaded " + safeName, Toast.LENGTH_SHORT).show();
+                    Toast.makeText(MainActivity.this, tr("Downloaded ", "已下载 ") + safeName, Toast.LENGTH_SHORT).show();
                 } catch (Exception e) {
-                    Toast.makeText(MainActivity.this, "Download failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                    Toast.makeText(
+                        MainActivity.this,
+                        tr("Download failed: ", "下载失败：") + e.getMessage(),
+                        Toast.LENGTH_LONG
+                    ).show();
                 }
             });
         }
 
         @JavascriptInterface
         public void downloadFailed(String message) {
-            runOnUiThread(() -> Toast.makeText(MainActivity.this, "Download failed: " + message, Toast.LENGTH_LONG).show());
+            runOnUiThread(() -> {
+                WebView webView = getBridge().getWebView();
+                if (!ServerOrigins.isRegisteredServer(webView.getUrl(), registeredOrigins())) return;
+                Toast.makeText(
+                    MainActivity.this,
+                    tr("Download failed: ", "下载失败：") + message,
+                    Toast.LENGTH_LONG
+                ).show();
+            });
         }
     }
 }

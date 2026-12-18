@@ -3,8 +3,12 @@
 A Capacitor shell that loads a remote Papilot server in a fullscreen Android
 WebView. The Papilot frontend is **not** bundled into the APK: the only web
 assets in the app are the launcher page in `www/`, where the user enters the
-server address (prefilled with `http://192.168.1.20:7275`, remembered in
-`localStorage`, auto-connected on later launches). Everything after that is
+server address (for example `http://192.168.1.20:7275` on a private
+network; remembered in `localStorage`, auto-connected on later launches).
+No server is prefilled: the list starts empty and only holds addresses the
+user added. The launcher follows the system language (Chinese or English),
+and a server can be saved even when its health check fails (it may simply
+be off, or unreachable from the current network). Everything after that is
 served by the Papilot server itself, so server updates need no new APK.
 
 Layout:
@@ -12,8 +16,12 @@ Layout:
 - `../android/` — the Capacitor Android project (`ai.papilot.app`, minSdk 26).
   `MainActivity` adds fullscreen, the back key (WebView history, then an
   exit / change-server dialog), and downloads (http/https via
-  `DownloadManager`, `blob:` via a small JS bridge). File picking comes from
-  Capacitor's `BridgeWebChromeClient`.
+  `DownloadManager`, `blob:` via a small JS bridge). The bridge only honours
+  calls while the WebView shows a server the user saved in the launcher
+  (the launcher registers those origins; remote pages cannot register
+  themselves), so other pages the WebView may navigate to cannot write
+  files through it. File picking comes from Capacitor's
+  `BridgeWebChromeClient`.
 - `../capacitor.config.json` — app id/name, `webDir`, cleartext and
   `allowNavigation: ["*"]` so the WebView may navigate to the user's server
   (private-network http or a Connect https address) instead of handing the
@@ -24,7 +32,25 @@ Layout:
   `android/capacitor.settings.gradle` points into `android-shell/node_modules`,
   so install here before building.
 
-## Build (debug APK)
+## Build in CI / distribution
+
+`.github/workflows/android.yml` (Actions → Android → Run workflow) builds
+the APK on a GitHub runner and uploads it as the `papilot-android-apk`
+workflow artifact; it does not publish a release. For a distributable APK,
+set the repository secrets `PAPILOT_KEYSTORE_BASE64` (the fixed keystore,
+base64-encoded), `PAPILOT_KEYSTORE_PASSWORD`, and optionally
+`PAPILOT_KEY_ALIAS`; the workflow then signs with that key. Without the
+secrets it falls back to the runner's debug key — usable as a smoke test,
+but its signature changes per runner, so never distribute that build:
+Android refuses to install it over a previous version. Download the
+artifact from the workflow run and share the APK file directly (sideload);
+there is no store listing.
+
+The app version lives in two places that must stay in sync:
+`android-shell/package.json` (`version`) and `android/app/build.gradle`
+(`versionName`, with `versionCode` bumped for every distributed build).
+
+## Build locally (debug APK)
 
 Requires JDK 21 and the Android SDK (platform 37.0, build-tools 37.0.0):
 

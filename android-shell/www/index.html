@@ -161,48 +161,48 @@
     <img src="icon.png" alt="Papilot">
     <div>
       <h1>Papilot</h1>
-      <p>在手机上读论文、批注、派 agent 改稿</p>
+      <p data-i18n="brandSub">在手机上读论文、批注、派 agent 改稿</p>
     </div>
-    <span class="chip">安卓版</span>
+    <span class="chip" data-i18n="chip">安卓版</span>
   </header>
 
   <div class="section-head">
-    <h2>我的服务器</h2><span id="count"></span>
+    <h2 data-i18n="myServers">我的服务器</h2><span id="count"></span>
     <div class="spacer"></div>
-    <button class="link-btn" id="refresh" type="button">刷新状态</button>
+    <button class="link-btn" id="refresh" type="button" data-i18n="refresh">刷新状态</button>
   </div>
   <section id="servers" aria-label="服务器列表"></section>
 
   <button class="btn ghost" id="add-toggle" type="button" style="min-height:54px;border:1px solid var(--line);background:var(--bg)">
     <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-    添加服务器
+    <span data-i18n="addServer">添加服务器</span>
   </button>
 
   <section class="panel" id="add-panel" hidden>
     <h3 id="form-title">添加服务器</h3>
-    <p class="hint">填 Papilot 服务的地址。专网地址要先连上专网；Connect 地址以 https 开头。</p>
-    <label for="f-name">名称</label>
-    <input id="f-name" type="text" placeholder="例如：办公机" autocomplete="off">
-    <label for="f-url">地址</label>
+    <p class="hint" data-i18n="formHint">填 Papilot 服务的地址。局域网地址要先连上同一网络；Connect 地址以 https 开头。</p>
+    <label for="f-name" data-i18n="name">名称</label>
+    <input id="f-name" type="text" placeholder="例如：家里电脑" data-i18n-ph="namePh" autocomplete="off">
+    <label for="f-url" data-i18n="address">地址</label>
     <input id="f-url" class="mono" type="url" inputmode="url" autocomplete="url"
            autocapitalize="none" spellcheck="false" placeholder="192.168.1.20:7275">
     <div class="result" id="test-result" role="status"></div>
     <div class="row">
-      <button class="btn ghost" id="test-btn" type="button">测试连接</button>
+      <button class="btn ghost" id="test-btn" type="button" data-i18n="test">测试连接</button>
       <button class="btn primary" id="save-btn" type="button" disabled>保存并连接</button>
     </div>
     <div class="row" style="margin-top:10px">
-      <button class="btn ghost" id="cancel-btn" type="button">取消</button>
-      <button class="btn danger" id="delete-btn" type="button" hidden>删除这台服务器</button>
+      <button class="btn ghost" id="cancel-btn" type="button" data-i18n="cancel">取消</button>
+      <button class="btn danger" id="delete-btn" type="button" hidden data-i18n="deleteServer">删除这台服务器</button>
     </div>
   </section>
 
   <footer>
-    <span id="version">Papilot 安卓版</span>
+    <span id="version" data-i18n="version">Papilot 安卓版</span>
     <div class="spacer"></div>
     <button id="reset" type="button">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
-      清除数据重置
+      <span data-i18n="reset">清除数据重置</span>
     </button>
   </footer>
 </main>
@@ -217,8 +217,9 @@
   <div class="bar" id="ov-bar"><i></i></div>
   <div class="small" id="ov-msg">正在打开你的论文工作区…</div>
   <div class="row">
-    <button class="btn ghost" id="ov-cancel" type="button">取消</button>
-    <button class="btn primary" id="ov-retry" type="button" hidden>重试</button>
+    <button class="btn ghost" id="ov-cancel" type="button" data-i18n="cancel">取消</button>
+    <button class="btn ghost" id="ov-open" type="button" hidden data-i18n="openAnyway">仍然打开</button>
+    <button class="btn primary" id="ov-retry" type="button" hidden data-i18n="retry">重试</button>
   </div>
 </div>
 
@@ -227,26 +228,118 @@
   'use strict';
   var KEY = 'papilot.servers.v1';
   var OLD_KEY = 'papilot.serverUrl';
-  var PRESET = { id: 'preset-office', name: '办公机（专网）', url: 'http://192.168.1.20:7275', lastUsed: 0, preset: true };
   var $ = function (id) { return document.getElementById(id); };
+  var STRINGS = {
+    zh: {
+      brandSub: '在手机上读论文、批注、派 agent 改稿', chip: '安卓版',
+      myServers: '我的服务器', refresh: '刷新状态', addServer: '添加服务器',
+      editServer: '编辑服务器',
+      formHint: '填 Papilot 服务的地址。局域网地址要先连上同一网络；Connect 地址以 https 开头。',
+      name: '名称', namePh: '例如：家里电脑', address: '地址', test: '测试连接',
+      saveConnect: '保存并连接', save: '保存', saveAnyway: '仍然保存', cancel: '取消',
+      deleteServer: '删除这台服务器', version: 'Papilot 安卓版', reset: '清除数据重置',
+      retry: '重试', openAnyway: '仍然打开', count: '{n} 台',
+      empty: '还没有服务器<br>点下方「添加服务器」，填电脑上 Papilot 的地址',
+      checking: '检测中…', online: '在线', offline: '连不上',
+      connectAria: '连接 {name}', editAria: '编辑', myServer: '我的服务器',
+      never: '尚未连接', justNow: '刚刚连接过', minAgo: '{n} 分钟前连接',
+      hourAgo: '{n} 小时前连接', dayAgo: '{n} 天前连接',
+      badAddr: '地址格式不对',
+      badAddrDetail: '例如 192.168.1.20:7275，或 https://… 的 Connect 地址。',
+      testing: '正在测试连接…', testOk: '连接成功',
+      testOkDetail: 'Papilot v{v} · 延迟 {ms}ms，可以保存了。',
+      testFail: '连不上这台服务器',
+      testFailAnyway: '可以点「仍然保存」先存下，之后再连。',
+      reasonTimeout: '连接超时。检查电脑是否开机、Papilot 是否在运行，局域网地址要先连上同一网络。',
+      reasonRefused: '连接被拒绝。地址或端口可能不对，或 Papilot 服务没启动。',
+      reasonNotPapilot: '这个地址有服务响应，但不是 Papilot。请核对地址。',
+      reasonHttp: '服务返回了错误（HTTP {status}）。请核对地址。',
+      reasonFail: '连接失败，请核对地址后重试。',
+      connecting: '正在连接「{name}」', confirming: '正在确认服务在线…',
+      connected: '已连上 Papilot v{v}，正在打开工作区…',
+      connectFail: '连不上「{name}」',
+      autoMsg: '马上打开上次的工作区，点取消可换服务器。',
+      resetConfirm: '清除已保存的服务器和缓存，恢复到初始状态？'
+    },
+    en: {
+      brandSub: 'Read, annotate and revise papers on your phone', chip: 'Android',
+      myServers: 'My servers', refresh: 'Refresh', addServer: 'Add server',
+      editServer: 'Edit server',
+      formHint: 'Enter the address of your Papilot server. A LAN address needs this phone on the same network; Connect addresses start with https.',
+      name: 'Name', namePh: 'e.g. Home PC', address: 'Address', test: 'Test connection',
+      saveConnect: 'Save and connect', save: 'Save', saveAnyway: 'Save anyway', cancel: 'Cancel',
+      deleteServer: 'Delete this server', version: 'Papilot for Android', reset: 'Reset saved data',
+      retry: 'Retry', openAnyway: 'Open anyway', count: '{n}',
+      empty: 'No servers yet<br>Tap “Add server” below and enter the Papilot address from your computer',
+      checking: 'Checking…', online: 'Online', offline: 'Unreachable',
+      connectAria: 'Connect to {name}', editAria: 'Edit', myServer: 'My server',
+      never: 'Never connected', justNow: 'Connected just now', minAgo: 'Connected {n} min ago',
+      hourAgo: 'Connected {n} h ago', dayAgo: 'Connected {n} d ago',
+      badAddr: 'That address does not look right',
+      badAddrDetail: 'For example 192.168.1.20:7275, or an https:// Connect address.',
+      testing: 'Testing connection…', testOk: 'Connection works',
+      testOkDetail: 'Papilot v{v} · {ms} ms. You can save it now.',
+      testFail: 'Cannot reach this server',
+      testFailAnyway: 'You can still tap “Save anyway” and connect later.',
+      reasonTimeout: 'Connection timed out. Check that the computer is on, Papilot is running, and this phone is on the same network for a LAN address.',
+      reasonRefused: 'Connection refused. The address or port may be wrong, or Papilot is not running.',
+      reasonNotPapilot: 'Something answered at that address, but it is not Papilot. Check the address.',
+      reasonHttp: 'The server returned an error (HTTP {status}). Check the address.',
+      reasonFail: 'Connection failed. Check the address and try again.',
+      connecting: 'Connecting to “{name}”', confirming: 'Checking the server is online…',
+      connected: 'Connected to Papilot v{v}, opening your workspace…',
+      connectFail: 'Cannot reach “{name}”',
+      autoMsg: 'Opening your last workspace; tap Cancel to switch servers.',
+      resetConfirm: 'Clear saved servers and cache, back to a fresh start?'
+    }
+  };
+  var lang = ((navigator.language || 'en').toLowerCase().indexOf('zh') === 0) ? 'zh' : 'en';
+  var t = STRINGS[lang];
+  document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+  function fmt(template, values) {
+    return template.replace(/\{(\w+)\}/g, function (m, key) {
+      return values && values[key] != null ? values[key] : m;
+    });
+  }
+  document.querySelectorAll('[data-i18n]').forEach(function (el) {
+    if (t[el.getAttribute('data-i18n')]) el.textContent = t[el.getAttribute('data-i18n')];
+  });
+  document.querySelectorAll('[data-i18n-ph]').forEach(function (el) {
+    if (t[el.getAttribute('data-i18n-ph')]) el.placeholder = t[el.getAttribute('data-i18n-ph')];
+  });
   var serversEl = $('servers'), addPanel = $('add-panel'), resultEl = $('test-result');
-  var editingId = null, testedUrl = '', connecting = null, autoTimer = null;
+  var editingId = null, testedUrl = '', failedUrl = '', connecting = null, autoTimer = null;
 
   function load() {
     try {
       var raw = localStorage.getItem(KEY);
-      if (raw) return JSON.parse(raw);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        // Earlier builds shipped a prefilled server; drop that entry so
+        // only servers the user added themselves remain.
+        var kept = parsed.filter(function (srv) { return srv.id !== 'preset-office'; });
+        if (kept.length !== parsed.length) {
+          var dropped = parsed.filter(function (srv) { return srv.id === 'preset-office'; })[0];
+          if (dropped && localStorage.getItem(OLD_KEY) === dropped.url) localStorage.removeItem(OLD_KEY);
+          save(kept);
+        }
+        return kept;
+      }
     } catch (e) { /* fall through */ }
-    var list = [Object.assign({}, PRESET)];
+    var list = [];
     try {
       var old = localStorage.getItem(OLD_KEY);
-      if (old && old !== PRESET.url) list.unshift({ id: 'migrated', name: '我的服务器', url: old, lastUsed: Date.now() });
-      else if (old) list[0].lastUsed = Date.now();
+      if (old) list.push({ id: 'migrated', name: t.myServer, url: old, lastUsed: Date.now() });
     } catch (e) { /* ignore */ }
     save(list);
     return list;
   }
   function save(list) { try { localStorage.setItem(KEY, JSON.stringify(list)); } catch (e) { /* ignore */ } }
+  function register(srv) {
+    try {
+      if (window.PapilotShell && PapilotShell.registerServer) PapilotShell.registerServer(srv.url);
+    } catch (e) { /* not running in the Android shell */ }
+  }
   var servers = load();
 
   function normalize(raw) {
@@ -260,12 +353,12 @@
     } catch (e) { return ''; }
   }
   function ago(ts) {
-    if (!ts) return '尚未连接';
+    if (!ts) return t.never;
     var s = Math.floor((Date.now() - ts) / 1000);
-    if (s < 60) return '刚刚连接过';
-    if (s < 3600) return Math.floor(s / 60) + ' 分钟前连接';
-    if (s < 86400) return Math.floor(s / 3600) + ' 小时前连接';
-    return Math.floor(s / 86400) + ' 天前连接';
+    if (s < 60) return t.justNow;
+    if (s < 3600) return fmt(t.minAgo, { n: Math.floor(s / 60) });
+    if (s < 86400) return fmt(t.hourAgo, { n: Math.floor(s / 3600) });
+    return fmt(t.dayAgo, { n: Math.floor(s / 86400) });
   }
   var ICONS = {
     server: '<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>',
@@ -277,11 +370,11 @@
   };
 
   function render() {
-    $('count').textContent = servers.length ? servers.length + ' 台' : '';
+    $('count').textContent = servers.length ? fmt(t.count, { n: servers.length }) : '';
+    servers.forEach(register);
     serversEl.innerHTML = '';
     if (!servers.length) {
-      serversEl.innerHTML = '<div class="empty">' + ICONS.empty +
-        '还没有服务器<br>点下方「添加服务器」，填电脑上 Papilot 的地址</div>';
+      serversEl.innerHTML = '<div class="empty">' + ICONS.empty + t.empty + '</div>';
       return;
     }
     servers.slice().sort(function (a, b) { return (b.lastUsed || 0) - (a.lastUsed || 0); })
@@ -290,14 +383,14 @@
         card.className = 'card';
         card.style.animationDelay = (i * 60) + 'ms';
         card.setAttribute('role', 'button');
-        card.setAttribute('aria-label', '连接 ' + srv.name);
+        card.setAttribute('aria-label', fmt(t.connectAria, { name: srv.name }));
         card.innerHTML =
           '<div class="avatar">' + ICONS.server + '</div>' +
           '<div class="meta"><div class="name"><span class="dot checking" data-dot></span>' +
-          '<span data-name></span>' + (srv.preset ? '<span class="tag">预置</span>' : '') + '</div>' +
+          '<span data-name></span>' + '</div>' +
           '<div class="addr"></div>' +
-          '<div class="sub"><span data-state>检测中…</span><span>·</span><span>' + ago(srv.lastUsed) + '</span></div></div>' +
-          '<button class="icon-btn" type="button" aria-label="编辑">' + ICONS.edit + '</button>' + ICONS.chev;
+          '<div class="sub"><span data-state>' + t.checking + '</span><span>·</span><span>' + ago(srv.lastUsed) + '</span></div></div>' +
+          '<button class="icon-btn" type="button" aria-label="' + t.editAria + '">' + ICONS.edit + '</button>' + ICONS.chev;
         card.querySelector('[data-name]').textContent = srv.name;
         card.querySelector('.addr').textContent = srv.url.replace(/^https?:\/\//, '');
         card.addEventListener('click', function () { connect(srv); });
@@ -322,10 +415,10 @@
       if (!dot) return;
       if (r.ok) {
         dot.className = 'dot on';
-        state.textContent = '在线 · v' + r.version + ' · ' + r.ms + 'ms';
+        state.textContent = t.online + ' · v' + r.version + ' · ' + r.ms + 'ms';
       } else {
         dot.className = 'dot off';
-        state.textContent = '连不上';
+        state.textContent = t.offline;
       }
     });
   }
@@ -349,23 +442,23 @@
       });
   }
   function reasonText(r, url) {
-    if (r.reason === 'timeout') return '连接超时。检查电脑是否开机、Papilot 是否在运行，专网地址要先连上专网。';
-    if (r.reason === 'refused') return '连接被拒绝。地址或端口可能不对，或 Papilot 服务没启动。';
-    if (r.reason === 'not-papilot') return '这个地址有服务响应，但不是 Papilot。请核对地址。';
-    if (r.reason === 'http') return '服务返回了错误（HTTP ' + r.status + '）。请核对地址。';
-    return '连接失败，请核对地址后重试。';
+    if (r.reason === 'timeout') return t.reasonTimeout;
+    if (r.reason === 'refused') return t.reasonRefused;
+    if (r.reason === 'not-papilot') return t.reasonNotPapilot;
+    if (r.reason === 'http') return fmt(t.reasonHttp, { status: r.status });
+    return t.reasonFail;
   }
 
   /* ---- add / edit form ---- */
   function openForm(srv) {
     editingId = srv ? srv.id : null;
-    testedUrl = '';
-    $('form-title').textContent = srv ? '编辑服务器' : '添加服务器';
+    testedUrl = ''; failedUrl = '';
+    $('form-title').textContent = srv ? t.editServer : t.addServer;
     $('f-name').value = srv ? srv.name : '';
     $('f-url').value = srv ? srv.url : '';
     $('delete-btn').hidden = !srv;
     $('save-btn').disabled = true;
-    $('save-btn').textContent = srv ? '保存' : '保存并连接';
+    $('save-btn').textContent = srv ? t.save : t.saveConnect;
     resultEl.className = 'result'; resultEl.innerHTML = '';
     addPanel.hidden = false;
     addPanel.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -378,40 +471,49 @@
   $('cancel-btn').addEventListener('click', closeForm);
   ['f-name', 'f-url'].forEach(function (id) {
     $(id).addEventListener('input', function () {
-      if (normalize($('f-url').value) !== testedUrl) $('save-btn').disabled = true;
+      var current = normalize($('f-url').value);
+      if (current !== testedUrl && current !== failedUrl) {
+        $('save-btn').disabled = true;
+        $('save-btn').textContent = editingId ? t.save : t.saveConnect;
+      }
     });
   });
   $('test-btn').addEventListener('click', function () {
     var url = normalize($('f-url').value);
     if (!url) {
       resultEl.className = 'result err show';
-      resultEl.innerHTML = ICONS.bad + '<div><b>地址格式不对</b><span class="detail">例如 192.168.1.20:7275，或 https://… 的 Connect 地址。</span></div>';
+      resultEl.innerHTML = ICONS.bad + '<div><b>' + t.badAddr + '</b><span class="detail">' + t.badAddrDetail + '</span></div>';
       return;
     }
     $('f-url').value = url;
     resultEl.className = 'result busy show';
-    resultEl.innerHTML = '<div class="spin"></div><div><b>正在测试连接…</b><span class="detail">' + url + '</span></div>';
+    resultEl.innerHTML = '<div class="spin"></div><div><b>' + t.testing + '</b><span class="detail">' + url + '</span></div>';
     $('test-btn').disabled = true;
     checkHealth(url, 8000).then(function (r) {
       $('test-btn').disabled = false;
       if (r.ok) {
-        testedUrl = url;
+        testedUrl = url; failedUrl = '';
         $('save-btn').disabled = false;
+        $('save-btn').textContent = editingId ? t.save : t.saveConnect;
         resultEl.className = 'result ok show';
-        resultEl.innerHTML = ICONS.ok + '<div><b>连接成功</b><span class="detail">Papilot v' +
-          r.version + ' · 延迟 ' + r.ms + 'ms，可以保存了。</span></div>';
+        resultEl.innerHTML = ICONS.ok + '<div><b>' + t.testOk + '</b><span class="detail">' +
+          fmt(t.testOkDetail, { v: r.version, ms: r.ms }) + '</span></div>';
       } else {
-        testedUrl = '';
-        $('save-btn').disabled = true;
+        // A failed probe must not block saving: the server may simply be
+        // off right now, or unreachable from this network.
+        testedUrl = ''; failedUrl = url;
+        $('save-btn').disabled = false;
+        $('save-btn').textContent = t.saveAnyway;
         resultEl.className = 'result err show';
-        resultEl.innerHTML = ICONS.bad + '<div><b>连不上这台服务器</b><span class="detail">' +
-          reasonText(r, url) + '</span></div>';
+        resultEl.innerHTML = ICONS.bad + '<div><b>' + t.testFail + '</b><span class="detail">' +
+          reasonText(r, url) + ' ' + t.testFailAnyway + '</span></div>';
       }
     });
   });
   $('save-btn').addEventListener('click', function () {
     var url = normalize($('f-url').value);
-    if (!url || url !== testedUrl) return;
+    if (!url || (url !== testedUrl && url !== failedUrl)) return;
+    var verified = url === testedUrl;
     var name = $('f-name').value.trim() || url.replace(/^https?:\/\//, '');
     var srv;
     if (editingId) {
@@ -423,8 +525,9 @@
       else { srv = { id: 's' + Date.now(), name: name, url: url, lastUsed: 0 }; servers.push(srv); }
     }
     save(servers);
+    if (srv) register(srv);
     closeForm(); render();
-    if (srv) connect(srv);
+    if (srv && verified) connect(srv);
   });
   $('delete-btn').addEventListener('click', function () {
     servers = servers.filter(function (s) { return s.id !== editingId; });
@@ -437,27 +540,19 @@
     clearTimeout(autoTimer);
     $('overlay').className = 'show';
     $('ov-icon').hidden = false; $('ov-err').hidden = true;
-    $('ov-bar').hidden = false; $('ov-retry').hidden = true;
-    $('ov-title').textContent = '正在连接「' + srv.name + '」';
+    $('ov-bar').hidden = false; $('ov-retry').hidden = true; $('ov-open').hidden = true;
+    $('ov-title').textContent = fmt(t.connecting, { name: srv.name });
     $('ov-addr').textContent = srv.url;
-    $('ov-msg').textContent = '正在确认服务在线…';
+    $('ov-msg').textContent = t.confirming;
     checkHealth(srv.url, 9000).then(function (r) {
       if (connecting !== srv) return;
       if (r.ok) {
-        srv.lastUsed = Date.now(); save(servers);
-        try { localStorage.setItem(OLD_KEY, srv.url); sessionStorage.setItem(OLD_KEY + '.launched', '1'); } catch (e) { /* ignore */ }
-        $('ov-msg').textContent = '已连上 Papilot v' + r.version + '，正在打开工作区…';
-        setTimeout(function () {
-          // Cache-bust the shell navigation: a WebView that cached an older
-          // index.html would keep loading that build's assets after a server
-          // update, however fresh the server is.
-          var sep = srv.url.indexOf('?') >= 0 ? '&' : '?';
-          window.location.href = srv.url + sep + 'papilot_launch=' + Date.now();
-        }, 350);
+        $('ov-msg').textContent = fmt(t.connected, { v: r.version });
+        setTimeout(function () { navigate(srv); }, 350);
       } else {
         $('ov-icon').hidden = true; $('ov-err').hidden = false; $('ov-bar').hidden = true;
-        $('ov-retry').hidden = false;
-        $('ov-title').textContent = '连不上「' + srv.name + '」';
+        $('ov-retry').hidden = false; $('ov-open').hidden = false;
+        $('ov-title').textContent = fmt(t.connectFail, { name: srv.name });
         $('ov-msg').textContent = reasonText(r, srv.url);
       }
     });
@@ -468,9 +563,19 @@
     render();
   });
   $('ov-retry').addEventListener('click', function () { if (connecting) connect(connecting); });
+  function navigate(srv) {
+    srv.lastUsed = Date.now(); save(servers); register(srv);
+    try { localStorage.setItem(OLD_KEY, srv.url); sessionStorage.setItem(OLD_KEY + '.launched', '1'); } catch (e) { /* ignore */ }
+    // Cache-bust the shell navigation: a WebView that cached an older
+    // index.html would keep loading that build's assets after a server
+    // update, however fresh the server is.
+    var sep = srv.url.indexOf('?') >= 0 ? '&' : '?';
+    window.location.href = srv.url + sep + 'papilot_launch=' + Date.now();
+  }
+  $('ov-open').addEventListener('click', function () { if (connecting) navigate(connecting); });
   $('refresh').addEventListener('click', render);
   $('reset').addEventListener('click', function () {
-    if (!confirm('清除已保存的服务器和缓存，恢复到初始状态？')) return;
+    if (!confirm(t.resetConfirm)) return;
     try {
       localStorage.removeItem(KEY); localStorage.removeItem(OLD_KEY);
       sessionStorage.clear();
@@ -489,9 +594,10 @@
   var recent = servers.slice().sort(function (a, b) { return (b.lastUsed || 0) - (a.lastUsed || 0); })[0];
   if (!launched && recent && recent.lastUsed) {
     $('overlay').className = 'show';
-    $('ov-title').textContent = '正在连接「' + recent.name + '」';
+    $('ov-open').hidden = true; $('ov-retry').hidden = true;
+    $('ov-title').textContent = fmt(t.connecting, { name: recent.name });
     $('ov-addr').textContent = recent.url;
-    $('ov-msg').textContent = '马上打开上次的工作区，点取消可换服务器。';
+    $('ov-msg').textContent = t.autoMsg;
     autoTimer = setTimeout(function () { connect(recent); }, 900);
     connecting = recent;
   }
