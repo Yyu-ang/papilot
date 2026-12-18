@@ -58,7 +58,12 @@ export function resolveConverter(env: NodeJS.ProcessEnv = process.env): Resolved
     const found = findExecutable(bundled, env);
     if (found) return { converter: { command: found } };
   }
-  for (const name of ['latexml_oxide', 'latexml-oxide', 'latexml_oxide.exe', 'latexml-oxide.exe']) {
+  // On Windows the .exe names come first: searching the bare name appends
+  // PATHEXT, which finds the same file under an upper-case extension.
+  const names = process.platform === 'win32'
+    ? ['latexml_oxide.exe', 'latexml-oxide.exe', 'latexml_oxide', 'latexml-oxide']
+    : ['latexml_oxide', 'latexml-oxide', 'latexml_oxide.exe', 'latexml-oxide.exe'];
+  for (const name of names) {
     const found = findExecutable(name, env);
     if (found) return { converter: { command: found } };
   }
