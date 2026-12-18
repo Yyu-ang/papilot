@@ -53,7 +53,14 @@ export function guard(app: FastifyInstance, { listener, csrf, connect }: { liste
   app.addHook('onRequest', async (request, reply) => {
     reply.header('X-Content-Type-Options', 'nosniff').header('Referrer-Policy', 'same-origin').header('X-Frame-Options', 'SAMEORIGIN').header('Cache-Control', 'no-store');
     const tunnelHost = connect?.tunnelHostname() ?? null;
-    const denied = authorize(request.headers, request.raw.socket.remoteAddress, listener.port, listener.publicOrigin, listener.owner, tunnelHost);
+    // The Android launcher probes /api/health cross-origin (capacitor://localhost)
+    // before navigating. Health reveals only name and version, so allow any
+    // origin for that one read; every other check in authorize still applies.
+    const isHealthProbe = request.method.toUpperCase() === 'GET'
+      && new URL(request.url, 'http://localhost').pathname === '/api/health';
+    if (isHealthProbe) reply.header('Access-Control-Allow-Origin', '*');
+    const authHeaders = isHealthProbe ? { ...request.headers, origin: undefined } : request.headers;
+    const denied = authorize(authHeaders, request.raw.socket.remoteAddress, listener.port, listener.publicOrigin, listener.owner, tunnelHost);
     if (denied) return reply.code(403).send({ error: denied });
     // Serve authenticates the owner; Funnel must never expose the workspace.
     if (request.headers['tailscale-funnel-request']) return reply.code(403).send({ error: 'Use your authorized Tailscale account to access Papilot.' });

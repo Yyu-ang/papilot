@@ -1,0 +1,14 @@
+{
+  "appId": "ai.papilot.app",
+  "appName": "Papilot",
+  "webDir": "android-shell/www",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true,
+    "allowNavigation": ["*"]
+  },
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#111318"
+  }
+}
