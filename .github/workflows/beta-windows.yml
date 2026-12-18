@@ -1,0 +1,34 @@
+name: Beta Windows installer
+
+# Personal beta: build the Windows desktop installer on a native runner.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            engine/package-lock.json
+      - run: npm ci
+      - name: Build Windows installer
+        run: npm run desktop:build
+      - name: List artifacts
+        shell: pwsh
+        run: Get-ChildItem -Recurse release/desktop -File | Select-Object FullName, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: papilot-beta-windows
+          path: |
+            release/desktop/*.exe
+          if-no-files-found: error
