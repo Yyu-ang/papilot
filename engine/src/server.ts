@@ -659,6 +659,36 @@ export async function serve(root: string, port = 0, idle = 12 * 3600) {
     if (process.connected) process.disconnect();
   }
 }
+// The port a previous server used is offered again so bookmarks keep
+// working, but it may no longer be bindable: another program took it
+// (EADDRINUSE), or Windows reserved its range after the last run, which
+// refuses the bind with EACCES. Either way, fall back once to a random
+// port; the caller records the port actually bound, so the next start
+// offers that one instead of retrying the dead port forever. This runs
+// after the server lock is taken, in the lock holder itself, so falling
+// back never starts a second engine beside one that already serves.
+export async function listenWithFallback(
+  server: { listen(options: { host: string; port: number }): Promise<unknown> },
+  port: number,
+) {
+  try {
+    await server.listen({ host: "127.0.0.1", port });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (port === 0 || (code !== "EADDRINUSE" && code !== "EACCES")) throw error;
+    try {
+      await server.listen({ host: "127.0.0.1", port: 0 });
+    } catch (retryError) {
+      const describe = (value: unknown) =>
+        value instanceof Error ? value.message : String(value);
+      throw new Error(
+        `Could not listen on 127.0.0.1:${port} (${describe(error)}), ` +
+          `and a random port failed too (${describe(retryError)}).`,
+        { cause: retryError },
+      );
+    }
+  }
+}
 async function run(root: string, port: number, idle: number, owner?: Owner) {
   root = new Repo(root).toplevel();
   process.chdir(root);
@@ -674,12 +704,7 @@ async function run(root: string, port: number, idle: number, owner?: Owner) {
   try {
     // Requests see the state that interrupted writes leave once finished.
     await app.ready.catch(() => undefined);
-    try {
-      await server.listen({ host: "127.0.0.1", port });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
-      await server.listen({ host: "127.0.0.1", port: 0 });
-    }
+    await listenWithFallback(server, port);
     const address = server.server.address();
     if (!address || typeof address === "string")
       throw new Error("No server address");
