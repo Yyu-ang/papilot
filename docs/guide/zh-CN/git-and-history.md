@@ -32,3 +32,13 @@
 - **提交图与工作树**：查看分支与任务工作树 **Commit graph** 及活跃的 **Worktrees**（默认存放在 `~/.papilot/worktrees` 或 `PAPILOT_WORKTREES`，可在单篇论文的 `.git/papilot/settings.json` 中单独覆盖）。
 - **细粒度 Git 操作**：展开 **Commit (Amend)** 以及独立的 **Fetch**、**Pull** / **Merge** 和 **Push**。
 - **解决合并冲突（`!`）**：若合并因冲突暂停，点击 **Resolve with** 可让智能体在冲突文件内综合两侧修改供你逐文件审阅后 **Commit merge**（可在 **Settings → Git → Conflict-resolution agent** 指定冲突消解智能体），或点击 **Abort merge** 立即回到合并前状态。
+
+## 用 Git LFS 管理大图片
+
+图片较大的论文可以用 [Git LFS](https://git-lfs.com) 存储：Git 历史里每张图只留一个小指针，不再保存每个版本的图片本体，克隆更轻，本地旧版本图片可用 `git lfs prune` 清理。
+
+1. 安装 Git LFS，然后运行一次 `git lfs install`。
+2. 在论文目录里跟踪图片格式，例如 `git lfs track "*.png" "*.pdf"`，并提交生成的 `.gitattributes`。
+3. 已经在历史里的图片用 `git lfs migrate import --include="*.png,*.pdf"` 迁移；这会改写历史，先和合作者协调。
+
+Papilot 编译、审阅和应用改动时使用图片的真实内容，提交时保留 LFS 指针；同步到 Overleaf 时发送的也是真实文件。如果没装 git-lfs 或图片下载不到，Papilot 会停下来并指出是哪个文件，不会拿指针去编译；`papilot doctor --repo <目录>` 可以检查配置。

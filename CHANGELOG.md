@@ -4,6 +4,10 @@ Notable changes to Papilot, newest first. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- Papers can store large figures with **Git LFS**: compilation, review, applying changes and Overleaf sync use the real figure content while Git history keeps only LFS pointers, and a missing git-lfs or undownloadable figure stops with an error naming the file instead of compiling a pointer. `papilot doctor --repo <folder>` checks the LFS setup. See [Large figures with Git LFS](docs/guide/git-and-history.md#large-figures-with-git-lfs).
+
 ## [0.18.0] - 2026-12-17
 
 Browse academic publishers inside Papilot Desktop with a **Built-in Browser**, **Academic Readers**, institutional Library PDF import, and webpage element picking; navigate everywhere with the global **Command Palette** (`⌘K` / `Ctrl+K`); unify the workspace under a cohesive design language with custom / VS Code themes, a conversation timeline minimap, and follow-up message **Queue / Steer**; export and round-trip standard ISO 32000 PDF annotations; speed up writing with LaTeX/Typst autocomplete, focus-scoped Chat Search & Annotations, CLI composer history, OpenAlex API keys, a redesigned agent/model picker with **Supervised** permissions, and true 1:1 two-column inline PDF reviews. See the [release notes](docs/releases/0.18.0/release-notes.md) for update instructions.

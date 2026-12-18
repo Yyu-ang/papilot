@@ -32,3 +32,13 @@ Enable **Settings → Git → Show advanced Git features** to display extra cont
 - **Commit graph & Worktrees**: view the branch/task commit graph and active task worktrees (stored under `~/.papilot/worktrees` or `PAPILOT_WORKTREES` by default, overridable per paper in `.git/papilot/settings.json`).
 - **Fine-grained Git actions**: exposes **Commit (Amend)**, **Fetch**, **Pull** / **Merge** and **Push**.
 - **Resolving merge conflicts (`!`)**: if a merge stops with conflict markers, click **Resolve with** to let an agent reconcile the conflicted files for your review before **Commit merge** (configure a dedicated merge agent in **Settings → Git → Conflict-resolution agent**), or click **Abort merge** to return cleanly to the pre-merge state.
+
+## Large figures with Git LFS
+
+Papers whose figures are large can store them with [Git LFS](https://git-lfs.com): Git history keeps a small pointer per figure instead of every version of the image, so clones stay light and old figure versions can be pruned locally with `git lfs prune`.
+
+1. Install Git LFS, then run `git lfs install` once.
+2. In the paper folder, track the figure formats, for example `git lfs track "*.png" "*.pdf"`, and commit the resulting `.gitattributes`.
+3. Existing figures already in history move with `git lfs migrate import --include="*.png,*.pdf"`; this rewrites history, so coordinate with coauthors first.
+
+Papilot compiles, reviews and applies changes with the real figure content, while commits keep the LFS pointers. Overleaf sync also sends the real files. If git-lfs is missing or a figure cannot be downloaded, Papilot stops with an error naming the file instead of compiling a pointer; `papilot doctor --repo <folder>` checks the setup.

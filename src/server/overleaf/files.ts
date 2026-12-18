@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { Repo, parseLfsPointer } from '../../../engine/src/core/git.ts';
 
 // Which files of a paper folder belong to its Overleaf project, and how they
 // are read and written. Hidden files, editor and system leftovers, secrets
@@ -78,6 +79,12 @@ function inside(root: string, file: string) {
   }
   return target;
 }
+const repos = new Map<string, Repo>();
+function repoOf(root: string) {
+  let repo = repos.get(root);
+  if (!repo) repos.set(root, repo = new Repo(root));
+  return repo;
+}
 export function stat(root: string, file: string): LocalFile | null {
   try {
     const value = fs.lstatSync(inside(root, file));
@@ -89,7 +96,12 @@ export function read(root: string, file: string) {
   try {
     const target = inside(root, file);
     if (!fs.lstatSync(target).isFile()) throw new Error('Invalid file path.');
-    return fs.readFileSync(target);
+    const data = fs.readFileSync(target);
+    // A checkout without LFS smudge holds pointers where figures belong;
+    // Overleaf must receive the real file, never the pointer. Reading
+    // never downloads: a missing object errors with the remedy instead
+    // of blocking sync on a fetch.
+    return parseLfsPointer(data) ? repoOf(root).expandLfs(data, file, false) : data;
   } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
 }
 /** UTF-8 text, or null for bytes that are not. */

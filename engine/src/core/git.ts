@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import { mergeText } from "./text-edits.ts";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +14,22 @@ const IDENTITY = {
   GIT_COMMITTER_EMAIL: "papilot@localhost",
 };
 export class GitError extends Error {}
+/** A Git LFS pointer as stored in a Git blob: the file's content lives in
+ *  the LFS object store, addressed by its SHA-256. */
+export interface LfsPointer { oid: string; size: number }
+// Keys are alphabetical after `version`, so extension lines precede `oid`.
+const LFS_EXT = String.raw`(?:ext-[0-9]+-[A-Za-z0-9._-]{1,32} [0-9]+ sha256:[0-9a-f]{64}\r?\n)*`;
+const LFS_POINTER = new RegExp(
+  String.raw`^version https://git-lfs\.github\.com/spec/v1\r?\n` + LFS_EXT +
+  String.raw`oid sha256:([0-9a-f]{64})\r?\nsize ([0-9]+)\r?\n` + LFS_EXT + "$");
+/** The LFS pointer a blob holds, or null for ordinary content. Pointers are
+ *  a few hundred bytes; anything larger is never one. */
+export function parseLfsPointer(data: Buffer | null | undefined): LfsPointer | null {
+  if (!data || data.length > 1024) return null;
+  const match = LFS_POINTER.exec(data.toString("utf8"));
+  const size = match ? Number(match[2]) : NaN;
+  return match && Number.isSafeInteger(size) ? { oid: match[1], size } : null;
+}
 let cachedBinary: { pathEnv: string; execPath: string; value: string } | undefined;
 export function gitBinary() {
   const pathEnv = process.env.PATH ?? process.env.Path ?? "";
@@ -201,6 +218,151 @@ export class Repo {
   blob(rev: string, file: string) {
     return this.blobs(rev, [file])[file];
   }
+  // --- Git LFS -------------------------------------------------------------
+  // Blobs keep their pointer form everywhere Git history, diffs and trees
+  // are concerned; content is expanded only where real bytes are needed:
+  // exports for compilation, files written to the manuscript, and uploads.
+  private commonDirCache: string | undefined;
+  private commonDir() {
+    if (!this.commonDirCache)
+      this.commonDirCache = realPath(path.resolve(this.root, this.text(["rev-parse", "--git-common-dir"])));
+    return this.commonDirCache;
+  }
+  /** The git-lfs executable, on PATH or beside Git, or null. */
+  lfsBinary() {
+    const found = which("git-lfs") ?? which(process.platform === "win32" ? "git-lfs.exe" : "git-lfs");
+    if (found) return found;
+    const beside = path.join(path.dirname(gitBinary()), process.platform === "win32" ? "git-lfs.exe" : "git-lfs");
+    try { fs.accessSync(beside, fs.constants.X_OK); return beside; } catch { return null; }
+  }
+  private requireLfs(file: string) {
+    const binary = this.lfsBinary();
+    if (!binary)
+      throw new GitError(`${file} is stored with Git LFS, but git-lfs is not installed. Install Git LFS (https://git-lfs.com), run "git lfs install", then retry.`);
+    return binary;
+  }
+  private lfsObjectPath(oid: string) {
+    return path.join(this.commonDir(), "lfs", "objects", oid.slice(0, 2), oid.slice(2, 4), oid);
+  }
+  private verifiedLfs = new Set<string>();
+  private fetchTried = false;
+  private lfsObjectReady(pointer: LfsPointer) {
+    try {
+      const stat = fs.lstatSync(this.lfsObjectPath(pointer.oid));
+      // A symlinked object could point outside the paper; git-lfs itself
+      // only ever writes regular files here.
+      return stat.isFile() && stat.size === pointer.size;
+    } catch { return false; }
+  }
+  /** The object's bytes hash to its oid. Checked once per object per Repo:
+   *  a same-size corrupt or swapped object must not reach the compiler,
+   *  the manuscript, or Overleaf. */
+  private verifyLfsObject(file: string, pointer: LfsPointer) {
+    if (this.verifiedLfs.has(pointer.oid)) return;
+    const hash = createHash("sha256");
+    const fd = fs.openSync(this.lfsObjectPath(pointer.oid), "r");
+    try {
+      const chunk = Buffer.alloc(1 << 20);
+      for (let read; (read = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0;)
+        hash.update(chunk.subarray(0, read));
+    } finally { fs.closeSync(fd); }
+    if (hash.digest("hex") !== pointer.oid)
+      throw new GitError(`The downloaded Git LFS content of ${file} is corrupt. Delete .git/lfs/objects and run "git lfs pull" in the paper folder, then retry.`);
+    this.verifiedLfs.add(pointer.oid);
+  }
+  /** The local LFS object for a pointer, fetched from the remote if needed.
+   *  Never falls back to the pointer itself: compiling or writing that
+   *  would silently corrupt the paper. */
+  async lfsObject(file: string, pointer: LfsPointer) {
+    if (this.lfsObjectReady(pointer)) { this.verifyLfsObject(file, pointer); return this.lfsObjectPath(pointer.oid); }
+    const binary = this.requireLfs(file);
+    if (!this.fetchTried) { this.fetchTried = true; await capture(binary, ["fetch", "--all"], { cwd: this.root, check: false }); }
+    if (!this.lfsObjectReady(pointer))
+      throw new GitError(`Could not download the Git LFS content of ${file}. Check the network and remote, run "git lfs pull" in the paper folder, then retry.`);
+    this.verifyLfsObject(file, pointer);
+    return this.lfsObjectPath(pointer.oid);
+  }
+  private lfsObjectSync(file: string, pointer: LfsPointer, fetch = true) {
+    if (this.lfsObjectReady(pointer)) { this.verifyLfsObject(file, pointer); return this.lfsObjectPath(pointer.oid); }
+    if (!fetch)
+      throw new GitError(`The Git LFS content of ${file} is not downloaded yet. Run "git lfs pull" in the paper folder, then retry.`);
+    const binary = this.requireLfs(file);
+    if (!this.fetchTried) { this.fetchTried = true; run(binary, ["fetch", "--all"], { cwd: this.root, check: false }); }
+    if (!this.lfsObjectReady(pointer))
+      throw new GitError(`Could not download the Git LFS content of ${file}. Check the network and remote, run "git lfs pull" in the paper folder, then retry.`);
+    this.verifyLfsObject(file, pointer);
+    return this.lfsObjectPath(pointer.oid);
+  }
+  /** Real content for data that may be an LFS pointer. */
+  /** With `fetch: false` (read-only callers such as Overleaf compare) a
+   *  missing object is an error naming the remedy, never a download. */
+  expandLfs(data: Buffer | null, file: string, fetch = true): Buffer | null {
+    const pointer = parseLfsPointer(data);
+    return pointer ? fs.readFileSync(this.lfsObjectSync(file, pointer, fetch)) : data;
+  }
+  /** `blobsAsync` with LFS pointers expanded to real content, for writing
+   *  files to the manuscript or uploading them. History-facing code keeps
+   *  the pointer form from `blobsAsync`. */
+  async materializedBlobsAsync(rev: string, paths: string[]) {
+    const result = await this.blobsAsync(rev, paths);
+    for (const [file, data] of Object.entries(result)) {
+      const pointer = parseLfsPointer(data);
+      if (pointer) result[file] = await fs.promises.readFile(await this.lfsObject(file, pointer));
+    }
+    return result;
+  }
+  /** Whether the repository tracks anything through LFS, by attribute. */
+  lfsInUse() {
+    const tracked = this.run(["ls-files", "-z"], { check: false }).toString().split("\0").filter(Boolean);
+    if (tracked.length) {
+      const attrs = this.run(["check-attr", "-z", "filter", "--stdin"], { input: tracked.join("\0") + "\0", check: false })
+        .toString().split("\0");
+      for (let i = 2; i < attrs.length; i += 3) if (attrs[i] === "lfs") return true;
+    }
+    try {
+      return fs.readFileSync(path.join(this.root, ".gitattributes"), "utf8").split("\n")
+        .some(line => !line.trimStart().startsWith("#") && /(?:^|\s)filter=lfs(?:\s|$)/.test(line));
+    }
+    catch { return false; }
+  }
+  /** Refuse to snapshot an LFS paper without working filters: `git add`
+   *  would otherwise store figure bodies in Git history, or checkouts
+   *  would hold pointers where the compiler expects figures. */
+  assertLfsReady() {
+    if (!this.lfsInUse()) return;
+    this.requireLfs("This paper");
+    if (!this.text(["config", "--get", "filter.lfs.clean"], { check: false }))
+      throw new GitError('This paper stores files with Git LFS, but its filters are not configured. Run "git lfs install" in the paper folder, then retry.');
+  }
+  /** Files of `contents` that Git attributes assign to LFS in `parent`. */
+  private lfsTracked(parent: string, files: string[]) {
+    const tracked = new Set<string>();
+    if (!files.length) return tracked;
+    // Parent attributes, plus the working tree's: a change that starts
+    // tracking a format in .gitattributes and writes real bytes in the
+    // same step must still land as a pointer.
+    for (const source of [[`--source=${parent}`], []]) {
+      const output = this.run(["check-attr", "-z", ...source, "filter", "--", ...files], { check: false })
+        .toString().split("\0");
+      for (let i = 0; i + 2 < output.length; i += 3)
+        if (output[i + 2] === "lfs") tracked.add(output[i]);
+    }
+    return tracked;
+  }
+  /** Contents as they belong in a tree: real bytes for LFS-tracked files
+   *  become pointers (and their objects enter the LFS store), so a figure
+   *  body never lands in Git history through Papilot. */
+  private cleanForTree(parent: string, contents: Record<string, Buffer | null>) {
+    const candidates = Object.entries(contents)
+      .filter(([, data]) => data !== null && !parseLfsPointer(data)).map(([file]) => file);
+    const tracked = this.lfsTracked(parent, candidates);
+    if (!tracked.size) return contents;
+    const binary = this.requireLfs([...tracked][0]);
+    const cleaned = { ...contents };
+    for (const file of tracked)
+      cleaned[file] = run(binary, ["clean", "--", file], { cwd: this.root, input: contents[file]! }).stdout;
+    return cleaned;
+  }
   files(rev: string, folder = "") {
     return this.run([
       "ls-tree",
@@ -334,6 +496,7 @@ export class Repo {
   // untracked files within `include` and newly staged files, without
   // touching the checkout's index.
   snapshot(include: string[] = [], exclude: readonly string[] = []) {
+    this.assertLfsReady();
     const head = this.rev("HEAD");
     const staged = this.run(["diff", "--cached", "--name-only", "--diff-filter=A", "-z"])
       .toString().split("\0").filter(Boolean);
@@ -368,6 +531,7 @@ export class Repo {
   }
   /** `snapshot` for servers, which keep answering requests meanwhile. */
   async snapshotAsync(include: string[] = [], exclude: readonly string[] = []) {
+    this.assertLfsReady();
     const head = await this.textAsync(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
     const staged = (await this.runAsync(["diff", "--cached", "--name-only", "--diff-filter=A", "-z"]))
       .toString().split("\0").filter(Boolean);
@@ -417,6 +581,7 @@ export class Repo {
   }
   // The tree of `base`, a commit or a tree, with these files replaced.
   treeWith(parent: string, contents: Record<string, Buffer | null>) {
+    contents = this.cleanForTree(parent, contents);
     return temporary("papilot-index-", (folder) => {
       const env = {
         ...process.env,
@@ -442,6 +607,7 @@ export class Repo {
   }
   /** `treeWith` for servers: one index update for every file. */
   async treeWithAsync(parent: string, contents: Record<string, Buffer | null>) {
+    contents = this.cleanForTree(parent, contents);
     const files = Object.keys(contents).sort();
     const folder = await fs.promises.mkdtemp(path.join(os.tmpdir(), "papilot-index-"));
     try {
@@ -469,12 +635,28 @@ export class Repo {
   async export(rev: string, folder: string, destination: string, base?: { root: string; tree: string }) {
     const previous = new Map<string, string>();
     const [before, after] = await Promise.all([base ? this.entriesAsync(base.tree) : [], this.entriesAsync(rev, folder)]);
-    for (const entry of before) previous.set(entry.file, entry.mode + " " + entry.oid);
+    for (const entry of before) previous.set(path.posix.relative(folder || ".", entry.file), entry.mode + " " + entry.oid);
+    // LFS pointers are small blobs; read the candidates once so exports
+    // write real content and reuse checks compare against its size.
+    const candidates = after.filter(entry => entry.mode !== "120000" && entry.size <= 1024).map(entry => entry.file);
+    const candidateBlobs = candidates.length ? await this.blobsAsync(rev, candidates) : {};
     const wanted = after.map(entry => {
       const relative = path.posix.relative(folder || ".", entry.file);
       cleanPath(relative);
-      return { ...entry, relative, target: path.join(destination, relative) };
+      const pointer = parseLfsPointer(candidateBlobs[entry.file]);
+      return { ...entry, relative, target: path.join(destination, relative), pointer, contentSize: pointer?.size ?? entry.size };
     });
+    // Fetch missing LFS objects before touching the destination, so a
+    // paper that cannot be completed fails with the earlier export intact.
+    // A file the earlier export already holds at full size needs no fetch.
+    const lfsObjects = new Map<string, string>();
+    for (const entry of wanted) {
+      if (!entry.pointer) continue;
+      let reusable = false;
+      if (base && previous.get(entry.relative) === entry.mode + " " + entry.oid)
+        try { reusable = fs.lstatSync(path.join(base.root, entry.relative)).size === entry.contentSize; } catch { /* Fetch below. */ }
+      if (!reusable) lfsObjects.set(entry.file, await this.lfsObject(entry.file, entry.pointer));
+    }
     // On APFS, cp clones a whole folder far faster than creating each file
     // separately; files that are not in this tree are then removed again.
     let cloned = false;
@@ -511,7 +693,7 @@ export class Repo {
         try {
           // A compiler may have rewritten a file in the earlier export.
           const stat = await fs.promises.lstat(source);
-          if (stat.isFile() && stat.size === entry.size) {
+          if (stat.isFile() && stat.size === entry.contentSize) {
             if (!cloned) await fs.promises.copyFile(source, target, fs.constants.COPYFILE_FICLONE);
             if ((stat.mode & 0o777) !== (entry.mode === "100755" ? 0o755 : 0o644)) await fs.promises.chmod(target, entry.mode === "100755" ? 0o755 : 0o644);
             return;
@@ -561,25 +743,31 @@ export class Repo {
     };
     const links: [string, string][] = [];
     try {
-      for (const { file, mode, oid, target } of entries) {
+      for (const { file, mode, oid, target, pointer } of entries) {
         child.stdin.write(oid + "\n");
         const [object, type, size] = (await header()).split(" ");
         let remaining = Number(size);
         if (object !== oid || type !== "blob" || !Number.isSafeInteger(remaining) || remaining < 0)
           throw new GitError(`Git snapshot export could not read: ${file}`);
-        const linkParts: Buffer[] = [], handle = mode === "120000" ? null : await fs.promises.open(target, "w", mode === "100755" ? 0o755 : 0o644);
+        // An LFS pointer's bytes are consumed and discarded; the object
+        // fetched above is copied in their place below.
+        const linkParts: Buffer[] = [], handle = mode === "120000" || pointer ? null : await fs.promises.open(target, "w", mode === "100755" ? 0o755 : 0o644);
         try {
           while (remaining) {
             await available();
             const length = Math.min(remaining, chunk.length - offset), data = chunk.subarray(offset, offset + length);
-            if (handle === null) linkParts.push(Buffer.from(data));
+            if (pointer) { /* Discarded; the LFS object is copied below. */ }
+            else if (handle === null) linkParts.push(Buffer.from(data));
             else await handle.write(data);
             remaining -= length; offset += length;
           }
         } finally { await handle?.close(); }
         await available();
         if (chunk[offset++] !== 10) throw new GitError(`Git snapshot export returned an invalid file boundary: ${file}`);
-        if (mode === "120000") {
+        if (pointer) {
+          await fs.promises.copyFile(lfsObjects.get(file) ?? await this.lfsObject(file, pointer), target, fs.constants.COPYFILE_FICLONE);
+          await fs.promises.chmod(target, mode === "100755" ? 0o755 : 0o644);
+        } else if (mode === "120000") {
           const link = Buffer.concat(linkParts).toString(), resolved = path.resolve(path.dirname(target), link);
           if (path.isAbsolute(link) || !resolved.startsWith(path.resolve(destination) + path.sep))
             throw new GitError(`A link in the snapshot points outside the document: ${file}`);

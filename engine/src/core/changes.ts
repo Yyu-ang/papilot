@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { Repo, within } from "./git.ts";
+import { Repo, parseLfsPointer, within } from "./git.ts";
 import { groups, opcodes } from "./diff.ts";
 import { entrySpans, isHayagrivaText } from "./bib.ts";
 import { consolidateRewrites, textEdits } from "./text-edits.ts";
@@ -60,7 +60,9 @@ export function unitsOf(
       b = textOf(next);
     const status =
         old === null ? "added" : next === null ? "deleted" : "modified",
-      binary = a === null || b === null;
+      // An LFS pointer is one indivisible version of a file: its oid and
+      // size lines must never be accepted separately.
+      binary = a === null || b === null || !!parseLfsPointer(old) || !!parseLfsPointer(next);
     const left = binary ? [] : splitLines(a!),
       right = binary ? [] : splitLines(b!);
     let hunks = binary ? [] : groups(opcodes(left, right), 0);
