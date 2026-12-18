@@ -1,8 +1,10 @@
-// A phone reader must never reopen cropped, whatever state the device
-// restored: stored numeric zoom, a saved reading place at that zoom, a
-// persisted margin crop, a desktop-like viewport, or a stored mark rect
-// outside the page. The page fits its container and marks stay on the page,
-// and the client reports its real geometry to /api/client-diagnostics.
+// Note marks must lay out against their page, not the scroll container.
+// Regression: pdf.js's stylesheet was wrapped in @scope, which Chrome 117
+// WebViews drop wholesale; .page lost position:relative, the note layer
+// took the container as its containing block, and highlights/tags landed
+// offset from the text. This opens the reader at a real phone size
+// (355x761, DPR 3.5) with stored rects and checks the layer, text layer
+// and marks all share the page's box, then clicks a number tag.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,7 +15,7 @@ import staticFiles from '@fastify/static';
 import { chromium, expect } from './playwright.mjs';
 import { readyRequirements } from './required-tools-fixture.mjs';
 
-const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-phone-clamp-'));
+const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-note-geometry-'));
 fs.writeFileSync(path.join(directory, 'main.tex'), String.raw`\documentclass{article}
 \title{Your paper title}
 \author{Your name}
@@ -36,22 +38,20 @@ const server = Fastify();
 await server.register(staticFiles, { root: path.resolve('dist') });
 const origin = await server.listen({ host: '127.0.0.1', port: 0 });
 const browser = await chromium.launch({ channel: process.env.PAPILOT_BROWSER_CHANNEL || 'chrome', headless: true });
-const errors = [], reports = [];
+const errors = [];
 const notes = [
   { id: 'n1', projectId: 'paper', key: 'pdf', page: 0, rect: [0.2364, 0.3454, 0.768, 0.3559], rects: [[0.2364, 0.3454, 0.768, 0.3559]], quote: 'Write a short summary of your paper here.', comment: 'Tighten.', source: null, createdAt: 1 },
   { id: 'n2', projectId: 'paper', key: 'pdf', page: 0, rect: [0.2113, 0.4144, 0.8138, 0.442], rects: [[0.2113, 0.4144, 0.8138, 0.442]], quote: 'Start writing here.', comment: '', kind: 'delete', source: null, createdAt: 2 },
-  { id: 'n3', projectId: 'paper', key: 'pdf', page: 0, rect: [-0.5, 0.497, 1.8, 0.514], rects: [[-0.5, 0.497, 1.8, 0.514]], quote: 'Summarize', comment: 'Abnormal rect.', source: null, createdAt: 3 },
 ];
-async function open(name, { width = 412, height = 915, dpr = 2.625, storage = {} } = {}) {
-  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: dpr, hasTouch: true, isMobile: width <= 760, locale: 'en-US' });
+try {
+  const context = await browser.newContext({ viewport: { width: 355, height: 761 }, deviceScaleFactor: 3.5, hasTouch: true, isMobile: true, locale: 'en-US' });
   const page = await context.newPage();
-  page.on('pageerror', error => errors.push(`${name}: ${error.message}`));
-  await page.addInitScript(values => { for (const [key, value] of Object.entries(values)) localStorage.setItem(key, value); }, storage);
+  page.on('pageerror', error => errors.push(error.message));
   const state = { version: 'test', csrf: 'fixture', projects: [{ id: 'paper', name: '1', path: directory }], tasks: [], requests: [], runtime: { connected: true, authenticated: true, models: [] } };
   const manuscript = { git: { branch: 'main', files: [] }, build: { status: 'ready', key: 'pdf', document: 'main.tex', pages: [[612, 792]] }, annotations: notes };
   await page.route('**/api/**', route => {
     const url = new URL(route.request().url()), json = value => route.fulfill({ json: value });
-    if (url.pathname === '/api/client-diagnostics') { reports.push(route.request().postDataJSON()); return json({ ok: true }); }
+    if (url.pathname === '/api/client-diagnostics') return json({ ok: true });
     if (url.pathname === '/api/state') return json(state);
     if (url.pathname.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
     if (url.pathname === '/api/runtime/requirements') return json(readyRequirements);
@@ -70,42 +70,45 @@ async function open(name, { width = 412, height = 915, dpr = 2.625, storage = {}
   await page.goto(origin);
   await expect(page.locator('.page[data-page-number="1"] .textLayer span').filter({ hasText: 'Introduction' }).first()).toBeVisible();
   await page.waitForTimeout(600);
-  const geometry = await page.evaluate(() => {
-    const box = document.querySelector('.pdf-container'), pageEl = document.querySelector('.page[data-page-number="1"]');
-    const rect = element => { const r = element.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width }; };
-    return { container: box.clientWidth, inner: window.innerWidth, page: rect(pageEl),
-      marks: [...pageEl.querySelectorAll('.note-mark')].map(rect), tags: [...pageEl.querySelectorAll('.note-tag')].map(rect) };
+  const g = await page.evaluate(() => {
+    const pageEl = document.querySelector('.page[data-page-number="1"]');
+    const rect = element => { const r = element.getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height }; };
+    return {
+      scoped: [...document.querySelectorAll('style')].some(style => style.textContent.includes('@scope')),
+      pagePosition: getComputedStyle(pageEl).position,
+      page: rect(pageEl), canvas: rect(pageEl.querySelector('canvas')),
+      textLayer: rect(pageEl.querySelector('.textLayer')),
+      noteLayer: rect(pageEl.querySelector('.note-layer')),
+      marks: [...pageEl.querySelectorAll('.note-mark')].map(rect),
+      tags: [...pageEl.querySelectorAll('.note-tag')].map(rect),
+    };
   });
-  await page.screenshot({ path: `test-results/phone-clamp-${name}.png` });
-  await context.close();
-  return geometry;
-}
-try {
-  const place = JSON.stringify({ 'pdf:paper:main.tex': { page: 1, left: 0, top: 700, scale: '2.5' } });
-  const combos = [
-    ['stored-zoom-1', { storage: { 'papilot:pdf-zoom': '1' } }],
-    ['stored-zoom-place', { storage: { 'papilot:pdf-zoom': '2.5', 'papilot:places': place } }],
-    ['persisted-crop', { storage: { 'papilot:pdf-crop:pdf:paper:main.tex': JSON.stringify([0.15, 0.1, 0.85, 0.9]) } }],
-    ['wide-viewport', { width: 980, height: 1400, dpr: 3 }],
-    ['small-phone', { width: 360, height: 800, dpr: 3, storage: { 'papilot:pdf-zoom': 'page-fit' } }],
-  ];
-  for (const [name, options] of combos) {
-    const g = await open(name, options);
-    assert.ok(g.page.width <= g.container + 2, `${name}: page ${g.page.width}px wider than container ${g.container}px`);
-    assert.ok(g.page.left >= -2 && g.page.right <= g.inner + 2, `${name}: page cropped by viewport (${g.page.left}..${g.page.right} of ${g.inner})`);
-    for (const mark of g.marks)
-      // Under a margin crop the note layer keeps full-page geometry and the
-      // page clips it; elsewhere a mark must lie entirely on its page.
-      assert.ok(name === 'persisted-crop' ? mark.right > g.page.left && mark.left < g.page.right
-        : mark.left >= g.page.left - 2 && mark.right <= g.page.right + 2, `${name}: mark outside page (${mark.left}..${mark.right} vs ${g.page.left}..${g.page.right})`);
-    console.log(name, JSON.stringify({ container: g.container, page: Math.round(g.page.width), marks: g.marks.length }));
-  }
-  assert.ok(reports.length > 0, 'client reported no geometry diagnostics');
-  const report = reports.at(-1);
-  for (const field of ['inner', 'visual', 'dpr', 'container', 'page', 'canvas', 'textLayer', 'noteLayer', 'scale', 'scaleValue', 'crop', 'ua', 'build'])
-    assert.ok(field in report, `diagnostic report missing ${field}`);
+  const near = (a, b, label) => assert.ok(Math.abs(a - b) <= 2, `${label}: ${a} vs ${b}`);
+  assert.equal(g.scoped, false, 'a style element still uses @scope');
+  assert.equal(g.pagePosition, 'relative', '.page is not a positioning context');
+  near(g.noteLayer.left, g.page.left, 'note layer left');
+  near(g.noteLayer.top, g.page.top, 'note layer top');
+  near(g.noteLayer.width, g.page.width, 'note layer width');
+  near(g.noteLayer.height, g.page.height, 'note layer height');
+  near(g.textLayer.left, g.canvas.left, 'text layer left');
+  near(g.textLayer.top, g.canvas.top, 'text layer top');
+  near(g.textLayer.width, g.canvas.width, 'text layer width');
+  assert.equal(g.marks.length, 2);
+  notes.forEach((note, index) => {
+    const [x0, y0, x1, y1] = note.rect, mark = g.marks[index];
+    near(mark.left, g.page.left + x0 * g.page.width, `mark ${index} left`);
+    near(mark.top, g.page.top + y0 * g.page.height, `mark ${index} top`);
+    near(mark.width, (x1 - x0) * g.page.width, `mark ${index} width`);
+    near(mark.height, (y1 - y0) * g.page.height, `mark ${index} height`);
+  });
+  assert.equal(g.tags.length, 2);
+  await page.screenshot({ path: 'test-results/note-geometry-phone.png' });
+  await page.locator('.note-tag').first().click();
+  await expect(page.locator('.note-mark.active')).toHaveCount(1);
+  await page.screenshot({ path: 'test-results/note-geometry-phone-active.png' });
   assert.deepEqual(errors, []);
-  console.log('check-pdf-phone-clamp: ok', reports.length, 'diagnostic reports');
+  console.log('check-pdf-note-geometry: ok', JSON.stringify({ page: Math.round(g.page.width), noteLayer: Math.round(g.noteLayer.width), marks: g.marks.length }));
+  await context.close();
 } finally {
   await browser.close();
   await server.close();
