@@ -9,6 +9,7 @@ import { attachInstallerAssets, buildLayer, desktopVersion, shellFingerprint } f
 import { dedupeEngine } from './desktop-dedupe.mjs';
 import { tarCommand } from '../bin/agent-paths.mjs';
 import { cloudflaredAssetFor, cloudflaredBinaryName, installCloudflaredToPath } from '../bin/cloudflared-assets.mjs';
+import { installLatexmlOxideToPath, latexmlOxideAssetFor, latexmlOxideBinaryName } from '../bin/latexml-oxide-assets.mjs';
 import { buildWindowsIcon } from './build-windows-icon.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -93,6 +94,32 @@ if (process.argv[2] === 'layer') {
       const installed = await installCloudflaredToPath({ targetPath: bundledCloudflared, cacheDir });
       console.log(`Bundled cloudflared ${installed.version} (${installed.fromCache ? 'cache' : 'downloaded'}).`);
     }
+  }
+
+  // Bundle the pinned latexml-oxide converter so HTML reading works in the
+  // desktop app without a separate install. Platforms without an upstream
+  // build (win32-arm64) keep using a converter from PATH at runtime.
+  if (latexmlOxideAssetFor()) {
+    const bundledLatexmlOxide = path.join('.desktop/runtime/bin', latexmlOxideBinaryName());
+    const localOverride = process.env.PAPILOT_BUNDLED_LATEXML_OXIDE?.trim();
+    if (localOverride) {
+      if (!fs.existsSync(localOverride)) throw new Error(`PAPILOT_BUNDLED_LATEXML_OXIDE does not exist: ${localOverride}`);
+      fs.copyFileSync(localOverride, bundledLatexmlOxide);
+      if (process.platform !== 'win32') fs.chmodSync(bundledLatexmlOxide, 0o755);
+      // Carry the license files when they sit beside the override binary, as
+      // they do in the upstream archive.
+      for (const name of ['LICENSE', 'THIRD-PARTY-NOTICES']) {
+        const beside = path.join(path.dirname(localOverride), name);
+        if (fs.existsSync(beside)) fs.copyFileSync(beside, path.join('.desktop/runtime', `latexml-oxide-${name}`));
+      }
+      console.log(`Bundled latexml-oxide from ${localOverride}.`);
+    } else {
+      const cacheDir = process.env.PAPILOT_LATEXML_OXIDE_CACHE_DIR?.trim() || path.join(os.homedir(), '.cache', 'papilot-latexml-oxide');
+      const installed = await installLatexmlOxideToPath({ targetPath: bundledLatexmlOxide, licenseDir: '.desktop/runtime', cacheDir });
+      console.log(`Bundled latexml-oxide ${installed.version} (${installed.fromCache ? 'cache' : 'downloaded'}).`);
+    }
+  } else {
+    console.warn(`Warning: no pinned latexml-oxide build for ${process.platform}-${process.arch}; HTML reading will need a converter on PATH (or PAPILOT_LATEXML_OXIDE) on this platform.`);
   }
 
   // Use npm's existing package allowlist; never copy the checkout or user data.

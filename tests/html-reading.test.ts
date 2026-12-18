@@ -182,6 +182,40 @@ test('a missing converter reports unavailable with setup guidance', async t => {
     'a configured executable is used as given');
 });
 
+test('converter resolution prefers the configured path, then the desktop bundle, then PATH', async t => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-converter-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const bin = path.join(base, 'bin'), bundledDir = path.join(base, 'bundled');
+  fs.mkdirSync(bin); fs.mkdirSync(bundledDir);
+  const name = process.platform === 'win32' ? 'latexml_oxide.exe' : 'latexml_oxide';
+  const onPath = path.join(bin, name), bundled = path.join(bundledDir, name), configured = path.join(base, name);
+  for (const file of [onPath, bundled, configured]) fs.writeFileSync(file, 'fake converter', { mode: 0o755 });
+  const env = { PATH: bin, HOME: base, USERPROFILE: base };
+
+  const fromPath = resolveConverter(env);
+  assert.ok('converter' in fromPath && fromPath.converter.command === onPath, 'PATH is used when nothing else is set');
+
+  const fromBundled = resolveConverter({ ...env, PAPILOT_BUNDLED_LATEXML_OXIDE_PATH: bundled });
+  assert.ok('converter' in fromBundled && fromBundled.converter.command === bundled,
+    'the bundled converter beats PATH');
+
+  const fromConfigured = resolveConverter({ ...env, PAPILOT_BUNDLED_LATEXML_OXIDE_PATH: bundled, PAPILOT_LATEXML_OXIDE: configured });
+  assert.ok('converter' in fromConfigured && fromConfigured.converter.command === configured,
+    'a configured converter beats the bundle');
+
+  const badConfigured = resolveConverter({ ...env, PAPILOT_BUNDLED_LATEXML_OXIDE_PATH: bundled, PAPILOT_LATEXML_OXIDE: path.join(base, 'missing') });
+  assert.ok('error' in badConfigured && /PAPILOT_LATEXML_OXIDE/.test(badConfigured.error),
+    'a misconfigured converter is reported, not silently replaced by the bundle');
+
+  const staleBundled = resolveConverter({ ...env, PAPILOT_BUNDLED_LATEXML_OXIDE_PATH: path.join(base, 'gone', name) });
+  assert.ok('converter' in staleBundled && staleBundled.converter.command === onPath,
+    'a missing bundled converter falls through to PATH');
+
+  const missing = resolveConverter({ PATH: path.join(base, 'empty'), HOME: base, USERPROFILE: base, PAPILOT_BUNDLED_LATEXML_OXIDE_PATH: path.join(base, 'gone', name) });
+  assert.ok('error' in missing && /Papilot Desktop bundles it/.test(missing.error) && /PAPILOT_LATEXML_OXIDE/.test(missing.error),
+    'the missing-converter error explains the bundle and the manual install');
+});
+
 test('Typst, Markdown and missing documents are unsupported', async t => {
   const { root, reading } = fixture(t);
   fs.writeFileSync(path.join(root, 'main.typ'), '= Hello');
