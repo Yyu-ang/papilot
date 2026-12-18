@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Papilot</string>
+    <string name="title_activity_main">Papilot</string>
+    <string name="package_name">ai.papilot.app</string>
+    <string name="custom_url_scheme">ai.papilot.app</string>
+</resources>

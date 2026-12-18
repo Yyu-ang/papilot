@@ -7,6 +7,8 @@ Notable changes to Papilot, newest first. The format follows [Keep a Changelog](
 ### Added
 
 - Read LaTeX papers as a single reflowed HTML column with the new **HTML** manuscript mode, made for phones: adjustable text size, MathML formulas, sideways-scrolling wide equations and tables, and tap-to-enlarge figures. The host converts the source in the background with latexml-oxide (install it so `latexml_oxide` is on PATH, or set `PAPILOT_LATEXML_OXIDE`) and caches the result per source revision; the PDF view remains the place to annotate and review.
+- Install Papilot as an app on your phone: the workspace now ships a web app manifest and a service worker that caches only the static shell (never `/api/` data), and **Settings → About Papilot** offers **Install Papilot on your phone** when the browser allows it. Installation requires a secure context, so it works over Papilot Connect (HTTPS) or localhost, but not over plain HTTP on a LAN address, where Papilot keeps running as a normal web page.
+- Open Papilot from an Android home-screen icon with the new Capacitor shell in `android/`: enter the server address once (private-network http or Connect https) and the app loads that server fullscreen in a WebView, with the Android back key, file picking, and downloads. The Papilot frontend is not bundled into the APK, so server updates need no new app build; see `android-shell/README.md`.
 
 ## [0.18.0] - 2026-12-17
 
