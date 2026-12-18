@@ -679,3 +679,41 @@ test('doctor and papilot CLI accept Codex 1.0.0 against caret devDependency rang
     assert.doesNotMatch(item(docOld.report, 'agent.codex').fix || '', /\^/);
   } finally { f.cleanup(); }
 });
+
+test('doctor finds Git LFS rules in subfolder attributes and through check-attr', async () => {
+  const f = fixture();
+  try {
+    f.baseTools();
+    const repo = path.join(f.dir, 'paper');
+    fs.mkdirSync(path.join(repo, 'figures'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'main.tex'), 'Paper.\n');
+    fs.writeFileSync(path.join(repo, 'figures/plot.png'), 'figure');
+    // Only a subfolder .gitattributes tracks figures; the root has none.
+    fs.writeFileSync(path.join(repo, 'figures/.gitattributes'), '*.png filter=lfs diff=lfs merge=lfs -text\n');
+    f.tool('git', `
+      const args = process.argv.slice(2);
+      if (args.includes('--version')) console.log('git version 2.50.0');
+      else if (args.includes('--show-toplevel')) console.log(${JSON.stringify(repo)});
+      else if (args.includes('ls-files')) process.stdout.write('figures/.gitattributes\\0figures/plot.png\\0main.tex\\0');
+      else if (args.includes('check-attr')) {
+        for (const file of args.slice(args.indexOf('--') + 1))
+          process.stdout.write(file + '\\0filter\\0' + (file.endsWith('.png') ? 'lfs' : 'unspecified') + '\\0');
+      }
+      else if (args.includes('config')) process.exit(1);
+    `);
+    // No git-lfs tool: the subfolder rule alone must trigger the check,
+    // with the full install-then-configure guidance.
+    const missing = await f.run(['--json', '--repo', repo]);
+    assert.equal(item(missing.report, 'project.lfs').ok, false);
+    assert.match(item(missing.report, 'project.lfs').fix || '', /git-lfs\.com/);
+    assert.match(item(missing.report, 'project.lfs').fix || '', /git lfs install/);
+    // Without any .gitattributes, check-attr still finds the LFS filter,
+    // and unconfigured filters name the configuring step.
+    fs.rmSync(path.join(repo, 'figures/.gitattributes'));
+    f.tool('git-lfs', 'console.log("git-lfs/3.8.1");');
+    const unconfigured = await f.run(['--json', '--repo', repo]);
+    assert.equal(item(unconfigured.report, 'project.lfs').ok, true);
+    assert.equal(item(unconfigured.report, 'project.lfs-filters').ok, false);
+    assert.match(item(unconfigured.report, 'project.lfs-filters').fix || '', /git lfs install/);
+  } finally { f.cleanup(); }
+});

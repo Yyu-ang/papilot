@@ -93,6 +93,10 @@ jobs:
         if: matrix.node == 22
         working-directory: engine
         run: npx playwright install chromium
+      # The Git LFS tests skip themselves where git-lfs is missing; in CI
+      # that would silently drop the LFS coverage, so require it.
+      - name: Require Git LFS for the LFS tests
+        run: git lfs version
       - run: npm test
         env:
           # The viewer's lock test drives the built review viewer in Chromium.
@@ -661,6 +665,10 @@ jobs:
       - run: npm ci
       - run: npm run setup:review
       - run: npm run typecheck
+      # The Git LFS tests skip themselves where git-lfs is missing; in CI
+      # that would silently drop the LFS coverage, so require it.
+      - name: Require Git LFS for the LFS tests
+        run: git lfs version
       - run: npm test
       - name: PDF diff engine tests
         run: npm --prefix engine test

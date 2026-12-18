@@ -8,7 +8,8 @@ import { Repo, parseLfsPointer } from '../engine/src/core/git.ts';
 
 // Git LFS papers: history holds pointers, exports and manuscript writes
 // hold real bytes, and nothing Papilot commits puts a figure body into
-// Git history. Skipped where git-lfs is not installed.
+// Git history. Skipped where git-lfs is not installed; CI asserts git-lfs
+// is present so this coverage cannot silently drop there.
 const lfs = spawnSync('git', ['lfs', 'version'], { encoding: 'utf8' }).status === 0;
 const skip = lfs ? false : 'git-lfs is not installed';
 
@@ -120,5 +121,29 @@ test('snapshotting an LFS paper without filters is refused before history is pol
     for (const key of Object.keys(saved)) delete process.env[key];
     try { assert.throws(() => f.repo.snapshot([''], []), /git lfs install/); }
     finally { Object.assign(process.env, saved); }
+  } finally { f.close(); }
+});
+
+test('a failed LFS fetch retries after its cooldown instead of latching for the Repo lifetime', { skip }, async () => {
+  const f = fixture();
+  try {
+    const head = f.repo.rev('HEAD');
+    const pointer = parseLfsPointer(f.repo.blob(head, 'figures/plot.png'))!;
+    const object = path.join(f.root, '.git/lfs/objects', pointer.oid.slice(0, 2), pointer.oid.slice(2, 4), pointer.oid);
+    // A peer checkout holding the object is a fetchable local remote.
+    const peer = path.join(f.base, 'peer');
+    fs.cpSync(f.root, peer, { recursive: true });
+    fs.rmSync(object);
+    f.repo.run(['remote', 'add', 'origin', path.join(f.base, 'nonexistent.git')]);
+    await assert.rejects(f.repo.export(head, '', path.join(f.base, 'unreachable')), /Could not download the Git LFS content/);
+    // Fixing the remote does not refetch inside the cooldown: a paper with
+    // many missing figures must not fetch once per file.
+    f.repo.run(['remote', 'set-url', 'origin', peer]);
+    await assert.rejects(f.repo.export(head, '', path.join(f.base, 'cooling')), /Could not download the Git LFS content/);
+    // Once the cooldown has passed the same long-lived Repo fetches again.
+    (f.repo as unknown as { lastLfsFetch: number }).lastLfsFetch = 0;
+    const recovered = path.join(f.base, 'recovered');
+    await f.repo.export(head, '', recovered);
+    assert.deepEqual(fs.readFileSync(path.join(recovered, 'figures/plot.png')), f.figure);
   } finally { f.close(); }
 });

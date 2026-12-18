@@ -321,11 +321,27 @@ export async function doctor(args) {
       if (atRoot) {
         const head = await command(git, ['-C', repo, 'rev-parse', '--verify', 'HEAD']);
         check('project.head', head.ok, 'error', head.ok ? 'The repository has an initial commit.' : 'The repository has no initial commit.', 'Create the first Git commit before adding this paper to Papilot.');
-        let usesLfs = false;
-        try {
-          usesLfs = fs.readFileSync(path.join(repo, '.gitattributes'), 'utf8').split('\n')
-            .some(line => !line.trimStart().startsWith('#') && /(?:^|\s)filter=lfs(?:\s|$)/.test(line));
-        } catch { /* No attributes file. */ }
+        // A filter=lfs rule may live in any folder's .gitattributes, not
+        // only the root one, and may cover figures not added yet; rules in
+        // .git/info/attributes or a global attributes file leave no file
+        // to read, so also ask Git which filter each file gets.
+        const listed = await command(git, ['-C', repo, 'ls-files', '-z', '--cached', '--others', '--exclude-standard']);
+        const files = listed.ok ? listed.stdout.split('\0').filter(Boolean) : [];
+        const attributes = files.filter(file => path.posix.basename(file) === '.gitattributes');
+        if (!listed.ok) attributes.push('.gitattributes');
+        let usesLfs = attributes.some(file => {
+          try {
+            return fs.readFileSync(path.join(repo, file), 'utf8').split('\n')
+              .some(line => !line.trimStart().startsWith('#') && /(?:^|\s)filter=lfs(?:\s|$)/.test(line));
+          } catch { return false; }
+        });
+        for (let start = 0; !usesLfs && start < files.length; start += 200) {
+          const attrs = await command(git, ['-C', repo, 'check-attr', '-z', 'filter', '--', ...files.slice(start, start + 200)]);
+          if (!attrs.ok) break;
+          const fields = attrs.stdout.split('\0');
+          for (let field = 2; field < fields.length; field += 3)
+            if (fields[field] === 'lfs') { usesLfs = true; break; }
+        }
         if (usesLfs) {
           const lfs = await tool('git-lfs', ['version'], 'Install Git LFS from https://git-lfs.com, run "git lfs install" in the paper folder, then rerun doctor.', 'project.lfs');
           if (lfs) {
