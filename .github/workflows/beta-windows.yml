@@ -3,6 +3,8 @@ name: Beta Windows installer
 # Personal beta: build the Windows desktop installer on a native runner.
 on:
   workflow_dispatch:
+  push:
+    branches: [beta-yu]
 
 permissions:
   contents: read
