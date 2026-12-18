@@ -73,7 +73,9 @@ export class Reconciliations {
     if (data.ready) return data;
     const app = this.app, task = app.tasks.get(name);
     const files = await app.repo.changedFilesAsync(data.worktreeBefore, data.reviewBase);
-    const [before, after] = await Promise.all([app.repo.blobsAsync(data.worktreeBefore, files), app.repo.blobsAsync(data.reviewBase, files)]);
+    // The task worktree holds real files, so LFS pointers are expanded on
+    // both sides before comparing and writing.
+    const [before, after] = await Promise.all([app.repo.materializedBlobsAsync(data.worktreeBefore, files), app.repo.materializedBlobsAsync(data.reviewBase, files)]);
     const writes = files.map(file => ({ file, path: safePath(task.worktree, file) }));
     for (const write of writes) {
       const current = readBytes(write.path);

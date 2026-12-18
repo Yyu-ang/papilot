@@ -52,7 +52,9 @@ export class Deliveries {
       }
     }
     const files = await app.repo.changedFilesAsync(before, accepted);
-    const [base, result] = await Promise.all([app.repo.blobsAsync(before, files), app.repo.blobsAsync(accepted, files)]);
+    // The preview is what would be written to the manuscript: real bytes,
+    // with LFS pointers expanded, merged against the files on disk.
+    const [base, result] = await Promise.all([app.repo.materializedBlobsAsync(before, files), app.repo.materializedBlobsAsync(accepted, files)]);
     const writes: Record<string, Buffer | null> = {};
     for (const file of files) {
       const current = await fs.promises.readFile(safePath(app.root, file)).catch((error) => {
@@ -127,7 +129,10 @@ export class Deliveries {
     const before = reconciliation?.base ?? (last && last.mode !== "branch" ? last.accepted : task.base);
     const files = await app.repo.changedFilesAsync(before, task.accepted);
     if (!files.length && !reconciliation) throw new Error("This task has no accepted changes left to deliver.");
-    const [base, accepted] = await Promise.all([app.repo.blobsAsync(before, files), app.repo.blobsAsync(task.accepted, files)]);
+    // A task branch keeps LFS pointers, as history should; the manuscript
+    // receives real bytes.
+    const read = mode === "branch" ? app.repo.blobsAsync.bind(app.repo) : app.repo.materializedBlobsAsync.bind(app.repo);
+    const [base, accepted] = await Promise.all([read(before, files), read(task.accepted, files)]);
     const data: Delivery = { mode, accepted: task.accepted, seq: app.store.one<{ seq: number }>("SELECT MAX(seq) AS seq FROM actions WHERE task=?", name)!.seq, done: false, writes: [] };
     const contents: Record<string, Buffer | null> = {};
     let current: Record<string, Buffer | null>;
