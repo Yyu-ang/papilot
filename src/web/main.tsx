@@ -75,6 +75,7 @@ import { useWorkspaceCommands } from './workspace-commands.tsx';
 import { useCustomThemes } from './custom-themes.ts';
 import { useSystemRequirements, missingTools, RequirementsBanner } from './system-requirements.tsx';
 import { connectStamps } from './stamps.ts';
+import { connectClientDiagnostics } from './client-diagnostics.ts';
 import { connectIndirectChanges } from './effect-preferences.ts';
 import { connectNoteAlternatives } from './note-option-preferences.ts';
 import type { DiagnosticReport, GitInstallStatus, SystemRequirements, ActivityReport } from '../shared.ts';
@@ -1530,6 +1531,7 @@ function App() {
         // Commit CSRF token and active environment ID atomically with the accepted workspace snapshot.
         token = next.csrf;
         setActiveEnvironmentId(next.connect?.activeRemote?.environmentId || next.connect?.environmentId || '');
+        connectClientDiagnostics(next.clientDiagnostics ? body => api('/client-diagnostics', body) : null);
         setOfflineMutationsBlocked('');
         snapshotRef.current = next; if (Array.isArray(next.inputHistory)) composerHistory.sync(next.inputHistory, historyGen); setState(next); setConnectGate(null); setRemoteOffline(null); setOnline(true); setConnectionError('');
         // Tell the author what changed while they were in another tab or app.

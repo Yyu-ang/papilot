@@ -60,6 +60,7 @@ import { notesForRejection, taskNoteResults } from './note-results.ts';
 import { assistantSummary } from './note-links.ts';
 import type { Updates } from './updates.ts';
 import { Diagnostics } from './diagnostics.ts';
+import { clientDiagnosticsEnabled, registerClientDiagnostics } from './client-diagnostics.ts';
 import { attachmentIds } from './attachments.ts';
 import { parseBrowserResources } from './browser-resources.ts';
 import { PaperImports, openFolder } from './imports.ts';
@@ -238,6 +239,8 @@ export interface AppOptions {
   desktopInstance?: string;
   prepareDemo?: () => Promise<void>;
   diagnostics?: Diagnostics;
+  /** Geometry reports from the PDF reader; defaults to PAPILOT_CLIENT_DIAGNOSTICS=1. */
+  clientDiagnostics?: boolean;
   latexInstallation?: typeof detectLatex;
   phitexVersion?: typeof detectPhitex;
   systemRequirements?: typeof systemRequirements;
@@ -838,24 +841,16 @@ export async function buildApp(options: AppOptions) {
       return compiler();
     });
   });
-  // Geometry-only client diagnostics (viewport/container/page measurements,
-  // scale, crop, build, UA — never paper content). A phone reader cropped
-  // in ways simulation cannot reproduce reports its real numbers here; read
-  // them back with GET or from client-diagnostics.log in the data directory.
-  const clientDiagnostics = path.join(DATA, 'client-diagnostics.log');
-  app.post('/api/client-diagnostics', { config: { csrf: false } }, request => {
-    const body = request.body as Record<string, unknown> | null;
-    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Invalid diagnostic report.');
-    const line = JSON.stringify({ at: new Date().toISOString(), ...body });
-    if (line.length > 8192) throw new Error('Invalid diagnostic report.');
-    fs.appendFileSync(clientDiagnostics, line + '\n');
-    return { ok: true };
-  });
-  app.get('/api/client-diagnostics', () => {
-    let lines: string[] = [];
-    try { lines = fs.readFileSync(clientDiagnostics, 'utf8').trim().split('\n').filter(Boolean).slice(-20); } catch { /* none reported yet */ }
-    return { reports: lines.map(line => { try { return JSON.parse(line); } catch { return line; } }) };
-  });
+  // Geometry-only client diagnostics for debugging a cropped phone reader,
+  // off unless PAPILOT_CLIENT_DIAGNOSTICS=1 (see client-diagnostics.ts).
+  // The state snapshot carries the flag so the reader only reports then.
+  const clientDiagnostics = options.clientDiagnostics ?? clientDiagnosticsEnabled();
+  if (clientDiagnostics) {
+    registerClientDiagnostics(app, {
+      file: path.join(DATA, 'client-diagnostics.log'),
+      local: request => isLocalRequest(request.headers, listener.port),
+    });
+  }
   app.post('/api/diagnostics', request => {
     const projectId = (request.body as { projectId?: unknown } | null)?.projectId;
     if (projectId !== undefined && (typeof projectId !== 'string' || !projectId || projectId.length > 64)) throw new Error('Select a valid paper to check.');
@@ -890,6 +885,7 @@ export async function buildApp(options: AppOptions) {
       ...workspace.snapshot(),
       inputHistory: inputHistory.entries(),
       ...(options.singlePaper ? { singlePaper: true as const } : {}),
+      ...(clientDiagnostics ? { clientDiagnostics: true as const } : {}),
       ...(host ? { host } : {}),
       ...(connectState ? { connect: connectState } : {}),
       gitAvailable: Boolean(findExecutable('git')),
