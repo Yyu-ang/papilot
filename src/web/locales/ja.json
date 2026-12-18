@@ -2543,6 +2543,7 @@
   "Paired {date}": "{date} にペアリング",
   "Revoke": "取り消す",
   "Revoke all devices": "すべてのデバイスを取り消す",
+  "Traffic is plain HTTP, not encrypted. Only turn this on on a network you trust. A paired device has full access to all your workspaces, like this computer.": "通信は暗号化されていない平文HTTPです。信頼できるネットワークでのみ有効にしてください。ペアリング済みデバイスは、このコンピューターと同様に、すべてのワークスペースへ完全にアクセスできます。",
   "A relative path is resolved from the repository folder and must stay outside it.": "相対パスはリポジトリフォルダー基準で解決され、リポジトリの外にある必要があります。",
   "A relative path such as ../papilot-worktrees resolves beside each project repository.": "../papilot-worktrees のような相対パスは、各プロジェクトリポジトリの隣に解決されます。",
   "After you mark text with the magic pen, its wheel offers these notes, clockwise from the top. Each is sent to the agent as the instruction for that text.": "マジックペンでテキストをマークすると、ホイールの上部から時計回りにこれらの注釈が表示されます。選択した注釈は、そのテキストに対する指示としてエージェントに送信されます。",

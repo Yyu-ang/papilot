@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import Fastify from 'fastify';
-import { LanAccess, registerLanRoutes } from '../src/server/lan.ts';
+import { LanAccess, isLanAddress, registerLanRoutes } from '../src/server/lan.ts';
 import { guard } from '../src/server/access.ts';
 
 // A stand-in main server behind the real guard: loopback Host/Origin checks
@@ -133,10 +133,46 @@ test('repeated wrong codes are rate limited', async t => {
   // Even the right code is refused while locked out.
   const locked = await fetch(`${base}/api/lan/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: status.pairingCode }) });
   assert.equal(locked.status, 429);
-  // Regenerating from this computer clears the lockout and invalidates the old code.
+  // Regenerating invalidates the old code but must not clear the lockout:
+  // a fresh code is not a fresh guessing budget.
   const regenerated = await (await f.local('/api/lan/pairing-code', {})).json() as any;
-  const oldCode = await fetch(`${base}/api/lan/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: status.pairingCode }) });
-  assert.equal(oldCode.status, regenerated.pairingCode === status.pairingCode ? 200 : 401);
+  assert.match(regenerated.pairingCode, /^\d{6}$/);
+  const stillLocked = await fetch(`${base}/api/lan/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: regenerated.pairingCode }) });
+  assert.equal(stillLocked.status, 429);
+});
+
+function pairFrom(localAddress: string, port: number, code: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const request = http.request(
+      { host: '127.0.0.1', port, path: '/api/lan/pair', method: 'POST', localAddress, headers: { 'Content-Type': 'application/json' } },
+      response => { response.resume(); response.on('end', () => resolve(response.statusCode || 0)); },
+    );
+    request.on('error', reject);
+    request.end(JSON.stringify({ code }));
+  });
+}
+
+test('pairing failures also count toward a global lockout across addresses', async t => {
+  const f = await fixture(t);
+  const status = await enableWithFreePort(f);
+  const wrongCode = status.pairingCode === '000000' ? '111111' : '000000';
+  // Five failures from each of two source addresses: neither rotation nor a
+  // regenerated code resets the shared budget.
+  for (const source of ['127.0.0.2', '127.0.0.3']) {
+    for (let attempt = 0; attempt < 5; attempt++) await pairFrom(source, status.port, wrongCode);
+  }
+  const regenerated = await (await f.local('/api/lan/pairing-code', {})).json() as any;
+  // A third, never-seen address with the correct new code is still locked out.
+  assert.equal(await pairFrom('127.0.0.4', status.port, regenerated.pairingCode), 429);
+});
+
+test('only private, CGNAT and link-local addresses are listed', () => {
+  for (const address of ['192.168.1.20', '10.0.0.5', '172.16.0.1', '172.31.255.254', '100.64.0.2', '100.127.0.1', '169.254.10.1']) {
+    assert.equal(isLanAddress(address), true, address);
+  }
+  for (const address of ['8.8.8.8', '203.0.113.9', '172.32.0.1', '172.15.0.1', '100.128.0.1', '100.63.0.1', '127.0.0.1', '0.0.0.0', '192.169.1.1', 'not-an-address', '192.168.1', '192.168.1.999']) {
+    assert.equal(isLanAddress(address), false, address);
+  }
 });
 
 test('revoking a device ends its access; turning LAN off refuses connections', async t => {

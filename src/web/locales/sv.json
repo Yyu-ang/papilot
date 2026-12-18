@@ -2543,6 +2543,7 @@
   "Paired {date}": "Parad {date}",
   "Revoke": "Återkalla",
   "Revoke all devices": "Återkalla alla enheter",
+  "Traffic is plain HTTP, not encrypted. Only turn this on on a network you trust. A paired device has full access to all your workspaces, like this computer.": "Trafiken är okrypterad HTTP. Slå bara på detta på ett nätverk du litar på. En parkopplad enhet har full åtkomst till alla dina arbetsytor, precis som den här datorn.",
   "A relative path is resolved from the repository folder and must stay outside it.": "Relativa sökvägar löses upp från förrådsmappen och måste ligga utanför den.",
   "A relative path such as ../papilot-worktrees resolves beside each project repository.": "En relativ sökväg som ../papilot-worktrees löses upp bredvid varje projektförråd.",
   "After you mark text with the magic pen, its wheel offers these notes, clockwise from the top. Each is sent to the agent as the instruction for that text.": "När du har markerat text med magiska pennan visar hjulet dessa anteckningar medurs uppifrån. Var och en skickas till agenten som instruktion för texten.",

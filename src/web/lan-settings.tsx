@@ -72,6 +72,7 @@ export function LanSettings({ api }: { api: ConnectApi }) {
         <div className="settings-text">
           <label htmlFor={switchId}><strong>{t('Allow devices on this network')}</strong></label>
           <p>{t('Open Papilot from a phone or another computer on the same network. Each device pairs once with a code; no account is needed.')}</p>
+          <p className="settings-warning" role="note">{t('Traffic is plain HTTP, not encrypted. Only turn this on on a network you trust. A paired device has full access to all your workspaces, like this computer.')}</p>
           {status.error && <p className="settings-warning" role="alert">{errorText(status.error)}</p>}
           {error && <p className="settings-warning" role="alert">{error}</p>}
         </div>

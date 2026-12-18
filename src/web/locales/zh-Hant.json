@@ -2543,6 +2543,7 @@
   "Paired {date}": "{date} 配對",
   "Revoke": "撤銷",
   "Revoke all devices": "撤銷全部裝置",
+  "Traffic is plain HTTP, not encrypted. Only turn this on on a network you trust. A paired device has full access to all your workspaces, like this computer.": "流量為明文 HTTP，未加密。只在可信網路中開啟。已配對裝置擁有全部工作區的完整權限，與這台電腦相同。",
   "A relative path is resolved from the repository folder and must stay outside it.": "相對路徑會根據倉庫資料夾解析，且必須位於倉庫之外。",
   "A relative path such as ../papilot-worktrees resolves beside each project repository.": "相對路徑（例如 ../papilot-worktrees）會解析到每個專案倉庫的同級目錄。",
   "After you mark text with the magic pen, its wheel offers these notes, clockwise from the top. Each is sent to the agent as the instruction for that text.": "用魔法筆標記文字後，轉盤會從上方依順時針方向提供這些註解。選取後會作為該段文字的指令傳送給智慧代理。",

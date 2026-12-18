@@ -2543,6 +2543,7 @@
   "Paired {date}": "Abbinato il {date}",
   "Revoke": "Revoca",
   "Revoke all devices": "Revoca tutti i dispositivi",
+  "Traffic is plain HTTP, not encrypted. Only turn this on on a network you trust. A paired device has full access to all your workspaces, like this computer.": "Il traffico è HTTP non cifrato. Attivalo solo su una rete di cui ti fidi. Un dispositivo abbinato ha accesso completo a tutti i tuoi spazi di lavoro, come questo computer.",
   "A relative path is resolved from the repository folder and must stay outside it.": "I percorsi relativi sono risolti dalla cartella del repository e devono restare all’esterno.",
   "A relative path such as ../papilot-worktrees resolves beside each project repository.": "Un percorso relativo come ../papilot-worktrees viene risolto accanto a ogni repository del progetto.",
   "After you mark text with the magic pen, its wheel offers these notes, clockwise from the top. Each is sent to the agent as the instruction for that text.": "Dopo aver selezionato il testo con la penna magica, la ruota propone queste annotazioni in senso orario a partire dall’alto. Ciascuna viene inviata all’agente come istruzione per quel testo.",

@@ -1114,6 +1114,7 @@
   "Paired {date}": "{date} 配对",
   "Revoke": "撤销",
   "Revoke all devices": "撤销全部设备",
+  "Traffic is plain HTTP, not encrypted. Only turn this on on a network you trust. A paired device has full access to all your workspaces, like this computer.": "流量为明文 HTTP，未加密。只在可信网络中开启。已配对设备拥有全部工作区的完整权限，与这台电脑相同。",
   "A relative path is resolved from the repository folder and must stay outside it.": "相对路径按仓库文件夹解析，且必须位于仓库之外。",
   "A relative path such as ../papilot-worktrees resolves beside each project repository.": "相对路径（如 ../papilot-worktrees）会解析到每个项目仓库的同级目录。",
   "Add to task": "加入任务",

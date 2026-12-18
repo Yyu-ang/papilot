@@ -50,7 +50,7 @@ type SettingsEntry = { page: SettingsPage; label: string; icon: string; keywords
 // Shared with the review page's bibliography checks.
 const REFERENCE_CHECKS = 'papilot:review:references';
 
-export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppearance, themesApi, onClose, diagnostics, requirements, skills, activity, updates, modelDefaults, workflow, chatgptPro, overleaf, zotero, connect, commitWriter, conflictWriter, refreshUsage, memory, host, workspace, singleAgent = false, initialPage = 'general', initialPageSeq = 0 }: AppearanceSettingsProps & { onClose: () => void; diagnostics?: DiagnosticsSettingsProps; requirements?: { state: RequirementsState; online: boolean } & GitRequirementActions; skills?: SkillLibraryOptions; activity?: LoadActivity; memory?: MemorySettingsOptions; updates?: UpdateApi; modelDefaults: ModelDefaultSettingsProps; commitWriter?: CommitMessageChoice; conflictWriter: CommitMessageChoice; refreshUsage?: RefreshUsage; workflow?: CollaborationSettingsProps; chatgptPro?: ChatgptProSettingsProps; overleaf?: { api: UpdateApi; state: OverleafState | undefined }; zotero?: ZoteroApi; connect?: { state: ConnectState; api: ConnectApi; onChanged: () => Promise<void> }; host?: HostChrome; singleAgent?: boolean; workspace?: WorkspaceSettingsOptions; initialPage?: SettingsInitialPage; initialPageSeq?: number }) {
+export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppearance, themesApi, onClose, diagnostics, requirements, skills, activity, updates, modelDefaults, workflow, chatgptPro, overleaf, zotero, connect, lanApi, commitWriter, conflictWriter, refreshUsage, memory, host, workspace, singleAgent = false, initialPage = 'general', initialPageSeq = 0 }: AppearanceSettingsProps & { onClose: () => void; diagnostics?: DiagnosticsSettingsProps; requirements?: { state: RequirementsState; online: boolean } & GitRequirementActions; skills?: SkillLibraryOptions; activity?: LoadActivity; memory?: MemorySettingsOptions; updates?: UpdateApi; modelDefaults: ModelDefaultSettingsProps; commitWriter?: CommitMessageChoice; conflictWriter: CommitMessageChoice; refreshUsage?: RefreshUsage; workflow?: CollaborationSettingsProps; chatgptPro?: ChatgptProSettingsProps; overleaf?: { api: UpdateApi; state: OverleafState | undefined }; zotero?: ZoteroApi; connect?: { state: ConnectState; api: ConnectApi; onChanged: () => Promise<void> }; lanApi?: ConnectApi; host?: HostChrome; singleAgent?: boolean; workspace?: WorkspaceSettingsOptions; initialPage?: SettingsInitialPage; initialPageSeq?: number }) {
   const hosted = Boolean(host);
   const dialog = useRef<HTMLDialogElement>(null);
   const skillControls = useRef<SkillLibraryControls>(null);
@@ -128,6 +128,10 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
   const hostUsageTone = hostUsagePct !== undefined && hostUsagePct >= 95 ? 'danger' : hostUsagePct !== undefined && hostUsagePct >= 80 ? 'warn' : undefined;
   const showHostAccount = Boolean(host && (hasHostUser || host.accountUrl || host.billingUrl || host.logoutUrl));
   const showConnectEntry = Boolean(connect && !hosted);
+  // Local network access stands on its own: it must stay reachable when
+  // Connect is unavailable, and only hosted deployments hide it.
+  const showLanEntry = Boolean(lanApi && !hosted);
+  const showRemoteEntry = showConnectEntry || showLanEntry;
   const connectAuth = useConnectAuth();
   const showAgentsPage = Boolean(diagnostics && !(hosted && singleAgent));
   const showLatexPage = Boolean(diagnostics && !hosted);
@@ -161,7 +165,7 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
     ] },
   ];
   const allEntries = groups.flatMap(group => group.entries);
-  const resolvedPage: SettingsPage = page === 'licenses' || ((page === 'connect' || page === 'connect-account') && showConnectEntry) || allEntries.some(entry => entry.page === page) ? page : 'general';
+  const resolvedPage: SettingsPage = page === 'licenses' || (page === 'connect' && showRemoteEntry) || (page === 'connect-account' && showConnectEntry) || allEntries.some(entry => entry.page === page) ? page : 'general';
   useEffect(() => {
     const element = dialog.current!;
     const scrollport = element.querySelector<HTMLElement>('.settings-content-body');
@@ -191,13 +195,13 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
   }
   const browserName = LANGUAGES.find(item => item.id === browserLanguage())!.name;
   const close = () => { if (resolvedPage === 'skills') skillControls.current?.cancel(); else navigate(onClose); };
-  const title = resolvedPage === 'licenses' ? t('Third-party licenses') : resolvedPage === 'connect-account' ? t('Account') : resolvedPage === 'connect' ? t('Papilot Connect') : allEntries.find(entry => entry.page === resolvedPage)!.label;
+  const title = resolvedPage === 'licenses' ? t('Third-party licenses') : resolvedPage === 'connect-account' ? t('Account') : resolvedPage === 'connect' ? (showConnectEntry ? t('Papilot Connect') : t('Local network access')) : allEntries.find(entry => entry.page === resolvedPage)!.label;
   const search = query.trim().toLocaleLowerCase();
   const connectUser = connectAuth.signedIn ? connectAuth.user : null;
-  const connectDisplayName = connectUser?.name || connectUser?.email || t('Papilot Connect');
+  const connectDisplayName = connectUser?.name || connectUser?.email || (showConnectEntry ? t('Papilot Connect') : t('Local network access'));
   const connectOnline = Boolean(connect?.state.linked && connect.state.tunnel.state === 'connected');
-  const connectSearchText = `${t('Papilot Connect')} ${t('Account')} ${t('Sign in')} ${t('Settings Sync')} ${t('Remote access')} ${connectUser?.name || ''} ${connectUser?.email || ''} Cloudflare Tunnel Clerk`.toLocaleLowerCase();
-  const showConnectNav = showConnectEntry && (!search || connectSearchText.includes(search));
+  const connectSearchText = `${t('Papilot Connect')} ${t('Local network access')} ${t('Account')} ${t('Sign in')} ${t('Settings Sync')} ${t('Remote access')} ${connectUser?.name || ''} ${connectUser?.email || ''} Cloudflare Tunnel Clerk LAN`.toLocaleLowerCase();
+  const showConnectNav = showRemoteEntry && (!search || connectSearchText.includes(search));
   const visibleGroups = groups.map(group => ({ ...group, entries: group.entries.filter(entry => `${group.label} ${entry.label} ${entry.keywords || ''}`.toLocaleLowerCase().includes(search)) })).filter(group => group.entries.length);
   const closeButton = <button className="modal-close icon-button" aria-label={t('Close')} onClick={close}><Icon name="close"/></button>;
   return <dialog ref={dialog} className="modal-backdrop" aria-label={resolvedPage === 'general' ? t('Settings') : title} onKeyDown={keepDialogFocus} onCancel={event => { event.preventDefault(); close(); }} onClick={event => { if (event.target === event.currentTarget) close(); }}>
@@ -222,13 +226,13 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
                   ? <img className="settings-connect-avatar" src={connectUser.imageUrl} alt="" />
                   : <span className="settings-connect-avatar" aria-hidden="true">{initialsFor(connectUser.name, connectUser.email)}</span>
               ) : (
-                <span className="settings-connect-avatar is-signed-out" aria-hidden="true"><Icon name="cloud" size={15}/></span>
+                <span className="settings-connect-avatar is-signed-out" aria-hidden="true"><Icon name={showConnectEntry ? 'cloud' : 'globe'} size={15}/></span>
               )}
               <span className="settings-connect-meta">
                 <span className="settings-connect-name">{connectDisplayName}</span>
                 <span className="settings-connect-sub">
                   {connectOnline && <span className="settings-connect-dot" aria-hidden="true"/>}
-                  <span>{connectUser ? t('Papilot Connect') : connect?.state.enabled ? t('Sign in') : t('Account')}</span>
+                  <span>{connectUser ? t('Papilot Connect') : !showConnectEntry ? t('Remote access') : connect?.state.enabled ? t('Sign in') : t('Account')}</span>
                 </span>
               </span>
             </button>
@@ -309,7 +313,7 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
           {showUpdatesPage && updates && <UpdateSettings api={updates} embedded/>}
           {workspace && <WorkspaceSettings {...workspace}/>}
         </div>}
-        {resolvedPage === 'connect' && connect && !hosted && <><ConnectSettings connect={connect.state} api={connect.api} onChanged={connect.onChanged} onOpenAccount={() => goTo('connect-account')}/><LanSettings api={connect.api}/></>}
+        {resolvedPage === 'connect' && !hosted && <>{connect && <ConnectSettings connect={connect.state} api={connect.api} onChanged={connect.onChanged} onOpenAccount={() => goTo('connect-account')}/>}{lanApi && <LanSettings api={lanApi}/>}</>}
         {resolvedPage === 'connect-account' && connect && !hosted && <AccountSettingsPage connect={connect.state} api={connect.api} onChanged={connect.onChanged} onBack={() => goTo('connect')}/>}
         {resolvedPage === 'appearance' && <AppearanceSettings theme={theme} onTheme={onTheme} resolved={resolved} appearance={appearance} onAppearance={onAppearance} themesApi={themesApi}/>}
         {resolvedPage === 'review' && <div className="settings-page"><section className="settings-card">

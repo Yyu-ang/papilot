@@ -2543,6 +2543,7 @@
   "Paired {date}": "{date} 페어링됨",
   "Revoke": "해제",
   "Revoke all devices": "모든 기기 해제",
+  "Traffic is plain HTTP, not encrypted. Only turn this on on a network you trust. A paired device has full access to all your workspaces, like this computer.": "트래픽은 암호화되지 않은 일반 HTTP입니다. 신뢰할 수 있는 네트워크에서만 켜세요. 페어링된 기기는 이 컴퓨터와 마찬가지로 모든 작업 공간에 완전히 접근할 수 있습니다.",
   "A relative path is resolved from the repository folder and must stay outside it.": "상대 경로는 저장소 폴더 기준으로 해석되며 저장소 외부에 있어야 합니다.",
   "A relative path such as ../papilot-worktrees resolves beside each project repository.": "../papilot-worktrees와 같은 상대 경로는 각 프로젝트 저장소 옆으로 해석됩니다.",
   "After you mark text with the magic pen, its wheel offers these notes, clockwise from the top. Each is sent to the agent as the instruction for that text.": "매직펜으로 텍스트를 표시하면 휠의 위쪽부터 시계 방향으로 이 주석들이 나타납니다. 각 주석은 해당 텍스트에 대한 지시 사항으로 에이전트에 전달됩니다.",
