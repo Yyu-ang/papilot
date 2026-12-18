@@ -2525,5 +2525,22 @@
   "View and layout": "Vista y diseño",
   "Workspace navigation": "Navegación del espacio de trabajo",
   "This part of the HTML view cannot be annotated yet. Switch to PDF to mark it.": "Esta parte de la vista HTML aún no se puede anotar. Cambia al PDF para marcarla.",
-  "Notes are being sent; wait a moment and try again.": "Las notas se están enviando; espera un momento e inténtalo de nuevo."
+  "Notes are being sent; wait a moment and try again.": "Las notas se están enviando; espera un momento e inténtalo de nuevo.",
+  "Local network access": "Acceso por red local",
+  "Allow devices on this network": "Permitir dispositivos en esta red",
+  "Open Papilot from a phone or another computer on the same network. Each device pairs once with a code; no account is needed.": "Abre Papilot desde un teléfono u otro ordenador en la misma red. Cada dispositivo se vincula una vez con un código; no se necesita cuenta.",
+  "Local network settings are only available on this computer.": "Los ajustes de red local solo están disponibles en este ordenador.",
+  "Addresses": "Direcciones",
+  "No network address found. Connect this computer to a network and reopen Settings.": "No se encontró ninguna dirección de red. Conecta este ordenador a una red y vuelve a abrir Ajustes.",
+  "Pairing code": "Código de vinculación",
+  "Enter this code on the device within 10 minutes. It works once.": "Introduce este código en el dispositivo en 10 minutos. Solo funciona una vez.",
+  "Generate a code, then enter it on the device within 10 minutes. It works once.": "Genera un código e introdúcelo en el dispositivo en 10 minutos. Solo funciona una vez.",
+  "New code": "Código nuevo",
+  "Generate code": "Generar código",
+  "Port": "Puerto",
+  "Paired devices use this port. Changing it disconnects them until they open the new address.": "Los dispositivos vinculados usan este puerto. Cambiarlo los desconecta hasta que abran la nueva dirección.",
+  "Paired devices": "Dispositivos vinculados",
+  "Paired {date}": "Vinculado el {date}",
+  "Revoke": "Revocar",
+  "Revoke all devices": "Revocar todos los dispositivos"
 }

@@ -12,6 +12,7 @@ import { Updates, type DesktopInstallerAsset, type DesktopInstallerBridge } from
 import { readJson } from '../../bin/installation.mjs';
 import { DESKTOP_ASSET_SUFFIXES, UpdateCanceledError, type DesktopAssetKey } from '../../bin/update-download.mjs';
 import { desktopDemo } from './desktop-demo.ts';
+import { LanAccess } from './lan.ts';
 import { ensureManagedGitOnStartup } from './managed-git.ts';
 
 // One TeX pool for this installation: the review engines this server starts
@@ -172,7 +173,10 @@ const connect = !hostChrome && !singlePaperPath
     getLocalOrigin: () => `http://127.0.0.1:${localListener.port}`,
   })
   : undefined;
-const app = await buildApp({ ...shared, ...(connect ? { connect } : {}), listener: localListener });
+const lan = !hostChrome && !singlePaperPath && !process.env.PAPILOT_UPDATE_PROBE
+  ? new LanAccess(DATA, () => localListener.port)
+  : undefined;
+const app = await buildApp({ ...shared, ...(connect ? { connect } : {}), ...(lan ? { lan } : {}), listener: localListener });
 
 // Agent SDKs and the PDF engine load before the first request, not in the
 // middle of one. Managed web hosts and single-paper sessions bind immediately
@@ -194,6 +198,11 @@ const localUrl = await app.listen({ host: '127.0.0.1', port: PORT }).catch(error
 // Desktop requests an OS-assigned port. Keep Host/Origin checks exact after bind.
 localListener.port = Number(new URL(localUrl).port);
 writeServerRuntimeFile(localListener.port, connect?.identity.environmentId ?? null);
+if (lan) void lan.startOnBoot().then(() => {
+  const status = lan.status();
+  if (status.listening) console.log(`Local network access: ${status.addresses.join(', ') || `port ${status.port}`}`);
+  else if (status.enabled && status.error) console.error(`Local network access could not start: ${status.error}`);
+});
 
 store.recover();
 console.log(`Papilot is running at ${localUrl}${PUBLIC_ORIGIN ? `\nRemote: ${PUBLIC_ORIGIN}` : ''}`);
@@ -217,6 +226,7 @@ function shutdown() {
   if (shuttingDown) return; shuttingDown = true; updates.close();
   const agentsClosed = workspace.close();
   const connectClosed = connect ? connect.close() : Promise.resolve();
+  if (lan) void lan.close();
   void manuscripts.stop().catch(() => undefined);
   const releaseAndExit = () => {
     clearServerRuntimeFile();

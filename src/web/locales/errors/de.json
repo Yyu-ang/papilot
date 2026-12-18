@@ -728,5 +728,15 @@
   "That HTML asset is no longer available. Refresh the paper.": "Diese HTML-Datei ist nicht mehr verfügbar. Lade das Paper neu.",
   "That HTML conversion is no longer available. Refresh the paper.": "Diese HTML-Konvertierung ist nicht mehr verfügbar. Lade das Paper neu.",
   "The converter finished without producing HTML.": "Der Konverter ist fertig geworden, ohne HTML zu erzeugen.",
-  "This paper has no root document to convert to HTML.": "Dieses Paper hat kein Hauptdokument, das in HTML konvertiert werden könnte."
+  "This paper has no root document to convert to HTML.": "Dieses Paper hat kein Hauptdokument, das in HTML konvertiert werden könnte.",
+  "Choose a port between 1 and 65535.": "Wählen Sie einen Port zwischen 1 und 65535.",
+  "That port is already used by Papilot itself. Choose another port.": "Dieser Port wird bereits von Papilot selbst verwendet. Wählen Sie einen anderen Port.",
+  "Local network settings are only available on this computer.": "Einstellungen für das lokale Netzwerk sind nur auf diesem Computer verfügbar.",
+  "Pair this device to access Papilot.": "Koppeln Sie dieses Gerät, um auf Papilot zuzugreifen.",
+  "Too many pairing attempts. Wait a few minutes and try again.": "Zu viele Kopplungsversuche. Warten Sie einige Minuten und versuchen Sie es erneut.",
+  "Invalid pairing request.": "Ungültige Kopplungsanfrage.",
+  "That pairing code is not correct.": "Dieser Kopplungscode ist nicht korrekt.",
+  "The pairing code has expired. Generate a new one in Settings.": "Der Kopplungscode ist abgelaufen. Erstellen Sie einen neuen in den Einstellungen.",
+  "Papilot is not reachable on this computer.": "Papilot ist auf diesem Computer nicht erreichbar.",
+  "The request origin does not match.": "Die Herkunft der Anfrage stimmt nicht überein."
 }

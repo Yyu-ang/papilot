@@ -2,6 +2,12 @@
 
 Notable changes to Papilot, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Local network access** in **Settings → Papilot Connect**: turn it on to open Papilot from a phone or another computer on the same network, without a Connect account. The settings page lists this computer's network addresses and a one-time pairing code (valid 10 minutes); each device pairs once and stays paired until you revoke it in Settings. The port defaults to 7275 and can be changed. Local network access is off by default, runs beside Papilot Connect, and its settings can only be changed from this computer.
+
 ## [0.18.0-beta.yu.1] - 2026-12-18
 
 Personal beta combining legacy WebView compatibility, HTML reading mode, the Android shell/PWA, and Git LFS figure support on top of upstream main.

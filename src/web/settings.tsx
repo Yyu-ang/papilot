@@ -36,6 +36,7 @@ import { ActivitySettings, type LoadActivity } from './activity-settings.tsx';
 import { OverleafAccounts } from './overleaf.tsx';
 import { ZoteroSettings, type ZoteroApi } from './zotero-settings.tsx';
 import { ConnectSettings, type ConnectApi } from './connect/connect-settings.tsx';
+import { LanSettings } from './lan-settings.tsx';
 import { AccountSettingsPage } from './connect/account-panel.tsx';
 import { useConnectAuth } from './connect/provider.tsx';
 import { initialsFor } from './host-account-menu.tsx';
@@ -306,7 +307,7 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
           </section>}
           {showUpdatesPage && updates && <UpdateSettings api={updates} embedded/>}
         </div>}
-        {resolvedPage === 'connect' && connect && !hosted && <ConnectSettings connect={connect.state} api={connect.api} onChanged={connect.onChanged} onOpenAccount={() => goTo('connect-account')}/>}
+        {resolvedPage === 'connect' && connect && !hosted && <><ConnectSettings connect={connect.state} api={connect.api} onChanged={connect.onChanged} onOpenAccount={() => goTo('connect-account')}/><LanSettings api={connect.api}/></>}
         {resolvedPage === 'connect-account' && connect && !hosted && <AccountSettingsPage connect={connect.state} api={connect.api} onChanged={connect.onChanged} onBack={() => goTo('connect')}/>}
         {resolvedPage === 'appearance' && <AppearanceSettings theme={theme} onTheme={onTheme} resolved={resolved} appearance={appearance} onAppearance={onAppearance} themesApi={themesApi}/>}
         {resolvedPage === 'review' && <div className="settings-page"><section className="settings-card">

@@ -2525,5 +2525,22 @@
   "View and layout": "Ansicht und Layout",
   "Workspace navigation": "Arbeitsbereich-Navigation",
   "This part of the HTML view cannot be annotated yet. Switch to PDF to mark it.": "Dieser Teil der HTML-Ansicht kann noch nicht kommentiert werden. Wechseln Sie zum PDF, um ihn zu markieren.",
-  "Notes are being sent; wait a moment and try again.": "Notizen werden gesendet; warten Sie einen Moment und versuchen Sie es erneut."
+  "Notes are being sent; wait a moment and try again.": "Notizen werden gesendet; warten Sie einen Moment und versuchen Sie es erneut.",
+  "Local network access": "Zugriff im lokalen Netzwerk",
+  "Allow devices on this network": "Geräten in diesem Netzwerk Zugriff erlauben",
+  "Open Papilot from a phone or another computer on the same network. Each device pairs once with a code; no account is needed.": "Öffnen Sie Papilot auf einem Telefon oder einem anderen Computer im selben Netzwerk. Jedes Gerät wird einmal mit einem Code gekoppelt; ein Konto ist nicht nötig.",
+  "Local network settings are only available on this computer.": "Einstellungen für das lokale Netzwerk sind nur auf diesem Computer verfügbar.",
+  "Addresses": "Adressen",
+  "No network address found. Connect this computer to a network and reopen Settings.": "Keine Netzwerkadresse gefunden. Verbinden Sie diesen Computer mit einem Netzwerk und öffnen Sie die Einstellungen erneut.",
+  "Pairing code": "Kopplungscode",
+  "Enter this code on the device within 10 minutes. It works once.": "Geben Sie diesen Code innerhalb von 10 Minuten auf dem Gerät ein. Er funktioniert einmal.",
+  "Generate a code, then enter it on the device within 10 minutes. It works once.": "Erstellen Sie einen Code und geben Sie ihn innerhalb von 10 Minuten auf dem Gerät ein. Er funktioniert einmal.",
+  "New code": "Neuer Code",
+  "Generate code": "Code erstellen",
+  "Port": "Port",
+  "Paired devices use this port. Changing it disconnects them until they open the new address.": "Gekoppelte Geräte verwenden diesen Port. Eine Änderung trennt sie, bis sie die neue Adresse öffnen.",
+  "Paired devices": "Gekoppelte Geräte",
+  "Paired {date}": "Gekoppelt am {date}",
+  "Revoke": "Widerrufen",
+  "Revoke all devices": "Alle Geräte widerrufen"
 }

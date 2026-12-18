@@ -2525,5 +2525,22 @@
   "View and layout": "表示とレイアウト",
   "Workspace navigation": "ワークスペースナビゲーション",
   "This part of the HTML view cannot be annotated yet. Switch to PDF to mark it.": "HTML表示のこの部分にはまだ注釈できません。PDFに切り替えてマークしてください。",
-  "Notes are being sent; wait a moment and try again.": "ノートを送信中です。少し待ってからもう一度お試しください。"
+  "Notes are being sent; wait a moment and try again.": "ノートを送信中です。少し待ってからもう一度お試しください。",
+  "Local network access": "ローカルネットワークアクセス",
+  "Allow devices on this network": "このネットワークのデバイスを許可",
+  "Open Papilot from a phone or another computer on the same network. Each device pairs once with a code; no account is needed.": "同じネットワークのスマートフォンや別のコンピューターから Papilot を開けます。各デバイスはコードで一度だけペアリングし、アカウントは不要です。",
+  "Local network settings are only available on this computer.": "ローカルネットワークの設定はこのコンピューターでのみ利用できます。",
+  "Addresses": "アドレス",
+  "No network address found. Connect this computer to a network and reopen Settings.": "ネットワークアドレスが見つかりません。このコンピューターをネットワークに接続して、設定を開き直してください。",
+  "Pairing code": "ペアリングコード",
+  "Enter this code on the device within 10 minutes. It works once.": "10 分以内にデバイスでこのコードを入力してください。一度だけ使えます。",
+  "Generate a code, then enter it on the device within 10 minutes. It works once.": "コードを生成し、10 分以内にデバイスで入力してください。一度だけ使えます。",
+  "New code": "新しいコード",
+  "Generate code": "コードを生成",
+  "Port": "ポート",
+  "Paired devices use this port. Changing it disconnects them until they open the new address.": "ペアリング済みデバイスはこのポートを使います。変更すると、新しいアドレスを開くまで切断されます。",
+  "Paired devices": "ペアリング済みデバイス",
+  "Paired {date}": "{date} にペアリング",
+  "Revoke": "取り消す",
+  "Revoke all devices": "すべてのデバイスを取り消す"
 }
