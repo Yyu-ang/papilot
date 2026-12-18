@@ -103,6 +103,7 @@
   "Claude has not reported usage yet.": "Claude 尚未报告用量。",
   "Clerk did not return an access token.": "Clerk 未返回访问令牌。",
   "Click the text whose source you want to edit.": "请点击要编辑源码的文本。",
+  "Client diagnostics are only readable on this computer.": "客户端诊断信息只能在这台电脑上读取。",
   "Codex could not apply isolated workflow permissions.": "Codex 无法应用工作流隔离权限。",
   "Codex could not apply workspace permissions.": "Codex 无法应用工作区权限。",
   "Codex disconnected. Resume the task before retrying.": "Codex 已断开连接。请先恢复任务，然后再重试。",

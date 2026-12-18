@@ -103,6 +103,7 @@
   "Claude has not reported usage yet.": "Claude はまだ使用状況を報告していません。",
   "Clerk did not return an access token.": "Clerk からアクセストークンが返されませんでした。",
   "Click the text whose source you want to edit.": "ソースを編集したいテキストをクリックしてください。",
+  "Client diagnostics are only readable on this computer.": "クライアント診断はこのコンピューターでのみ読み取れます。",
   "Codex could not apply isolated workflow permissions.": "Codex でワークフローの隔離権限を適用できませんでした。",
   "Codex could not apply workspace permissions.": "Codex はワークスペースの権限を適用できませんでした。",
   "Codex disconnected. Resume the task before retrying.": "Codex の接続が切断されました。再試行する前にタスクを再開してください。",

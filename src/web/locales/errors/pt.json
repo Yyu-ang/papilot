@@ -103,6 +103,7 @@
   "Claude has not reported usage yet.": "O Claude ainda não informou o uso.",
   "Clerk did not return an access token.": "O Clerk não retornou um token de acesso.",
   "Click the text whose source you want to edit.": "Clique no texto cujo código-fonte deseja editar.",
+  "Client diagnostics are only readable on this computer.": "Os diagnósticos do cliente só podem ser lidos neste computador.",
   "Codex could not apply isolated workflow permissions.": "O Codex não conseguiu aplicar as permissões de isolamento do fluxo de trabalho.",
   "Codex could not apply workspace permissions.": "O Codex não conseguiu aplicar as permissões do espaço de trabalho.",
   "Codex disconnected. Resume the task before retrying.": "O Codex foi desconectado. Retome a tarefa antes de tentar novamente.",

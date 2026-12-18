@@ -103,6 +103,7 @@
   "Claude has not reported usage yet.": "Claude har inte rapporterat användning än.",
   "Clerk did not return an access token.": "Clerk returnerade ingen åtkomsttoken.",
   "Click the text whose source you want to edit.": "Klicka på texten vars källa du vill redigera.",
+  "Client diagnostics are only readable on this computer.": "Klientdiagnostik kan bara läsas på den här datorn.",
   "Codex could not apply isolated workflow permissions.": "Codex kunde inte tillämpa behörigheterna för isolering av arbetsflödet.",
   "Codex could not apply workspace permissions.": "Codex kunde inte tillämpa arbetsytans behörigheter.",
   "Codex disconnected. Resume the task before retrying.": "Codex kopplades från. Återuppta uppgiften innan du försöker igen.",
