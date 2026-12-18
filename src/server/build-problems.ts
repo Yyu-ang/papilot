@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { PdfDocument } from '../../engine/src/render/pdf.ts';
-import { passageRects } from './annotation-placement.ts';
-import { countProblems, type BuildProblem } from '../shared.ts';
+import { normalizeQuoteText, passageOccurrences, passageRects, type PassageOccurrence } from './annotation-placement.ts';
+import { countProblems, type BuildProblem, type SourcePlace } from '../shared.ts';
 import { parseLatexLog } from '../latex-log.ts';
 import { SynctexIndex, windowsEncoding, type SynctexOptions, type ViewResult } from '../../engine/src/render/synctex.ts';
 
@@ -101,7 +101,7 @@ export function parseSynctexView(output: string): SyncBox[] {
   return boxes.filter((box): box is SyncBox => ['page', 'x', 'y', 'h', 'v', 'W', 'H'].every(key => Number.isFinite((box as Record<string, number>)[key])));
 }
 
-interface PageText { width: number; height: number; bounds: number[]; search(needle: string): number[][] }
+interface PageText { width: number; height: number; bounds: number[]; search(needle: string): number[][]; occurrences?(needle: string): PassageOccurrence[] }
 // Put each problem on the page SyncTeX names. A missing reference or citation
 // is narrowed to its "??" or "?" in that line; everything else marks its lines.
 // Which problems get a place when there are more than `limit`: errors, then
@@ -145,13 +145,60 @@ function pageFraction(rect: number[], text: Pick<PageText, 'bounds' | 'width' | 
   return [unit((rect[0] - x0) / text.width), unit((rect[1] - y0) / text.height), unit((rect[2] - x0) / text.width), unit((rect[3] - y0) / text.height)];
 }
 
+/** A word selection to narrow a passage box to: the selected words plus
+ *  the text that stood around them in the HTML element, for telling a
+ *  repeated quote apart. */
+export interface NarrowRequest { quote: string; before?: string; after?: string }
+
+// How many normalized characters of the stored context an occurrence's own
+// surroundings reproduce, counting outward from the quote on both sides.
+function contextScore(hit: PassageOccurrence, narrow: NarrowRequest) {
+  const before = normalizeQuoteText(narrow.before || ''), after = normalizeQuoteText(narrow.after || '');
+  let score = 0;
+  while (score < before.length && score < hit.before.length
+    && hit.before[hit.before.length - score - 1] === before[before.length - score - 1]) score++;
+  let tail = 0;
+  while (tail < after.length && tail < hit.after.length && hit.after[tail] === after[tail]) tail++;
+  return score + tail;
+}
+
 /** Where source lines were printed: of the pages that show them, the one
  *  nearest `near` (a section title also prints in the contents), and the box
- *  around them there, as fractions of the page. */
-export async function placeLines(index: SynctexIndex, source: string, lines: number[], near: number, openPage: (page: number) => (Pick<PageText, 'bounds' | 'width' | 'height'> & Partial<Pick<PageText, 'search'>>) | null, quote?: string) {
+ *  around them there, as fractions of the page. With `narrow`, the box is
+ *  shrunk to the selected words as printed: the quote is searched in the
+ *  text of every page the lines printed on, an occurrence inside the
+ *  passage box beats one outside it, and the stored context breaks the
+ *  remaining ties. Words found nowhere — or repeated with nothing to tell
+ *  them apart — keep the passage box, with `narrowed: false` so the caller
+ *  can mark the precision down. */
+export async function placeLines(index: SynctexIndex, source: string, lines: number[], near: number, openPage: (page: number) => (Pick<PageText, 'bounds' | 'width' | 'height'> & Partial<Pick<PageText, 'search' | 'occurrences'>>) | null, quote?: string, narrow?: NarrowRequest): Promise<SourcePlace | null> {
   const boxes = lines.flatMap(line => syncViewFrom(index, source, line));
   if (!boxes.length) return null;
   const pages = [...new Set(boxes.map(box => box.page))].sort((a, b) => Math.abs(a - near) - Math.abs(b - near) || a - b);
+  if (narrow?.quote) {
+    type Candidate = { page: number; rect: [number, number, number, number]; rects: [number, number, number, number][]; inside: boolean; score: number };
+    const candidates: Candidate[] = [];
+    let fallback: { page: number; rect: [number, number, number, number] } | null = null;
+    for (const page of pages) {
+      const text = openPage(page);
+      if (!text) continue;
+      const passage = pageFraction(boxRect(boxes, page, text).rect, text);
+      fallback ??= { page, rect: passage };
+      for (const hit of text.occurrences?.(narrow.quote) || []) {
+        const rect = pageFraction(hit.rect, text);
+        // SyncTeX boxes hug the printed lines loosely; a small tolerance
+        // keeps words on the passage's first or last line inside it.
+        const inside = rect[0] >= passage[0] - 0.01 && rect[2] <= passage[2] + 0.01
+          && rect[1] >= passage[1] - 0.01 && rect[3] <= passage[3] + 0.01;
+        candidates.push({ page, rect, rects: hit.rects.map(line => pageFraction(line, text)), inside, score: contextScore(hit, narrow) });
+      }
+    }
+    candidates.sort((a, b) => Number(b.inside) - Number(a.inside) || b.score - a.score);
+    const best = candidates[0], tied = candidates[1]
+      && candidates[1].inside === best?.inside && candidates[1].score === best?.score;
+    if (best && !tied) return { page: best.page, rect: best.rect, rects: best.rects, narrowed: true };
+    return fallback ? { ...fallback, rects: [fallback.rect], narrowed: false } : null;
+  }
   if (quote !== undefined && pages.length > 1) {
     // One TeX line can span several pages (or print in both a heading and
     // the contents). An anchor must identify its passage, not pick the old page.
@@ -167,15 +214,59 @@ export async function placeLines(index: SynctexIndex, source: string, lines: num
   return { page, rect: pageFraction(boxRect(boxes, page, text).rect, text) };
 }
 
-/** Source lines of a compiled file, `input`, to place on its PDF. */
-export interface PassageRequest { pdf: string; input: string; lines: number[]; near: number; quote?: string; root?: string; cwd?: string }
+/** Where a span printed, when one source line's boxes cover whole pages:
+ *  the `\bibliography` line owns every References page, so no single box
+ *  names an entry. The quote fragments (best first, usually the title) are
+ *  searched in each covered page's text in page order — a fragment found
+ *  on several pages takes its first hit, and a weaker fragment never
+ *  outranks a stronger one's hit on a later page. Only when nothing is
+ *  found does the mark fall back to a band across the middle of the first
+ *  covered page, never the last. */
+export function placeSpan(boxes: SyncBox[], fragments: string[], openPage: (page: number) => (Pick<PageText, 'bounds' | 'width' | 'height'> & Partial<Pick<PageText, 'search'>>) | null) {
+  const pages = [...new Set(boxes.map(box => box.page))].filter(page => page >= 0).sort((a, b) => a - b);
+  if (!pages.length) return null;
+  // SyncTeX may only box the span's last page (the bibliography line owns
+  // the final References page alone), so after the covered pages search
+  // backwards page by page — the entry sits on an earlier References page,
+  // and the nearest hit below the span beats a mention in the body text.
+  const order = [...pages];
+  for (let page = pages[0] - 1; page >= Math.max(0, pages[0] - 200); page--) order.push(page);
+  for (let page = pages[pages.length - 1] + 1; page <= pages[pages.length - 1] + 200 && openPage(page); page++) order.push(page);
+  const texts = new Map<number, ReturnType<typeof openPage>>();
+  const textOf = (page: number) => {
+    if (!texts.has(page)) texts.set(page, openPage(page));
+    return texts.get(page);
+  };
+  for (const fragment of fragments) {
+    if (!fragment) continue;
+    for (const page of order) {
+      const text = textOf(page);
+      if (!text?.search) continue;
+      const hits = text.search(fragment).map(rect => pageFraction(rect, text))
+        .sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+      if (hits.length) return { page, rect: hits[0] };
+    }
+  }
+  const first = pages.find(page => textOf(page));
+  if (first === undefined) return null;
+  const text = textOf(first)!, [x0, , x1] = pageFraction(boxRect(boxes, first, text).rect, text);
+  const rect: [number, number, number, number] = [x1 - x0 > 0.2 ? x0 : 0.08, 0.42, x1 - x0 > 0.2 ? x1 : 0.92, 0.58];
+  return { page: first, rect };
+}
+
+/** Source lines of a compiled file, `input`, to place on its PDF. With
+ *  `fragments`, the lines print a whole span (the bibliography) and the
+ *  fragments are searched page by page over every page they cover. */
+export interface PassageRequest { pdf: string; input: string; lines: number[]; near: number; quote?: string; narrow?: NarrowRequest; fragments?: string[]; root?: string; cwd?: string }
 /** Where a passage of `request.input` printed on an open PDF. */
-export function placePassage(document: PdfDocument, index: SynctexIndex, { input, lines, near, quote }: PassageRequest) {
-  return placeLines(index, input, lines, near, page => {
+export function placePassage(document: PdfDocument, index: SynctexIndex, { input, lines, near, quote, narrow, fragments }: PassageRequest) {
+  const openPage = (page: number) => {
     if (!Number.isInteger(page) || page < 0 || page >= document.length) return null;
     const loaded = document.page(page);
-    return { bounds: loaded.bounds, width: loaded.width, height: loaded.height, search: needle => passageRects(loaded, needle) };
-  }, quote);
+    return { bounds: loaded.bounds, width: loaded.width, height: loaded.height, search: (needle: string) => passageRects(loaded, needle), occurrences: (needle: string) => passageOccurrences(loaded, needle) };
+  };
+  if (fragments) return placeSpan(lines.flatMap(line => syncViewFrom(index, input, line)), fragments, openPage);
+  return placeLines(index, input, lines, near, openPage, quote, narrow);
 }
 
 export async function locateProblems(problems: StoredProblem[], pdf: string, openPage: (page: number) => PageText | null, limit = LOCATE_LIMIT, synctexOptions?: SynctexOptions): Promise<BuildProblem[]> {

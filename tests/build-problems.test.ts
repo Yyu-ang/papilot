@@ -4,7 +4,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { collectProblems, countProblems, locateProblems, parseLatexLog, parseSynctexView, placementOrder, scrubLog, unwrapLog } from '../src/server/build-problems.ts';
+import { collectProblems, countProblems, locateProblems, parseLatexLog, parseSynctexView, placeLines, placeSpan, placementOrder, scrubLog, unwrapLog } from '../src/server/build-problems.ts';
+import { passageOccurrences } from '../src/server/annotation-placement.ts';
 import { Manuscripts } from '../src/server/manuscript.ts';
 import { PdfDocument } from '../engine/src/render/pdf.ts';
 import { writeSettings } from '../engine/src/core/config.ts';
@@ -205,6 +206,98 @@ test('log lines TeX wrapped at 79 characters are joined again', () => {
 test('synctex view records become boxes on zero-based pages', () => {
   assert.deepEqual(parseSynctexView('SyncTeX result begin\nOutput:main.pdf\nPage:2\nx:257.4\ny:134.7\nh:133.7\nv:136.7\nW:343.7\nH:8.8\nbefore:\nSyncTeX result end\n'),
     [{ page: 1, x: 257.4, y: 134.7, h: 133.7, v: 136.7, W: 343.7, H: 8.8 }]);
+});
+
+test('a bibliography span is searched page by page, not placed on its last page', () => {
+  // The \bibliography line's boxes cover References pages 25–27 (0-based
+  // 24–26); entry [1] stands at the top of the first of them.
+  const box = (page: number) => ({ page, x: 59, y: 90, h: 59, v: 100, W: 382, H: 10 });
+  const boxes = [box(26), box(24), box(25), box(24)];
+  const hits: Record<number, Record<string, number[][]>> = {
+    24: { 'Segmental lining behaviour': [[59, 70, 441, 84]], 'Adam Barth': [[59, 56, 200, 70]] },
+    25: { 'Adam Barth': [[59, 300, 200, 314]] },
+    26: { 'Segmental lining behaviour': [[59, 500, 441, 514]] },
+  };
+  const openPage = (page: number) => ({
+    bounds: [0, 0, 500, 700], width: 500, height: 700,
+    search: (needle: string) => hits[page]?.[needle] ?? [],
+  });
+  // The title fragment hits two pages; the first hit is the entry's page,
+  // not the span's last page.
+  assert.deepEqual(placeSpan(boxes, ['Segmental lining behaviour', 'Adam Barth'], openPage),
+    { page: 24, rect: [0.118, 0.1, 0.882, 0.12] });
+  // A weaker fragment's earlier hit never outranks the title's later one:
+  // the same author stands in an earlier entry too.
+  const laterTitle = (page: number) => ({
+    bounds: [0, 0, 500, 700], width: 500, height: 700,
+    search: (needle: string) => needle === 'Adam Barth' && page === 24 ? [[59, 56, 200, 70]]
+      : needle === 'Segmental lining behaviour' && page === 26 ? [[59, 500, 441, 514]] : [],
+  });
+  assert.equal(placeSpan(boxes, ['Segmental lining behaviour', 'Adam Barth'], laterTitle)?.page, 26);
+  // A one-page bibliography is searched too, not banded.
+  assert.deepEqual(placeSpan([box(24)], ['Adam Barth'], openPage),
+    { page: 24, rect: [0.118, 0.08, 0.4, 0.1] });
+  // Nothing found: a band across the middle of the first covered page.
+  assert.deepEqual(placeSpan(boxes, ['No such entry anywhere'], openPage),
+    { page: 24, rect: [0.118, 0.42, 0.882, 0.58] });
+  assert.equal(placeSpan([], ['Adam Barth'], openPage), null);
+  assert.equal(placeSpan(boxes, ['Adam Barth'], () => null), null);
+});
+
+test('a word selection narrows the passage box to its printed words', async () => {
+  // One printed page, 500x700pt; the passage box SyncTeX names for the
+  // source line is x 50..450, y 50..110. Glyphs are 5pt wide, 10pt tall.
+  const printed = (rows: [string, number][]) => ({
+    bounds: [0, 0, 500, 700] as [number, number, number, number],
+    lines: rows.map(([text, y]) => ({ chars: [...text].map((char, column) => ({ text: char, rect: [50 + column * 5, y, 55 + column * 5, y + 10] as [number, number, number, number] })) })),
+    raster: () => ({ width: 500, height: 700, pixels: new Uint8Array() }),
+  });
+  const index = { view: () => [[1, 50, 110, 50, 110, 400, 60]] } as never;
+  const open = (rows: [string, number][]) => () => {
+    const page = printed(rows);
+    return { bounds: page.bounds, width: 500, height: 700, occurrences: (needle: string) => passageOccurrences(page, needle) };
+  };
+  const narrow = (rows: [string, number][], quote: string, context: { before?: string; after?: string } = {}) =>
+    placeLines(index, 'main.tex', [4], 0, open(rows), undefined, { quote, ...context });
+
+  // The same words print above the passage too; the occurrence inside
+  // the passage box wins, as one line box, not the whole paragraph.
+  const inside = await narrow([
+    ['personal workspace for everyone', 20],
+    ['a personal workspace for tunnels and rings', 60],
+  ], 'personal workspace for');
+  assert.equal(inside?.narrowed, true);
+  assert.deepEqual(inside?.rects, [[0.12, 0.0857, 0.34, 0.1]]);
+  assert.deepEqual(inside?.rect, inside?.rects?.[0]);
+
+  // A selection wrapping onto the next printed line keeps a box per line.
+  const wrapped = await narrow([
+    ['a personal workspace', 60],
+    ['for tunnels and rings', 80],
+  ], 'personal workspace for');
+  assert.equal(wrapped?.narrowed, true);
+  assert.equal(wrapped?.rects?.length, 2);
+  assert.deepEqual(wrapped?.rect, [0.1, 0.0857, 0.3, 0.1286]);
+
+  // Repeated inside the passage, the stored context tells them apart.
+  const repeated = await narrow([
+    ['alpha personal workspace for tunnels', 60],
+    ['beta personal workspace for segments', 80],
+  ], 'personal workspace for', { before: 'beta ', after: ' segments' });
+  assert.equal(repeated?.narrowed, true);
+  assert.equal(repeated?.rect[1], 0.1143, 'the beta occurrence, on the second line');
+
+  // Nothing to tell two occurrences apart, or words the page does not
+  // print: the passage box stands, marked as not narrowed.
+  for (const rows of [
+    [['personal workspace for tunnels', 60], ['personal workspace for tunnels', 80]] as [string, number][],
+    [['a passage about tunnels and rings', 60]] as [string, number][],
+  ]) {
+    const fallback = await narrow(rows, 'personal workspace for');
+    assert.equal(fallback?.narrowed, false);
+    assert.deepEqual(fallback?.rect, [0.1, 0.0714, 0.9, 0.1571]);
+    assert.deepEqual(fallback?.rects, [fallback?.rect]);
+  }
 });
 
 const latexmk = (() => {

@@ -1091,5 +1091,7 @@
   "Switch document": "切换文档",
   "Switch model": "切换模型",
   "View and layout": "视图与布局",
-  "Workspace navigation": "工作区导航"
+  "Workspace navigation": "工作区导航",
+  "This part of the HTML view cannot be annotated yet. Switch to PDF to mark it.": "HTML 视图的这一部分还不能批注，请切到 PDF 标记。",
+  "Notes are being sent; wait a moment and try again.": "笔记正在发送，请稍等再试。"
 }
