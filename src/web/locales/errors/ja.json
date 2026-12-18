@@ -728,5 +728,15 @@
   "That HTML asset is no longer available. Refresh the paper.": "そのHTMLアセットはもう利用できません。論文を再読み込みしてください。",
   "That HTML conversion is no longer available. Refresh the paper.": "そのHTML変換はもう利用できません。論文を再読み込みしてください。",
   "The converter finished without producing HTML.": "変換ツールは終了しましたが、HTMLが生成されませんでした。",
-  "This paper has no root document to convert to HTML.": "この論文にはHTMLに変換できるルート文書がありません。"
+  "This paper has no root document to convert to HTML.": "この論文にはHTMLに変換できるルート文書がありません。",
+  "Choose a port between 1 and 65535.": "1 から 65535 の間のポートを選んでください。",
+  "That port is already used by Papilot itself. Choose another port.": "そのポートは Papilot 自体が使用しています。別のポートを選んでください。",
+  "Local network settings are only available on this computer.": "ローカルネットワークの設定はこのコンピューターでのみ利用できます。",
+  "Pair this device to access Papilot.": "Papilot にアクセスするにはこのデバイスをペアリングしてください。",
+  "Too many pairing attempts. Wait a few minutes and try again.": "ペアリングの試行回数が多すぎます。数分待ってからもう一度お試しください。",
+  "Invalid pairing request.": "ペアリングリクエストが無効です。",
+  "That pairing code is not correct.": "そのペアリングコードは正しくありません。",
+  "The pairing code has expired. Generate a new one in Settings.": "ペアリングコードの有効期限が切れています。設定で新しいコードを生成してください。",
+  "Papilot is not reachable on this computer.": "このコンピューターの Papilot に接続できません。",
+  "The request origin does not match.": "リクエストのオリジンが一致しません。"
 }

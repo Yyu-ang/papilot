@@ -728,5 +728,15 @@
   "That HTML asset is no longer available. Refresh the paper.": "該 HTML 資源已不可用，請重新整理論文。",
   "That HTML conversion is no longer available. Refresh the paper.": "該 HTML 轉換結果已不可用，請重新整理論文。",
   "The converter finished without producing HTML.": "轉換器已結束，但未產生 HTML。",
-  "This paper has no root document to convert to HTML.": "這篇論文沒有可轉換為 HTML 的根文件。"
+  "This paper has no root document to convert to HTML.": "這篇論文沒有可轉換為 HTML 的根文件。",
+  "Choose a port between 1 and 65535.": "請選擇 1 到 65535 之間的連接埠。",
+  "That port is already used by Papilot itself. Choose another port.": "該連接埠已被 Papilot 本身占用。請選擇其他連接埠。",
+  "Local network settings are only available on this computer.": "區域網路設定只能在這台電腦上修改。",
+  "Pair this device to access Papilot.": "先配對此裝置才能存取 Papilot。",
+  "Too many pairing attempts. Wait a few minutes and try again.": "配對嘗試次數過多。等幾分鐘再試。",
+  "Invalid pairing request.": "配對請求無效。",
+  "That pairing code is not correct.": "配對碼不正確。",
+  "The pairing code has expired. Generate a new one in Settings.": "配對碼已過期。在設定中產生新的。",
+  "Papilot is not reachable on this computer.": "無法連接這台電腦上的 Papilot。",
+  "The request origin does not match.": "請求來源不匹配。"
 }

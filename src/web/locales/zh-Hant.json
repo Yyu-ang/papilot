@@ -2525,5 +2525,22 @@
   "View and layout": "檢視與版面",
   "Workspace navigation": "工作區導覽",
   "This part of the HTML view cannot be annotated yet. Switch to PDF to mark it.": "HTML 檢視的這一部分還不能批註，請切到 PDF 標記。",
-  "Notes are being sent; wait a moment and try again.": "筆記正在傳送，請稍等再試。"
+  "Notes are being sent; wait a moment and try again.": "筆記正在傳送，請稍等再試。",
+  "Local network access": "區域網路存取",
+  "Allow devices on this network": "允許此網路中的裝置存取",
+  "Open Papilot from a phone or another computer on the same network. Each device pairs once with a code; no account is needed.": "在同一網路的手機或另一台電腦上開啟 Papilot。每台裝置用配對碼配對一次，無需帳號。",
+  "Local network settings are only available on this computer.": "區域網路設定只能在這台電腦上修改。",
+  "Addresses": "位址",
+  "No network address found. Connect this computer to a network and reopen Settings.": "未找到網路位址。將這台電腦連接到網路後重新開啟設定。",
+  "Pairing code": "配對碼",
+  "Enter this code on the device within 10 minutes. It works once.": "在 10 分鐘內在裝置上輸入此碼。只能使用一次。",
+  "Generate a code, then enter it on the device within 10 minutes. It works once.": "產生配對碼後，在 10 分鐘內在裝置上輸入。只能使用一次。",
+  "New code": "新配對碼",
+  "Generate code": "產生配對碼",
+  "Port": "連接埠",
+  "Paired devices use this port. Changing it disconnects them until they open the new address.": "已配對裝置透過此連接埠連接。更改後它們會中斷，直到開啟新位址。",
+  "Paired devices": "已配對裝置",
+  "Paired {date}": "{date} 配對",
+  "Revoke": "撤銷",
+  "Revoke all devices": "撤銷全部裝置"
 }
