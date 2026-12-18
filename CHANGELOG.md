@@ -2,7 +2,9 @@
 
 Notable changes to Papilot, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.18.0-beta.yu.1] - 2026-12-18
+
+Personal beta combining legacy WebView compatibility, HTML reading mode, the Android shell/PWA, and Git LFS figure support on top of upstream main.
 
 ### Added
 
