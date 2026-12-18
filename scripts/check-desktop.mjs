@@ -9,6 +9,7 @@ import { createServer } from 'node:net';
 import http from 'node:http';
 import { buildLayer } from './desktop-layer.mjs';
 import { CLOUDFLARED_VERSION, cloudflaredAssetFor, cloudflaredBinaryName } from '../bin/cloudflared-assets.mjs';
+import { latexmlOxideAssetFor, latexmlOxideBinaryName } from '../bin/latexml-oxide-assets.mjs';
 import { findCommand } from '../engine/src/core/platform.mjs';
 import { _electron as electron, expect } from './playwright.mjs';
 import { selectOption, selectedValue } from './select.mjs';
@@ -31,6 +32,7 @@ for (const key of [
   'PAPILOT_CLERK_JWT_TEMPLATE', 'VITE_PAPILOT_CLERK_JWT_TEMPLATE',
   'PAPILOT_HOSTED_APP_URL', 'VITE_PAPILOT_HOSTED_APP_URL',
   'PAPILOT_CLOUDFLARED_PATH',
+  'PAPILOT_LATEXML_OXIDE',
 ]) {
   delete env[key];
 }
@@ -74,6 +76,12 @@ if (packaged) {
     const bundledCloudflared = path.join(resources, 'runtime/bin', cloudflaredBinaryName());
     assert.ok(fs.existsSync(bundledCloudflared), 'the installer bundles cloudflared');
     assert.ok(execFileSync(bundledCloudflared, ['--version'], { encoding: 'utf8' }).includes(CLOUDFLARED_VERSION), 'the bundled cloudflared matches the pinned version');
+  }
+  if (latexmlOxideAssetFor()) {
+    const bundledLatexmlOxide = path.join(resources, 'runtime/bin', latexmlOxideBinaryName());
+    assert.ok(fs.existsSync(bundledLatexmlOxide), 'the installer bundles latexml-oxide for HTML reading');
+    for (const name of ['latexml-oxide-LICENSE', 'latexml-oxide-THIRD-PARTY-NOTICES'])
+      assert.ok(fs.existsSync(path.join(resources, 'runtime', name)), `the installer bundles ${name}`);
   }
   // Codex is a host tool; the installer does not carry it.
   assert.ok(!fs.existsSync(path.join(server, 'node_modules/@openai/codex')), 'the installer does not bundle Codex');

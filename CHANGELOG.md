@@ -6,7 +6,7 @@ Notable changes to Papilot, newest first. The format follows [Keep a Changelog](
 
 ### Added
 
-- Read LaTeX papers as a single reflowed HTML column with the new **HTML** manuscript mode, made for phones: adjustable text size, MathML formulas, sideways-scrolling wide equations and tables, and tap-to-enlarge figures. The host converts the source in the background with latexml-oxide (install it so `latexml_oxide` is on PATH, or set `PAPILOT_LATEXML_OXIDE`) and caches the result per source revision; the PDF view remains the place to annotate and review.
+- Read LaTeX papers as a single reflowed HTML column with the new **HTML** manuscript mode, made for phones: adjustable text size, MathML formulas, sideways-scrolling wide equations and tables, and tap-to-enlarge figures. The host converts the source in the background with latexml-oxide and caches the result per source revision; Papilot Desktop bundles the pinned converter on supported platforms so HTML reading works out of the box, while other hosts install it so `latexml_oxide` is on PATH or set `PAPILOT_LATEXML_OXIDE`; the PDF view remains the place to annotate and review.
 
 ## [0.18.0] - 2026-12-17
 

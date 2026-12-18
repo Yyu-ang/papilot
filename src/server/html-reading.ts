@@ -40,20 +40,29 @@ const ASSET_MIME: Record<string, string> = {
 export interface Converter { command: string; args?: string[] }
 type Resolved = { converter: Converter } | { error: string };
 
-/** Finds latexml-oxide: PAPILOT_LATEXML_OXIDE first, then PATH. A configured
- *  path that does not resolve is reported, not silently replaced. */
+/** Finds latexml-oxide: PAPILOT_LATEXML_OXIDE first, then the converter
+ *  bundled with Papilot Desktop (PAPILOT_BUNDLED_LATEXML_OXIDE_PATH, set by
+ *  the desktop shell), then PATH. A configured path that does not resolve is
+ *  reported, not silently replaced; a bundled path that is missing or not
+ *  executable (for example a Windows binary seen from WSL) falls through to
+ *  PATH instead of failing. */
 export function resolveConverter(env: NodeJS.ProcessEnv = process.env): Resolved {
   const configured = env.PAPILOT_LATEXML_OXIDE?.trim();
   if (configured) {
     const found = findExecutable(configured, env);
     if (found) return { converter: { command: found } };
-    return { error: `PAPILOT_LATEXML_OXIDE is set to "${configured}", which is not an executable file. Point it at the latexml-oxide binary, or unset it to search PATH.` };
+    return { error: `PAPILOT_LATEXML_OXIDE is set to "${configured}", which is not an executable file. Point it at the latexml-oxide binary, or unset it to use the bundled converter or search PATH.` };
+  }
+  const bundled = env.PAPILOT_BUNDLED_LATEXML_OXIDE_PATH?.trim();
+  if (bundled) {
+    const found = findExecutable(bundled, env);
+    if (found) return { converter: { command: found } };
   }
   for (const name of ['latexml_oxide', 'latexml-oxide', 'latexml_oxide.exe', 'latexml-oxide.exe']) {
     const found = findExecutable(name, env);
     if (found) return { converter: { command: found } };
   }
-  return { error: 'HTML reading needs the latexml-oxide converter, which was not found on PATH. Install latexml-oxide so `latexml_oxide` is on PATH, or set PAPILOT_LATEXML_OXIDE to its full path, then reopen the paper.' };
+  return { error: 'HTML reading needs the latexml-oxide converter, which was not found. Papilot Desktop bundles it on supported platforms; otherwise install latexml-oxide so `latexml_oxide` is on PATH, or set PAPILOT_LATEXML_OXIDE to its full path, then reopen the paper.' };
 }
 
 /** The files that can change the conversion: tracked files plus untracked

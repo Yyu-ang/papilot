@@ -726,7 +726,7 @@
   "unsupported index": "nicht unterstützter Index",
   "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "„{file}“ enthält Nullbytes. Prüfe die Kodierung und den Inhalt in einem Texteditor.",
   "HTML reading is only available for LaTeX papers.": "Die HTML-Ansicht ist nur für LaTeX-Papers verfügbar.",
-  "HTML reading needs the latexml-oxide converter, which was not found on PATH. Install latexml-oxide so `latexml_oxide` is on PATH, or set PAPILOT_LATEXML_OXIDE to its full path, then reopen the paper.": "Die HTML-Ansicht braucht den latexml-oxide-Konverter, der nicht im PATH gefunden wurde. Installiere latexml-oxide, sodass `latexml_oxide` im PATH liegt, oder setze PAPILOT_LATEXML_OXIDE auf seinen vollständigen Pfad, und öffne das Paper dann erneut.",
+  "HTML reading needs the latexml-oxide converter, which was not found. Papilot Desktop bundles it on supported platforms; otherwise install latexml-oxide so `latexml_oxide` is on PATH, or set PAPILOT_LATEXML_OXIDE to its full path, then reopen the paper.": "Die HTML-Ansicht braucht den latexml-oxide-Konverter, der nicht gefunden wurde. Papilot Desktop bringt ihn auf unterstützten Plattformen mit; andernfalls installiere latexml-oxide, sodass `latexml_oxide` im PATH liegt, oder setze PAPILOT_LATEXML_OXIDE auf seinen vollständigen Pfad, und öffne das Paper dann erneut.",
   "Storing the converted HTML failed.": "Das Speichern des konvertierten HTML ist fehlgeschlagen.",
   "That HTML asset is no longer available. Refresh the paper.": "Diese HTML-Datei ist nicht mehr verfügbar. Lade das Paper neu.",
   "That HTML conversion is no longer available. Refresh the paper.": "Diese HTML-Konvertierung ist nicht mehr verfügbar. Lade das Paper neu.",

@@ -482,6 +482,10 @@ else {
       ? path.join(process.resourcesPath, 'runtime/bin', process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared')
       : '';
     const bundledCloudflared = bundledCloudflaredCandidate && fs.existsSync(bundledCloudflaredCandidate) ? bundledCloudflaredCandidate : '';
+    const bundledLatexmlOxideCandidate = !nix && app.isPackaged
+      ? path.join(process.resourcesPath, 'runtime/bin', process.platform === 'win32' ? 'latexml_oxide.exe' : 'latexml_oxide')
+      : '';
+    const bundledLatexmlOxide = bundledLatexmlOxideCandidate && fs.existsSync(bundledLatexmlOxideCandidate) ? bundledLatexmlOxideCandidate : '';
     const read = (file: string) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
     // Only packaged apps know their shell and install update layers or host installers.
     const bundle: Bundle = { root, version: read(path.join(root, 'package.json'))?.version || '',
@@ -553,6 +557,7 @@ else {
       env.NODE_USE_ENV_PROXY = '1';
       if (bundle.fingerprint) { env.PAPILOT_DESKTOP_BUNDLE = root; env.PAPILOT_DESKTOP_FINGERPRINT = bundle.fingerprint; }
       if (bundledCloudflared) env.PAPILOT_BUNDLED_CLOUDFLARED_PATH = bundledCloudflared;
+      if (bundledLatexmlOxide) env.PAPILOT_BUNDLED_LATEXML_OXIDE_PATH = bundledLatexmlOxide;
       if (installerMode && installerAssetKey) {
         env.PAPILOT_DESKTOP_INSTALLER_MODE = installerMode;
         env.PAPILOT_DESKTOP_ASSET_KEY = installerAssetKey;
