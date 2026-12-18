@@ -224,6 +224,7 @@
   "Invalid DPoP htu URL.": "Ungültige DPoP-htu-URL.",
   "Invalid Pi thread ID.": "Ungültige Pi-Thread-ID.",
   "Invalid agent.": "Ungültiger Agent.",
+  "Invalid anchor precision.": "Ungültige Ankerpräzision.",
   "Invalid annotation batch.": "Ungültiger Anmerkungsstapel.",
   "Invalid annotation group.": "Ungültige Anmerkungsgruppe.",
   "Invalid annotation outcome.": "Ungültiges Anmerkungsergebnis.",
