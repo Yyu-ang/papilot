@@ -766,6 +766,14 @@ export class Manuscripts extends EventEmitter {
     const entry: { root: string; dirty: boolean; generation: number; lastSnapshot: number; healthy: boolean; watch?: ManuscriptWatch } =
       { root, dirty: false, generation: 0, lastSnapshot: 0, healthy: this.watchingEnabled };
     this.watchers.set(projectId, entry);
+    // Import probes and document sessions come and go; bound the watchers
+    // to the papers most recently looked at. An evicted paper falls back
+    // to snapshot polling and is watched again on its next read.
+    while (this.watchers.size > 32) {
+      const oldest = this.watchers.keys().next().value!;
+      if (oldest === projectId) break;
+      this.closeWatch(oldest);
+    }
     if (this.watchingEnabled) {
       try {
         entry.watch = watchManuscript(root,
