@@ -2,6 +2,12 @@
 
 Notable changes to Papilot, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.18.0-beta.yu.6] - 2026-12-19
+
+### Added
+
+- **HTML comparison mode**: the manuscript modes are now **PDF**, **HTML**, **PDF comparison** and **HTML comparison**. HTML reading stays clean; the HTML comparison mode shows uncommitted changes inline in the single HTML column with the change list open, to stage, unstage, or revert change by change with the same decisions as the PDF comparison.
+
 ## [0.18.0-beta.yu.5] - 2026-12-19
 
 ### Added
