@@ -141,6 +141,19 @@ test('sanitizer holds against parser-level bypasses', () => {
   assert.ok(html.includes('srcset="/asset?path=a.png 1x, /asset?path=b.png 2x"'), 'srcset is rewritten');
 });
 
+test('mojibake from raw-loaded ctex stored arguments is repaired', () => {
+  // \abstracttitle{摘要} through a raw-loaded ctex/inputenc comes back as
+  // UTF-8 bytes decoded as Latin-1; body Chinese converts cleanly.
+  const garbled = Buffer.from('摘要', 'utf8').toString('latin1');
+  const html = sanitizeHtml(
+    `<body><h6 class="ltx_title ltx_title_abstract">${garbled}</h6>` +
+    '<p>摘要正文中文正常，São Paulo and café stay as written.</p></body>',
+    relpath => `/asset?path=${relpath}`);
+  assert.ok(html.includes('>摘要</h6>'), 'abstract heading is readable Chinese again');
+  assert.ok(html.includes('摘要正文中文正常'), 'clean Chinese is untouched');
+  assert.ok(html.includes('São Paulo and café'), 'real Latin-1 prose is untouched');
+});
+
 test('stylesheet urls are rewritten, absolute ones left alone', () => {
   const css = rewriteCssUrls(
     '.a{background:url(bg.png)} .b{background:url("https://cdn.example/x.png")} .c{background:url(data:image/png;base64,AA)}',

@@ -162,6 +162,25 @@ function rewriteReference(value: string, assetUrl: (relpath: string) => string):
 const REMOVED_ELEMENTS = new Set(['script', 'iframe', 'object', 'embed', 'base', 'form', 'button', 'input', 'isindex', 'select', 'textarea']);
 const URL_ATTRIBUTES = new Set(['href', 'src', 'xlink:href', 'action', 'formaction', 'poster']);
 
+// When the converter raw-loads a local ctex (pdftex engine + inputenc),
+// stored arguments such as \abstracttitle{摘要} come back as UTF-8 bytes
+// decoded as Latin-1 ("æè¦"), while body text converts cleanly. Repair
+// that one shape in text nodes: a run of Latin-1 characters that is valid
+// UTF-8 for CJK text. Anything else (real Latin-1 prose included) is left
+// exactly as written.
+const MOJIBAKE_RUN = /(?:[\u00c2-\u00df][\u0080-\u00bf]|[\u00e0-\u00ef][\u0080-\u00bf]{2}|[\u00f0-\u00f4][\u0080-\u00bf]{3})+/g;
+const CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af\uff00-\uffef]/;
+
+export function repairMojibake(text: string): string {
+  return text.replace(MOJIBAKE_RUN, run => {
+    const bytes = Buffer.from([...run].map(char => char.charCodeAt(0)));
+    try {
+      const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      return CJK.test(decoded) ? decoded : run;
+    } catch { return run; }
+  });
+}
+
 export function sanitizeHtml(html: string, assetUrl: (relpath: string) => string, anchors?: HtmlSourceIndex): string {
   const document = parse(html);
   const visit = (node: DefaultTreeAdapterMap['node']) => {
@@ -175,6 +194,7 @@ export function sanitizeHtml(html: string, assetUrl: (relpath: string) => string
       return true;
     });
     for (const child of node.childNodes) {
+      if (child.nodeName === '#text' && 'value' in child) child.value = repairMojibake(child.value);
       if ('tagName' in child) {
         // Anchor attributes are Papilot's own, injected below from the
         // source; a converter emitting them must not spoof a location.
