@@ -12,17 +12,22 @@ import {
 } from './settings-sync.ts';
 
 export function clerkAppearance(dark: boolean) {
+  const readToken = (name: string, fallback: string) => {
+    if (typeof document === 'undefined' || typeof getComputedStyle !== 'function') return fallback;
+    const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return /^#[0-9a-f]{3,6}$/i.test(value) ? value : fallback;
+  };
   return {
     options: { shimmer: false },
     variables: {
-      colorPrimary: dark ? '#3b82f6' : '#007aff',
-      colorPrimaryForeground: '#ffffff',
-      colorBackground: dark ? '#262626' : '#ffffff',
-      colorText: dark ? '#f4f4f5' : '#18181b',
-      colorTextSecondary: dark ? '#a1a1aa' : '#52525b',
-      colorInputBackground: dark ? '#1c1c1c' : '#f5f5f7',
-      colorInputText: dark ? '#f4f4f5' : '#18181b',
-      borderRadius: '10px',
+      colorPrimary: readToken('--primary', dark ? '#346bf1' : '#1b4ed8'),
+      colorPrimaryForeground: readToken('--primary-fg', '#ffffff'),
+      colorBackground: readToken('--raised', dark ? '#111111' : '#ffffff'),
+      colorText: readToken('--text', dark ? '#f5f5f5' : '#18181b'),
+      colorTextSecondary: readToken('--text-2', dark ? '#a3a3a3' : '#52525b'),
+      colorInputBackground: readToken('--field-bg', dark ? '#0a0a0a' : '#f4f4f5'),
+      colorInputText: readToken('--text', dark ? '#f5f5f5' : '#18181b'),
+      borderRadius: '8px',
     },
     elements: {
       buttonArrowIcon: { display: 'none' },

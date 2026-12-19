@@ -485,6 +485,9 @@ jobs:
       - name: sidebar-cards
         if: ${{ !cancelled() }}
         run: node scripts/check-sidebar-cards.mjs
+      - name: onboarding-wizard
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
+        run: node scripts/check-onboarding-wizard.mjs
       - name: system-requirements
         if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node --import tsx scripts/check-system-requirements.mjs

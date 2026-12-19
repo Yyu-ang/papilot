@@ -14,19 +14,54 @@ import { DESKTOP_ASSET_SUFFIXES, UpdateCanceledError, type DesktopAssetKey } fro
 import { desktopDemo } from './desktop-demo.ts';
 import { LanAccess } from './lan.ts';
 import { ensureManagedGitOnStartup } from './managed-git.ts';
+import { CliRpcServer } from './cli-rpc.ts';
+import { createCliDispatcher } from './cli-handlers.ts';
+import type { LibraryAccess, PaperTools } from './paper-tools.ts';
+
+// Acquire exclusive DATA directory ownership BEFORE any side-effecting runtime
+// initialization (SQLite migrations, Changes directory cleanup, single-paper or
+// demo registration, and even update probes) so a second process can never corrupt
+// a running instance.
+let connectOwnerLock: { release: () => void } | null = null;
+{
+  const lockAttempt = acquireConnectOwnershipLock(DATA, { kind: 'server', port: PORT });
+  if (!lockAttempt.ok) {
+    if (lockAttempt.error) {
+      console.error(`Cannot start Papilot: could not acquire ownership lock for ${DATA} (${lockAttempt.error}).`);
+    } else {
+      const holder = lockAttempt.holder;
+      const detail = holder?.kind === 'cli'
+        ? `a \`papilot ${holder.command || 'cli'}\` process (pid ${holder.pid})`
+        : holder?.pid ? `another Papilot process (pid ${holder.pid})` : 'another Papilot operation';
+      console.error(`Cannot start Papilot: ${detail} currently holds ownership for ${DATA}. Wait for it to finish and try again.`);
+    }
+    process.exit(1);
+  }
+  connectOwnerLock = lockAttempt.lock;
+}
 
 // One TeX pool for this installation: the review engines this server starts
 // inherit the folder, so their builds and the manuscript's share two slots.
 process.env.PAPILOT_TEX_POOL ||= path.join(DATA, 'tex-pool');
 // If the user previously downloaded Papilot's lightweight Git fallback and the
 // host still has no system Git, activate it before starting the runtime.
-await ensureManagedGitOnStartup(DATA);
-const { store, workspace, manuscripts, changes } = await createRuntime(DATA);
+let runtime: Awaited<ReturnType<typeof createRuntime>>;
+let prepareDemo: (() => Promise<void>) | undefined;
 const singlePaperPath = process.env.PAPILOT_SINGLE_PAPER?.trim();
-if (singlePaperPath) await ensureSinglePaper(workspace, singlePaperPath, process.env.PAPILOT_SINGLE_PAPER_NAME);
 const hostChrome = readHostChromeConfig(process.env);
 const desktop = process.env.PAPILOT_DESKTOP === '1';
-const prepareDemo = desktop && !singlePaperPath ? await desktopDemo(ROOT, DATA, store, workspace, manuscripts).catch(error => console.error('Could not prepare the demo paper:', error)) : undefined;
+try {
+  await ensureManagedGitOnStartup(DATA);
+  runtime = await createRuntime(DATA);
+  if (singlePaperPath) await ensureSinglePaper(runtime.workspace, singlePaperPath, process.env.PAPILOT_SINGLE_PAPER_NAME);
+  prepareDemo = desktop && !singlePaperPath
+    ? await desktopDemo(ROOT, DATA, runtime.store, runtime.workspace, runtime.manuscripts).catch(error => { console.error('Could not prepare the demo paper:', error); return undefined; })
+    : undefined;
+} catch (error) {
+  connectOwnerLock?.release();
+  throw error;
+}
+const { store, workspace, manuscripts, changes } = runtime;
 // Packaged desktop updates hand activation to Electron. npm updates belong
 // to the web server.
 const bundleRoot = desktop && process.send ? process.env.PAPILOT_DESKTOP_BUNDLE : undefined, fingerprint = process.env.PAPILOT_DESKTOP_FINGERPRINT || '';
@@ -161,50 +196,93 @@ if (!process.env.PAPILOT_UPDATE_PROBE && !hostChrome && !singlePaperPath) {
   }
   connectOwnerLock = lockAttempt.lock;
 }
-writeServerRuntimeFile(PORT, null);
-const connectEnv = readEnvWithFilesAndData(ROOT, DATA, process.env);
-const connect = !hostChrome && !singlePaperPath
-  ? new ConnectService({
-    dataDir: DATA,
-    version: VERSION,
-    label: connectEnv.PAPILOT_CONNECT_LABEL,
-    env: connectEnv,
-    config: readConnectPublicConfig(connectEnv),
-    getLocalOrigin: () => `http://127.0.0.1:${localListener.port}`,
-  })
-  : undefined;
-const lan = !hostChrome && !singlePaperPath && !process.env.PAPILOT_UPDATE_PROBE
-  ? new LanAccess(DATA, () => localListener.port)
-  : undefined;
-const app = await buildApp({ ...shared, ...(connect ? { connect } : {}), ...(lan ? { lan } : {}), listener: localListener });
-
-// Agent SDKs and the PDF engine load before the first request, not in the
-// middle of one. Managed web hosts and single-paper sessions bind immediately
-// and warm in the background so cold container startup stays fast.
-const fastStart = Boolean(hostChrome || singlePaperPath || process.env.PAPILOT_FAST_START === '1');
-if (!process.env.PAPILOT_UPDATE_PROBE && !fastStart) await Promise.race([Promise.all([workspace.preload(), manuscripts.warm()]), new Promise(resolve => setTimeout(resolve, 5000).unref())]);
-const localUrl = await app.listen({ host: '127.0.0.1', port: PORT }).catch(error => {
-  if (!desktop || error.code !== 'EADDRINUSE') {
-    clearServerRuntimeFile();
-    connectOwnerLock?.release();
-    throw error;
-  }
-  return app.listen({ host: '127.0.0.1', port: 0 }).catch(inner => {
-    clearServerRuntimeFile();
-    connectOwnerLock?.release();
-    throw inner;
+let cliRpc: CliRpcServer | null = null;
+let app: Awaited<ReturnType<typeof buildApp>> | null = null;
+let connect: ConnectService | undefined;
+let lan: LanAccess | undefined;
+let localUrl: string;
+try {
+  writeServerRuntimeFile(PORT, null);
+  const connectEnv = readEnvWithFilesAndData(ROOT, DATA, process.env);
+  connect = !hostChrome && !singlePaperPath
+    ? new ConnectService({
+      dataDir: DATA,
+      version: VERSION,
+      label: connectEnv.PAPILOT_CONNECT_LABEL,
+      env: connectEnv,
+      config: readConnectPublicConfig(connectEnv),
+      getLocalOrigin: () => `http://127.0.0.1:${localListener.port}`,
+    })
+    : undefined;
+  lan = !hostChrome && !singlePaperPath && !process.env.PAPILOT_UPDATE_PROBE
+    ? new LanAccess(DATA, () => localListener.port)
+    : undefined;
+  let cliWired: { paperTools: PaperTools; library: LibraryAccess; syncDocument: (projectId: string) => void } | null = null;
+  app = await buildApp({
+    ...shared,
+    ...(connect ? { connect } : {}),
+    ...(lan ? { lan } : {}),
+    listener: localListener,
+    onCliReady: wired => { cliWired = wired; },
   });
-});
-// Desktop requests an OS-assigned port. Keep Host/Origin checks exact after bind.
-localListener.port = Number(new URL(localUrl).port);
-writeServerRuntimeFile(localListener.port, connect?.identity.environmentId ?? null);
-if (lan) void lan.startOnBoot().then(() => {
-  const status = lan.status();
-  if (status.listening) console.log(`Local network access: ${status.addresses.join(', ') || `port ${status.port}`}`);
-  else if (status.enabled && status.error) console.error(`Local network access could not start: ${status.error}`);
-});
 
-store.recover();
+  // Agent SDKs and the PDF engine load before the first request, not in the
+  // middle of one. Managed web hosts and single-paper sessions bind immediately
+  // and warm in the background so cold container startup stays fast.
+  const fastStart = Boolean(hostChrome || singlePaperPath || process.env.PAPILOT_FAST_START === '1');
+  if (!process.env.PAPILOT_UPDATE_PROBE && !fastStart) await Promise.race([Promise.all([workspace.preload(), manuscripts.warm()]), new Promise(resolve => setTimeout(resolve, 5000).unref())]);
+  localUrl = await app.listen({ host: '127.0.0.1', port: PORT }).catch(error => {
+    if (!desktop || error.code !== 'EADDRINUSE') throw error;
+    return app!.listen({ host: '127.0.0.1', port: 0 });
+  });
+  // Desktop requests an OS-assigned port. Keep Host/Origin checks exact after bind.
+  localListener.port = Number(new URL(localUrl).port);
+  writeServerRuntimeFile(localListener.port, connect?.identity.environmentId ?? null);
+  if (lan) void lan.startOnBoot().then(() => {
+    const status = lan!.status();
+    if (status.listening) console.log(`Local network access: ${status.addresses.join(', ') || `port ${status.port}`}`);
+    else if (status.enabled && status.error) console.error(`Local network access could not start: ${status.error}`);
+  });
+
+  // Start dedicated loopback CLI RPC server (never published during update probes).
+  if (!process.env.PAPILOT_UPDATE_PROBE && cliWired) {
+    const wired = cliWired as { paperTools: PaperTools; library: LibraryAccess; syncDocument: (projectId: string) => void };
+    cliRpc = new CliRpcServer({
+      dataDir: DATA,
+      runtimeKind: desktop ? 'desktop' : 'server',
+      dispatch: createCliDispatcher({
+        store,
+        workspace,
+        manuscripts,
+        changes,
+        paperTools: wired.paperTools,
+        library: wired.library,
+        updates,
+        serialGit: shared.serialGit,
+        getUiOrigin: () => `http://127.0.0.1:${localListener.port}`,
+        syncDocument: wired.syncDocument,
+      }),
+    });
+    await cliRpc.start().catch(error => {
+      console.warn(`Papilot CLI RPC failed to start: ${error instanceof Error ? error.message : String(error)}`);
+      cliRpc = null;
+    });
+  }
+
+  store.recover();
+  resumeTasks(store, workspace);
+} catch (error) {
+  await Promise.allSettled([
+    cliRpc ? cliRpc.close() : Promise.resolve(),
+    app ? app.close() : Promise.resolve(),
+    connect ? connect.close() : Promise.resolve(),
+    lan ? lan.close() : Promise.resolve(),
+  ]);
+  try { store.close(); } catch { /* ignore */ }
+  clearServerRuntimeFile();
+  connectOwnerLock?.release();
+  throw error;
+}
 console.log(`Papilot is running at ${localUrl}${PUBLIC_ORIGIN ? `\nRemote: ${PUBLIC_ORIGIN}` : ''}`);
 if (headless && !process.env.PAPILOT_UPDATE_PROBE) {
   const status = connect?.status();
@@ -215,25 +293,26 @@ if (headless && !process.env.PAPILOT_UPDATE_PROBE) {
   }
 }
 if (!process.env.PAPILOT_UPDATE_PROBE) {
+  const fastStart = Boolean(hostChrome || singlePaperPath || process.env.PAPILOT_FAST_START === '1');
   if (fastStart) void manuscripts.warm().catch(() => undefined);
   void workspace.connect();
   if (connect) void connect.startOnBoot().catch(() => undefined);
   updates.start();
 }
-resumeTasks(store, workspace);
 let shuttingDown = false;
 function shutdown() {
   if (shuttingDown) return; shuttingDown = true; updates.close();
   const agentsClosed = workspace.close();
   const connectClosed = connect ? connect.close() : Promise.resolve();
   if (lan) void lan.close();
+  const cliClosed = cliRpc ? cliRpc.close() : Promise.resolve();
   void manuscripts.stop().catch(() => undefined);
   const releaseAndExit = () => {
     clearServerRuntimeFile();
     connectOwnerLock?.release();
     process.exit(0);
   };
-  void Promise.allSettled([agentsClosed, connectClosed, app.close()]).then(() => { store.close(); releaseAndExit(); });
+  void Promise.allSettled([agentsClosed, connectClosed, cliClosed, app ? app.close() : Promise.resolve()]).then(() => { store.close(); releaseAndExit(); });
   setTimeout(() => releaseAndExit(), RUNTIME_SHUTDOWN_TIMEOUT_MS).unref();
 }
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, shutdown);

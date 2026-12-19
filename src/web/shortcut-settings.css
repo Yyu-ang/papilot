@@ -6,10 +6,10 @@
 .shortcut-settings [data-tone=view]{--shortcut-color:var(--text-2);--shortcut-soft:var(--bg-active)}
 .shortcut-dot{display:inline-block;flex:none;width:6px;height:6px;border-radius:50%;background:var(--shortcut-color)}
 .shortcut-settings .settings-section-title+.settings-intro{margin:-6px 0 4px;font-size:11px;line-height:1.45}
-.shortcut-settings kbd{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:4px;background:var(--bg-muted);font:11px/1 var(--sans);color:var(--text-2);white-space:nowrap}
+.shortcut-settings kbd{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border:0;border-radius:var(--r-sm);background:color-mix(in srgb,var(--text) 7%,transparent);font:500 var(--text-xs)/1 var(--sans);color:var(--text-2);white-space:nowrap}
 /* The overview keyboard */
-.shortcut-overview{container-type:inline-size;padding:12px var(--settings-card-padding) 8px;border:1px solid var(--line);border-radius:var(--settings-card-radius);background:var(--raised);box-shadow:0 1px 2px rgb(0 0 0/.03)}
-:root[data-theme="dark"] .shortcut-overview{box-shadow:none}
+.shortcut-overview{container-type:inline-size;padding:12px var(--settings-card-padding) 8px;border:1px solid color-mix(in srgb,var(--line) 60%,transparent);border-radius:var(--settings-card-radius,var(--r-lg));background:color-mix(in srgb,var(--raised) 55%,transparent);box-shadow:0 1px 2px rgb(0 0 0/.02)}
+:root[data-theme="dark"] .shortcut-overview{background:color-mix(in srgb,var(--raised) 40%,transparent);box-shadow:none}
 .shortcut-overview-header{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:36px;padding:0 0 8px}
 .shortcut-overview-header h3{margin:0;font-size:13.5px;font-weight:600}
 .shortcut-overview-header p{margin:2px 0 0;font-size:12px;color:var(--text-2)}

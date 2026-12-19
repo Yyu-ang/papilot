@@ -22,7 +22,7 @@
   --accent:#1b4ed8;--accent-hover:#1742b8;--accent-soft:rgb(27 78 216/.1);--accent-line:rgb(27 78 216/.3);--accent-fg:#ffffff;
   --primary:#1b4ed8;--primary-hover:#1742b8;--primary-fg:#ffffff;
   --switch-on:#1b4ed8;--switch-knob:#ffffff;
-  --green:#15803d;--green-soft:#e6f6ec;--purple:#7c3aed;--purple-soft:#f3effb;--red:#cf222e;--red-soft:#fcebec;--red-line:#f8c4b8;
+  --green:#15803d;--green-soft:#e6f6ec;--purple:#7c3aed;--purple-soft:#f3effb;--purple-fg:#ffffff;--red:#cf222e;--red-soft:#fcebec;--red-line:#f8c4b8;--red-fg:#ffffff;
   --amber:#fe9a00;--amber-soft:#fcf4e8;--amber-line:#fcd99a;--amber-text:#bb4d00;
   --danger:#dc2626;--danger-hover:#b91c1c;
   /* Scale tokens: radii, typography, and standard control heights. */
@@ -40,7 +40,7 @@
   --menu-selection:rgb(24 24 27/.06);--menu-selection-fg:var(--text);
   --scrim:color-mix(in srgb,var(--bg) 60%,transparent);
   --scroll-thumb:rgb(24 24 27/.12);--scroll-hover:rgb(24 24 27/.22);--scroll-active:rgb(24 24 27/.34);
-  --pdf-filter:none;--pdf-page:#ffffff;
+  --pdf-filter:none;--pdf-page:#ffffff;--pdf-mark-blend:multiply;
   accent-color:var(--accent);
   color-scheme:light;
 }
@@ -54,7 +54,7 @@
   --accent:#346bf1;--accent-hover:#51a2ff;--accent-soft:rgb(52 107 241/.16);--accent-line:rgb(52 107 241/.36);--accent-fg:#ffffff;
   --primary:#346bf1;--primary-hover:#3061d9;--primary-fg:#ffffff;
   --switch-on:#346bf1;--switch-knob:#ffffff;
-  --green:#34d399;--green-soft:rgb(52 211 153/.15);--purple:#a78bfa;--purple-soft:rgb(167 139 250/.15);--red:#fb414a;--red-soft:#301214;--red-line:rgb(251 65 74/.32);
+  --green:#34d399;--green-soft:rgb(52 211 153/.15);--purple:#a78bfa;--purple-soft:rgb(167 139 250/.15);--purple-fg:#18181b;--red:#fb414a;--red-soft:#301214;--red-line:rgb(251 65 74/.32);--red-fg:#18181b;
   --amber:#fe9a00;--amber-soft:#312108;--amber-line:rgb(254 154 0/.32);--amber-text:#ffb900;
   --danger:#ef4444;--danger-hover:#dc2626;
   --shadow-xs:0 0 0 .5px rgb(255 255 255/.08),0 1px 3px rgb(0 0 0/.6);
@@ -64,6 +64,6 @@
   --scrim:color-mix(in srgb,var(--bg) 64%,transparent);
   --scroll-thumb:rgb(255 255 255/.36);--scroll-hover:rgb(255 255 255/.45);--scroll-active:rgb(255 255 255/.55);
   /* White becomes #141414 and black #ebebeb, sitting naturally on true black. */
-  --pdf-filter:invert(.92) hue-rotate(180deg);--pdf-page:#141414;
+  --pdf-filter:invert(.92) hue-rotate(180deg);--pdf-page:#141414;--pdf-mark-blend:screen;
   color-scheme:dark;
 }

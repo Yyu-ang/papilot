@@ -1060,6 +1060,14 @@ export class Workspace extends EventEmitter {
     const project = { id: randomUUID(), name: name?.trim() || path.basename(root), path: root, createdAt: Date.now() };
     this.store.saveProject(project); return project;
   }
+  /** Registers an existing Git checkout (must already have a HEAD commit) without running git init or creating commits. */
+  async registerExistingProject(input: string, name?: string) {
+    const root = await this.projectRoot(input);
+    await moveLegacyStates([root]);
+    const existing = this.projectByPath(root); if (existing) return existing;
+    const project = { id: randomUUID(), name: name?.trim() || path.basename(root), path: root, createdAt: Date.now() };
+    this.store.saveProject(project); return project;
+  }
   projectByPath(root: string) {
     const existing = this.store.projectByPath(root); if (existing) return existing;
     const identity = pathIdentity(root);
@@ -1259,6 +1267,7 @@ export class Workspace extends EventEmitter {
     const notes = [...new Set(input.annotations || [])].map(id => {
         const note = available.get(id);
       if (!note) throw new Error(this.annotationSending(id) ? 'A selected PDF note is already being sent. Wait for that task to finish creating.' : 'A selected PDF note is no longer available. Refresh the manuscript and try again.');
+        if (note.resolution) throw new Error('Unresolve a resolved PDF note before sending it to a task.');
         const scoped = input.noteContexts?.[id];
         // Section lookup yields to manuscript reanchoring. Its ancestry must
         // describe the same PDF/source location we are about to send.
@@ -1642,7 +1651,7 @@ export class Workspace extends EventEmitter {
         const generation = note.id && options.returnedNotes?.get(note.id);
         if (typeof generation !== 'number') continue;
         const copy = this.store.findAnnotation(current.projectId, note.id!);
-        if (!copy || copy.createdAt !== generation || copy.taskId || copy.deletedAt !== undefined)
+        if (!copy || copy.createdAt !== generation || copy.taskId || copy.deletedAt !== undefined || copy.resolution)
           throw new Error('A selected PDF note is no longer available. Refresh the manuscript and try again.');
         this.store.saveAnnotation({ ...copy, taskId, comment: note.comment });
       }
@@ -1701,6 +1710,7 @@ export class Workspace extends EventEmitter {
         // Claims are saved with the message, so two tasks never send one note.
         const saved = this.store.annotation(note.projectId, note.id);
         if ((saved.taskId && saved.taskId !== taskId) || saved.deletedAt !== undefined) throw new Error('A selected PDF note is no longer available. Refresh the manuscript and try again.');
+        if (saved.resolution) throw new Error('Unresolve a resolved PDF note before sending it to a task.');
         this.store.saveAnnotation({ ...note, taskId });
       }
       if (!BUSY.has(current.status) && !heldByFailureOrInterrupt) this.store.updateTask(taskId, { status: 'queued', error: null, failedRunId: null });

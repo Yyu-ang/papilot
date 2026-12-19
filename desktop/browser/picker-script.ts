@@ -287,12 +287,22 @@ export function buildInteractivePickerScript(): string {
     const shadow = host.attachShadow({ mode: 'closed' });
     const style = document.createElement('style');
     style.textContent = \`
-      :host { all: initial; }
+      :host {
+        all: initial;
+        --picker-accent: #1b4ed8;
+        --picker-fill: color-mix(in srgb, var(--picker-accent) 13%, transparent);
+        --picker-drag-fill: color-mix(in srgb, var(--picker-accent) 16%, transparent);
+      }
+      @media (prefers-color-scheme: dark) {
+        :host {
+          --picker-accent: #346bf1;
+        }
+      }
       .box {
         position: fixed;
         box-sizing: border-box;
-        border: 2px solid #1b4ed8;
-        background: rgba(27, 78, 216, 0.13);
+        border: 2px solid var(--picker-accent);
+        background: var(--picker-fill);
         border-radius: 6px;
         box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.72), 0 8px 24px rgba(0, 0, 0, 0.18);
         pointer-events: none;
@@ -301,7 +311,7 @@ export function buildInteractivePickerScript(): string {
       }
       .box.dragging {
         border-style: dashed;
-        background: rgba(27, 78, 216, 0.16);
+        background: var(--picker-drag-fill);
       }
       .tag {
         position: fixed;
@@ -311,9 +321,10 @@ export function buildInteractivePickerScript(): string {
         max-width: min(440px, calc(100vw - 16px));
         padding: 4px 9px;
         border-radius: 999px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
         background: rgba(17, 17, 17, 0.92);
         color: #f5f5f5;
-        font: 500 12px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font: 500 12px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
         letter-spacing: 0.01em;
         white-space: nowrap;
         overflow: hidden;
@@ -322,7 +333,7 @@ export function buildInteractivePickerScript(): string {
         pointer-events: none;
       }
       .tag-kind {
-        color: #93c5fd;
+        color: color-mix(in srgb, var(--picker-accent) 55%, #ffffff);
         font-weight: 600;
       }
       .tag-dim {

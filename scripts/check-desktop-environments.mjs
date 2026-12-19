@@ -37,6 +37,20 @@ try {
   app = await launch();
   const main = await app.firstWindow();
   await main.waitForURL('http://127.0.0.1:*/', { timeout: 90000 });
+  const onboarding = main.locator('.onboarding-page');
+  await expect(onboarding.or(main.locator('.pdf-toolbar'))).toBeVisible({ timeout: 30000 });
+  if (await onboarding.isVisible()) {
+    await main.getByRole('button', { name: /^(Next|下一步)$/ }).click();
+    const skipAgent = main.getByRole('button', { name: /^(Continue without an agent|暂不配置 Agent 继续)$/ });
+    const nextBtn = main.getByRole('button', { name: /^(Next|下一步)$/ });
+    if (await skipAgent.isVisible()) await skipAgent.click();
+    else await nextBtn.click();
+    const skipStart = main.getByRole('button', { name: /^(Start without an agent|暂不配置 Agent 直接开始)$/ });
+    const startBtn = main.getByRole('button', { name: /^(Start|开始)$/ });
+    if (await skipStart.isVisible()) await skipStart.click();
+    else await startBtn.click();
+    await expect(onboarding).toHaveCount(0);
+  }
   await expect(main.locator('.pdf-toolbar')).toBeVisible();
   assert.equal(await main.evaluate(() => window.papilotDesktop.environment()), 'Windows');
   assert.equal(await main.evaluate(() => window.papilotEnvironment.info().then(() => false, () => true)), true, 'A server page cannot invoke the local chooser handlers');

@@ -23,6 +23,7 @@ async function fixture({ platform = 'darwin', missing = all, existing = false, r
   const scenario = { report: report(platform, missing), failure, requests: 0, gitInstallFails: false, gitInstallCalls: 0, gitStatus: { supported: true, installing: false, progress: null }, releaseGitInstall: null };
   await context.addInitScript(({ language, returning, desktop, platform }) => {
     localStorage.setItem('papilot:language', language);
+    localStorage.setItem('papilot:setup-seen', '1');
     if (returning) localStorage.setItem('papilot:project', 'paper');
     if (desktop) window.papilotDesktop = { platform, minimize() {}, maximize() {}, close() {}, chooseDirectory: async () => { window.fixtureFolderRequests = (window.fixtureFolderRequests || 0) + 1; return null; } };
   }, { language, returning, desktop, platform });
@@ -107,6 +108,7 @@ async function goTo(dialog, tool) {
 try {
   const f = await fixture({ desktop: true });
   const dialog = f.page.locator('dialog[open]');
+  await f.page.locator('.requirements-banner').getByRole('button', { name: 'Git', exact: true }).click();
   await f.page.getByRole('dialog', { name: 'Git', exact: true }).waitFor();
   await status(dialog, 'Not installed or unavailable');
   assert.equal(await dialog.getByRole('link', { name: 'Install Git' }).getAttribute('href'), 'https://git-scm.com/install/mac');
@@ -179,6 +181,7 @@ try {
   await existing.context.close();
 
   const demo = await fixture({ existing: true, returning: false, desktop: true, missing: ['latexmk'] });
+  await demo.page.locator('.requirements-banner').getByRole('button', { name: 'LaTeX', exact: true }).click();
   await demo.page.getByRole('dialog', { name: 'LaTeX', exact: true }).waitFor();
   await demo.context.close();
 
@@ -198,6 +201,7 @@ try {
   await ready.context.close();
 
   const windows = await fixture({ platform: 'win32' });
+  await windows.page.locator('.requirements-banner').getByRole('button', { name: 'Git', exact: true }).click();
   assert.equal(await windows.page.getByRole('link', { name: 'Install Git' }).getAttribute('href'), 'https://git-scm.com/install/windows');
   const winDialog = windows.page.getByRole('dialog');
   await winDialog.getByRole('button', { name: 'Download lightweight Git', exact: true }).waitFor();
@@ -263,6 +267,7 @@ try {
 
   // An externally-started Git download whose final requirements refresh fails must unlock Check again for manual recovery.
   const external = await fixture({ platform: 'darwin' });
+  await external.page.locator('.requirements-banner').getByRole('button', { name: 'Git', exact: true }).click();
   const extDialog = external.page.getByRole('dialog');
   await status(extDialog, 'Not installed or unavailable');
   external.scenario.report = report('darwin', all, { supported: true, installing: true, version: 'v2.56.1', progress: { phase: 'downloading', downloaded: 10 * 1024 * 1024, total: 60 * 1024 * 1024 } });
@@ -287,6 +292,7 @@ try {
     const locale = language === 'zh-Hans' ? 'zh-CN' : language;
     const dictionary = JSON.parse(fs.readFileSync(`src/web/locales/${locale}.json`, 'utf8'));
     const f = await fixture({ language, width: 390, dark: language === 'de' });
+    await f.page.locator('.requirements-banner').getByRole('button', { name: 'Git', exact: true }).click();
     const dialog = f.page.getByRole('dialog');
     await dialog.getByRole('link', { name: dictionary['Install Git'] }).waitFor();
     assert.equal(await dialog.locator('.settings-content').evaluate(el => el.scrollWidth > el.clientWidth + 1), false, `${language} Git page must fit a phone`);

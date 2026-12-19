@@ -1,4 +1,4 @@
-import { BrowserWindow, clipboard, ipcMain, net, shell, type IpcMainInvokeEvent } from 'electron';
+import { BrowserWindow, clipboard, ipcMain, nativeTheme, net, shell, type IpcMainInvokeEvent } from 'electron';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { distributions, prepareWsl, validEnvironment, type Environment } from './wsl.js';
@@ -11,8 +11,8 @@ let opened: BrowserWindow | undefined;
 export function chooseEnvironment(options: { parent?: BrowserWindow; current: Environment | null; assets: string; root: string; data: string; error?: string; apply: (value: Environment) => Promise<void> }) {
   if (opened) { opened.focus(); return; }
   const file = fileURLToPath(new URL('./environment.html', import.meta.url));
-  const page = new BrowserWindow({ title: 'Papilot · Environment', width: 820, height: 850, minWidth: 660, minHeight: 640,
-    parent: options.parent, modal: Boolean(options.parent), autoHideMenuBar: true, backgroundColor: '#f7f8fa',
+  const page = new BrowserWindow({ title: 'Papilot — Environment', width: 640, height: 580, minWidth: 520, minHeight: 480,
+    parent: options.parent, modal: Boolean(options.parent), autoHideMenuBar: true, backgroundColor: nativeTheme.shouldUseDarkColors ? '#000000' : '#fcfcfc',
     webPreferences: { preload: fileURLToPath(new URL('./preload.cjs', import.meta.url)), sandbox: true, contextIsolation: true, nodeIntegration: false } });
   opened = page;
   page.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

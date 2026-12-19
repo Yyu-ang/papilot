@@ -16,6 +16,7 @@
 :where(.brand-icon[data-brand=zcode]){--brand-color:#6c2d0c}
 :where(.brand-icon[data-brand=git]){--brand-color:#de4c36}
 :where(.brand-icon[data-brand=latex]){--brand-color:var(--text-2)}
+:where(.brand-icon[data-brand=typst]){--brand-color:#239dad}
 :where(.brand-icon[data-brand=gemini]){--brand-color:#4285f4}
 :where(.brand-icon[data-brand=mistral]){--brand-color:#f28c28}
 :where(.brand-icon[data-brand=minimax]){--brand-color:#f23f5d}
@@ -28,8 +29,8 @@
 :where(.brand-icon[data-brand=overleaf]){--brand-color:#04652f}
 :where(.brand-icon[data-brand=zotero]){--brand-color:#cc2936}
 
-/* T3 Code inline SVG fills (light mode) */
-.brand-mono-fill{fill:#0f0f0f}
+/* T3 Code inline SVG fills (light & dark inherit theme ink via --text) */
+.brand-mono-fill{fill:currentColor}
 .brand-claude-fill{fill:#d97757}
 .brand-git-fill{fill:#de4c36}
 .brand-opencode-frame{fill:#211e1e}
@@ -56,13 +57,13 @@
 :where(:root[data-theme="dark"] .brand-icon[data-brand=acm]){--brand-color:#38bdf8}
 :where(:root[data-theme="dark"] .brand-icon[data-brand=overleaf]){--brand-color:#34d399}
 :where(:root[data-theme="dark"] .brand-icon[data-brand=zotero]){--brand-color:#fb7185}
+:where(:root[data-theme="dark"] .brand-icon[data-brand=typst]){--brand-color:#45c4d6}
 
-:where(:root[data-theme="dark"]) .brand-mono-fill{fill:#f5f5f5}
 :where(:root[data-theme="dark"]) .brand-opencode-frame{fill:#f1ecec}
 :where(:root[data-theme="dark"]) .brand-opencode-inner{fill:#4b4646}
 
 /* Contextual monochrome override (e.g. settings nav category icon) */
-.settings-category .brand-icon.brand-icon-svg .brand-git-fill{fill:var(--brand-color,currentColor)}
+.settings-category .brand-icon.brand-icon-svg :is(.brand-mono-fill,.brand-claude-fill,.brand-git-fill,.brand-opencode-frame){fill:var(--brand-color,currentColor)}
 
 @media(forced-colors:active){
   .brand-icon{--brand-color:CanvasText;color:CanvasText}

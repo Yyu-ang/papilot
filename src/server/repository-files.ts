@@ -56,10 +56,18 @@ export async function compiledBefore(root: string) {
 
 /** Notes on a removed/renamed root follow the current document. A different
  *  root that still exists keeps its own notes, including deleted notes. */
-export async function noteDocumentFilter(root: string, document: string | null | undefined) {
-  const { currentDocument, readSettings } = await config();
+export async function noteDocumentFilter(root: string, document: string | null | undefined, options?: { readOnly?: boolean }) {
+  const { currentDocument, readSettings, settingsFile } = await config();
   let current: string | null = null;
-  try { current = currentDocument(root, readSettings(root)); } catch { /* Missing or non-Git folder has no current document. */ }
+  try {
+    if (options?.readOnly) {
+      const file = settingsFile(root);
+      const raw = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+      current = currentDocument(root, raw && typeof raw === 'object' ? raw : {});
+    } else {
+      current = currentDocument(root, readSettings(root));
+    }
+  } catch { /* Missing or non-Git folder has no current document. */ }
   const before = await compiledBefore(root), elsewhere = new Map<string, boolean>();
   const away = (file: string) => elsewhere.get(file) ?? elsewhere.set(file, before.has(file) || file === current ? existingSourceDocument(root, file) : existingDocument(root, file)).get(file)!;
   return (note: { document?: string }) => !note.document || note.document === document || !away(note.document);

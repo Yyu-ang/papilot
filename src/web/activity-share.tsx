@@ -35,17 +35,17 @@ function palette(source: Element) {
     const value = css.getPropertyValue(name).trim();
     return /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
   };
-  const text = read('--text', dark ? '#f0f0f0' : '#1e1e1e');
-  const card = read('--raised', dark ? '#333333' : '#ffffff');
-  const accent = read('--accent', dark ? '#3aa6ff' : '#0b8af0');
+  const text = read('--text', dark ? '#f5f5f5' : '#18181b');
+  const card = read('--raised', dark ? '#111111' : '#ffffff');
+  const accent = read('--accent', dark ? '#346bf1' : '#1b4ed8');
   return {
     dark,
     font: css.fontFamily || 'system-ui, sans-serif',
-    background: read('--canvas', dark ? '#1e1e1e' : '#f5f5f5'),
+    background: read('--canvas', dark ? '#0a0a0a' : '#fcfcfc'),
     card,
     text,
-    secondary: read('--text-2', dark ? '#b3b3b3' : '#5e5e5e'),
-    faint: read('--text-3', dark ? '#8c8c8c' : '#8f8f8f'),
+    secondary: read('--text-2', dark ? '#a3a3a3' : '#52525b'),
+    faint: read('--text-3', dark ? '#8f8f8f' : '#71717b'),
     heat: [mix(card, text, 0.08), mix(card, accent, 0.26), mix(card, accent, 0.55), accent, dark ? mix(accent, '#ffffff', 0.18) : mix(accent, '#000000', 0.32)],
     markTop: dark ? '#d8e2f9' : '#223575',
   };

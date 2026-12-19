@@ -14,7 +14,7 @@
 .pdf-note-input:focus{outline:none;box-shadow:none}
 .pdf-note-card .icon-button{flex:none;width:28px;height:28px;border-radius:5px;color:var(--text-2)}
 .pdf-note-card .icon-button:hover:not(:disabled){color:var(--text);background:var(--bg-muted)}
-.pdf-note-card .icon-button:focus-visible{outline:1px solid var(--accent);outline-offset:-1px}
+.pdf-note-card .icon-button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .pdf-note-card .typeless-note-button[data-state=sent]{color:var(--accent)}
 .pdf-note-card .pdf-note-close{align-self:flex-start;margin-top:-4px}
 .pdf-note-tools{display:flex;align-items:center;gap:2px;flex:none;color:var(--text-3)}

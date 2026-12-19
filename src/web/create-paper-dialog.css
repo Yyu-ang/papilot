@@ -55,7 +55,7 @@
 .template-card[aria-pressed=true] .template-thumb{box-shadow:0 0 0 2px var(--accent)}
 .template-card:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .template-thumb{display:flex;align-items:center;justify-content:center;overflow:hidden;background:var(--bg-muted);color:var(--text-3)}
-.template-thumb img{display:block;width:100%;height:100%;object-fit:cover;object-position:top;background:#fff}
+.template-thumb img{display:block;width:100%;height:100%;object-fit:cover;object-position:top;background:var(--pdf-page,#fff)}
 .template-name{font-size:12px;font-weight:500;line-height:1.4;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .template-meta{font-size:11px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .template-card.placeholder .template-thumb{animation:template-pulse 1.2s ease-in-out infinite alternate}

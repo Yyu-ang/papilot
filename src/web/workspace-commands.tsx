@@ -101,6 +101,7 @@ export interface WorkspaceCommandsInput {
   readonly onSetTheme: (theme: Theme) => void;
   readonly onSetAppearance: (appearance: Appearance) => void;
   readonly onOpenSettings: (page?: SettingsInitialPage) => void;
+  readonly onOpenSetupGuide?: () => void;
 }
 
 function presetLabel(id: PresetId): string {
@@ -974,17 +975,30 @@ export function useWorkspaceCommands(input: WorkspaceCommandsInput): {
 
     const settingsSearchItems: CommandPaletteActionItem[] = isPlayground
       ? []
-      : settingsEntries
-          .filter(entry => entry.show !== false)
-          .map(entry => ({
-            kind: 'action',
-            value: `setting:${entry.page}`,
-            title: entry.label,
-            description: entry.section,
-            searchTerms: [entry.label, entry.section, ...entry.keywords],
-            icon: <Icon name="settings" size={16} />,
-            run: () => latestRef.current.onOpenSettings(entry.page),
-          }));
+      : [
+          ...settingsEntries
+            .filter(entry => entry.show !== false)
+            .map(entry => ({
+              kind: 'action' as const,
+              value: `setting:${entry.page}`,
+              title: entry.label,
+              description: entry.section,
+              searchTerms: [entry.label, entry.section, ...entry.keywords],
+              icon: <Icon name="settings" size={16} />,
+              run: () => latestRef.current.onOpenSettings(entry.page),
+            })),
+          ...(!hosted && input.onOpenSetupGuide
+            ? [{
+                kind: 'action' as const,
+                value: 'setting:setup-guide',
+                title: t('Open setup guide'),
+                description: t('Personal'),
+                searchTerms: ['setup', 'wizard', 'onboarding', 'welcome', t('Setup guide'), t('Open setup guide')],
+                icon: <Icon name="sparkles" size={16} />,
+                run: () => latestRef.current.onOpenSetupGuide?.(),
+              }]
+            : []),
+        ];
 
     const searchOnlyGroups: CommandPaletteGroup[] = [
       ...(allTasksItems.length > 0
@@ -1038,5 +1052,6 @@ export function useWorkspaceCommands(input: WorkspaceCommandsInput): {
     input.resolvedTheme,
     input.appearance,
     input.customThemes,
+    Boolean(input.onOpenSetupGuide),
   ]);
 }

@@ -50,7 +50,7 @@ type SettingsEntry = { page: SettingsPage; label: string; icon: string; keywords
 // Shared with the review page's bibliography checks.
 const REFERENCE_CHECKS = 'papilot:review:references';
 
-export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppearance, themesApi, onClose, diagnostics, requirements, skills, activity, updates, modelDefaults, workflow, chatgptPro, overleaf, zotero, connect, lanApi, commitWriter, conflictWriter, refreshUsage, memory, host, workspace, singleAgent = false, initialPage = 'general', initialPageSeq = 0 }: AppearanceSettingsProps & { onClose: () => void; diagnostics?: DiagnosticsSettingsProps; requirements?: { state: RequirementsState; online: boolean } & GitRequirementActions; skills?: SkillLibraryOptions; activity?: LoadActivity; memory?: MemorySettingsOptions; updates?: UpdateApi; modelDefaults: ModelDefaultSettingsProps; commitWriter?: CommitMessageChoice; conflictWriter: CommitMessageChoice; refreshUsage?: RefreshUsage; workflow?: CollaborationSettingsProps; chatgptPro?: ChatgptProSettingsProps; overleaf?: { api: UpdateApi; state: OverleafState | undefined }; zotero?: ZoteroApi; connect?: { state: ConnectState; api: ConnectApi; onChanged: () => Promise<void> }; lanApi?: ConnectApi; host?: HostChrome; singleAgent?: boolean; workspace?: WorkspaceSettingsOptions; initialPage?: SettingsInitialPage; initialPageSeq?: number }) {
+export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppearance, themesApi, onClose, onOpenSetupGuide, diagnostics, requirements, skills, activity, updates, modelDefaults, workflow, chatgptPro, overleaf, zotero, connect, lanApi, commitWriter, conflictWriter, refreshUsage, memory, host, workspace, singleAgent = false, initialPage = 'general', initialPageSeq = 0 }: AppearanceSettingsProps & { onClose: () => void; onOpenSetupGuide?: () => void; diagnostics?: DiagnosticsSettingsProps; requirements?: { state: RequirementsState; online: boolean } & GitRequirementActions; skills?: SkillLibraryOptions; activity?: LoadActivity; memory?: MemorySettingsOptions; updates?: UpdateApi; modelDefaults: ModelDefaultSettingsProps; commitWriter?: CommitMessageChoice; conflictWriter: CommitMessageChoice; refreshUsage?: RefreshUsage; workflow?: CollaborationSettingsProps; chatgptPro?: ChatgptProSettingsProps; overleaf?: { api: UpdateApi; state: OverleafState | undefined }; zotero?: ZoteroApi; connect?: { state: ConnectState; api: ConnectApi; onChanged: () => Promise<void> }; lanApi?: ConnectApi; host?: HostChrome; singleAgent?: boolean; workspace?: WorkspaceSettingsOptions; initialPage?: SettingsInitialPage; initialPageSeq?: number }) {
   const hosted = Boolean(host);
   const dialog = useRef<HTMLDialogElement>(null);
   const skillControls = useRef<SkillLibraryControls>(null);
@@ -140,7 +140,7 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
   const showExperimentsPage = Boolean(!hosted && (diagnostics?.compiler || workflow || chatgptPro || window.papilotDesktop?.platform === 'darwin'));
   const groups: { label: string; entries: SettingsEntry[] }[] = [
     { label: t('Personal'), entries: [
-      { page: 'general', label: t('General'), icon: 'settings', keywords: `${t('Language')} ${t('Send message with')} ${t('Follow-up behavior')} ${t('Queue')} ${t('Steer')} ${t('Notifications')} ${t('Quick model')} ${t('Background model')}${showUpdatesPage ? ` ${t('Updates')} ${t('Check for updates')} ${t('Update channel')}` : ''}${showHostAccount ? ` ${t('Account')} ${t('Usage & limits')}` : ''}` },
+      { page: 'general', label: t('General'), icon: 'settings', keywords: `${t('Language')} ${t('Send message with')} ${t('Follow-up behavior')} ${t('Queue')} ${t('Steer')} ${t('Notifications')} ${t('Quick model')} ${t('Background model')}${onOpenSetupGuide ? ` ${t('Setup guide')} ${t('Open setup guide')} onboarding wizard welcome` : ''}${showUpdatesPage ? ` ${t('Updates')} ${t('Check for updates')} ${t('Update channel')}` : ''}${showHostAccount ? ` ${t('Account')} ${t('Usage & limits')}` : ''}` },
       { page: 'appearance', label: t('Appearance'), icon: 'sun', keywords: `${t('Light')} ${t('Dark')} ${t('System')} ${t('Theme')} ${t('Create theme')} ${t('Add theme')} Open VSX ${t('Accent')} ${t('Background')} ${t('Foreground')} ${t('Interface size')} ${t('Text size')} ${t('Editor font size')}` },
       { page: 'shortcuts', label: t('Keyboard shortcuts'), icon: 'keyboard' },
     ] },
@@ -300,6 +300,10 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
               {window.papilotDesktop?.platform === 'win32' && <div className="settings-row settings-choice">
                 <div className="settings-text"><span className="settings-name">{t('Environment')}</span><p>{environment || 'Windows / WSL'}</p></div>
                 <button type="button" onClick={() => void window.papilotDesktop?.openEnvironment?.()}>{t('Change…')}</button>
+              </div>}
+              {onOpenSetupGuide && <div className="settings-row settings-choice">
+                <div className="settings-text"><span className="settings-name">{t('Setup guide')}</span><p>{t('Check tools, connect AI agents, and customize your workspace.')}</p></div>
+                <button type="button" className="button secondary compact" onClick={onOpenSetupGuide}>{t('Open setup guide')}</button>
               </div>}
             </div>
           </section>

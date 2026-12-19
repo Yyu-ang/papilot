@@ -19,6 +19,7 @@ const devVersion = '0.7.0-dev.' + 'a'.repeat(40), channels = [];
 fs.mkdirSync('test-results', { recursive: true });
 try {
   const context = await browser.newContext({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } });
+  await context.addInitScript(() => { localStorage.setItem('papilot:setup-seen', '1'); });
   await context.route('**/api/**', route => {
     const pathname = new URL(route.request().url()).pathname;
     if (pathname === '/api/runtime/requirements') return route.fulfill({ json: readyRequirements });

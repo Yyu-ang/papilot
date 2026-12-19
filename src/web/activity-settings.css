@@ -96,11 +96,23 @@
   gap: 6px;
   min-inline-size: var(--control-height);
   block-size: var(--control-height);
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  background: var(--bg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--raised);
   color: var(--text-2);
-  transition: background-color .14s var(--ease), border-color .14s var(--ease), color .14s var(--ease);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 4%), inset 0 -1px 0 rgb(0 0 0 / 4%);
+  transition: background-color .14s var(--ease), border-color .14s var(--ease), color .14s var(--ease), transform .1s var(--ease);
+}
+
+:root[data-theme="dark"] .activity-refresh,
+:root[data-theme="dark"] .activity-share-button {
+  background: rgb(255 255 255 / 4%);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 28%), inset 0 1px 0 rgb(255 255 255 / 6%);
+}
+
+.activity-refresh:active:not(:disabled),
+.activity-share-button:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .activity-share-button {
@@ -115,6 +127,11 @@
   background: var(--bg-muted);
   border-color: var(--line-hover);
   color: var(--text);
+}
+
+:root[data-theme="dark"] .activity-refresh:hover:not(:disabled),
+:root[data-theme="dark"] .activity-share-button:hover:not(:disabled) {
+  background: rgb(255 255 255 / 8%);
 }
 
 .activity-share-button:disabled {
@@ -189,17 +206,26 @@
 
 .activity-insight {
   padding: 16px 18px;
-  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
-  border-radius: var(--r-md);
-  background: var(--bg-subtle);
+  border: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  border-radius: var(--settings-card-radius, var(--r-lg));
+  background: color-mix(in srgb, var(--raised) 55%, transparent);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 2%);
+}
+
+:root[data-theme="dark"] .activity-insight,
+:root[data-theme="dark"] .activity-calendar,
+:root[data-theme="dark"] .activity-card {
+  background: color-mix(in srgb, var(--raised) 40%, transparent);
+  box-shadow: none;
 }
 
 .activity-calendar {
   position: relative;
   padding: 18px;
-  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
-  border-radius: var(--r-md);
-  background: var(--bg-subtle);
+  border: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  border-radius: var(--settings-card-radius, var(--r-lg));
+  background: color-mix(in srgb, var(--raised) 55%, transparent);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 2%);
   min-inline-size: 0;
 }
 
@@ -353,9 +379,10 @@
   align-content: start;
   gap: 14px;
   padding: 16px 18px 18px;
-  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
-  border-radius: var(--r-md);
-  background: var(--bg-subtle);
+  border: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  border-radius: var(--settings-card-radius, var(--r-lg));
+  background: color-mix(in srgb, var(--raised) 55%, transparent);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 2%);
   min-inline-size: 0;
 }
 
@@ -749,6 +776,18 @@
 
   .activity-calendar-stats {
     gap: 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activity-refresh,
+  .activity-share-button {
+    transition: none;
+  }
+
+  .activity-refresh:active:not(:disabled),
+  .activity-share-button:active:not(:disabled) {
+    transform: none;
   }
 }
 

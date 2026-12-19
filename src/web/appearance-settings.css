@@ -125,3 +125,7 @@
   .settings-content .appearance-settings .appearance-colors-card .settings-row{flex-wrap:wrap;gap:8px 12px}
   .settings-content .appearance-settings .select-anchor>.chip-select{min-width:120px}
 }
+@media(prefers-reduced-motion:reduce){
+  .appearance-theme-orb{transition:none}
+  .appearance-theme-orb-slot:hover:not(.is-active) .appearance-theme-orb{transform:none}
+}

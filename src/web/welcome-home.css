@@ -212,14 +212,16 @@
   white-space:nowrap;
 }
 .home-card-status.is-connected{
-  background:var(--green-soft);
-  color:var(--green);
+  padding:0;
+  border-radius:0;
+  background:transparent;
+  color:var(--text-2);
 }
 .home-card-dot{
-  width:6px;
-  height:6px;
+  width:5px;
+  height:5px;
   border-radius:var(--r-pill);
-  background:currentColor;
+  background:var(--green);
   flex-shrink:0;
 }
 .home-card.is-featured{
@@ -361,4 +363,8 @@
     width:32px;
     height:32px;
   }
+}
+@media (prefers-reduced-motion:reduce){
+  .home-card-cta svg,.home-card-arrow{transition:none}
+  .home-card.is-featured:hover .home-card-cta svg,.home-card:hover .home-card-arrow{transform:none}
 }

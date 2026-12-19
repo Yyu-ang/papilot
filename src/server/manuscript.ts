@@ -25,6 +25,7 @@ import { parseLatexRepair } from './latex-repair.ts';
 import { MEMORY_PATHS } from './memory.ts';
 import { MARKDOWN_FILE } from './documents.ts';
 import { followLines, sourceExcerpt, type LineOp, type Located } from './note-location.ts';
+import { watchManuscript, type ManuscriptWatch } from './manuscript-watch.ts';
 // Where a note comes from in the source, worked out in the PDF reader's worker.
 export { anchor, followLines, parseSynctex, settleLines, sourceExcerpt, type Anchor } from './note-location.ts';
 
@@ -977,9 +978,6 @@ export class Manuscripts extends EventEmitter {
   private placements = new Map<string, (Pick<Annotation, 'key' | 'page' | 'rect' | 'rects' | 'source'>) | null>();
   // Placed problems per problem list; a rebuild in progress shares its predecessor's list.
   private located = new WeakMap<StoredProblem[], Promise<BuildProblem[]>>();
-  // Papers whose working tree changed while their manuscript compiled: they
-  // compile again as soon as that build ends.
-  private stale = new Set<string>();
   // One working-tree snapshot per paper at a time; a request made meanwhile
   // waits for the next one, which sees every edit made before it was asked.
   private snapshots = new Map<string, { current: Promise<string>; next?: Promise<string> }>();
@@ -987,8 +985,61 @@ export class Manuscripts extends EventEmitter {
   // The manuscript as applying a task would write it, compiling: a newer
   // prediction cancels it.
   private speculation = new Map<string, AbortController>();
+  // Papers watched for edits made outside Papilot, by paper/session id.
+  // `dirty` means the watcher saw a change no snapshot has taken in yet;
+  // `lastSnapshot` bounds how long a clean watcher lets a state read skip
+  // its working-tree snapshot before one runs anyway as a fallback.
+  private watchers = new Map<string, { root: string; dirty: boolean; generation: number; lastSnapshot: number; healthy: boolean; watch?: ManuscriptWatch }>();
+  private watchOptions: { debounceMs?: number; maxWaitMs?: number };
+  private snapshotFallbackMs: number;
+  private watchingEnabled: boolean;
   // Every open event stream listens for builds.
-  constructor() { super(); this.setMaxListeners(0); }
+  constructor(options: { watchDebounceMs?: number; watchMaxWaitMs?: number; snapshotFallbackMs?: number; watch?: boolean } = {}) {
+    super(); this.setMaxListeners(0);
+    this.watchOptions = { debounceMs: options.watchDebounceMs, maxWaitMs: options.watchMaxWaitMs };
+    this.snapshotFallbackMs = options.snapshotFallbackMs ?? 30_000;
+    this.watchingEnabled = options.watch !== false;
+  }
+  private ensureWatch(projectId: string, root: string) {
+    const existing = this.watchers.get(projectId);
+    if (existing?.root === root) return existing;
+    if (existing?.watch) void existing.watch.close().catch(() => undefined);
+    const entry: { root: string; dirty: boolean; generation: number; lastSnapshot: number; healthy: boolean; watch?: ManuscriptWatch } =
+      { root, dirty: false, generation: 0, lastSnapshot: 0, healthy: this.watchingEnabled };
+    this.watchers.set(projectId, entry);
+    // Import probes and document sessions come and go; bound the watchers
+    // to the papers most recently looked at. An evicted paper falls back
+    // to snapshot polling and is watched again on its next read.
+    while (this.watchers.size > 32) {
+      const oldest = this.watchers.keys().next().value!;
+      if (oldest === projectId) break;
+      this.closeWatch(oldest);
+    }
+    if (this.watchingEnabled) {
+      try {
+        entry.watch = watchManuscript(root,
+          () => { entry.dirty = true; entry.generation++; },
+          () => { void this.refresh(projectId, root).catch(() => undefined); },
+          () => { entry.healthy = false; },
+          this.watchOptions);
+      } catch { entry.healthy = false; }
+    }
+    return entry;
+  }
+  private closeWatch(projectId: string) {
+    const entry = this.watchers.get(projectId);
+    this.watchers.delete(projectId);
+    if (entry?.watch) void entry.watch.close().catch(() => undefined);
+  }
+  // A snapshot that also settles the watcher: edits the watcher reported
+  // before it started are in the tree, so the paper is clean until the
+  // next event. An edit reported while it ran stays dirty.
+  private async snapshotTree(projectId: string, root: string) {
+    const entry = this.watchers.get(projectId), generation = entry?.generation;
+    const tree = await this.snapshot(root);
+    if (entry && entry.generation === generation) { entry.dirty = false; entry.lastSnapshot = Date.now(); }
+    return tree;
+  }
   private sessions = new Map<string, { projectId: string; document: string }>();
   /** An explicit document has its own preview without changing the repository's
    * selected document. Callers still use the repository ID for persisted data. */
@@ -998,6 +1049,88 @@ export class Manuscripts extends EventEmitter {
     this.sessions.set(id, { projectId, document });
     return id;
   }
+  /** Pure read-only view of the cached build for a paper/document without starting a build or taking a snapshot. */
+  cachedBuild(projectId: string, document?: string) {
+    const candidates: string[] = [];
+    if (document !== undefined) {
+      const explicit = this.existingSession(projectId, document);
+      candidates.push(explicit);
+      if (explicit !== projectId) candidates.push(projectId);
+    } else {
+      candidates.push(projectId);
+    }
+    let chosenSession: string | null = null;
+    let build: Build | undefined;
+    for (const sid of candidates) {
+      const candidate = this.builds.get(sid);
+      if (!candidate) continue;
+      const doc = candidate.key ? this.documentOf(projectId, candidate.key) : undefined;
+      if (document !== undefined && doc && doc !== document) continue;
+      chosenSession = sid;
+      build = candidate;
+      break;
+    }
+    if (!build || !chosenSession) return null;
+    const doc = build.key ? this.documentOf(projectId, build.key) : document;
+    return {
+      sessionId: chosenSession,
+      status: build.status,
+      key: build.key ?? null,
+      document: doc ?? null,
+      pdf: build.pdf ?? null,
+      pages: build.pages?.length ?? null,
+      builtAt: build.builtAt ?? null,
+      failedAt: build.failedAt ?? null,
+      error: build.error ?? null,
+      tree: build.tree ?? null,
+      problems: build.problems ?? [],
+      problemsSummary: build.problems ? countProblems(build.problems) : { errors: 0, warnings: 0, minor: 0 },
+    };
+  }
+  /** Checks whether the cached build is ready AND matches the current working-tree snapshot. */
+  async isBuildCurrent(projectId: string, root: string, document?: string): Promise<{ current: boolean; key: string | null }> {
+    const cached = this.cachedBuild(projectId, document);
+    if (!cached || cached.status !== 'ready' || !cached.key || !cached.tree) {
+      return { current: false, key: cached?.key ?? null };
+    }
+    const tree = await this.snapshot(root).catch(() => null);
+    return { current: Boolean(tree && tree === cached.tree), key: cached.key };
+  }
+  /** Triggers (or attaches to) a build and optionally waits until compilation settles on the latest working tree. */
+  async runBuild(projectId: string, root: string, options: { document?: string; rebuild?: boolean; wait?: boolean } = {}) {
+    const sessionId = options.document !== undefined ? this.session(projectId, options.document) : projectId;
+    await this.state(sessionId, root, Boolean(options.rebuild));
+    if (options.wait) {
+      const deadline = Date.now() + 170_000;
+      let settled = false;
+      while (Date.now() < deadline) {
+        const current = this.builds.get(sessionId);
+        if (!current || current.status !== 'building') {
+          // Re-verify working tree after build settled; if edits landed mid-build (even after a failed earlier build), compile them too.
+          const latestTree = await this.snapshot(root);
+          if (!current || current.tree === latestTree) {
+            settled = true;
+            break;
+          }
+          await this.state(sessionId, root, false);
+        }
+        await new Promise<void>(resolve => {
+          const timer = setTimeout(() => { this.off('change', onChange); resolve(); }, 250);
+          const onChange = (changedId?: string) => {
+            if (changedId && changedId !== sessionId) return;
+            clearTimeout(timer);
+            this.off('change', onChange);
+            resolve();
+          };
+          this.on('change', onChange);
+        });
+      }
+      if (!settled) {
+        throw Object.assign(new Error('Build timed out before settling on the current working tree.'), { code: 'BUILD_TIMEOUT', statusCode: 504 });
+      }
+    }
+    return this.cachedBuild(projectId, options.document);
+  }
   /** Use a registered document preview, otherwise keep the standalone selection. */
   existingSession(projectId: string, document?: string) {
     return this.projectSessions(projectId).find(id => this.sessions.get(id)?.document === document) || projectId;
@@ -1005,6 +1138,7 @@ export class Manuscripts extends EventEmitter {
   /** Stops every compiler this process started, also paused ones, so that
    *  nothing keeps running after Papilot quits. */
   async stop() {
+    for (const projectId of [...this.watchers.keys()]) this.closeWatch(projectId);
     const stopping = Promise.all([this.reviewSnapshots.stop(), this.pdfReader.stop()]);
     const { stopAll } = await import(pathToFileURL(path.join(ENGINE, 'src/core/process.ts')).href);
     stopAll();
@@ -1029,7 +1163,8 @@ export class Manuscripts extends EventEmitter {
   private projectSessions(id: string) { return [...this.sessions].filter(([, session]) => session.projectId === id).map(([key]) => key); }
   forgetProject(id: string) {
     for (const key of [id, ...this.projectSessions(id)]) {
-      this.builds.get(key)?.stop?.abort(); this.builds.delete(key); this.documents.delete(key); this.stale.delete(key);
+      this.closeWatch(key);
+      this.builds.get(key)?.stop?.abort(); this.builds.delete(key); this.documents.delete(key);
       this.speculation.get(key)?.abort(); this.speculation.delete(key); this.sessions.delete(key); this.roots.delete(key); this.viewed.delete(key);
     }
   }
@@ -1133,14 +1268,21 @@ export class Manuscripts extends EventEmitter {
     }
     // Polling an in-flight build needs its status, not another source snapshot.
     // Once it finishes, the next read checks for edits made during compilation.
-    // The snapshot comes first so an unchanged tree can reuse the last status.
-    let tree = building ? current.tree : await this.snapshot(root);
+    // Between builds the paper's watcher reports outside edits and starts
+    // their compile itself, so a clean watcher lets this read reuse the
+    // build's tree instead of snapshotting the whole working tree on every
+    // poll; a snapshot still runs when the watcher is dirty or unhealthy,
+    // and at least every snapshotFallbackMs in case an event was missed.
+    const watch = this.ensureWatch(projectId, root);
+    let tree = building ? current.tree
+      : !rebuild && current && watch.healthy && !watch.dirty && Date.now() - watch.lastSnapshot < this.snapshotFallbackMs ? current.tree
+      : await this.snapshotTree(projectId, root);
     const status = await this.gitStatus(root, building, building ? undefined : tree);
     let build = this.builds.get(projectId);
     if (building && build?.status !== 'building') {
       // The in-flight build settled while this poll waited on gitStatus;
       // inspect the working tree now instead of reporting the old build as current.
-      tree = await this.snapshot(root);
+      tree = await this.snapshotTree(projectId, root);
       build = this.builds.get(projectId);
     }
     if (!build || (build.status !== 'building' && (build.tree !== tree || rebuild))) build = this.start(projectId, root, tree, build, rebuild);
@@ -1153,20 +1295,23 @@ export class Manuscripts extends EventEmitter {
    *  way before the manuscript is opened. */
   async refresh(projectId: string, root: string) {
     this.statuses.delete(root);
-    if (this.builds.get(projectId)?.status === 'building') { this.stale.add(projectId); return; }
-    const tree = await this.snapshot(root), build = this.builds.get(projectId);
-    if (build?.status === 'building') { if (build.tree !== tree) this.stale.add(projectId); return; }
+    this.ensureWatch(projectId, root);
+    const tree = await this.snapshotTree(projectId, root), build = this.builds.get(projectId);
+    // Latest wins: an edit that lands mid-compile supersedes the running
+    // build instead of queueing behind it, so a burst of saves compiles
+    // only the newest tree. The superseded build keeps its PDF on screen
+    // through `previous`, and its cancellation leaves no cache folder.
     if (!build || build.tree !== tree) this.start(projectId, root, tree, build);
   }
 
   /** After Papilot itself wrote into the working tree: the tree it is now,
-   *  compiling at once or as soon as the build in progress ends. The caller
+   *  compiling at once and superseding a build of an older tree. The caller
    *  recognizes the build of its write by this tree. */
   async written(projectId: string, root: string) {
     this.statuses.delete(root);
-    const tree = await this.snapshot(root), build = this.builds.get(projectId);
-    if (build?.status === 'building') { if (build.tree !== tree) this.stale.add(projectId); }
-    else if (!build || build.tree !== tree) this.start(projectId, root, tree, build);
+    this.ensureWatch(projectId, root);
+    const tree = await this.snapshotTree(projectId, root), build = this.builds.get(projectId);
+    if (!build || build.tree !== tree) this.start(projectId, root, tree, build);
     return tree;
   }
 
@@ -1266,12 +1411,14 @@ export class Manuscripts extends EventEmitter {
 
   // Keep the previous pages visible while a newer working tree compiles.
   private start(projectId: string, root: string, tree: string, previous?: Build, force = false, tested?: { project: BuildProject; result: BuildInfo; pages: [number, number][] }) {
+    // A build of an older tree that is still running is superseded; its
+    // async completion sees it is no longer current and changes nothing.
+    if (previous?.status === 'building') previous.stop?.abort();
     if (previous?.key && previous.pdf) this.oldPdfs.set(`${root}:${previous.key}`, previous.pdf);
     const build: Build = { tree, status: 'building', stop: new AbortController(), key: previous?.key, pdf: previous?.pdf, root: previous?.root, cwd: previous?.cwd, sourceDir: previous?.sourceDir, pages: previous?.pages, builtAt: previous?.builtAt, problems: previous?.problems, problemsKey: previous?.problemsKey, log: previous?.log, logFolder: previous?.logFolder };
     this.builds.set(projectId, build);
     this.roots.set(projectId, root);
     this.roots.set(this.sessions.get(projectId)?.projectId || projectId, root);
-    this.stale.delete(projectId);
     this.emit('change', projectId);
     void (async () => {
       let project: BuildProject | undefined;
@@ -1338,8 +1485,6 @@ export class Manuscripts extends EventEmitter {
         Object.assign(build, { status: 'failed', failureId: randomUUID(), failedAt: Date.now(), failedProject: project, error: message, problems: [...problems, ...shown], problemsKey: shown.length ? build.problemsKey : undefined, log: detail.log && fs.existsSync(detail.log) ? detail.log : undefined, logFolder });
       }
       this.emit('change', projectId);
-      // Edits made while this build ran are compiled next, right away.
-      if (this.stale.delete(projectId)) void this.refresh(projectId, root).catch(() => undefined);
     })();
     return build;
   }

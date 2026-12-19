@@ -43,6 +43,7 @@ try {
     const desktop = mode !== 'browser', parent = mode === 'windows' ? 'C:\\Users\\Author' : '/home/author';
     const picked = mode === 'windows' ? 'D:\\Research' : '/home/author/papers';
     const context = await browser.newContext({ locale: 'en-US', viewport: { width: 1280, height: 800 } });
+    await context.addInitScript(() => { localStorage.setItem('papilot:setup-seen', '1'); });
     const requests = [], state = { version: '0.10.4', csrf: 'fixture', projects: [], tasks: [], requests: [], runtime: { connected: true, authenticated: false, account: null, error: null, models: [] } };
     if (desktop) await context.addInitScript(({ picked, platform }) => { window.papilotDesktop = { platform, minimize() {}, maximize() {}, close() {}, chooseDirectory: async () => picked }; }, { picked, platform: mode === 'macos' ? 'darwin' : 'win32' });
     let fail = !desktop;
@@ -167,6 +168,7 @@ try {
   ];
   for (const link of [null, { id: 'neurips', version: '2026' }, { id: 'neurips', version: '2025' }]) {
     const context = await browser.newContext({ locale: 'en-US', viewport: { width: 1280, height: 800 } });
+    await context.addInitScript(() => { localStorage.setItem('papilot:setup-seen', '1'); });
     const requests = [], state = { version: '0.10.4', csrf: 'fixture', projects: [], tasks: [], requests: [], runtime: { connected: true, authenticated: false, account: null, error: null, models: [] } };
     let releaseCatalog;
     const catalogGate = new Promise(resolve => { releaseCatalog = resolve; });
@@ -305,6 +307,7 @@ try {
   // Catalog failure/recovery and late responses preserve explicit choices and drafts.
   for (const scenario of ['offline', 'saved', 'link', 'retry-link', 'pending-link', 'pending-example']) {
     const context = await browser.newContext({ locale: 'en-US', viewport: { width: 320, height: 740 }, hasTouch: true, colorScheme: 'dark' });
+    await context.addInitScript(() => { localStorage.setItem('papilot:setup-seen', '1'); });
     const linked = scenario.includes('link') || scenario === 'pending-example', requests = [];
     let recover = false, release;
     const gate = new Promise(resolve => { release = resolve; });

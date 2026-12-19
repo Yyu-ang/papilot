@@ -27,6 +27,7 @@ const label = (id, source) => id === 'en' ? source : messages[id][source];
 
 try {
   const context = await browser.newContext({ locale: 'en-US', colorScheme: 'light', viewport: { width: 1440, height: 1000 } });
+  await context.addInitScript(() => { localStorage.setItem('papilot:setup-seen', '1'); });
   const page = await context.newPage();
   page.on('pageerror', error => failures.push(error.message));
   await page.route('**/api/**', route => {

@@ -28,6 +28,7 @@ for (const installed of [true, false]) test(`packaged demo remains ready when Gi
     assert.equal(seeds, 1, 'A packaged sample must use its bundled PDF');
     if (!git) { git = true; await enable(); assert.equal(seeds, 2, 'Installing Git keeps the preview current'); }
     const [project] = store.projects();
+    assert.equal(project.demo, true, 'Auto-seeded desktop demo is marked so first-run onboarding still opens');
     const state = await manuscripts.state(project.id, project.path);
     assert.equal(state.build.status, 'ready'); assert.equal(state.build.current, true);
     assert.ok(fs.existsSync(path.join(project.path, '.gitignore')));

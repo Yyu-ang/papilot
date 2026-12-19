@@ -6,7 +6,50 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
+
+function acquireDataOwnershipLock(data: string): { release: () => void } | null {
+  const connectDir = path.join(data, 'connect');
+  let db: DatabaseSync | null = null;
+  let txActive = false;
+  try {
+    fs.mkdirSync(connectDir, { recursive: true, mode: 0o700 });
+    const dbPath = path.join(connectDir, 'owner.sqlite');
+    db = new DatabaseSync(dbPath);
+    db.exec('PRAGMA busy_timeout = 50;');
+    db.exec('BEGIN EXCLUSIVE');
+    txActive = true;
+    db.exec('CREATE TABLE IF NOT EXISTS connect_ownership_guard (slot INTEGER PRIMARY KEY CHECK (slot = 1), id TEXT NOT NULL)');
+    db.prepare('INSERT INTO connect_ownership_guard (slot, id) VALUES (1, ?) ON CONFLICT(slot) DO UPDATE SET id = excluded.id').run(randomUUID());
+    let released = false;
+    return {
+      release() {
+        if (released) return;
+        released = true;
+        if (db) {
+          try { if (txActive) { db.exec('COMMIT'); txActive = false; } }
+          catch { try { db.exec('ROLLBACK'); } catch { /* ignore */ } txActive = false; }
+          try { db.close(); } catch { /* ignore */ }
+          db = null;
+        }
+      },
+    };
+  } catch {
+    if (db && txActive) { try { db.exec('ROLLBACK'); } catch { /* ignore */ } }
+    if (db) { try { db.close(); } catch { /* ignore */ } }
+    return null;
+  }
+}
+
+async function waitForDataOwnershipLock(data: string, retries = 20): Promise<{ release: () => void } | null> {
+  for (let i = 0; i <= retries; i++) {
+    const lock = acquireDataOwnershipLock(data);
+    if (lock) return lock;
+    if (i < retries) await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  return null;
+}
 
 // Installers update the registry, but a running Electron process retains its
 // old PATH even across app.relaunch(). Use the same refresh for checks and launch.
@@ -245,13 +288,21 @@ export async function switchServer(data: string, bundle: Bundle, request: unknow
   let backedUp = false;
   try {
     await stop();
-    if (fs.existsSync(database)) {
-      fs.copyFileSync(database, backup); backedUp = true;
-      // A forced shutdown may leave committed pages in the WAL.
-      if (fs.existsSync(database + '-wal')) fs.copyFileSync(database + '-wal', backup + '-wal');
-      else fs.rmSync(backup + '-wal', { force: true });
+    const backupLock = await waitForDataOwnershipLock(data);
+    if (!backupLock) {
+      throw new BackendStopError(`Another Papilot process still holds ownership for ${data}. Wait for it to finish before updating.`);
     }
-    writeJson(paths.status, { ...status, phase: 'restarting', pid: process.pid });
+    try {
+      if (fs.existsSync(database)) {
+        fs.copyFileSync(database, backup); backedUp = true;
+        // A forced shutdown may leave committed pages in the WAL.
+        if (fs.existsSync(database + '-wal')) fs.copyFileSync(database + '-wal', backup + '-wal');
+        else fs.rmSync(backup + '-wal', { force: true });
+      }
+      writeJson(paths.status, { ...status, phase: 'restarting', pid: process.pid });
+    } finally {
+      backupLock.release();
+    }
     const record = { root: target.root, version: target.version, installer: bundle.version, id: randomUUID() };
     if (target.root === bundle.root) fs.rmSync(paths.active, { force: true });
     else { linkBundle(target.root, bundle.root); writeJson(paths.active, { ...record, phase: 'starting' }); }
@@ -265,9 +316,17 @@ export async function switchServer(data: string, bundle: Bundle, request: unknow
       if (error instanceof BackendStopError) throw error;
       if (previous) writeJson(paths.active, previous); else fs.rmSync(paths.active, { force: true });
       if (backedUp) {
-        for (const suffix of ['-wal', '-shm']) fs.rmSync(database + suffix, { force: true });
-        fs.copyFileSync(backup, database);
-        if (fs.existsSync(backup + '-wal')) fs.copyFileSync(backup + '-wal', database + '-wal');
+        const restoreLock = await waitForDataOwnershipLock(data);
+        if (!restoreLock) {
+          throw new BackendStopError(`Could not acquire ownership lock for ${data} to restore the database backup.`);
+        }
+        try {
+          for (const suffix of ['-wal', '-shm']) fs.rmSync(database + suffix, { force: true });
+          fs.copyFileSync(backup, database);
+          if (fs.existsSync(backup + '-wal')) fs.copyFileSync(backup + '-wal', database + '-wal');
+        } finally {
+          restoreLock.release();
+        }
       }
       writeJson(paths.status, { ...status, phase: 'failed', checkedAt: Date.now(), error: `${error instanceof Error ? error.message : 'The update failed.'} The previous version has been restored.`, pid: process.pid });
       await launch(current);

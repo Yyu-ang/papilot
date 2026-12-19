@@ -121,7 +121,7 @@
 .git-graph-ref{display:inline-flex;align-items:center;gap:4px;flex:0 1 auto;min-width:0;height:20px;padding:0 6px;border-radius:var(--r);background:var(--bg-muted);color:var(--text-2);font-size:11px;line-height:20px;white-space:nowrap}
 .git-graph-ref>svg{flex:none}
 .git-graph-ref>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.current-ref{background:var(--accent);color:#fff;font-weight:500}
+.current-ref{background:var(--accent);color:var(--accent-fg,#fff);font-weight:500}
 .remote-ref,.tag-ref{background:var(--bg-muted);color:var(--text-2)}
 .worktree-ref{background:var(--accent-soft);color:var(--accent)}
 .worktree-ref:hover{box-shadow:inset 0 0 0 1px var(--accent-line)}

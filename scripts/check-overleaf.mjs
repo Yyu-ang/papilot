@@ -16,6 +16,7 @@ await server.listen({ host: '127.0.0.1', port: 0 });
 const origin = `http://127.0.0.1:${server.server.address().port}`;
 const browser = await chromium.launch({ channel: process.env.PAPILOT_BROWSER_CHANNEL || 'chrome', headless: true });
 const context = await browser.newContext({ locale: 'en-US', viewport: { width: 1440, height: 960 } });
+await context.addInitScript(() => { localStorage.setItem('papilot:setup-seen', '1'); });
 const page = await context.newPage();
 context.setDefaultTimeout(15000);
 const errors = [], posts = [];

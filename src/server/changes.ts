@@ -28,11 +28,10 @@ const conflict = (message: string) => Object.assign(new Error(message), { status
 
 async function engine() {
   const load = (file: string) => import(pathToFileURL(path.join(ENGINE, file)).href);
-  const [{ Builder, BuildError, buildDate }, { Repo }, { loadProject, isFigure }, { diffUnits, diffUnitsAsync, revertUnits, withUnits, splitLines, textOf }, { opcodes }, { textEdits }, { render, more, sourceComparison }] = await Promise.all(
+  const [{ Builder, BuildError }, { Repo }, { loadProject, isFigure }, { diffUnits, diffUnitsAsync, revertUnits, withUnits, splitLines, textOf }, { opcodes }, { textEdits }, { render, more, sourceComparison }] = await Promise.all(
     ['src/core/build.ts', 'src/core/git.ts', 'src/core/config.ts', 'src/core/changes.ts', 'src/core/diff.ts', 'src/core/text-edits.ts', 'src/core/publish.ts'].map(load));
-  return { Builder, BuildError, buildDate, Repo, loadProject, isFigure, diffUnits, diffUnitsAsync, revertUnits, withUnits, splitLines, textOf, opcodes, textEdits, render, more, sourceComparison } as {
+  return { Builder, BuildError, Repo, loadProject, isFigure, diffUnits, diffUnitsAsync, revertUnits, withUnits, splitLines, textOf, opcodes, textEdits, render, more, sourceComparison } as {
     Builder: any; BuildError: any; Repo: any; loadProject: (root: string, overrides?: unknown, document?: string) => any; isFigure: (project: any, file: string) => boolean;
-    buildDate: () => { SOURCE_DATE_EPOCH: string; FORCE_SOURCE_DATE?: string };
     diffUnits: (repo: any, before: string, after: string, isFigure: (file: string) => boolean) => Unit[];
     diffUnitsAsync: (repo: any, before: string, after: string, isFigure: (file: string) => boolean) => Promise<Unit[]>;
     revertUnits: (old: Buffer | null, next: Buffer | null, units: Unit[]) => Buffer | null;
@@ -180,7 +179,7 @@ export class Changes {
     const job: Job = { key, phase: 'build', status: 'running', created: Date.now() };
     comparison.job = job;
     void (async () => {
-      const { Builder, BuildError, buildDate, Repo, loadProject, withUnits, render, sourceComparison } = await engine();
+      const { Builder, BuildError, Repo, loadProject, withUnits, render, sourceComparison } = await engine();
       const project = loadProject(root, undefined, this.document), repo = new Repo(root), number = comparison.next++;
       const units = await this.units(projectId, root, snapshot), folder = path.join(this.dir, projectId, String(number));
       let warnings: string[] = [], pdf: string | undefined, markdown: Round['markdown'], baselineErrors: string[] | undefined, revisedErrors: string[] | undefined;
@@ -193,9 +192,14 @@ export class Changes {
         };
         fs.writeFileSync(path.join(folder, 'round.json'), JSON.stringify(units.length ? sourceComparison(units) : { units: {}, sections: [], loose: [] }));
       } else if (units.length) {
-        const builder = new Builder(project, repo), date = buildDate();
+        // No date is pinned into these builds: they share the manuscript
+        // preview's cache keys, so the working tree is not compiled twice
+        // under two keys and the last commit's PDF is reused across days
+        // instead of recompiling for a new date. A paper that prints
+        // \today can therefore show the day its cached side was built.
+        const builder = new Builder(project, repo);
         const build = async (tree: string, what: string) => {
-          try { return await builder.build(tree, ['full'], null, { date }); }
+          try { return await builder.build(tree, ['full'], null, {}); }
           catch (error) { throw error instanceof BuildError ? Object.assign(new Error(what), { details: (error as any).details, log: (error as any).log }) : error; }
         };
         // The two versions compile at once; a failure is reported once both settle.
@@ -207,7 +211,7 @@ export class Changes {
         // some of the changes when it must tell which of them changes the PDF
         // elsewhere, such as a macro's uses.
         await render(folder, { main: project.main, source_dir: project.source_dir, figures: project.figures, old, new: next, units, indirect },
-          indirect ? (subset: Unit[]) => builder.build(withUnits(repo, snapshot.before!, snapshot.after, subset), ['full'], null, { date }) : undefined);
+          indirect ? (subset: Unit[]) => builder.build(withUnits(repo, snapshot.before!, snapshot.after, subset), ['full'], null, {}) : undefined);
         warnings = next.warnings.filter((warning: string) => !old.warnings.includes(warning));
         baselineErrors = old.errors;
         revisedErrors = next.errors;
@@ -251,6 +255,92 @@ export class Changes {
       job: !snapshot.before ? { id: 'changes', status: 'failed', phase: 'build', created: 0, ahead: 0, error: 'This repository has no commits yet. Commit once to compare later changes in the PDF.' }
         : job ? { id: job.key, status: job.status === 'running' ? 'running' : 'failed', phase: job.phase, created: job.created, ahead: 0, ...(job.error ? { error: job.error, details: job.details, log: job.log } : {}) } : null,
     };
+  }
+
+  private async describeSnapshotForCli(projectId: string, root: string, snapshot: Snapshot) {
+    const comparison = this.comparison(projectId);
+    const { Repo } = await engine();
+    const repo = new Repo(root);
+    const headCommit = (await repo.textAsync(['rev-parse', '--verify', '--quiet', 'HEAD'], { check: false })).trim() || null;
+    const units = snapshot.before ? await this.units(projectId, root, snapshot) : [];
+    const dirtyFiles = [...new Set(units.map(unit => unit.file))];
+    const merging = mergeInProgress(root);
+    const indirect = this.indirectChanges();
+    const targetKey = `${snapshot.before}:${snapshot.after}:${indirect}:${comparison.settingsVersion}`;
+    const matchingRound = comparison.rounds.find(item => item.key === targetKey) ?? null;
+    const latest = comparison.rounds.at(-1) ?? null;
+    const job = comparison.job;
+    const state = !snapshot.before
+      ? 'no_commits'
+      : matchingRound
+        ? 'ready'
+        : job?.status === 'running' && job.key === targetKey
+          ? 'building'
+          : job?.status === 'failed' && job.key === targetKey
+            ? 'build_failed'
+            : 'stale';
+    return {
+      scope: 'head-to-working-tree' as const,
+      base: { kind: 'HEAD' as const, commit: headCommit },
+      beforeTree: snapshot.before,
+      afterTree: snapshot.after,
+      dirty: dirtyFiles.length > 0,
+      dirtyFiles,
+      mergeInProgress: merging,
+      state,
+      round: matchingRound?.number ?? null,
+      latestRound: latest?.number ?? null,
+      unitCount: units.length,
+      units: units.slice(0, 60).map(u => ({ id: u.id, file: u.file, status: u.status, kind: u.kind, oldLines: [u.old_start, u.old_end], newLines: [u.new_start, u.new_end] })),
+      truncatedUnits: units.length > 60,
+      warnings: matchingRound?.warnings ?? [],
+      ...(job?.status === 'failed' && job.key === targetKey ? { error: job.error || 'The comparison could not be built.', errorDetails: job.details ?? [] } : {}),
+    };
+  }
+
+  /**
+   * Read-only CLI status of HEAD-to-working-tree comparison.
+   * Always takes a fresh snapshot (bypassing the 1s cache) without triggering a build.
+   */
+  async statusForCli(projectId: string, root: string, document?: string) {
+    const target = document !== undefined ? this.forDocument(projectId, document) : this;
+    const snapshot = await target.snapshot(projectId, root, true);
+    return target.describeSnapshotForCli(projectId, root, snapshot);
+  }
+
+  /**
+   * Forces a fresh snapshot and schedules a HEAD-to-working-tree comparison build.
+   * When wait=true, waits strictly until the round matching that exact snapshot
+   * finishes and reports status for that exact snapshot (never drifting or timing out silently).
+   */
+  async buildForCli(projectId: string, root: string, wait = false, document?: string) {
+    const target = document !== undefined ? this.forDocument(projectId, document) : this;
+    const comparison = target.comparison(projectId);
+    const snapshot = await target.snapshot(projectId, root, true);
+    if (!snapshot.before) return target.describeSnapshotForCli(projectId, root, snapshot);
+    const indirect = target.indirectChanges();
+    const targetKey = `${snapshot.before}:${snapshot.after}:${indirect}:${comparison.settingsVersion}`;
+    target.schedule(projectId, root, snapshot);
+    if (wait) {
+      const deadline = Date.now() + 170_000;
+      let settled = false;
+      while (Date.now() < deadline) {
+        const matched = comparison.rounds.find(item => item.key === targetKey);
+        if (matched) { settled = true; break; }
+        const job = comparison.job;
+        if (!job) {
+          target.schedule(projectId, root, snapshot);
+        } else if (job.status === 'failed' && job.key === targetKey) {
+          settled = true;
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, 150));
+      }
+      if (!settled) {
+        throw Object.assign(new Error('Comparison build timed out before finishing the requested snapshot.'), { code: 'BUILD_TIMEOUT', statusCode: 504 });
+      }
+    }
+    return target.describeSnapshotForCli(projectId, root, snapshot);
   }
 
   detail(projectId: string, number: number) {

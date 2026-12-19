@@ -20,7 +20,7 @@ import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { ignorePattern } from '../commit.ts';
 import { effectiveServiceTier, modelServiceTier, normalizeFavoriteModels, AGENT_IDS, isAgentId, isManualAgent, isTaskReviewNote, taskFinished } from '../shared.ts';
-import type { AnchorPrecision, TextSpan, ChatgptProSettings as ChatgptProSettingsState, FavoriteModel, PendingRequest, TaskCommitReview, CompilerChoice, LatexInstallation, OpenAlexStatus, ZoteroStatus, AgentId, Annotation, AnnotationGroupEdit, AnnotationGroupState, AnnotationBatch, AnnotationBatchResult, NoteSection, PageReadingLayout, BuildRepairResult, MarkKind, GitDiff, GitFile, GitOverview, GitStatus, Manuscript, ManuscriptProblems, PdfAnnotationImportResult, Project, RuntimeStatus, Skill, Snapshot, Task, TimelineItem } from '../shared.ts';
+import type { AnchorPrecision, TextSpan, ChatgptProSettings as ChatgptProSettingsState, FavoriteModel, PendingRequest, TaskCommitReview, CompilerChoice, LatexInstallation, TypstInstallation, OpenAlexStatus, ZoteroStatus, AgentId, Annotation, AnnotationGroupEdit, AnnotationGroupState, AnnotationBatch, AnnotationBatchResult, NoteSection, PageReadingLayout, BuildRepairResult, MarkKind, GitDiff, GitFile, GitOverview, GitStatus, Manuscript, ManuscriptProblems, PdfAnnotationImportResult, Project, RuntimeStatus, Skill, Snapshot, Task, TimelineItem } from '../shared.ts';
 import { SkillPicker, skillName } from './skills.tsx';
 import { reviewDraft, useReviewDraft, reviewSubmission } from './review-draft.ts';
 import { ComposerDraft, sendsMessage, taskTitle, pendingReviewFeedback } from './composer.ts';
@@ -119,6 +119,8 @@ import { POPOUT_VISIBILITY, focusedDocument, popoutFocused, popoutVisible } from
 import { RepositoryFilesMenu } from './repository-files.tsx';
 import { OverleafLinkDialog, OverleafPanel, OverleafRow } from './overleaf.tsx';
 import { WelcomeHome } from './welcome-home.tsx';
+import { OnboardingWizard } from './onboarding-wizard.tsx';
+import { markOnboardingSeen, readOnboardingSeen, resolveFirstRunOnboarding } from './onboarding.ts';
 import { setPresence } from './overleaf-presence.ts';
 import type { OutlineItem, PdfHandle, PdfHistoryActions, Rect } from './pdf-view.tsx';
 import './style.css';
@@ -149,6 +151,7 @@ connectNoteAlternatives(api);
 const { Activity, Composer } = createConversation(api);
 const uploadAttachment = (projectId: string, file: File, signal: AbortSignal) => api<Attachment>(`/projects/${projectId}/attachments`, file, signal);
 const detectLatexInstallation = (signal: AbortSignal) => api<LatexInstallation | null>('/runtime/latex', undefined, signal);
+const detectTypstInstallation = (signal: AbortSignal) => api<TypstInstallation | null>('/runtime/typst', undefined, signal);
 const quickModelApi: QuickModelApi = {
   load: () => api<{ choice: QuickModel | null }>('/quick-model'),
   save: choice => api<{ choice: QuickModel | null }>('/quick-model', choice ?? { agent: null }),
@@ -1688,15 +1691,39 @@ function App() {
   useEffect(() => { setTaskSearch(''); setShowArchived(false); setCreateError(''); }, [project?.id]);
   useEffect(() => { if (task && !bulkTarget) setShowArchived(Boolean(task.archivedAt)); }, [task?.id, Boolean(task?.archivedAt)]);
   const requirements = useSystemRequirements(!isPlayground && Boolean(state) && !state?.host && online, loadRequirements);
-  const setupPrompted = useRef(false);
-  const firstSetupVisit = useRef(!browserStorage.getItem('papilot:setup-seen') && !browserStorage.getItem('papilot:project'));
+  const [onboardingState, setOnboardingState] = useState<'idle' | 'first-run' | 'manual'>('idle');
+  const onboardingEvaluated = useRef(false);
+  const initialSavedProjectId = useRef(browserStorage.getItem('papilot:project'));
+  const pendingFirstRunDecision = state && !onboardingEvaluated.current
+    ? resolveFirstRunOnboarding({
+      isPlayground,
+      hosted: Boolean(state.host),
+      singlePaper: Boolean(state.singlePaper),
+      seen: readOnboardingSeen(),
+      savedProjectId: initialSavedProjectId.current,
+      projects: state.projects,
+    })
+    : null;
   useEffect(() => {
-    if (!requirements.report || setupPrompted.current) return;
-    setupPrompted.current = true;
-    browserStorage.setItem('papilot:setup-seen', '1');
-    const tool = missingTools(requirements)[0];
-    if (firstSetupVisit.current && tool && !document.querySelector('dialog[open]')) setSettings(tool);
-  }, [requirements.report]);
+    if (!state || onboardingEvaluated.current) return;
+    onboardingEvaluated.current = true;
+    const decision = pendingFirstRunDecision || resolveFirstRunOnboarding({
+      isPlayground,
+      hosted: Boolean(state.host),
+      singlePaper: Boolean(state.singlePaper),
+      seen: readOnboardingSeen(),
+      savedProjectId: initialSavedProjectId.current,
+      projects: state.projects,
+    });
+    if (decision.persistSeen) markOnboardingSeen();
+    if (decision.showWizard) setOnboardingState('first-run');
+  }, [state, isPlayground]);
+  const onboardingOpen = onboardingState !== 'idle' && Boolean(state) && !state?.host && !isPlayground;
+  const deferDefaultAgent = onboardingState === 'first-run' || Boolean(pendingFirstRunDecision?.showWizard);
+  function finishOnboarding() {
+    markOnboardingSeen();
+    setOnboardingState('idle');
+  }
   const newFiles = useAttachmentDraft(`papilot:files:new:${project?.id || projectId}`);
   const newBrowserResources = useBrowserResourceDraft(`papilot:browser-resources:new:${project?.id || projectId}`);
   const tasks = state?.tasks.filter(t => !project || t.projectId === project.id) || [];
@@ -1768,8 +1795,10 @@ function App() {
   useEffect(() => {
     // A later disconnect must keep the chosen agent and show its notice.
     // Nothing offered is not a choice: Codex is only the empty-state fallback.
+    // Wait until first-run setup finishes before persisting an automatic choice,
+    // so an agent signed in during onboarding becomes the initial composer default.
     // Re-check storage before writing so a newly synchronized `papilot:agent` is never overwritten.
-    if (savedAgent === null && settled && taskAgents.includes(defaultAgent)) {
+    if (savedAgent === null && settled && !deferDefaultAgent && taskAgents.includes(defaultAgent)) {
       const stored = browserStorage.getItem('papilot:agent');
       if (isAgentId(stored)) {
         setAgentChoice(stored);
@@ -1777,7 +1806,7 @@ function App() {
       }
       setAgentChoice(defaultAgent); browserStorage.setItem('papilot:agent', defaultAgent);
     }
-  }, [savedAgent, settled, defaultAgent, taskAgents]);
+  }, [savedAgent, settled, deferDefaultAgent, defaultAgent, taskAgents]);
   // Authors who already picked another agent keep it; Papilot Writer is suggested once.
   const [writerDismissed, setWriterDismissed] = useState(() => browserStorage.getItem('papilot:writer-suggestion') === 'dismissed');
   const dismissWriter = () => { setWriterDismissed(true); browserStorage.setItem('papilot:writer-suggestion', 'dismissed'); };
@@ -2245,6 +2274,19 @@ function App() {
     if (snapshotRef.current?.gitAvailable === false) return;
     if (mobile && project) savePlace('git-view:' + project.id, 'changes');
     setSelected(''); setPage('git'); setRegion(false); setSidebar(false);
+  }
+  async function openSetupGuide() {
+    try {
+      const request = ++switchRequest.current, context = switchContext.current;
+      if (!await saveManuscriptNotes()) {
+        setSettings(false);
+        return;
+      }
+      if (request !== switchRequest.current || context !== switchContext.current) return;
+      setSettings(false);
+      setSidebar(false);
+      setOnboardingState(current => current === 'first-run' ? 'first-run' : 'manual');
+    } catch (error) { reportError(error); }
   }
   const [sourceBuilding, setSourceBuilding] = useState(false);
   const loadManuscript = useCallback(async (projectId: string, rebuild = false) => {
@@ -3696,6 +3738,7 @@ function App() {
     onSetTheme: theme.setTheme,
     onSetAppearance: theme.setAppearance,
     onOpenSettings: nextPage => openSettingsPage(nextPage),
+    onOpenSetupGuide: !isPlayground && !state?.host && !onboardingOpen ? () => { void openSetupGuide(); } : undefined,
   });
   const clerkPublishableKey = isPlayground || state?.host ? '' : (state?.connect?.clerkPublishableKey || connectGate?.clerkPublishableKey || '');
   const connectRemoteSession = Boolean(connectGate?.remote || state?.connect?.remote);
@@ -3703,12 +3746,12 @@ function App() {
     const fresh = task ? applyReviewReturns(task.id, receipts) : new Set<string>();
     if (fresh.size) void refresh(true);
     return fresh;
-  }} task={task} items={task ? timeline.taskId === task.id ? timeline.items : timelineCache.current.get(task.id) || [] : []} {...noteResultRequests} openReview={() => { showReview(); }} openChat={() => { showChat(); }}><div className={'app-shell' + (sidebarVisible ? '' : ' sidebar-collapsed')}>
+  }} task={task} items={task ? timeline.taskId === task.id ? timeline.items : timelineCache.current.get(task.id) || [] : []} {...noteResultRequests} openReview={() => { showReview(); }} openChat={() => { showChat(); }}><div className={'app-shell' + (!sidebarVisible || onboardingOpen ? ' sidebar-collapsed' : '') + (onboardingOpen ? ' is-onboarding' : '')}>
     <DesktopWindowChrome/>
-    {project && <WorkspaceSwitcher key={project.id} active={task?.id ?? (manuscriptOpen ? '' : null)}
+    {project && !onboardingOpen && <WorkspaceSwitcher key={project.id} active={task?.id ?? (manuscriptOpen ? '' : null)}
       items={[{ id: '', title: t('Manuscript') }, ...[...tasks].reverse().filter(item => item.status !== 'deleting' && (!item.archivedAt || item.id === task?.id)).map(item => ({ id: item.id, title: item.title }))]}
       onSelect={id => void switchWorkspace(id)}/>}
-    <aside ref={sidebarRef} data-undo-scope="none" role={narrow && sidebar ? 'dialog' : undefined} aria-modal={narrow && sidebar ? true : undefined} onKeyDown={e => { if (!narrow || !sidebar || modal || editingPaper) return; if (e.key === 'Escape') { e.preventDefault(); setSidebar(false); } else keepDialogFocus(e); }} id="task-sidebar" className={'sidebar ' + (sidebar ? 'is-open' : '')} aria-label={t('Documents and tasks')}>
+    {!onboardingOpen && <aside ref={sidebarRef} data-undo-scope="none" role={narrow && sidebar ? 'dialog' : undefined} aria-modal={narrow && sidebar ? true : undefined} onKeyDown={e => { if (!narrow || !sidebar || modal || editingPaper) return; if (e.key === 'Escape') { e.preventDefault(); setSidebar(false); } else keepDialogFocus(e); }} id="task-sidebar" className={'sidebar ' + (sidebar ? 'is-open' : '')} aria-label={t('Documents and tasks')}>
       {state?.host?.homeUrl ? <>
         <div className="sidebar-header has-host-nav">
           <a href={state.host.homeUrl} className="host-home-link host-brand-link" aria-label={t('All projects')} title={t('All projects')}><Icon name="arrowLeft" size={14}/><PapilotMark size={16} className="brand-mark"/><span>{t('All projects')}</span></a>
@@ -3811,18 +3854,49 @@ function App() {
             <button type="button" className="icon-button settings-link" aria-label={t('Settings')} title={t('Settings')} aria-haspopup="dialog" onClick={openSettings}><Icon name="settings" size={18}/></button>
           </>}
       </div>
-    </aside>
-    {sidebar && narrow && <button tabIndex={-1} className="sidebar-scrim" aria-label={t('Close task list')} onClick={() => setSidebar(false)}/>}
-    <main className="main" inert={narrow && sidebar}>
+    </aside>}
+    {!onboardingOpen && sidebar && narrow && <button tabIndex={-1} className="sidebar-scrim" aria-label={t('Close task list')} onClick={() => setSidebar(false)}/>}
+    <main className="main" inert={!onboardingOpen && narrow && sidebar}>
       <h1 className="sr-only">{task ? task.title : manuscriptOpen ? t('Manuscript') : libraryOpen ? t('Library') : gitOpen ? t('Version Management') : 'Papilot'}</h1>
       {flyingTask && <TaskFlight task={flyingTask} sidebarShown={sidebarShown} onArrive={taskArrived}/>}
       <span className="sr-only" role="status" aria-atomic="true">{addedTask ? t('Task added: {title}', { title: addedTask.title }) : ''}</span>
-      {!gitOpen && (mobile || (!task && !manuscriptOpen)) && (sidebarToggle || task || manuscriptOpen) && <div className="workspace-navigation">
+      {!onboardingOpen && !gitOpen && (mobile || (!task && !manuscriptOpen)) && (sidebarToggle || task || manuscriptOpen) && <div className="workspace-navigation">
         {sidebarToggle}{taskControls}{manuscriptNavigation}
       </div>}
-      {state && !state.host && <RequirementsBanner state={requirements} onOpen={setSettings}/>}
+      {state && !state.host && !onboardingOpen && <RequirementsBanner state={requirements} onOpen={setSettings}/>}
       {state && !online && <div className="connection-banner" role="status"><Icon name="alert" size={15}/><span>{remoteOffline ? (remoteOffline.label ? t('Could not reach {label}.', { label: remoteOffline.label }) : t('Could not reach this computer.')) : t('Connection lost. Showing the last update; your draft is kept.')}</span>{remoteOffline && <button onClick={() => void switchToLocalComputer()}>{t('Back to this computer')}</button>}<button onClick={() => void refresh(true)}>{t('Retry connection')}</button></div>}
-      {task?.mode === 'citations' ? <CitationCheckView key={task.id} task={task} load={api} agents={readOnlyAgents.map(id => ({ value: id, label: agentLabel(id), runtime: runtimes[id] }))} reconnect={async () => { await api('/reconnect', {}); await refresh(true); }} lead={!mobile ? sidebarToggle : null} onOpen={(target, evidence) => evidenceActions.open?.(target, evidence)} onCite={suggestion => draftInvestigation(citeRequest(suggestion))}/>
+      {onboardingOpen && state ? <OnboardingWizard
+        online={online}
+        hosted={Boolean(state.host)}
+        isPlayground={isPlayground}
+        manualReopen={onboardingState === 'manual'}
+        hasProjects={state.projects.length > 0}
+        connect={state.connect}
+        requirements={requirements}
+        runtimes={runtimes}
+        allowedAgents={state.allowedAgents}
+        theme={theme.theme}
+        onTheme={theme.setTheme}
+        resolvedTheme={theme.resolved}
+        appearance={theme.appearance}
+        onAppearance={theme.setAppearance}
+        writer={async (route: string, body?: unknown) => {
+          const result = await api('/writer' + route, body);
+          if (route !== '/auth' && !route.startsWith('/custom-api/')) void refresh(true);
+          return result;
+        }}
+        loadLatex={detectLatexInstallation}
+        loadTypst={detectTypstInstallation}
+        refreshAgent={async id => { await api('/runtime/' + id + '/refresh', {}); await refresh(true); }}
+        agentSettings={async change => { await api('/agent-settings', change); await refresh(true); }}
+        installGit={async options => { try { await api('/runtime/git/install', options?.force ? { force: true } : {}); await refresh(true); } finally { requirements.recheck(); } }}
+        cancelGitInstall={async () => { await api('/runtime/git/cancel', {}); requirements.recheck(); }}
+        gitInstallStatus={loadGitInstallStatus}
+        onOpenSettingsPage={nextPage => openSettingsPage(nextPage)}
+        onFinish={finishOnboarding}
+        onCancel={onboardingState === 'manual' ? () => setOnboardingState('idle') : undefined}
+      />
+      : task?.mode === 'citations' ? <CitationCheckView key={task.id} task={task} load={api} agents={readOnlyAgents.map(id => ({ value: id, label: agentLabel(id), runtime: runtimes[id] }))} reconnect={async () => { await api('/reconnect', {}); await refresh(true); }} lead={!mobile ? sidebarToggle : null} onOpen={(target, evidence) => evidenceActions.open?.(target, evidence)} onCite={suggestion => draftInvestigation(citeRequest(suggestion))}/>
       : panelsShown && project ? <PanelGroups panels={panels} tabs={panelTabs} enabled={!narrow} title="Papilot" label={t('Side panels')} lead={task ? <>{sidebarToggle}{manuscriptShortcut}{taskStateActions}</> : sidebarToggle}
           middle={task ? <section id="review-panel" className="review-panel" aria-label={t('PDF review')}>
           {!mobile && !chatOnly && task.status === 'deleting' && <div className="review-placeholder-toolbar">{sidebarToggle}{manuscriptShortcut}<div className="panel-tools">{taskStateActions}{panelControls}</div></div>}
@@ -3854,7 +3928,7 @@ function App() {
       build={manuscriptData.data?.build} read={manuscript.read} observe={observeComparison} notes={notes} active={activeNote} onSelect={note => setActiveNote(note.id)} onDeselect={() => setActiveNote('')}
       noteActions={pdfNoteActions(noteActions)} group={noteActions.group} onGroupChange={noteActions.setGroup}
       onCreate={(compared, page, rect, rects, quote, comment, group, options) => noteActions.add(page, rect, rects, quote, comment, group, { ...options, comparison: compared })}/>}
-    {settings && <SettingsDialog host={state?.host} connect={!isPlayground && !state?.host && state?.connect ? { state: state.connect, api, onChanged: async () => { await refresh(true); } } : undefined} lanApi={!isPlayground && !state?.host ? api : undefined} singleAgent={Boolean(state?.allowedAgents?.length === 1)} refreshUsage={refreshUsage} commitWriter={commitWriter} conflictWriter={conflictWriter} activity={loadActivity} memory={!isPlayground ? { project, api } : undefined} workflow={isPlayground || state?.host || (state?.allowedAgents && !state.allowedAgents.includes('collaboration')) ? undefined : { enabled: runtimes.collaboration?.hidden === false, online, runtimes, load: () => api<CollaborationSettingsState>('/collaboration'), save: async change => { const result = await api<CollaborationSettingsState>('/collaboration', change); await refresh(true); return result; } }} chatgptPro={isPlayground || state?.host || (state?.allowedAgents && !state.allowedAgents.includes('chatgpt')) ? undefined : { enabled: runtimes.chatgpt?.hidden === false, online, runtimes, load: () => api<ChatgptProSettingsState>('/chatgpt-pro'), save: async change => { const result = await api<ChatgptProSettingsState>('/chatgpt-pro', change); setManualSettingsVersion(value => value + 1); await refresh(true); return result; } }} requirements={isPlayground || state?.host ? undefined : {
+    {settings && <SettingsDialog host={state?.host} onOpenSetupGuide={!isPlayground && !state?.host && !onboardingOpen ? () => { void openSetupGuide(); } : undefined} connect={!isPlayground && !state?.host && state?.connect ? { state: state.connect, api, onChanged: async () => { await refresh(true); } } : undefined} lanApi={!isPlayground && !state?.host ? api : undefined} singleAgent={Boolean(state?.allowedAgents?.length === 1)} refreshUsage={refreshUsage} commitWriter={commitWriter} conflictWriter={conflictWriter} activity={loadActivity} memory={!isPlayground ? { project, api } : undefined} workflow={isPlayground || state?.host || (state?.allowedAgents && !state.allowedAgents.includes('collaboration')) ? undefined : { enabled: runtimes.collaboration?.hidden === false, online, runtimes, load: () => api<CollaborationSettingsState>('/collaboration'), save: async change => { const result = await api<CollaborationSettingsState>('/collaboration', change); await refresh(true); return result; } }} chatgptPro={isPlayground || state?.host || (state?.allowedAgents && !state.allowedAgents.includes('chatgpt')) ? undefined : { enabled: runtimes.chatgpt?.hidden === false, online, runtimes, load: () => api<ChatgptProSettingsState>('/chatgpt-pro'), save: async change => { const result = await api<ChatgptProSettingsState>('/chatgpt-pro', change); setManualSettingsVersion(value => value + 1); await refresh(true); return result; } }} requirements={isPlayground || state?.host ? undefined : {
       state: requirements,
       online,
       installGit: async options => { try { await api('/runtime/git/install', options?.force ? { force: true } : {}); await refresh(true); } finally { requirements.recheck(); } },

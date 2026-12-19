@@ -3,7 +3,7 @@
 .problems-button{position:relative}
 .problems-count{position:absolute;top:-4px;right:-5px;min-width:16px;height:16px;padding:0 4px;box-sizing:border-box;border:0;border-radius:8px;background:var(--bg-active);color:var(--text-2);box-shadow:0 0 0 2px var(--bg);font:600 10px/16px var(--sans);text-align:center;font-variant-numeric:tabular-nums;pointer-events:none}
 .problems-button[data-severity=error]{color:var(--red)}
-.problems-button[data-severity=error] .problems-count{background:var(--red);color:#fff}
+.problems-button[data-severity=error] .problems-count{background:var(--red);color:var(--red-fg,#fff)}
 
 /* The log is a popover: a 40px header, sections of rows, and a footer, split
    by full-width rules. */

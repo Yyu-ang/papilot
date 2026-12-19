@@ -134,9 +134,6 @@ export function ZoteroSettings({ api, hosted = false }: { api: ZoteroApi; hosted
         <div className="library-source-title-block">
           <div className="library-source-title-row">
             <h3 id={openalexTitle}>OpenAlex</h3>
-            {openalex?.configured && <span className={'library-status-pill' + (openalex.problem ? ' is-warn' : ' is-ok')}>
-              <span className="library-status-dot" aria-hidden="true"/>{t('Configured')}
-            </span>}
           </div>
           <p>{t('Raises lookup limits and downloads OpenAlex cached open-access PDFs when publishers block direct access.')}</p>
         </div>

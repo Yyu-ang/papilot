@@ -16,7 +16,6 @@ function render() {
   $('install-wsl').hidden = !linux || available || discovering;
   $('checks').hidden = linux && !available;
   $('checks').setAttribute('aria-busy', String(checking || discovering));
-  $('agent-note').hidden = !report;
   $('refresh').disabled = busy;
   $('distribution').disabled = busy;
   for (const radio of document.querySelectorAll('input[name=environment]')) radio.disabled = busy;
@@ -34,7 +33,7 @@ function render() {
     ? text('Retry after fixing the startup error, or choose another environment.', '解决启动问题后重试，或选择其他环境。')
     : missing
     ? text('Git and TeX are needed to edit and compile. You can still explore the demo.', '编辑和编译需要 Git 与 TeX。你仍可先查看示例论文。')
-    : text('You can switch later in Settings. Papers and sign-ins stay separate.', '之后可在设置中切换。论文与登录状态各自保留。');
+    : '';
 }
 function showChecks() {
   $('checks').replaceChildren();
@@ -53,11 +52,15 @@ function showChecks() {
     const symbol = document.createElement('span'); symbol.className = 'check-symbol'; symbol.setAttribute('aria-hidden', 'true'); symbol.textContent = !report ? '·' : check.ready ? '✓' : '↓';
     const content = document.createElement('div'); content.className = 'check-content';
     const title = document.createElement('div'); title.className = 'check-title'; title.textContent = labels[check.id];
-    const detail = document.createElement('div'); detail.className = 'check-detail';
-    detail.textContent = !report ? checking || discovering ? text('Checking…', '正在检测…') : text('Not checked. Try checking again.', '尚未完成检测，请重试。') : check.ready
-      ? check.detail === 'managed' ? text('Lightweight Git installed for Papilot', '已为 Papilot 安装轻量 Git') : check.detail || text('Tools found', '已检测到所需工具')
+    const detailText = !report ? checking || discovering ? text('Checking…', '正在检测…') : text('Not checked. Try checking again.', '尚未完成检测，请重试。') : check.ready
+      ? check.detail === 'managed' ? text('Lightweight Git', '轻量 Git') : check.detail || ''
       : guidance[check.id] + (check.id === 'tex' && check.detail ? text(' Missing: ', ' 缺少：') + check.detail : '');
-    content.append(title, detail); row.append(symbol, content);
+    content.append(title);
+    if (detailText) {
+      const detail = document.createElement('div'); detail.className = 'check-detail'; detail.textContent = detailText;
+      content.append(detail);
+    }
+    row.append(symbol, content);
     if (report && !check.ready) {
       const actions = document.createElement('div'); actions.className = 'check-actions';
       if (check.id === 'git' && !linux && report.canDownloadGit && typeof api.installGit === 'function') {
@@ -86,7 +89,7 @@ function showChecks() {
       button.onclick = () => openHelp(check.id === 'node' ? 'node' : check.id === 'git' ? linux ? 'gitLinux' : 'gitWindows' : linux ? 'texLinux' : 'texWindows');
       actions.append(button);
       row.append(actions);
-    } else { const state = document.createElement('span'); state.className = 'check-state'; state.textContent = report ? text('Ready', '就绪') : ''; row.append(state); }
+    }
     $('checks').append(row);
   }
 }

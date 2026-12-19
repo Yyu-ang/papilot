@@ -454,6 +454,32 @@ test('concurrent LaTeX detections share a probe and failures allow another attem
   } finally { fail(new Error('Test complete')); await Promise.allSettled(responses); await f.close(); }
 });
 
+test('concurrent Typst detections share a probe and rate-limit independently of LaTeX', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  let typstProbes = 0, release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const f = await fixture(
+    async () => ({ distribution: 'MacTeX', version: '2026', path: '/usr/local/texlive/2026' }),
+    {},
+    { typstInstallation: async () => { typstProbes++; await gate; return { version: '0.15.1', path: '/opt/homebrew/bin/typst' }; } },
+  );
+  const responses = Array.from({ length: 5 }, () => f.local.inject({ url: '/api/runtime/typst', headers: LOCAL }).then(reply => reply));
+  try {
+    assert.equal((await f.local.inject({ url: '/api/runtime/typst', headers: LOCAL })).statusCode, 429);
+    // Exhausting /api/runtime/typst must not consume /api/runtime/latex's rate-limit budget.
+    assert.equal((await f.local.inject({ url: '/api/runtime/latex', headers: LOCAL })).statusCode, 200);
+    assert.equal(typstProbes, 1);
+    release();
+    for (const reply of await Promise.all(responses)) {
+      assert.equal(reply.statusCode, 200);
+      assert.deepEqual(reply.json(), { version: '0.15.1', path: '/opt/homebrew/bin/typst' });
+    }
+    t.mock.timers.tick(10001);
+    assert.equal((await f.local.inject({ url: '/api/runtime/typst', headers: LOCAL })).statusCode, 200);
+    assert.equal(typstProbes, 2);
+  } finally { release(); await Promise.allSettled(responses); await f.close(); }
+});
+
 test('diagnostics require CSRF and resolve only registered paper IDs', async () => {
   const f = await fixture();
   try {

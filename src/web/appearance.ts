@@ -594,6 +594,7 @@ export function appearanceVariables(appearance: Appearance, mode: ColorMode, cus
     '--ring': `0 0 0 1px ${activeAccent}`,
     '--pdf-filter': darkPaper ? 'invert(.92) hue-rotate(180deg)' : 'none',
     '--pdf-page': darkPaper ? pdfPageDark : '#ffffff',
+    '--pdf-mark-blend': darkPaper ? 'screen' : 'multiply',
     '--review-theme': darkReview ? 'dark' : 'light',
     '--review-filter': darkReview ? 'invert(.92) hue-rotate(180deg)' : 'none',
     '--review-page': darkReview ? pdfPageDark : '#ffffff',

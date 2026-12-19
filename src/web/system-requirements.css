@@ -41,13 +41,13 @@
 .git-missing-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin-top:2px}
 
 /* Inline download progress strip for Lightweight Git. */
-.git-download-box{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--bg-muted) 45%,var(--bg))}
+.git-download-box{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-md);background:color-mix(in srgb,var(--bg-muted) 45%,var(--bg))}
 .git-download-header{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .git-download-header strong{font-size:12px;font-weight:500;line-height:1.35;color:var(--text)}
 .git-cancel-button{color:var(--text-2)}
 
 /* Native radio group when both System Git and Lightweight Git are installed. */
-.git-sources{display:flex;flex-direction:column;margin:0;padding:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg)}
+.git-sources{display:flex;flex-direction:column;margin:0;padding:0;border:1px solid var(--line);border-radius:var(--r-md);overflow:hidden;background:var(--bg)}
 .git-sources .visually-hidden{position:absolute;clip-path:inset(50%);overflow:hidden;width:1px;height:1px;margin:-1px;padding:0;border:0;white-space:nowrap}
 .git-source-item{display:flex;align-items:center;gap:8px;padding-right:10px;transition:background .15s ease}
 .git-source-item+.git-source-item{border-top:1px solid var(--line)}
@@ -84,7 +84,7 @@
 }
 .requirement-progress-meta{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0;font-size:11px;line-height:1.35;color:var(--text-2);font-variant-numeric:tabular-nums}
 
-.requirement-error{margin:0;padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--red) 10%,transparent);font-size:12px;line-height:1.45;color:var(--red-text,var(--red))}
+.requirement-error{margin:0;padding:8px 10px;border-radius:var(--r-md);background:color-mix(in srgb,var(--red) 10%,transparent);font-size:12px;line-height:1.45;color:var(--red)}
 .requirements-recheck{margin-top:4px;align-self:flex-start}
 
 @media(max-width:680px){

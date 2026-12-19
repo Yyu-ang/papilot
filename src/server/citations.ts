@@ -64,7 +64,7 @@ export function citingReport(sentences: Sentence[], findings: Record<string, Sto
   });
 }
 
-export interface CitationRecord { id: string; key: string; verdict: string; evidence: { start: string; end: string }[]; note: string }
+export interface CitationRecord { id: string; key: string; verdict: string; evidence: { start: string; end: string }[]; note: string; expectedPdfHash?: string }
 const refuse = (message: string) => Object.assign(new Error(message), { statusCode: 400 });
 
 /** Record what an agent found for one work a sentence cites: the evidence
@@ -78,6 +78,9 @@ export async function recordCitation(sentences: CitingSentence[], inputs: Librar
   const verdict = record.verdict as CitationVerdict;
   const input = inputs.find(item => item.key === record.key), found = input && library.pdfOf(input);
   if (!found) throw refuse(`The library has no PDF of ${record.key}, so it cannot be checked. Tell the author.`);
+  if (record.expectedPdfHash && found.hash !== record.expectedPdfHash) {
+    throw Object.assign(new Error(`The PDF of ${record.key} changed since evidence was extracted.`), { statusCode: 409, code: 'STALE_PDF' });
+  }
   const snapshot = await library.text(found.hash);
   if (!snapshot) throw refuse(`The PDF of ${record.key} has no selectable text, so it cannot be checked. Tell the author.`);
   if ((verdict === 'supported' || verdict === 'partial') && !record.evidence.length) throw refuse('Give the lines of the work that support the sentence as evidence.');
@@ -88,6 +91,11 @@ export async function recordCitation(sentences: CitingSentence[], inputs: Librar
     const lines = snapshot.lines.slice(Math.min(from, to), Math.max(from, to) + 1);
     return { quote: lines.map(line => line.text).join(' ').replace(/\s+/g, ' ').trim(), page: lines[0].page + 1, marks: lines.map(line => ({ page: line.page + 1, rect: line.rect })) };
   });
+  // Re-verify the linked PDF hash right before writing so a concurrent replacement never binds old anchors to a new PDF.
+  const latestFound = input && library.pdfOf(input);
+  if (!latestFound || latestFound.hash !== found.hash || (record.expectedPdfHash && latestFound.hash !== record.expectedPdfHash)) {
+    throw Object.assign(new Error(`The PDF of ${record.key} changed while recording evidence.`), { statusCode: 409, code: 'STALE_PDF' });
+  }
   const finding = { verdict, note: record.note.trim(), evidence, pdf: found.hash, checkedAt: now, ...(by ? { by } : {}), ...(task ? { task } : {}) };
   checks.set(sentence.sentence, record.key, finding);
   return finding;

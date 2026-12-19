@@ -92,14 +92,26 @@ if (packaged) {
 // disposable Docker container whose kernel disallows nested user namespaces.
 const launch = () => electron.launch({ executablePath: packaged || require('electron'), args: packaged ? [] : ['.desktop/app'], env,
   chromiumSandbox: process.env.PAPILOT_DESKTOP_TEST_CONTAINER !== '1', timeout: 90000 });
-async function dismissInitialSetup(page) {
+async function dismissInitialSetup(page, { expectOnboarding = false } = {}) {
   const requirements = await (await fetch(`${new URL(page.url()).origin}/api/runtime/requirements`)).json();
   assertInstalledTools(requirements, env);
-  if (requirements.checks.some(check => !check.ok)) {
-    const setup = page.getByRole('dialog', { name: /^(Git|LaTeX)$/ });
-    await expect(setup).toBeVisible();
-    await setup.getByRole('button', { name: /^(Close|关闭)$/ }).click();
-    await expect(setup).toHaveCount(0);
+  const onboarding = page.locator('.onboarding-page');
+  if (expectOnboarding) {
+    await expect(onboarding).toBeVisible({ timeout: 30000 });
+  } else {
+    await expect(onboarding.or(page.locator('#task-sidebar'))).toBeVisible({ timeout: 30000 });
+  }
+  if (await onboarding.isVisible()) {
+    await page.getByRole('button', { name: /^(Next|下一步)$/ }).click();
+    const skipAgent = page.getByRole('button', { name: /^(Continue without an agent|暂不配置 Agent 继续)$/ });
+    const nextBtn = page.getByRole('button', { name: /^(Next|下一步)$/ });
+    if (await skipAgent.isVisible()) await skipAgent.click();
+    else await nextBtn.click();
+    const skipStart = page.getByRole('button', { name: /^(Start without an agent|暂不配置 Agent 直接开始)$/ });
+    const startBtn = page.getByRole('button', { name: /^(Start|开始)$/ });
+    if (await skipStart.isVisible()) await skipStart.click();
+    else await startBtn.click();
+    await expect(onboarding).toHaveCount(0);
   }
 }
 let application, origin, browserCheck;
@@ -124,7 +136,7 @@ try {
     assert.equal(connectStatus.tunnel?.cloudflared?.source, 'bundled', 'Packaged desktop reports bundled cloudflared source');
     assert.equal(connectStatus.tunnel?.cloudflared?.version, CLOUDFLARED_VERSION);
   }
-  await dismissInitialSetup(page);
+  await dismissInitialSetup(page, { expectOnboarding: true });
   const demo = state.projects[0];
   const manuscript = await (await fetch(`${origin}/api/projects/${demo.id}/manuscript`)).json();
   assert.equal(manuscript.build.status, 'ready', 'The first PDF is ready without a local TeX build');

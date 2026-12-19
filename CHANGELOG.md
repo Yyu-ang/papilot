@@ -2,7 +2,13 @@
 
 Notable changes to Papilot, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.18.0-beta.yu.4] - 2026-12-19
+
+### Changed
+
+- The manuscript preview now watches the paper for edits made in other editors and compiles them after a short debounce, instead of snapshotting the whole working tree on every poll; polling remains as a fallback. An edit that lands while a compile is running supersedes it, and the uncommitted-changes comparison reuses the preview's cached builds instead of compiling the same sources again under a dated cache key.
+- HTML reading conversion is prewarmed in the background when a paper opens, so switching to HTML view no longer waits for the first conversion.
+- Scroll-fade masks are skipped on WebViews without standard `mask-image` support, fixing solid black blocks in Settings on older WebViews.
 
 ### Added
 

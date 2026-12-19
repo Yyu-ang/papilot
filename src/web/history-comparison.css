@@ -1,6 +1,6 @@
 .history-comparison{box-sizing:border-box;width:calc(100% - 32px);height:calc(100% - 32px);max-width:1680px;max-height:initial;margin:auto;padding:0;border:1px solid var(--line);border-radius:var(--r-xl);background:var(--bg);color:var(--text);box-shadow:var(--float);overflow:hidden}
 .history-comparison[open]{display:flex;flex-direction:column}
-.history-comparison::backdrop{background:var(--scrim);backdrop-filter:blur(4px)}
+.history-comparison::backdrop{background:var(--scrim);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);overflow:hidden;overscroll-behavior:contain}
 .history-comparison>header,.history-comparison-nav,.history-comparison-count,.history-pdf>h3{display:flex;align-items:center;gap:8px}
 .history-comparison>header{min-height:var(--toolbar-height);padding:0 12px 0 16px;border-bottom:1px solid var(--line);background:var(--bg)}
 .history-comparison h2{flex:1;margin:0;font-size:var(--text-base);font-weight:600}

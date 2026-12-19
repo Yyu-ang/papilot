@@ -5,9 +5,9 @@
 .update-badge:hover,.update-badge[aria-expanded=true]{background:var(--bg-muted);color:var(--text)}
 .update-badge.failed .update-dot{background:var(--amber)}
 .update-badge[aria-busy=true] .update-dot{width:7px;height:7px;right:2px;top:calc(50% - 7px);border:1px solid var(--accent-line);border-top-color:var(--accent);background:transparent;animation:spin .8s linear infinite}
-.update-dialog{width:min(360px,calc(100vw - 32px));padding:0 16px 16px;border:0;border-radius:var(--r-lg);background:var(--raised);color:var(--text);box-shadow:var(--float)}
+.update-dialog{width:min(360px,calc(100vw - 32px));padding:0 16px 16px;border:1px solid color-mix(in srgb,var(--text) 10%,transparent);border-radius:var(--r-2xl);background:var(--raised);color:var(--text);box-shadow:var(--float)}
 .update-dialog:modal{overscroll-behavior:contain}
-.update-dialog::backdrop{background:var(--scrim);overflow:hidden;overscroll-behavior:contain}
+.update-dialog::backdrop{background:var(--scrim);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);overflow:hidden;overscroll-behavior:contain}
 .update-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:48px;margin:0 -16px 12px;padding:0 10px 0 16px;border-bottom:1px solid var(--line)}
 .update-heading h2{margin:0;font-size:14px;font-weight:500}
 .update-versions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font:12px var(--mono);color:var(--text-2)}

@@ -81,7 +81,7 @@
 .library-work-head{display:flex;align-items:flex-start;gap:18px}
 .library-cover{flex-shrink:0;display:block;width:104px;min-height:136px;padding:0;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--bg-subtle);box-shadow:var(--shadow-xs);overflow:hidden;cursor:pointer}
 .library-cover:hover{box-shadow:var(--shadow-sm);border-color:var(--line-hover)}
-.library-cover:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+.library-cover:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .pdf-thumbnail{display:block;height:auto}
 .library-cover-none{display:grid;place-content:center;justify-items:center;gap:8px;padding:12px;background:var(--bg-muted);box-shadow:none;color:var(--text-3);font-size:var(--text-xs);text-align:center;cursor:default}
 .library-work-meta{display:grid;gap:6px;min-width:0}
@@ -180,7 +180,7 @@
 .library-snippets{display:grid;gap:10px;max-height:min(46vh,440px);overflow:auto;overscroll-behavior:contain}
 .library-snippet{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:10px;width:100%;padding:6px;border:0;border-radius:8px;background:none;font:inherit;color:var(--text);text-align:left;cursor:pointer}
 .library-snippet:hover{background:var(--bg-subtle)}
-.library-snippet .pdf-thumbnail,.library-snippet .pdf-thumbnail-marked{flex-shrink:0;border-radius:3px;box-shadow:var(--shadow-xs);background:#fff}
+.library-snippet .pdf-thumbnail,.library-snippet .pdf-thumbnail-marked{flex-shrink:0;border-radius:3px;box-shadow:var(--shadow-xs);background:var(--pdf-page,#fff)}
 .library-snippet-quote{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;color:var(--text-2)}
 .library-snippet-quote mark{border-radius:2px;background:var(--accent-soft);color:var(--text)}
 .pdf-thumbnail-marked{position:relative;display:block}
