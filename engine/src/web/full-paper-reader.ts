@@ -6,6 +6,11 @@ import { clearSoon, keepControls } from './reader-handoff.ts';
 
 interface Place { anchor: string; offset: number; top: number; left: number; zoom: string }
 const memory = new Map<string, Place>();
+// Zoom scopes the reader deliberately zoomed in this page session. A phone
+// opens fit-width whatever was persisted by an earlier session, but a
+// reader rebuilt mid-session (view switch, remount) keeps the zoom the
+// reader just chose instead of snapping back to fit-width.
+const sessionZoomed = new Set<string>();
 function read(key: string): Place | undefined {
   try { return memory.get(key) ?? JSON.parse(localStorage.getItem(key) || 'null') ?? undefined; } catch { return memory.get(key); }
 }
@@ -30,7 +35,7 @@ export function fullPaperReader(container: HTMLElement, root: HTMLElement, pdf: 
   let saved = read(key), position: Place | undefined, globalZoom: string | null = null;
   try { globalZoom = localStorage.getItem(PDF_ZOOM_STORAGE); } catch { /* Optional storage. */ }
   const savedPage = restore && saved ? Number(saved.anchor.split(':')[0]) + 1 : 1;
-  let state: PdfReaderState = { pages: pdf.numPages, page: Number.isInteger(savedPage) ? Math.max(1, Math.min(pdf.numPages, savedPage)) : 1, zoom: { value: pdfZoom(saved?.zoom || globalZoom, root.clientWidth || view.innerWidth), scale: 1 }, outline: [], section: -1, ...(preparing ? { preparing } : {}), pdf };
+  let state: PdfReaderState = { pages: pdf.numPages, page: Number.isInteger(savedPage) ? Math.max(1, Math.min(pdf.numPages, savedPage)) : 1, zoom: { value: pdfZoom(saved?.zoom || globalZoom, sessionZoomed.has(PDF_ZOOM_STORAGE) ? undefined : root.clientWidth || view.innerWidth), scale: 1 }, outline: [], section: -1, ...(preparing ? { preparing } : {}), pdf };
   // The pages of the version read: the full paper's, or side by side the new
   // version's, beside the old one's.
   const pages = () => [...container.querySelectorAll<HTMLElement>('[data-reader-page]')];
@@ -365,6 +370,7 @@ export function fullPaperReader(container: HTMLElement, root: HTMLElement, pdf: 
     initialized = true; position = capture(); update();
   };
   const zoom = (value: string, origin?: [number, number]) => {
+    sessionZoomed.add(PDF_ZOOM_STORAGE);
     // Anchor the actual slice under the fingers: a whole review page also
     // contains controls whose height does not scale with its PDF content.
     const hit = origin && document.elementFromPoint(...origin)?.closest<HTMLElement>('.paper-slice,.pdf-strip,[data-reading-anchor],[data-reader-page]');
