@@ -133,3 +133,50 @@ if (source.includes('First')) setTimeout(finish, 10000); else finish();
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('the uncommitted comparison reuses the preview build instead of recompiling under a dated key', { skip: process.platform === 'win32' && 'uses a POSIX compiler stub', timeout: 60000 }, async () => {
+  const { Changes } = await import('../src/server/changes.ts');
+  const { workingTree } = await import('../src/server/manuscript.ts');
+  const { Builder } = await import('../engine/src/core/build.ts');
+  const { loadProject } = await import('../engine/src/core/config.ts');
+  const { Repo } = await import('../engine/src/core/git.ts');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-shared-cache-')), root = path.join(base, 'paper'), bin = path.join(base, 'bin');
+  const calls = path.join(base, 'calls'), previousPath = process.env.PATH;
+  const paper = (wording: string) => `\\documentclass{article}\n\\begin{document}\n${wording}\n\\end{document}\n`;
+  try {
+    fs.mkdirSync(root); fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(root, 'main.tex'), paper('First wording.'));
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: root });
+    git('init', '-q'); git('add', '.');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@localhost', 'commit', '-qm', 'Paper');
+    const fixturePdf = path.join(process.cwd(), 'examples/papilot-paper/preview/main.pdf');
+    fs.writeFileSync(path.join(bin, 'pdflatex'), '#!/bin/sh\necho "pdfTeX stub"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, 'latexmk'), `#!${process.execPath}
+const fs = require('node:fs');
+const source = fs.readFileSync('main.tex', 'utf8');
+fs.appendFileSync(${JSON.stringify(calls)}, (source.includes('First') ? 'first' : 'second') + '\\n');
+fs.mkdirSync('build', { recursive: true });
+fs.copyFileSync(${JSON.stringify(fixturePdf)}, 'build/main.pdf');
+fs.writeFileSync('build/main.log', '');
+fs.writeFileSync('build/main.aux', '');
+`, { mode: 0o755 });
+    process.env.PATH = bin + path.delimiter + previousPath;
+    // The ordinary preview compiles the committed tree once.
+    const builder = new Builder(loadProject(root), new Repo(root));
+    await builder.build(await workingTree(root));
+    assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split('\n'), ['first']);
+    fs.writeFileSync(path.join(root, 'main.tex'), paper('Second wording.'));
+    const changes = new Changes(path.join(base, 'changes'));
+    let page = await changes.state('paper', root, 'token');
+    for (let attempt = 0; attempt < 400 && page.state === 'building'; attempt++) {
+      await sleep(25);
+      page = await changes.state('paper', root, 'token');
+    }
+    assert.notEqual(page.state, 'build_failed', JSON.stringify(page.job));
+    assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split('\n'), ['first', 'second'],
+      'only the edited side compiled; the baseline came from the preview cache');
+  } finally {
+    process.env.PATH = previousPath;
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
