@@ -968,7 +968,7 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
   useEffect(() => {
     const mark = evidenceFocus && evidence.find(item => item.id === evidenceFocus.id);
     if (!evidenceFocus || !mark) return;
-    if (modeRef.current === 'html') {
+    if (modeRef.current === 'html' || modeRef.current === 'html-changes') {
       if (window.matchMedia('(max-width: 680px)').matches) setView('pdf');
       setShownEvidence(evidenceFocus);
       onEvidenceShown?.();
@@ -1041,14 +1041,14 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
   // The mode stays as the author left it when they come back to the paper.
   const [mode, showMode] = useState<PdfMode>(() => {
     const saved = !isPlayground && readPlace('mode:' + project.id);
-    return saved === 'changes' || saved === 'html' ? saved : 'pdf';
+    return saved === 'changes' || saved === 'html' || saved === 'html-changes' ? saved : 'pdf';
   }), [committing, setCommitting] = useState(false);
   // HTML reading is built from LaTeX only; a document that stops being .tex
   // (or never was) falls back to the PDF. The manuscript's own document name
   // counts too: HTML stays readable when the PDF build itself failed.
   const rootDocument = build?.document ?? data?.document;
   const latexDoc = Boolean(rootDocument && /\.tex$/i.test(rootDocument));
-  useEffect(() => { if (mode === 'html' && rootDocument && !latexDoc) showMode('pdf'); }, [mode, rootDocument, latexDoc]);
+  useEffect(() => { if ((mode === 'html' || mode === 'html-changes') && rootDocument && !latexDoc) showMode('pdf'); }, [mode, rootDocument, latexDoc]);
   const setMode = (value: PdfMode) => {
     if (isPlayground && value === 'changes') { window.dispatchEvent(new CustomEvent('papilot:playground-open', { detail: 'example-clarity' })); return; }
     showMode(value); savePlace('mode:' + project.id, value); };
@@ -1057,10 +1057,10 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
   modeRef.current = mode;
   const problemsButton = !markdownDoc && <ProblemsButton ref={problems} counts={build?.problems} status={build?.status} failureId={build?.failureId} pdfKey={build?.key} logUrl={isPlayground ? playgroundLogUrl() : `/api/projects/${project.id}/manuscript/log`} diagnose={!build?.document || /\.tex$/i.test(build.document) ? diagnoseBuild : undefined}
     load={() => api<ManuscriptProblems>(`/projects/${project.id}/manuscript/problems`)}
-    canJump={mode === 'html' ? problem => Boolean(problem.file && problem.line) : undefined}
+    canJump={mode === 'html' || mode === 'html-changes' ? problem => Boolean(problem.file && problem.line) : undefined}
     onJump={problem => {
       if (phone()) setView('pdf');
-      if (mode === 'html') {
+      if (mode === 'html' || mode === 'html-changes') {
         if (problem.file && problem.line) requestAnimationFrame(() => htmlView.current?.showSource(problem.file!, problem.line!, problem.end));
         return;
       }
@@ -1092,7 +1092,7 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
     // The HTML view locates by source lines, so it also serves a note whose
     // PDF anchor is still the placeholder or belongs to an older build;
     // a note placed on the current PDF stays in PDF mode.
-    if (!markdownDoc && latexDoc && note.source && (mode === 'html' || !hasPdfAnchor(note) || note.key !== build?.key)) {
+    if (!markdownDoc && latexDoc && note.source && (mode === 'html' || mode === 'html-changes' || !hasPdfAnchor(note) || note.key !== build?.key)) {
       if (!await closeReadingNotes()) return;
       setMode('html');
       setActive(note.id);
@@ -1112,8 +1112,8 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
   }
   const readingNotesPanel = readingNotes && <><div aria-hidden="true" className="pdf-reading-notes-scrim" onClick={() => void closeReadingNotes()}/><aside className="pdf-reading-notes" style={libraryPlace()} aria-label={t('PDF note library')}><NotesPanel key={project.id + ':' + (manuscriptDocument(data) || '')} controller={notesPanel} notes={notes} sections={data?.noteSections} pageLayouts={data?.notePageLayouts} currentKey={build?.key} active={active} actions={actions} importNotes={!markdownDoc && build?.key ? importNotes : undefined} onShow={show} showable={note => note.key === build?.key || Boolean(latexDoc && note.source)} onAdded={() => void reviewAddedNotes()} onClose={() => void closeReadingNotes()}/></aside></>;
   return <>
-    {mode === 'html' && latexDoc ? <section ref={pages} className="manuscript-pages" aria-label={t('HTML reading view')}>
-      <HtmlReading ref={htmlView} projectId={project.id} place={place} buildKey={build?.key} lead={switcher} tools={pdfTools} onBackToPdf={() => setMode('pdf')}
+    {(mode === 'html' || mode === 'html-changes') && latexDoc ? <section ref={pages} className="manuscript-pages" aria-label={mode === 'html-changes' ? t('HTML comparison') : t('HTML reading view')}>
+      <HtmlReading ref={htmlView} compare={mode === 'html-changes'} projectId={project.id} place={place} buildKey={build?.key} lead={switcher} tools={pdfTools} onBackToPdf={() => setMode('pdf')}
         notes={notes} active={active} locate={htmlLocate}
         onSelectNote={note => { void closeReadingNotes().then(ok => { if (ok) setActive(note.id); }); }}
         onDeselect={() => setActive('')}
