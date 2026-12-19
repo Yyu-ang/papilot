@@ -2,6 +2,12 @@
 
 Notable changes to Papilot, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.18.0-beta.yu.7] - 2026-12-20
+
+### Fixed
+
+- Chinese stored arguments such as `\abstracttitle{摘要}` no longer render as Latin-1 mojibake in HTML reading when the converter raw-loads a local ctex; existing conversions are repaired when served, no reconversion needed.
+
 ## [0.18.0-beta.yu.6] - 2026-12-19
 
 ### Added
