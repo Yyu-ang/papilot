@@ -266,6 +266,9 @@ export async function buildApp(options: AppOptions) {
   // The global default task worktrees folder chosen in Settings. Repositories
   // with their own setting keep it; this only fills the shared fallback.
   applyWorkspaceDefault(store);
+  // HTML reading conversions, shared by the html routes and the manuscript
+  // route's background prewarm.
+  const htmlReading = new HtmlReading();
   const changes = options.changes || new Changes(fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-changes-')));
   let inputHistory = inputHistoryByStore.get(store);
   if (!inputHistory) { inputHistory = new ServerInputHistory(store.file); inputHistoryByStore.set(store, inputHistory); }
@@ -701,6 +704,15 @@ export async function buildApp(options: AppOptions) {
     const root = store.project(id).path, session = manuscripts.session(id, document);
     const state = await manuscripts.state(session, root, rebuild);
     const scopeDocument = await paperNoteScope(id, session), { includes } = scopeDocument;
+    // Convert to HTML in the background once the PDF build is not running,
+    // so switching to HTML reading does not wait for the converter. This
+    // route is the paper-open and poll path, so a source edit prewarms on
+    // the next poll after its PDF settles; prewarm throttles its checks,
+    // skips non-LaTeX papers and a missing converter silently, and never
+    // holds up this response. Task sessions read their own copies and do
+    // not prewarm the paper.
+    if (session === id && state.build.status !== 'building')
+      htmlReading.prewarm(id, root, scopeDocument.document);
     const paperNote = (note: Annotation) => !note.taskId && includes(note);
     const notes = store.annotations(id).filter(paperNote);
     const placed = await manuscripts.reanchor(session, root, notes).catch(() => notes);
@@ -1982,9 +1994,9 @@ export async function buildApp(options: AppOptions) {
     return manuscript(request.params.id, false, await requestedDocument(request));
   });
   // HTML reading mode: the manuscript converted to flowing HTML+MathML for
-  // phones. The state route starts the conversion when needed; content and
-  // assets serve one finished conversion by its source-fingerprint key.
-  const htmlReading = new HtmlReading();
+  // phones. The state route starts the conversion when needed (the
+  // manuscript route usually prewarmed it already); content and assets
+  // serve one finished conversion by its source-fingerprint key.
   app.get<{ Params: { id: string }; Querystring: { document?: string; retry?: string } }>('/api/projects/:id/manuscript/html', project(), async request => {
     const current = store.project(request.params.id);
     const document = await requestedDocument(request) ?? await manuscripts.document(current.id, current.path);
