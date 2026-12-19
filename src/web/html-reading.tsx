@@ -840,13 +840,16 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   /** Decide changes here (stage/unstage/revert), as the PDF comparison does. */
   decideChanges?: (action: 'accept' | 'unstage' | 'reject', cards: HtmlChangeCard[]) => Promise<HtmlChangesState>;
   onOpenChanges?: () => void;
+  /** Comparison mode: inline diff blocks and the change list. Plain HTML
+      reading stays clean, without change marks. */
+  compare?: boolean;
   /** Citation-check marks, shared with the PDF margin (PaperEvidence). */
   evidence?: EvidenceMark[];
   evidenceActions?: EvidenceActions;
   evidenceFocus?: { id: string; at: number } | null;
   /** Report an open draft/edit so history locks, as the PDF card does. */
   onEditing?: (editing: boolean) => void;
-}>(function HtmlReading({ projectId, place, buildKey, load, lead, tools, onBackToPdf, notes = [], onAnnotate, onViewInPdf, loadChanges, decideChanges, onOpenChanges,
+}>(function HtmlReading({ projectId, place, buildKey, load, lead, tools, onBackToPdf, notes = [], onAnnotate, onViewInPdf, loadChanges, decideChanges, onOpenChanges, compare = false,
   active = '', locate, onSelectNote, onDeselect, group = null, onGroupChange, history, markingDisabled, onSource, noteActions, inFlightMarks = [], onOpenTask,
   evidence = [], evidenceActions, evidenceFocus, onEditing }, ref) {
   const [state, setState] = useState<HtmlReadingState | null>(null);
@@ -1295,12 +1298,12 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   }, [notes, dismissed]);
 
   const refreshCards = useCallback(async () => {
-    if (!loadChanges) return;
+    if (!loadChanges || !compare) { setCards(current => current.length ? [] : current); setDecisionLock(null); return; }
     try {
       const state = await loadChanges();
       setCards(state.units); setDecisionLock(state.decisionLock);
     } catch (error) { setMarkError(error instanceof Error ? error.message : String(error)); }
-  }, [loadChanges]);
+  }, [loadChanges, compare]);
   const decide = async (action: 'accept' | 'unstage' | 'reject', chosen: HtmlChangeCard[]) => {
     if (!decideChanges || deciding || !chosen.length) return;
     setDeciding(true);
@@ -1311,6 +1314,14 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     finally { setDeciding(false); }
   };
   useEffect(() => { void refreshCards(); }, [refreshCards, buildKey]);
+  // Entering HTML comparison opens the change list once its cards arrive,
+  // so deciding never starts with hunting for the entry; closing it leaves
+  // the inline diff blocks in the column. Leaving the mode closes it.
+  const compareOpened = useRef(false);
+  useEffect(() => {
+    if (!compare) { compareOpened.current = false; setShowCards(false); return; }
+    if (cards.length && !compareOpened.current) { compareOpened.current = true; setShowCards(true); }
+  }, [compare, cards.length]);
 
   const closeDraft = useCallback(() => {
     setDraft(null); setComment(''); setSaveError(''); setEditingNote(null);
@@ -2425,7 +2436,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         <button type="button" aria-label={t('Smaller text')} title={t('Smaller text')} disabled={size === SIZES[0]} onClick={() => stepSize(-1)}>A−</button>
         <button type="button" aria-label={t('Larger text')} title={t('Larger text')} disabled={size === SIZES[SIZES.length - 1]} onClick={() => stepSize(1)}>A+</button>
       </div>
-      {onOpenChanges && cards.length > 0 && <button type="button" className="button ghost compact html-reading-changes"
+      {compare && onOpenChanges && cards.length > 0 && <button type="button" className="button ghost compact html-reading-changes"
         onClick={() => { void refreshCards(); setShowCards(true); }}>
         {t('Changes')}<span className="notes-count" aria-hidden="true">{cards.length}</span>
       </button>}
@@ -2480,7 +2491,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         ...(offer.textSpan ? { textSpan: offer.textSpan } : {}),
         ...(tool === 'point' ? { kind: 'point' as const } : {}) })}>
       {t('Add note')}</button>}
-    {(draft || showCards) && <div className="html-reading-scrim" aria-hidden="true"
+    {(draft || (compare && showCards)) && <div className="html-reading-scrim" aria-hidden="true"
       onClick={() => { if (draft) void saveDraft('close'); else setShowCards(false); }}/>}
     {draft && <section className="html-reading-sheet" role="dialog" aria-label={t('Annotate')}>
       <blockquote className="html-reading-quote">{draft.quote}</blockquote>
@@ -2529,7 +2540,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         </div>}
       </div>
     </section>}
-    {showCards && <section className="html-reading-sheet html-reading-cards" role="dialog" aria-label={t('Uncommitted changes')}>
+    {compare && showCards && <section className="html-reading-sheet html-reading-cards" role="dialog" aria-label={t('Uncommitted changes')}>
       <div className="html-reading-cards-head">
         <strong>{t('Uncommitted changes')}</strong>
         <button type="button" className="icon-button" aria-label={t('Close')} onClick={() => setShowCards(false)}><Icon name="close" size={16}/></button>

@@ -938,7 +938,7 @@
     "model": "gemini-4-argon-medium"
   },
   "Changes": {
-    "revision": "1c643816f1a78a3c12a7269b5a978bbe605fac3f1a5bc0783132a7b82559c3a0",
+    "revision": "f0b74f39777a554869b530acba0126bef845cdebfe11dd6b91f1f36bd11ef894",
     "textHash": "8b3ba0d31742e3bf0f0115c7b4265f39ef08f664433b10697effa2720fd75827",
     "model": "gemini-4-argon-medium"
   },
@@ -4978,7 +4978,7 @@
     "model": "gemini-4-argon-medium"
   },
   "PDF comparison": {
-    "revision": "6998740a7a60c9d1920901ce1a2688acd6c2568c050d000792c84198c7f49659",
+    "revision": "815b753b1baf274d8757453e090cbc51957df255432675ad4344ee651ab31136",
     "textHash": "fce3ddc8e01603d939603349b0398cfd30e4362b0774b35f457b9ca1381e21e3",
     "model": "gemini-4-argon-medium"
   },

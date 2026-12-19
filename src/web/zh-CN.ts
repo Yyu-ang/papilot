@@ -406,7 +406,7 @@ export const zhCN: Record<string, string> = {
   'Sign in as the user running Papilot, then select Refresh.': '请使用运行 Papilot 的用户登录，然后选择“刷新”。', 'Drag to resize · Double-click to reset': '拖动调整宽度 · 双击还原',
   'PDF review': 'PDF 审阅', 'Could not generate the PDF comparison.': 'PDF 对比生成失败。', 'Retry build': '重新生成',
   'Deletion is in progress': '正在删除', 'This task is reserved until cleanup is confirmed. Use Retry deletion if the connection was interrupted.': '在确认清理完成之前，此任务会保留。如果连接中断，请使用“重试删除”。',
-  'Preparing task results…': '正在整理任务结果…', 'PDF comparison': 'PDF 修改对比', "No document changes": "本次没有修改文档",
+  'Preparing task results…': '正在整理任务结果…', 'PDF comparison': 'PDF 对比', 'HTML comparison': 'HTML 对比', 'What changed since the last commit, in the HTML column, to stage, revert and commit change by change': '上次提交以来的改动，在 HTML 单栏里逐处暂存、还原并提交', "No document changes": "本次没有修改文档",
   "This task did not change the document. Read the answer in the chat.": "本次任务没有改动文档，请在对话中查看回复。",
   "Only document changes need a PDF comparison. Answers to questions are in the chat.": "只有文档改动需要对比，问答内容直接在对话中查看。",
   "Checking for document changes. A PDF comparison is generated only when needed.": "正在检查文档是否有改动，有改动时才会生成 PDF 对比。",
