@@ -2,6 +2,12 @@
 
 Notable changes to Papilot, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.18.0-beta.yu.5] - 2026-12-19
+
+### Added
+
+- **Decide uncommitted changes in the HTML reading view**: each change is shown inline in the HTML column with removed words struck through and added words highlighted; tapping a change opens the list to stage, unstage, or revert it, individually or all at once, through the same code path as the PDF comparison so both views always agree. The change list is computed from source alone, without compiling either PDF version.
+
 ## [0.18.0-beta.yu.4] - 2026-12-19
 
 ### Changed
