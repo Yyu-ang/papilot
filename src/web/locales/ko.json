@@ -2666,5 +2666,12 @@
   "−{n} line": "−{n}줄",
   "−{n} lines": "−{n}줄",
   "This part of the HTML view cannot be annotated yet. Switch to PDF to mark it.": "HTML 보기의 이 부분은 아직 주석을 달 수 없습니다. PDF로 전환해 표시하세요.",
-  "Notes are being sent; wait a moment and try again.": "노트를 보내는 중입니다. 잠시 후 다시 시도하세요."
+  "Notes are being sent; wait a moment and try again.": "노트를 보내는 중입니다. 잠시 후 다시 시도하세요.",
+  "Stage": "스테이징",
+  "Unstage": "스테이징 취소",
+  "Revert": "되돌리기",
+  "Stage all": "모두 스테이징",
+  "Revert all": "모두 되돌리기",
+  "Unstaged": "스테이징 안 됨",
+  "No uncommitted changes.": "커밋되지 않은 변경 사항이 없습니다."
 }

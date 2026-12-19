@@ -16,7 +16,7 @@ import { readPlace, savePlace } from './places.ts';
 import { pdfHistoryShortcutDirection } from './pdf-history.ts';
 import { isFindShortcut } from './find-scope.ts';
 import { StampWheel } from './stamp-wheel.tsx';
-import { changeCards, type HtmlChangeCard } from './html-change-cards.ts';
+import { diffSegments, type HtmlChangeCard, type HtmlChangesState } from './html-change-cards.ts';
 import { groupName, GroupPicker } from './note-groups.tsx';
 import { markText } from './note-content.tsx';
 import { flightStatus } from './note-marks.ts';
@@ -129,6 +129,9 @@ mark.papilot-note-active{background:color-mix(in srgb,${accent} 48%,transparent)
 [data-papilot-notes]::after{content:attr(data-papilot-notes);display:inline-block;margin-left:.5em;padding:.05em .45em;
   border-radius:999px;background:${accent};color:#fff;font-size:.72em;font-weight:600;vertical-align:super;white-space:nowrap}
 .papilot-changed{box-shadow:inset 3px 0 #d97706;padding-left:.45em}
+.papilot-diff-block{margin:.5em 0 1em;padding:.6em .8em;border:1px solid #d97706;border-left:3px solid #d97706;border-radius:6px;font-size:.92em;line-height:1.6;cursor:pointer}
+.papilot-diff-block ins{background:color-mix(in srgb,#16a34a 22%,transparent);text-decoration:none;border-radius:2px}
+.papilot-diff-block del{background:color-mix(in srgb,#dc2626 18%,transparent);text-decoration:line-through;border-radius:2px}
 .papilot-annotated.papilot-changed{box-shadow:inset 3px 0 ${accent},inset 6px 0 #d97706;padding-left:.7em}
 .papilot-active{background:color-mix(in srgb,${accent} 22%,transparent)!important;outline:2px solid ${accent};outline-offset:2px}
 mark.papilot-find{background:color-mix(in srgb,#eab308 45%,transparent);color:inherit;padding:0;border-radius:2px}
@@ -184,6 +187,7 @@ interface FrameHandlers {
   onPeekLeave: () => void;
   peekEnabled: () => boolean;
   onEvidence: (ids: string[]) => void;
+  onChangeBlock: () => void;
   /** The in-flight pill itself: open its task, as the PDF tag does. */
   onInFlight: (taskId: string) => void;
 }
@@ -653,6 +657,12 @@ function prepareDocument(doc: Document, size: number, wide: boolean, handlers: (
         if (flightTag.dataset.task) handlers().onInFlight(flightTag.dataset.task);
         return;
       }
+      const diffBlock = target.closest?.('.papilot-diff-block') as HTMLElement | null;
+      if (diffBlock) {
+        event.preventDefault(); event.stopPropagation();
+        handlers().onChangeBlock();
+        return;
+      }
       const evidenceTag = target.closest?.('.papilot-evidence-tag') as HTMLElement | null;
       if (evidenceTag) {
         event.preventDefault(); event.stopPropagation();
@@ -825,8 +835,10 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   /** Open the task an in-flight mark belongs to, as its PDF tag does. */
   onOpenTask?: (taskId: string) => void;
   onViewInPdf?: (anchor: HtmlAnchor) => void;
-  /** Working-tree diffs of the manuscript sources, for the change cards. */
-  loadDiffs?: () => Promise<{ path: string; diff: string }[]>;
+  /** The uncommitted changes and their decisions, from source alone. */
+  loadChanges?: () => Promise<HtmlChangesState>;
+  /** Decide changes here (stage/unstage/revert), as the PDF comparison does. */
+  decideChanges?: (action: 'accept' | 'unstage' | 'reject', cards: HtmlChangeCard[]) => Promise<HtmlChangesState>;
   onOpenChanges?: () => void;
   /** Citation-check marks, shared with the PDF margin (PaperEvidence). */
   evidence?: EvidenceMark[];
@@ -834,7 +846,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   evidenceFocus?: { id: string; at: number } | null;
   /** Report an open draft/edit so history locks, as the PDF card does. */
   onEditing?: (editing: boolean) => void;
-}>(function HtmlReading({ projectId, place, buildKey, load, lead, tools, onBackToPdf, notes = [], onAnnotate, onViewInPdf, loadDiffs, onOpenChanges,
+}>(function HtmlReading({ projectId, place, buildKey, load, lead, tools, onBackToPdf, notes = [], onAnnotate, onViewInPdf, loadChanges, decideChanges, onOpenChanges,
   active = '', locate, onSelectNote, onDeselect, group = null, onGroupChange, history, markingDisabled, onSource, noteActions, inFlightMarks = [], onOpenTask,
   evidence = [], evidenceActions, evidenceFocus, onEditing }, ref) {
   const [state, setState] = useState<HtmlReadingState | null>(null);
@@ -856,6 +868,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const [saveError, setSaveError] = useState('');
   const [offer, setOffer] = useState<SelectionOffer | null>(null);
   const [cards, setCards] = useState<HtmlChangeCard[]>([]);
+  const [decisionLock, setDecisionLock] = useState<string | null>(null);
+  const [deciding, setDeciding] = useState(false);
   const [showCards, setShowCards] = useState(false);
   // Notes saved here mark their passage at once, before the shared notes
   // list comes back with the source anchor on the saved note.
@@ -1120,6 +1134,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     onPeekLeave: () => { clearTimeout(peekLeave.current); peekLeave.current = setTimeout(() => setPeek(null), 300); },
     peekEnabled: () => toolRef.current === 'select' && !draft && !wheel,
     onEvidence: ids => { if (ids.length) setEvidenceOpen(ids); },
+    onChangeBlock: () => { void refreshCards(); setShowCards(true); },
     onInFlight: taskId => onOpenTask?.(taskId),
   };
   const marksRef = useRef({ notes, savedHere, cards, active, inFlightMarks, evidence });
@@ -1246,6 +1261,26 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       applyBadge(target, byElement.get(target) || [], null);
       applyFlight(target);
     }
+    // Inline before/after for each change, under its passage: removed
+    // words struck through, added words highlighted. Tapping a block
+    // opens the change list to decide it.
+    for (const old of doc.querySelectorAll('.papilot-diff-block')) old.remove();
+    for (const card of changed) {
+      const host = [...doc.querySelectorAll('[data-papilot-file][data-papilot-lines]')].find(element => {
+        const anchor = anchorOf(element);
+        return anchor && sameFile(anchor.file, card.file) && overlaps(card.lines, anchor.lines);
+      });
+      if (!host) continue;
+      const block = doc.createElement('div');
+      block.className = 'papilot-diff-block';
+      block.dataset.change = card.id;
+      for (const segment of diffSegments(card.before, card.after)) {
+        const node = doc.createElement(segment.added ? 'ins' : segment.removed ? 'del' : 'span');
+        node.textContent = segment.text;
+        block.append(node);
+      }
+      host.after(block);
+    }
     // Wrapping and unwrapping rebuilt text nodes the find cache points at.
     if (wordMarksChanged) findSegments.current = null;
   }, []);
@@ -1260,12 +1295,21 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   }, [notes, dismissed]);
 
   const refreshCards = useCallback(async () => {
-    if (!loadDiffs) return;
+    if (!loadChanges) return;
     try {
-      const diffs = await loadDiffs();
-      setCards(diffs.flatMap(entry => changeCards(entry.path, entry.diff)));
+      const state = await loadChanges();
+      setCards(state.units); setDecisionLock(state.decisionLock);
     } catch (error) { setMarkError(error instanceof Error ? error.message : String(error)); }
-  }, [loadDiffs]);
+  }, [loadChanges]);
+  const decide = async (action: 'accept' | 'unstage' | 'reject', chosen: HtmlChangeCard[]) => {
+    if (!decideChanges || deciding || !chosen.length) return;
+    setDeciding(true);
+    try {
+      const state = await decideChanges(action, chosen);
+      setCards(state.units); setDecisionLock(state.decisionLock);
+    } catch (error) { setMarkError(error instanceof Error ? error.message : String(error)); void refreshCards(); }
+    finally { setDeciding(false); }
+  };
   useEffect(() => { void refreshCards(); }, [refreshCards, buildKey]);
 
   const closeDraft = useCallback(() => {
@@ -2490,16 +2534,36 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         <strong>{t('Uncommitted changes')}</strong>
         <button type="button" className="icon-button" aria-label={t('Close')} onClick={() => setShowCards(false)}><Icon name="close" size={16}/></button>
       </div>
+      {decisionLock && <p className="html-reading-card-lock">{decisionLock}</p>}
       <div className="html-reading-card-list">
-        {cards.map((card, index) => <article key={index} className="html-reading-card" role="button" tabIndex={0}
-          onClick={() => { const element = elementForSource(card.file, card.lines, true); if (element) { setShowCards(false); goElement(element); flash(element); } else setJumpNotice(`${t('Source unavailable')}: ${card.file}:${card.lines[0]}`); }}
-          onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.currentTarget.click(); } }}>
-          <header>{card.file}:{card.lines[0]}{card.lines[1] > card.lines[0] ? `-${card.lines[1]}` : ''}</header>
-          {card.before && <div className="html-reading-card-side before"><span>{t('Before')}</span><p>{card.before}</p></div>}
-          {card.after && <div className="html-reading-card-side after"><span>{t('After')}</span><p>{card.after}</p></div>}
+        {cards.map(card => <article key={card.id + card.signature} className="html-reading-card">
+          <header>
+            <button type="button" className="html-reading-card-jump"
+              onClick={() => { const element = elementForSource(card.file, card.lines, true); if (element) { setShowCards(false); goElement(element); flash(element); } else setJumpNotice(`${t('Source unavailable')}: ${card.file}:${card.lines[0]}`); }}>
+              {card.file}:{card.lines[0]}{card.lines[1] > card.lines[0] ? `-${card.lines[1]}` : ''}
+            </button>
+            <span className={'html-reading-card-decision ' + card.decision}>{card.decision === 'accepted' ? t('Staged') : t('Unstaged')}</span>
+          </header>
+          <p className="html-reading-card-diff">
+            {diffSegments(card.before, card.after).map((segment, index) => segment.added
+              ? <ins key={index}>{segment.text}</ins>
+              : segment.removed ? <del key={index}>{segment.text}</del> : <span key={index}>{segment.text}</span>)}
+            {card.truncated && <span aria-hidden="true">…</span>}
+          </p>
+          <div className="html-reading-card-actions">
+            {card.decision === 'accepted'
+              ? <button type="button" className="button ghost compact" disabled={deciding || Boolean(decisionLock)} onClick={() => void decide('unstage', [card])}>{t('Unstage')}</button>
+              : <button type="button" className="button compact html-reading-save" disabled={deciding || Boolean(decisionLock)} onClick={() => void decide('accept', [card])}>{t('Stage')}</button>}
+            <button type="button" className="button ghost compact" disabled={deciding || Boolean(decisionLock)} onClick={() => void decide('reject', [card])}>{t('Revert')}</button>
+          </div>
         </article>)}
+        {!cards.length && <p className="html-reading-card-lock">{t('No uncommitted changes.')}</p>}
       </div>
       <div className="html-reading-sheet-actions">
+        <button type="button" className="button ghost compact" disabled={deciding || Boolean(decisionLock) || !cards.some(card => card.decision === 'pending')}
+          onClick={() => void decide('accept', cards.filter(card => card.decision === 'pending'))}>{t('Stage all')}</button>
+        <button type="button" className="button ghost compact" disabled={deciding || Boolean(decisionLock) || !cards.length}
+          onClick={() => void decide('reject', cards)}>{t('Revert all')}</button>
         <span className="pdf-toolbar-spacer"/>
         <button type="button" className="button compact html-reading-save"
           onClick={() => { setShowCards(false); onOpenChanges?.(); }}>{t('Review in Changes')}</button>

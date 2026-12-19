@@ -63,3 +63,12 @@
 .html-reading-peek p{margin:0;color:var(--text-2);display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}
 .html-reading-evidence{overflow-y:auto}
 .html-reading-evidence .evidence-list{font-size:13px}
+.html-reading-card-jump{background:none;border:0;padding:0;font:inherit;font-weight:600;color:var(--text-2);cursor:pointer;text-align:left;overflow-wrap:anywhere}
+.html-reading-card header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.html-reading-card-decision{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--text-2)}
+.html-reading-card-decision.accepted{color:var(--green,#15803d)}
+.html-reading-card-diff{margin:0;font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+.html-reading-card-diff ins{background:color-mix(in srgb,#16a34a 22%,transparent);text-decoration:none;border-radius:2px}
+.html-reading-card-diff del{background:color-mix(in srgb,#dc2626 18%,transparent);text-decoration:line-through;border-radius:2px}
+.html-reading-card-actions{display:flex;gap:8px}
+.html-reading-card-lock{margin:0;font-size:13px;color:var(--text-2)}
