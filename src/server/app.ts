@@ -2027,6 +2027,26 @@ export async function buildApp(options: AppOptions) {
       .header('Cache-Control', 'private, max-age=31536000, immutable')
       .send(asset.body);
   });
+  // The uncommitted changes for the HTML reading view: the same units and
+  // decisions as the PDF comparison, read and decided from source alone
+  // so HTML never waits on either version compiling.
+  app.get<{ Params: { id: string }; Querystring: { document?: string } }>('/api/projects/:id/manuscript/html/changes', project(), async request => {
+    const current = store.project(request.params.id);
+    const document = await requestedDocument(request);
+    const service = document === undefined ? changes : changes.forDocument(current.id, document);
+    return service.sourceState(current.id, current.path);
+  });
+  app.post<{ Params: { id: string }; Querystring: { document?: string } }>('/api/projects/:id/manuscript/html/changes/decide', project(), async request => {
+    const current = store.project(request.params.id), b = request.body as any;
+    const actions: Record<string, ChangeAction> = { accept: 'stage', unstage: 'unstage', reject: 'revert' };
+    const action = actions[String(b?.action)];
+    if (!action) throw new Error('Choose stage, unstage or revert.');
+    const ids = Array.isArray(b.changes) ? b.changes.filter((id: unknown): id is string => typeof id === 'string') : [];
+    const document = await requestedDocument(request);
+    const service = document === undefined ? changes : changes.forDocument(current.id, document);
+    const act = () => service.act(current.id, current.path, options.csrf, action, 0, ids);
+    return serialGit(current.id, () => action === 'revert' ? workspace.exclusiveCommit(current.id, () => withDocumentSync(current.id, act)) : act());
+  });
   app.get<{ Params: { id: string } }>('/api/projects/:id/git', project(), request => gitStatus(store.project(request.params.id).path));
   // The paper's library: every bibliography entry, its problems, its online
   // check and its PDF. Online, missing PDFs are looked for; Zotero's are
@@ -3356,7 +3376,7 @@ export async function buildApp(options: AppOptions) {
           const base = applied.base;
           const restores = applied.signatures.flatMap(sig => store.clearActivity(`decision:changes:${project.id}:${base}:${sig}`) ?? []);
           store.recordActivity({
-            key: `decision:changes:${project.id}:${String(applied.revertId || result.undo?.id || randomUUID())}`,
+            key: `decision:changes:${project.id}:${String(applied.revertId || (result as any).undo?.id || randomUUID())}`,
             at: Date.now(),
             kind: 'review_decision',
             projectId: project.id,

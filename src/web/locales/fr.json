@@ -1855,7 +1855,7 @@
   "Stage all changes": "Indexer toutes les modifications",
   "Stage changes": "Indexer les modifications",
   "Stage {path}": "Indexer {path}",
-  "Staged": "Indexées",
+  "Staged": "Indexé",
   "Staged changes": "Modifications indexées",
   "Standard": "Standard",
   "Standard shortcuts": "Raccourcis standard",
@@ -2626,5 +2626,12 @@
   "Where new task working copies go for documents that do not set their own folder. Existing tasks keep the folders they already have.": "Emplacement des nouvelles copies de travail des tâches pour les documents sans dossier propre. Les tâches existantes gardent leur dossier.",
   "Don't ask": "Ne pas demander",
   "You are using the latest version on this channel.": "Vous utilisez la dernière version sur ce canal.",
-  "{agent} is working · new instructions run next": "{agent} travaille · les nouvelles instructions suivront"
+  "{agent} is working · new instructions run next": "{agent} travaille · les nouvelles instructions suivront",
+  "Stage": "Indexer",
+  "Unstage": "Désindexer",
+  "Revert": "Annuler",
+  "Stage all": "Tout indexer",
+  "Revert all": "Tout annuler",
+  "Unstaged": "Non indexé",
+  "No uncommitted changes.": "Aucune modification non validée."
 }

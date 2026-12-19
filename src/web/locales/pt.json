@@ -2626,5 +2626,12 @@
   "Where new task working copies go for documents that do not set their own folder. Existing tasks keep the folders they already have.": "Local das novas cópias de trabalho de tarefas para documentos sem pasta própria. As tarefas existentes mantêm a sua pasta.",
   "Don't ask": "Não perguntar",
   "You are using the latest version on this channel.": "Você está usando a versão mais recente neste canal.",
-  "{agent} is working · new instructions run next": "{agent} está trabalhando · novas instruções serão executadas em seguida"
+  "{agent} is working · new instructions run next": "{agent} está trabalhando · novas instruções serão executadas em seguida",
+  "Stage": "Preparar",
+  "Unstage": "Despreparar",
+  "Revert": "Reverter",
+  "Stage all": "Preparar tudo",
+  "Revert all": "Reverter tudo",
+  "Unstaged": "Não preparado",
+  "No uncommitted changes.": "Sem alterações não confirmadas."
 }

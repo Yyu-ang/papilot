@@ -1855,7 +1855,7 @@
   "Stage all changes": "Preparar todos los cambios",
   "Stage changes": "Preparar cambios",
   "Stage {path}": "Preparar {path}",
-  "Staged": "Preparados",
+  "Staged": "Preparado",
   "Staged changes": "Cambios preparados",
   "Standard": "Estándar",
   "Standard shortcuts": "Atajos estándar",
@@ -2626,5 +2626,12 @@
   "Where new task working copies go for documents that do not set their own folder. Existing tasks keep the folders they already have.": "Ubicación de las nuevas copias de trabajo de tareas para documentos sin carpeta propia. Las tareas existentes conservan su carpeta.",
   "Don't ask": "No preguntar",
   "You are using the latest version on this channel.": "Estás usando la versión más reciente de este canal.",
-  "{agent} is working · new instructions run next": "{agent} está trabajando · las nuevas instrucciones se ejecutarán a continuación"
+  "{agent} is working · new instructions run next": "{agent} está trabajando · las nuevas instrucciones se ejecutarán a continuación",
+  "Stage": "Preparar",
+  "Unstage": "Despreparar",
+  "Revert": "Revertir",
+  "Stage all": "Preparar todo",
+  "Revert all": "Revertir todo",
+  "Unstaged": "Sin preparar",
+  "No uncommitted changes.": "No hay cambios sin confirmar."
 }

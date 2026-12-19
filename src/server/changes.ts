@@ -343,6 +343,26 @@ export class Changes {
     return target.describeSnapshotForCli(projectId, root, snapshot);
   }
 
+  // The current changes and their decisions, without compiling either
+  // version: the HTML reading view shows and decides them from source
+  // alone, so it never waits on the PDF comparison build.
+  async sourceState(projectId: string, root: string) {
+    const snapshot = await this.snapshot(projectId, root);
+    const decisionLock = mergeInProgress(root) ? 'Finish or abort the merge in the Git panel before staging or reverting changes.'
+      : !snapshot.before ? 'This repository has no commits yet. Commit once to compare later changes.' : null;
+    if (!snapshot.before) return { decisionLock, units: [] };
+    const units = await this.units(projectId, root, snapshot), staged = await this.staged(root, snapshot, units);
+    return {
+      decisionLock,
+      units: units.map(unit => ({
+        id: unit.id, signature: signature(unit), file: unit.file, status: unit.status, kind: unit.kind,
+        wholeFile: unit.whole_file, oldLines: [unit.old_start, unit.old_end], lines: [unit.new_start, unit.new_end],
+        before: unit.old_text, after: unit.new_text, truncated: unit.truncated,
+        decision: staged.has(unit.id) ? 'accepted' : 'pending',
+      })),
+    };
+  }
+
   detail(projectId: string, number: number) {
     const round = this.comparison(projectId).rounds.find(item => item.number === number);
     if (!round) throw Object.assign(new Error('This comparison is out of date. Refresh the page.'), { statusCode: 404 });
@@ -435,7 +455,9 @@ export class Changes {
     ids: string[],
     onApplied?: (applied: { base: string; signatures: string[]; revertId?: string }) => void,
   ) {
-    const { comparison, snapshot, units } = await this.chosen(projectId, root, number, ids);
+    const { comparison, snapshot, units } = number === 0
+      ? await this.chosenSource(projectId, root, ids)
+      : await this.chosen(projectId, root, number, ids);
     const { Repo, splitLines, textOf, opcodes, textEdits, revertUnits } = await engine(), repo = new Repo(root);
     const files = [...new Set(units.map(unit => unit.file))];
     const head = repo.blobs(snapshot.before, files), work = repo.blobs(snapshot.after, files), index = repo.blobs('', files);
@@ -531,7 +553,25 @@ export class Changes {
     if (action === 'revert') { comparison.undo = revert; revert.signatures.forEach(key => comparison.reverted.add(key)); }
     onApplied?.({ base: snapshot.before || 'root', signatures: revert.signatures, ...(action === 'revert' ? { revertId: revert.id } : {}) });
     comparison.snapshot = undefined;
-    return this.state(projectId, root, csrf, number);
+    return number === 0 ? this.sourceState(projectId, root) : this.state(projectId, root, csrf, number);
+  }
+
+  // The chosen changes for a source-only decision: each id must still be
+  // among the current changes with the exact signature the view showed.
+  private async chosenSource(projectId: string, root: string, ids: string[]) {
+    const comparison = this.comparison(projectId);
+    const snapshot = await this.snapshot(projectId, root, true);
+    if (!snapshot.before) throw conflict('This repository has no commits yet. Commit once to compare later changes.');
+    if (mergeInProgress(root)) throw conflict('Finish or abort the merge in the Git panel before staging or reverting changes.');
+    const current = await this.units(projectId, root, snapshot);
+    const units = ids.map(entry => {
+      const [id, sig] = entry.split(':');
+      const found = current.find(unit => unit.id === id && signature(unit) === sig);
+      if (!found) throw conflict('A change changed since it was shown. Wait for it to update.');
+      return found;
+    });
+    if (!units.length) throw new Error('Select at least one change.');
+    return { comparison, snapshot, units };
   }
 
   // Undo puts back what the last revert replaced, unless a file changed since.

@@ -2626,5 +2626,12 @@
   "Where new task working copies go for documents that do not set their own folder. Existing tasks keep the folders they already have.": "未個別設定資料夾檔案的新任務工作複本存放位置。現有任務保留目前的資料夾。",
   "Don't ask": "不再詢問",
   "You are using the latest version on this channel.": "您正在使用此通道的最新版本。",
-  "{agent} is working · new instructions run next": "{agent} 正在處理中 · 新指令將在隨後執行"
+  "{agent} is working · new instructions run next": "{agent} 正在處理中 · 新指令將在隨後執行",
+  "Stage": "暫存",
+  "Unstage": "取消暫存",
+  "Revert": "還原改動",
+  "Stage all": "全部暫存",
+  "Revert all": "全部還原",
+  "Unstaged": "未暫存",
+  "No uncommitted changes.": "沒有未提交的改動。"
 }

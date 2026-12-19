@@ -1855,7 +1855,7 @@
   "Stage all changes": "すべての変更をステージ",
   "Stage changes": "変更をステージング",
   "Stage {path}": "{path} をステージ",
-  "Staged": "ステージング済み",
+  "Staged": "ステージ済み",
   "Staged changes": "ステージング済みの変更",
   "Standard": "標準",
   "Standard shortcuts": "標準ショートカット",
@@ -2626,5 +2626,12 @@
   "Where new task working copies go for documents that do not set their own folder. Existing tasks keep the folders they already have.": "独自のフォルダーを設定していないドキュメントの、新しいタスク作業コピーの保存先です。既存のタスクはこれまでのフォルダーを維持します。",
   "Don't ask": "確認しない",
   "You are using the latest version on this channel.": "このチャンネルの最新バージョンを使用しています。",
-  "{agent} is working · new instructions run next": "{agent}が作業中 · 新しい指示は次に実行されます"
+  "{agent} is working · new instructions run next": "{agent}が作業中 · 新しい指示は次に実行されます",
+  "Stage": "ステージ",
+  "Unstage": "アンステージ",
+  "Revert": "元に戻す",
+  "Stage all": "すべてステージ",
+  "Revert all": "すべて元に戻す",
+  "Unstaged": "未ステージ",
+  "No uncommitted changes.": "未コミットの変更はありません。"
 }

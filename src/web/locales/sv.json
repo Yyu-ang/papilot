@@ -1855,7 +1855,7 @@
   "Stage all changes": "Köa alla ändringar",
   "Stage changes": "Förbered ändringar",
   "Stage {path}": "Köa {path}",
-  "Staged": "Förberedda",
+  "Staged": "Stagead",
   "Staged changes": "Förberedda ändringar",
   "Standard": "Standard",
   "Standard shortcuts": "Standardgenvägar",
@@ -2626,5 +2626,12 @@
   "Where new task working copies go for documents that do not set their own folder. Existing tasks keep the folders they already have.": "Plats för nya uppgiftsarbetskopior för dokument utan egen mapp. Befintliga uppgifter behåller sina mappar.",
   "Don't ask": "Fråga inte",
   "You are using the latest version on this channel.": "Du använder den senaste versionen på den här kanalen.",
-  "{agent} is working · new instructions run next": "{agent} arbetar · nya instruktioner körs härnäst"
+  "{agent} is working · new instructions run next": "{agent} arbetar · nya instruktioner körs härnäst",
+  "Stage": "Stagea",
+  "Unstage": "Avstagea",
+  "Revert": "Återställ",
+  "Stage all": "Stagea alla",
+  "Revert all": "Återställ alla",
+  "Unstaged": "Ostagead",
+  "No uncommitted changes.": "Inga ocommittade ändringar."
 }

@@ -1183,5 +1183,13 @@
   "Copy all unresolved notes as an AI prompt": "复制全部未解决批注为 AI 提示词",
   "No notes to copy": "没有可复制的批注",
   "Copied {n} unresolved note as an AI prompt.": "已复制 {n} 条未解决批注为 AI 提示词。",
-  "Copied {n} unresolved notes as an AI prompt.": "已复制 {n} 条未解决批注为 AI 提示词。"
+  "Copied {n} unresolved notes as an AI prompt.": "已复制 {n} 条未解决批注为 AI 提示词。",
+  "Stage": "暂存",
+  "Unstage": "取消暂存",
+  "Revert": "撤销改动",
+  "Stage all": "全部暂存",
+  "Revert all": "全部撤销",
+  "Staged": "已暂存",
+  "Unstaged": "未暂存",
+  "No uncommitted changes.": "没有未提交的改动。"
 }

@@ -2626,5 +2626,12 @@
   "Where new task working copies go for documents that do not set their own folder. Existing tasks keep the folders they already have.": "자체 폴더를 설정하지 않은 문서의 새 작업 사본이 저장되는 위치입니다. 기존 작업은 현재 폴더를 유지합니다.",
   "Don't ask": "묻지 않음",
   "You are using the latest version on this channel.": "이 채널의 최신 버전을 사용 중입니다.",
-  "{agent} is working · new instructions run next": "{agent} 작업 중 · 새 지시 사항은 다음에 실행됩니다"
+  "{agent} is working · new instructions run next": "{agent} 작업 중 · 새 지시 사항은 다음에 실행됩니다",
+  "Stage": "스테이징",
+  "Unstage": "스테이징 취소",
+  "Revert": "되돌리기",
+  "Stage all": "모두 스테이징",
+  "Revert all": "모두 되돌리기",
+  "Unstaged": "스테이징 안 됨",
+  "No uncommitted changes.": "커밋되지 않은 변경 사항이 없습니다."
 }
