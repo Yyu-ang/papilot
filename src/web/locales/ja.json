@@ -1867,7 +1867,7 @@
   "Stage all changes": "すべての変更をステージ",
   "Stage changes": "変更をステージング",
   "Stage {path}": "{path} をステージ",
-  "Staged": "ステージング済み",
+  "Staged": "ステージ済み",
   "Staged changes": "ステージング済みの変更",
   "Standard": "標準",
   "Standard shortcuts": "標準ショートカット",
@@ -2559,5 +2559,12 @@
   "−{n} line": "−{n} 行",
   "−{n} lines": "−{n} 行",
   "This part of the HTML view cannot be annotated yet. Switch to PDF to mark it.": "HTML表示のこの部分にはまだ注釈できません。PDFに切り替えてマークしてください。",
-  "Notes are being sent; wait a moment and try again.": "ノートを送信中です。少し待ってからもう一度お試しください。"
+  "Notes are being sent; wait a moment and try again.": "ノートを送信中です。少し待ってからもう一度お試しください。",
+  "Stage": "ステージ",
+  "Unstage": "アンステージ",
+  "Revert": "元に戻す",
+  "Stage all": "すべてステージ",
+  "Revert all": "すべて元に戻す",
+  "Unstaged": "未ステージ",
+  "No uncommitted changes.": "未コミットの変更はありません。"
 }

@@ -2559,5 +2559,12 @@
   "−{n} line": "−{n} 行",
   "−{n} lines": "−{n} 行",
   "This part of the HTML view cannot be annotated yet. Switch to PDF to mark it.": "HTML 檢視的這一部分還不能批註，請切到 PDF 標記。",
-  "Notes are being sent; wait a moment and try again.": "筆記正在傳送，請稍等再試。"
+  "Notes are being sent; wait a moment and try again.": "筆記正在傳送，請稍等再試。",
+  "Stage": "暫存",
+  "Unstage": "取消暫存",
+  "Revert": "還原改動",
+  "Stage all": "全部暫存",
+  "Revert all": "全部還原",
+  "Unstaged": "未暫存",
+  "No uncommitted changes.": "沒有未提交的改動。"
 }

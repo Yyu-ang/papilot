@@ -1867,7 +1867,7 @@
   "Stage all changes": "Alle Änderungen vormerken",
   "Stage changes": "Änderungen vormerken",
   "Stage {path}": "{path} vormerken",
-  "Staged": "Vorgemerkt",
+  "Staged": "Bereitgestellt",
   "Staged changes": "Vorgemerkte Änderungen",
   "Standard": "Standard",
   "Standard shortcuts": "Standard-Tastenkürzel",
@@ -2559,5 +2559,12 @@
   "−{n} line": "−{n} Zeile",
   "−{n} lines": "−{n} Zeilen",
   "This part of the HTML view cannot be annotated yet. Switch to PDF to mark it.": "Dieser Teil der HTML-Ansicht kann noch nicht kommentiert werden. Wechseln Sie zum PDF, um ihn zu markieren.",
-  "Notes are being sent; wait a moment and try again.": "Notizen werden gesendet; warten Sie einen Moment und versuchen Sie es erneut."
+  "Notes are being sent; wait a moment and try again.": "Notizen werden gesendet; warten Sie einen Moment und versuchen Sie es erneut.",
+  "Stage": "Bereitstellen",
+  "Unstage": "Bereitstellung aufheben",
+  "Revert": "Zurücksetzen",
+  "Stage all": "Alle bereitstellen",
+  "Revert all": "Alle zurücksetzen",
+  "Unstaged": "Nicht bereitgestellt",
+  "No uncommitted changes.": "Keine nicht übernommenen Änderungen."
 }

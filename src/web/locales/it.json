@@ -1867,7 +1867,7 @@
   "Stage all changes": "Prepara tutte le modifiche",
   "Stage changes": "Prepara modifiche",
   "Stage {path}": "Prepara {path}",
-  "Staged": "Preparate",
+  "Staged": "In stage",
   "Staged changes": "Modifiche preparate",
   "Standard": "Standard",
   "Standard shortcuts": "Scorciatoie standard",
@@ -2559,5 +2559,12 @@
   "−{n} line": "−{n} riga",
   "−{n} lines": "−{n} righe",
   "This part of the HTML view cannot be annotated yet. Switch to PDF to mark it.": "Questa parte della vista HTML non può ancora essere annotata. Passa al PDF per contrassegnarla.",
-  "Notes are being sent; wait a moment and try again.": "Le note sono in fase di invio; attendi un momento e riprova."
+  "Notes are being sent; wait a moment and try again.": "Le note sono in fase di invio; attendi un momento e riprova.",
+  "Stage": "Metti in stage",
+  "Unstage": "Togli dallo stage",
+  "Revert": "Ripristina",
+  "Stage all": "Metti tutto in stage",
+  "Revert all": "Ripristina tutto",
+  "Unstaged": "Non in stage",
+  "No uncommitted changes.": "Nessuna modifica non commessa."
 }

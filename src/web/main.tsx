@@ -1109,10 +1109,12 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
         }}
         evidence={evidence.length && evidenceActions ? evidence : undefined}
         evidenceActions={evidenceActions} evidenceFocus={shownEvidence}
-        loadDiffs={async () => {
-          const files = (git?.files || []).filter(file => /\.(tex|bib|md)$/i.test(file.path) && (file.staged || file.unstaged)).slice(0, 20);
-          return Promise.all(files.map(async file => ({ path: file.path,
-            diff: (await api<GitDiff>(`/projects/${project.id}/git/diff?path=${encodeURIComponent(file.path)}&scope=all`)).diff })));
+        loadChanges={() => api(`/projects/${project.id}/manuscript/html/changes${rootDocument ? `?document=${encodeURIComponent(rootDocument)}` : ''}`)}
+        decideChanges={async (action, chosen) => {
+          const state = await api(`/projects/${project.id}/manuscript/html/changes/decide${rootDocument ? `?document=${encodeURIComponent(rootDocument)}` : ''}`,
+            { action, changes: chosen.map(card => `${card.id}:${card.signature}`) });
+          reloadGit();
+          return state;
         }}
         onOpenChanges={() => setMode('changes')}
         onEditing={actions.onEditing}

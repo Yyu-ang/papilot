@@ -1867,7 +1867,7 @@
   "Stage all changes": "Köa alla ändringar",
   "Stage changes": "Förbered ändringar",
   "Stage {path}": "Köa {path}",
-  "Staged": "Förberedda",
+  "Staged": "Stagead",
   "Staged changes": "Förberedda ändringar",
   "Standard": "Standard",
   "Standard shortcuts": "Standardgenvägar",
@@ -2559,5 +2559,12 @@
   "−{n} line": "−{n} rad",
   "−{n} lines": "−{n} rader",
   "This part of the HTML view cannot be annotated yet. Switch to PDF to mark it.": "Den här delen av HTML-vyn kan inte annoteras ännu. Byt till PDF för att markera den.",
-  "Notes are being sent; wait a moment and try again.": "Anteckningarna skickas; vänta en stund och försök igen."
+  "Notes are being sent; wait a moment and try again.": "Anteckningarna skickas; vänta en stund och försök igen.",
+  "Stage": "Stagea",
+  "Unstage": "Avstagea",
+  "Revert": "Återställ",
+  "Stage all": "Stagea alla",
+  "Revert all": "Återställ alla",
+  "Unstaged": "Ostagead",
+  "No uncommitted changes.": "Inga ocommittade ändringar."
 }
