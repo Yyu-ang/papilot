@@ -80,3 +80,56 @@ test('an external edit compiles through the watcher without a state poll', { tim
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('an edit mid-compile supersedes the running build instead of queueing behind it', { skip: process.platform === 'win32' && 'uses a POSIX compiler stub', timeout: 60000 }, async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-supersede-')), root = path.join(base, 'paper'), bin = path.join(base, 'bin');
+  const calls = path.join(base, 'calls'), previousPath = process.env.PATH;
+  const manuscripts = new Manuscripts({ watch: false });
+  const paper = (wording: string) => `\\documentclass{article}\n\\begin{document}\n${wording}\n\\end{document}\n`;
+  try {
+    fs.mkdirSync(root); fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(root, 'main.tex'), paper('First wording.'));
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: root });
+    git('init', '-q'); git('add', '.');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@localhost', 'commit', '-qm', 'Paper');
+    // A compiler stub: the first wording compiles slowly, later ones at
+    // once, each producing the bundled example PDF and an empty log.
+    const fixturePdf = path.join(process.cwd(), 'examples/papilot-paper/preview/main.pdf');
+    fs.writeFileSync(path.join(bin, 'pdflatex'), '#!/bin/sh\necho "pdfTeX stub"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, 'latexmk'), `#!${process.execPath}
+const fs = require('node:fs');
+const source = fs.readFileSync('main.tex', 'utf8');
+fs.appendFileSync(${JSON.stringify(calls)}, (source.includes('First') ? 'first' : 'second') + '\\n');
+const finish = () => {
+  fs.mkdirSync('build', { recursive: true });
+  fs.copyFileSync(${JSON.stringify(fixturePdf)}, 'build/main.pdf');
+  fs.writeFileSync('build/main.log', '');
+  fs.writeFileSync('build/main.aux', '');
+};
+if (source.includes('First')) setTimeout(finish, 10000); else finish();
+`, { mode: 0o755 });
+    process.env.PATH = bin + path.delimiter + previousPath;
+    const started = Date.now();
+    const first = (await manuscripts.state('paper', root)).build;
+    assert.equal(first.status, 'building');
+    // Wait until the slow compile is actually running, then edit.
+    for (let attempt = 0; attempt < 200 && !(fs.existsSync(calls) && fs.readFileSync(calls, 'utf8').includes('first')); attempt++) await sleep(25);
+    assert.ok(fs.existsSync(calls), 'the first compile started');
+    fs.writeFileSync(path.join(root, 'main.tex'), paper('Second wording.'));
+    await manuscripts.refresh('paper', root);
+    let build = manuscripts.cachedBuild('paper');
+    for (let attempt = 0; attempt < 400 && build?.status === 'building'; attempt++) {
+      await sleep(25);
+      build = manuscripts.cachedBuild('paper');
+    }
+    assert.equal(build?.status, 'ready', build?.error ?? undefined);
+    assert.notEqual(build?.tree, first.tree, 'the ready build is the edited tree');
+    assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split('\n'), ['first', 'second'],
+      'the superseded compile was cancelled and only the newest tree compiled after it');
+    assert.ok(Date.now() - started < 9000, 'the edit did not wait for the slow compile to finish');
+  } finally {
+    process.env.PATH = previousPath;
+    manuscripts.forgetProject('paper');
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});

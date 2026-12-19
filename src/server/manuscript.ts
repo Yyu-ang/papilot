@@ -737,9 +737,6 @@ export class Manuscripts extends EventEmitter {
   private placements = new Map<string, (Pick<Annotation, 'key' | 'page' | 'rect' | 'rects' | 'source'>) | null>();
   // Placed problems per problem list; a rebuild in progress shares its predecessor's list.
   private located = new WeakMap<StoredProblem[], Promise<BuildProblem[]>>();
-  // Papers whose working tree changed while their manuscript compiled: they
-  // compile again as soon as that build ends.
-  private stale = new Set<string>();
   // One working-tree snapshot per paper at a time; a request made meanwhile
   // waits for the next one, which sees every edit made before it was asked.
   private snapshots = new Map<string, { current: Promise<string>; next?: Promise<string> }>();
@@ -860,15 +857,13 @@ export class Manuscripts extends EventEmitter {
       while (Date.now() < deadline) {
         const current = this.builds.get(sessionId);
         if (!current || current.status !== 'building') {
-          if (!this.stale.has(sessionId)) {
-            // Re-verify working tree after build settled; if edits landed mid-build (even after a failed earlier build), compile them too.
-            const latestTree = await this.snapshot(root);
-            if (!current || current.tree === latestTree) {
-              settled = true;
-              break;
-            }
-            await this.state(sessionId, root, false);
+          // Re-verify working tree after build settled; if edits landed mid-build (even after a failed earlier build), compile them too.
+          const latestTree = await this.snapshot(root);
+          if (!current || current.tree === latestTree) {
+            settled = true;
+            break;
           }
+          await this.state(sessionId, root, false);
         }
         await new Promise<void>(resolve => {
           const timer = setTimeout(() => { this.off('change', onChange); resolve(); }, 250);
@@ -920,7 +915,7 @@ export class Manuscripts extends EventEmitter {
   forgetProject(id: string) {
     for (const key of [id, ...this.projectSessions(id)]) {
       this.closeWatch(key);
-      this.builds.get(key)?.stop?.abort(); this.builds.delete(key); this.documents.delete(key); this.stale.delete(key);
+      this.builds.get(key)?.stop?.abort(); this.builds.delete(key); this.documents.delete(key);
       this.speculation.get(key)?.abort(); this.speculation.delete(key); this.sessions.delete(key); this.roots.delete(key); this.viewed.delete(key);
     }
   }
@@ -1052,21 +1047,22 @@ export class Manuscripts extends EventEmitter {
   async refresh(projectId: string, root: string) {
     this.statuses.delete(root);
     this.ensureWatch(projectId, root);
-    if (this.builds.get(projectId)?.status === 'building') { this.stale.add(projectId); return; }
     const tree = await this.snapshotTree(projectId, root), build = this.builds.get(projectId);
-    if (build?.status === 'building') { if (build.tree !== tree) this.stale.add(projectId); return; }
+    // Latest wins: an edit that lands mid-compile supersedes the running
+    // build instead of queueing behind it, so a burst of saves compiles
+    // only the newest tree. The superseded build keeps its PDF on screen
+    // through `previous`, and its cancellation leaves no cache folder.
     if (!build || build.tree !== tree) this.start(projectId, root, tree, build);
   }
 
   /** After Papilot itself wrote into the working tree: the tree it is now,
-   *  compiling at once or as soon as the build in progress ends. The caller
+   *  compiling at once and superseding a build of an older tree. The caller
    *  recognizes the build of its write by this tree. */
   async written(projectId: string, root: string) {
     this.statuses.delete(root);
     this.ensureWatch(projectId, root);
     const tree = await this.snapshotTree(projectId, root), build = this.builds.get(projectId);
-    if (build?.status === 'building') { if (build.tree !== tree) this.stale.add(projectId); }
-    else if (!build || build.tree !== tree) this.start(projectId, root, tree, build);
+    if (!build || build.tree !== tree) this.start(projectId, root, tree, build);
     return tree;
   }
 
@@ -1166,12 +1162,14 @@ export class Manuscripts extends EventEmitter {
 
   // Keep the previous pages visible while a newer working tree compiles.
   private start(projectId: string, root: string, tree: string, previous?: Build, force = false, tested?: { project: BuildProject; result: BuildInfo; pages: [number, number][] }) {
+    // A build of an older tree that is still running is superseded; its
+    // async completion sees it is no longer current and changes nothing.
+    if (previous?.status === 'building') previous.stop?.abort();
     if (previous?.key && previous.pdf) this.oldPdfs.set(`${root}:${previous.key}`, previous.pdf);
     const build: Build = { tree, status: 'building', stop: new AbortController(), key: previous?.key, pdf: previous?.pdf, root: previous?.root, cwd: previous?.cwd, sourceDir: previous?.sourceDir, pages: previous?.pages, builtAt: previous?.builtAt, problems: previous?.problems, problemsKey: previous?.problemsKey, log: previous?.log, logFolder: previous?.logFolder };
     this.builds.set(projectId, build);
     this.roots.set(projectId, root);
     this.roots.set(this.sessions.get(projectId)?.projectId || projectId, root);
-    this.stale.delete(projectId);
     this.emit('change', projectId);
     void (async () => {
       let project: BuildProject | undefined;
@@ -1238,8 +1236,6 @@ export class Manuscripts extends EventEmitter {
         Object.assign(build, { status: 'failed', failureId: randomUUID(), failedAt: Date.now(), failedProject: project, error: message, problems: [...problems, ...shown], problemsKey: shown.length ? build.problemsKey : undefined, log: detail.log && fs.existsSync(detail.log) ? detail.log : undefined, logFolder });
       }
       this.emit('change', projectId);
-      // Edits made while this build ran are compiled next, right away.
-      if (this.stale.delete(projectId)) void this.refresh(projectId, root).catch(() => undefined);
     })();
     return build;
   }
