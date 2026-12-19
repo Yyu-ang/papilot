@@ -168,6 +168,17 @@ try {
     } finally { worker.terminate(); }
   }, workerAsset);
   assert.equal(workerReady, 'ready');
+  // Chrome 117 WebView has no standard mask-image and paints the
+  // -webkit-mask fade gradient as an opaque black layer over the settings
+  // list, so the built assets must disable those masks where the standard
+  // property is missing.
+  const builtAssets = fs.readdirSync('dist/assets').filter(name => /\.(?:css|js)$/.test(name))
+    .map(name => fs.readFileSync(path.join('dist/assets', name), 'utf8')).join('\n');
+  assert.match(builtAssets, /mask-image: linear-gradient\(black, transparent\)/,
+    'legacy WebView mask feature check is in the built assets');
+  assert.match(builtAssets, /\.settings-categories[^{]*\{-webkit-mask-image:none\}/,
+    'legacy WebView mask override for the settings list is in the built assets');
+
   assert.deepEqual(errors, [], `page errors: ${errors.join('; ')}`);
   await page.screenshot({ path: 'test-results/legacy-polyfills.png' });
   await context.close();

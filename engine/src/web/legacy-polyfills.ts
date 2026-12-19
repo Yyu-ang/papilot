@@ -505,4 +505,19 @@ if (typeof document !== 'undefined' && typeof CSS !== 'undefined' && !CSS.suppor
   (document.head ?? document.documentElement).append(style);
 }
 
+// Standard mask-image arrived in Chrome 120. The Chrome 117 Android
+// WebView only has -webkit-mask-image, and there it paints the scroll-fade
+// gradient itself as an opaque black layer over the settings category list
+// (and the other faded panes), hiding the content behind it while taps
+// still land. Skip those fades where the standard property is missing.
+// A CSS @supports rule cannot express this: the build rewrites it to also
+// accept the -webkit- property, which the old WebView does support.
+if (typeof document !== 'undefined' && typeof CSS !== 'undefined'
+    && !CSS.supports('mask-image: linear-gradient(black, transparent)')) {
+  const style = document.createElement('style');
+  style.textContent = '.settings-categories,.settings-content-body,.runtime-providers-list,'
+    + '.command-palette-list[data-fade-top][data-fade-bottom]{-webkit-mask-image:none}';
+  (document.head ?? document.documentElement).append(style);
+}
+
 export {};
