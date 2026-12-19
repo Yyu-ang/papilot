@@ -33,8 +33,7 @@ import { PdfPeek } from './pdf-peek.tsx';
 import { resolvePdfDestination } from './pdf-destination.ts';
 import { isFindShortcut, pdfOwnsFind, trackFindScope } from './find-scope.ts';
 import { scopePdfViewerStyles } from './pdf-viewer-styles.ts';
-import info from 'virtual:papilot-info';
-import { clientDiagnosticsOn, reportClientDiagnostic } from './client-diagnostics.ts';
+import { clientDiagnosticsBuild, clientDiagnosticsOn, reportClientDiagnostic } from './client-diagnostics.ts';
 
 pdfjs.GlobalWorkerOptions.workerSrc = worker;
 const CMapData = cMapData(import.meta.glob<string>('../../node_modules/pdfjs-dist/cmaps/*.bcmap', { eager: true, import: 'default', query: '?url&no-inline' }));
@@ -721,7 +720,7 @@ export const PdfView = forwardRef<PdfHandle, {
       const page = viewer.pagesCount ? viewer.getPageView(Math.max(0, viewer.currentPageNumber - 1))?.div : undefined;
       const size = (element?: Element | null) => element ? { w: Math.round(element.getBoundingClientRect().width), h: Math.round(element.getBoundingClientRect().height),
         left: Math.round(element.getBoundingClientRect().left), top: Math.round(element.getBoundingClientRect().top) } : null;
-      const body = { event, build: info.build || info.version, ua: navigator.userAgent,
+      const body = { event, build: clientDiagnosticsBuild(), ua: navigator.userAgent,
         inner: [window.innerWidth, window.innerHeight], visual: window.visualViewport ? [Math.round(window.visualViewport.width), Math.round(window.visualViewport.height), window.visualViewport.scale] : null,
         dpr: window.devicePixelRatio, container: [box.clientWidth, box.clientHeight], scroll: [Math.round(box.scrollLeft), Math.round(box.scrollTop)],
         scale: viewer.currentScale, scaleValue: viewer.currentScaleValue, sessionZoom: sessionZoom.current,

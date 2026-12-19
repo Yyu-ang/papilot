@@ -4,10 +4,18 @@
 // so a normal session sends nothing. The reporter goes through the app's
 // API helper, which carries the CSRF token like every other write.
 let reporter: ((body: unknown) => Promise<unknown>) | null = null;
+let build = '';
 
-export function connectClientDiagnostics(next: ((body: unknown) => Promise<unknown>) | null) {
+// The build id comes from the app shell, which is built with the
+// virtual:papilot-info plugin. The PDF reader is also bundled into hosts
+// without that plugin (the VS Code extension), so it must not import the
+// virtual module itself.
+export function connectClientDiagnostics(next: ((body: unknown) => Promise<unknown>) | null, buildId = '') {
   reporter = next;
+  build = buildId;
 }
+
+export const clientDiagnosticsBuild = () => build;
 
 export const clientDiagnosticsOn = () => reporter !== null;
 

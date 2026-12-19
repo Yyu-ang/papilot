@@ -12,7 +12,6 @@
     "web",
     "tests",
     "../src/web/playground/virtual.d.ts",
-    "../src/web/license-modules.d.ts",
     "../src/web/desktop-chrome.tsx"
   ]
 }
