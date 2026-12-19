@@ -13,12 +13,21 @@ import { annotateHtmlAnchors, buildHtmlSourceIndex, type HtmlSourceIndex } from 
 // pages. Conversion is asynchronous and cached by a fingerprint of the
 // sources; the state route starts it when needed and reports progress,
 // while the content and asset routes serve one finished conversion by key.
+// Opening a paper also prewarms the conversion in the background (see
+// prewarm), so switching to HTML reading usually finds it already done
+// instead of waiting for the converter then.
 
 const TIMEOUT_MS = 600_000;
 // A failed conversion is not retried on every poll; after this long the
 // next state request tries again, so a transient failure (or a converter
 // installed meanwhile) recovers without a source edit.
 const FAILURE_RETRY_MS = 60_000;
+// Prewarm checks ride the manuscript poll, which fires far more often than
+// sources change; fingerprinting the paper on every poll would cost more
+// than the wait it saves. One check per paper per interval is plenty: a
+// source edit starts converting at most this long after the next poll, and
+// opening HTML reading itself always checks at once through state().
+const PREWARM_INTERVAL_MS = 5_000;
 // Finished conversions kept per document, newest first. The reader may
 // still be showing an older one while a newer source converts.
 const KEEP_BUILDS = 4;
@@ -263,12 +272,48 @@ export class HtmlReading {
   private readonly converterOverride?: Converter;
   private readonly jobs = new Map<string, Job>();
   private readonly failures = new Map<string, Failure>();
+  private readonly prewarmChecks = new Map<string, number>();
+  private readonly prewarmIntervalMs: number;
 
-  constructor(options: { cacheRoot?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; converter?: Converter } = {}) {
+  constructor(options: { cacheRoot?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; converter?: Converter; prewarmIntervalMs?: number } = {}) {
     this.cacheRoot = options.cacheRoot ?? path.join(DATA, 'html-reading');
     this.env = options.env ?? process.env;
     this.timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
     this.converterOverride = options.converter;
+    this.prewarmIntervalMs = options.prewarmIntervalMs ?? PREWARM_INTERVAL_MS;
+  }
+
+  /** Starts converting the paper's current sources in the background, so
+   *  HTML reading is ready when the reader switches to it instead of
+   *  starting the converter then. Fire-and-forget and silent: a paper that
+   *  is not LaTeX, a missing converter, and a recent failure (state()'s
+   *  retry window) all skip without a word, because nobody asked for HTML
+   *  yet — the state route still reports those when the reader does. The
+   *  conversion itself is state()'s, so it shares the fingerprint cache,
+   *  the one-job-per-paper dedup, and the failure window with a reader who
+   *  switches mid-conversion. Checks are throttled per paper; the caller
+   *  decides when prewarming is welcome at all (the manuscript route waits
+   *  until the PDF build is not running, so the converter never competes
+   *  with it). */
+  prewarm(projectId: string, root: string, document: string | undefined): void {
+    // Best-effort background work: a surprise here must never break the
+    // manuscript response that triggered it.
+    try { this.prewarmChecked(projectId, root, document); } catch { /* the reader path reports real problems */ }
+  }
+
+  private prewarmChecked(projectId: string, root: string, document: string | undefined): void {
+    if (!document || documentFormat(root, document) !== 'latex') return;
+    const slot = `${projectId}\0${document}`;
+    const now = Date.now();
+    if (now - (this.prewarmChecks.get(slot) ?? -Infinity) < this.prewarmIntervalMs) return;
+    this.prewarmChecks.set(slot, now);
+    if (this.prewarmChecks.size > 64)
+      for (const [key, at] of this.prewarmChecks) if (now - at >= this.prewarmIntervalMs) this.prewarmChecks.delete(key);
+    // Resolve before state() so a missing converter skips the source
+    // fingerprint too; a converter installed meanwhile is picked up by
+    // the next check.
+    if (!this.converterOverride && 'error' in resolveConverter(this.env)) return;
+    void this.state(projectId, root, document).catch(() => undefined);
   }
 
   private projectDir(projectId: string) {

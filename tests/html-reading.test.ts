@@ -310,6 +310,93 @@ test('a conversion that runs too long times out', async t => {
 });
 
 
+async function until(what: string, check: () => boolean) {
+  const deadline = Date.now() + 10_000;
+  while (!check()) {
+    if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+}
+
+test('prewarm converts in the background before HTML reading is opened', async t => {
+  const { root, cacheRoot, script, env, runs } = fixture(t);
+  const reading = new HtmlReading({
+    cacheRoot, env, prewarmIntervalMs: 0,
+    converter: { command: process.execPath, args: [script] },
+  });
+  reading.prewarm('paper-1', root, 'main.tex');
+  // Nobody polls state(): the conversion still runs to completion, so the
+  // first state request a reader makes is already ready.
+  await until('the prewarmed conversion to run', () => runs() === 1);
+  const ready = await untilState(reading, root, 'main.tex', 'ready');
+  assert.ok(ready.key && !ready.stale);
+  assert.equal(runs(), 1, 'prewarm and the reader share one conversion');
+
+  reading.prewarm('paper-1', root, 'main.tex');
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.equal(runs(), 1, 'prewarming a cached fingerprint does not reconvert');
+});
+
+test('prewarm checks are throttled, but opening HTML reading is not', async t => {
+  const { root, cacheRoot, script, env, runs } = fixture(t);
+  const reading = new HtmlReading({
+    cacheRoot, env, prewarmIntervalMs: 60_000,
+    converter: { command: process.execPath, args: [script] },
+  });
+  reading.prewarm('paper-1', root, 'main.tex');
+  await untilState(reading, root, 'main.tex', 'ready');
+  assert.equal(runs(), 1);
+
+  fs.appendFileSync(path.join(root, 'main.tex'), '% edited\n');
+  reading.prewarm('paper-1', root, 'main.tex');
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.equal(runs(), 1, 'a check inside the interval does not fingerprint or convert');
+
+  const rebuilding = await reading.state('paper-1', root, 'main.tex');
+  assert.equal(rebuilding.status, 'building', 'the reader path checks at once regardless');
+  await untilState(reading, root, 'main.tex', 'ready');
+  assert.equal(runs(), 2);
+});
+
+test('prewarm silently skips non-LaTeX papers and a missing converter', async t => {
+  const { root, cacheRoot, reading, runs } = fixture(t);
+  fs.writeFileSync(path.join(root, 'main.typ'), '= Hello');
+  fs.writeFileSync(path.join(root, 'notes.md'), '# Hello');
+  reading.prewarm('paper-1', root, 'main.typ');
+  reading.prewarm('paper-1', root, 'notes.md');
+  reading.prewarm('paper-1', root, undefined);
+  reading.prewarm('paper-1', root, 'gone.tex');
+
+  const noConverter = new HtmlReading({
+    cacheRoot: path.join(cacheRoot, 'other'), prewarmIntervalMs: 0,
+    env: { ...process.env, PAPILOT_LATEXML_OXIDE: '/nonexistent/latexml_oxide' },
+  });
+  noConverter.prewarm('paper-1', root, 'main.tex');
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.equal(runs(), 0, 'nothing converts');
+  assert.ok(!fs.existsSync(path.join(cacheRoot, 'other')), 'a missing converter leaves no cache behind');
+  // The reader path still explains the missing converter when asked.
+  assert.equal((await noConverter.state('paper-1', root, 'main.tex')).status, 'unavailable');
+});
+
+test('a failing prewarm is not retried in a storm', async t => {
+  const { root, cacheRoot, script, env, runs } = fixture(t);
+  fs.appendFileSync(path.join(root, 'main.tex'), '% FAILME\n');
+  const reading = new HtmlReading({
+    cacheRoot, env, prewarmIntervalMs: 0,
+    converter: { command: process.execPath, args: [script] },
+  });
+  reading.prewarm('paper-1', root, 'main.tex');
+  await until('the failing conversion to run', () => runs() === 1);
+  // Polls keep arriving; the failure window holds them off.
+  for (let i = 0; i < 5; i++) {
+    reading.prewarm('paper-1', root, 'main.tex');
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.equal(runs(), 1, 'repeated prewarm polls do not reconvert a failure at once');
+  assert.equal((await reading.state('paper-1', root, 'main.tex')).status, 'failed');
+});
+
 test('block elements anchor to their source lines in document order', async t => {
   const { root } = fixture(t);
   fs.mkdirSync(path.join(root, 'sections'), { recursive: true });
