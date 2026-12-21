@@ -2,6 +2,13 @@
 
 Notable changes to Papilot, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.18.0-beta.yu.13] - 2026-12-21
+
+### Added
+
+- **HTML reading width**: HTML reading and HTML comparison now share one content-width preference — Narrow (44 rem), Balanced (64 rem), Full width, or any width from 16 to 120 rem. Set it in Settings → Reading, drag either edge of the manuscript (mouse, touch or arrow keys), or use the Fit width button for full width. Dragging previews live without reloading the document or repainting annotation marks, and the PDF layout is unchanged.
+- **Remote MCP can resolve annotations**: `annotations_list` now shows unresolved notes by default, and after editing the paper to address a note the connector must call `annotation_resolve` so the note leaves the author's list. Resolving only marks the note handled — it never deletes it — and `annotation_unresolve` brings it back. Both need the note's current revision and are refused in read-only mode.
+
 ## [0.18.0-beta.yu.12] - 2026-12-21
 
 ### Changed
