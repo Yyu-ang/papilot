@@ -29,7 +29,7 @@ Outputs are kept small for the agent's context, with cursors to continue; they n
 
 ## Remote MCP for a cloud model
 
-A task turn is not the only way to reach a paper. Papilot also serves the streamable HTTP MCP protocol at `POST /mcp`, so a model outside this computer—ChatGPT through a connector, Claude, Grok or any MCP client—can work on one paper across many requests. Where the tools above belong to one turn, these sessions are long-lived bearer tokens scoped to one project (or every project), created and revoked apart from the server:
+A task turn is not the only way to reach a paper. Papilot also serves the streamable HTTP MCP protocol at `POST /mcp`, so a model outside this computer—ChatGPT through a connector, Claude, Grok or any MCP client—can work on one paper across many requests. Where the tools above belong to one turn, these sessions are long-lived bearer tokens scoped to one project (or every project), created and revoked in Settings → MCP, or apart from the server:
 
 ```sh
 npm run mcp -- create --project <projectId> [--label "ChatGPT"] [--days 90]
@@ -37,7 +37,7 @@ npm run mcp -- list [--project <projectId>]
 npm run mcp -- revoke <sessionId>
 ```
 
-The token is shown once and stored only as a SHA-256 digest in `.papilot/remote-mcp-sessions.json`. Send it as `Authorization: Bearer <token>`; there is no browser session, CSRF token or Connect sign-in involved. `GET /mcp` answers `405`: the endpoint is stateless JSON-RPC over `POST`, and batch arrays are accepted.
+Settings → MCP also has the two switches: local MCP tools for agents on this computer (on by default) and the remote endpoint (off by default; while off, every `/mcp` request is refused). The token is shown once and stored only as a SHA-256 digest in `.papilot/remote-mcp-sessions.json`. Send it as `Authorization: Bearer <token>`; there is no browser session, CSRF token or Connect sign-in involved. `GET /mcp` answers `405`: the endpoint is stateless JSON-RPC over `POST`, and batch arrays are accepted.
 
 Its tools cover the same reading and writing a local agent does, without a task's unaccepted edits: `project_list`, `compile` (rebuild and report the build key, status and problems), `paper_search`, `source_read`, `source_write`, `source_replace`, `source_locate`, `source_place`, `annotations_list`, `git_status` and `git_diff`. `source_write` replaces a whole file and `source_replace` replaces a zero-based line range `[start, end)`, both only while the file is still at the revision `source_read` returned; they take the Git write under the same queue and exclusive commit as the app and repeat safely under the same `id`. Set `PAPILOT_MCP_READONLY=1` to refuse both writes for a read-only connector, and every mutation is appended to `.papilot/remote-mcp-audit.jsonl`. The checks run at three depths: `tests/remote-mcp.test.ts` (protocol and token store), `tests/remote-mcp.integration.test.ts` (a real throwaway Git repository for the revision lock, idempotency, replace and Git reads), and `node scripts/remote-mcp-e2e.mjs` against a running server with `MCP_E2E_URL` and `MCP_E2E_TOKEN`, which also compiles the paper. A paper is reached by the project ID and, when the repository holds more than one document, an optional `document`.
 

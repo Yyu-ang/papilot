@@ -38,19 +38,20 @@ import { OverleafAccounts } from './overleaf.tsx';
 import { ZoteroSettings, type ZoteroApi } from './zotero-settings.tsx';
 import { ConnectSettings, type ConnectApi } from './connect/connect-settings.tsx';
 import { LanSettings } from './lan-settings.tsx';
+import { McpSettings } from './mcp-settings.tsx';
 import { AccountSettingsPage } from './connect/account-panel.tsx';
 import { useConnectAuth } from './connect/provider.tsx';
 import { initialsFor } from './host-account-menu.tsx';
 import type { ConnectState, HostChrome, OverleafState } from '../shared.ts';
 
-export type SettingsPage = 'general' | 'connect' | 'connect-account' | 'appearance' | 'review' | 'quickNotes' | 'shortcuts' | 'statistics' | 'about' | 'licenses' | 'agents' | 'git' | 'latex' | 'skills' | 'memory' | 'overleaf' | 'library' | 'experiments';
+export type SettingsPage = 'general' | 'connect' | 'connect-account' | 'appearance' | 'review' | 'quickNotes' | 'shortcuts' | 'statistics' | 'about' | 'licenses' | 'agents' | 'git' | 'latex' | 'skills' | 'memory' | 'overleaf' | 'library' | 'experiments' | 'mcp';
 export type SettingsInitialPage = SettingsPage | 'git-conflicts' | 'updates';
 type SettingsEntry = { page: SettingsPage; label: string; icon: string; keywords?: string };
 
 // Shared with the review page's bibliography checks.
 const REFERENCE_CHECKS = 'papilot:review:references';
 
-export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppearance, themesApi, onClose, onOpenSetupGuide, diagnostics, requirements, skills, activity, updates, modelDefaults, workflow, chatgptPro, overleaf, zotero, connect, lanApi, commitWriter, conflictWriter, refreshUsage, memory, host, workspace, singleAgent = false, initialPage = 'general', initialPageSeq = 0 }: AppearanceSettingsProps & { onClose: () => void; onOpenSetupGuide?: () => void; diagnostics?: DiagnosticsSettingsProps; requirements?: { state: RequirementsState; online: boolean } & GitRequirementActions; skills?: SkillLibraryOptions; activity?: LoadActivity; memory?: MemorySettingsOptions; updates?: UpdateApi; modelDefaults: ModelDefaultSettingsProps; commitWriter?: CommitMessageChoice; conflictWriter: CommitMessageChoice; refreshUsage?: RefreshUsage; workflow?: CollaborationSettingsProps; chatgptPro?: ChatgptProSettingsProps; overleaf?: { api: UpdateApi; state: OverleafState | undefined }; zotero?: ZoteroApi; connect?: { state: ConnectState; api: ConnectApi; onChanged: () => Promise<void> }; lanApi?: ConnectApi; host?: HostChrome; singleAgent?: boolean; workspace?: WorkspaceSettingsOptions; initialPage?: SettingsInitialPage; initialPageSeq?: number }) {
+export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppearance, themesApi, onClose, onOpenSetupGuide, diagnostics, requirements, skills, activity, updates, modelDefaults, workflow, chatgptPro, overleaf, zotero, connect, lanApi, mcpApi, commitWriter, conflictWriter, refreshUsage, memory, host, workspace, singleAgent = false, initialPage = 'general', initialPageSeq = 0 }: AppearanceSettingsProps & { onClose: () => void; onOpenSetupGuide?: () => void; diagnostics?: DiagnosticsSettingsProps; requirements?: { state: RequirementsState; online: boolean } & GitRequirementActions; skills?: SkillLibraryOptions; activity?: LoadActivity; memory?: MemorySettingsOptions; updates?: UpdateApi; modelDefaults: ModelDefaultSettingsProps; commitWriter?: CommitMessageChoice; conflictWriter: CommitMessageChoice; refreshUsage?: RefreshUsage; workflow?: CollaborationSettingsProps; chatgptPro?: ChatgptProSettingsProps; overleaf?: { api: UpdateApi; state: OverleafState | undefined }; zotero?: ZoteroApi; connect?: { state: ConnectState; api: ConnectApi; onChanged: () => Promise<void> }; lanApi?: ConnectApi; mcpApi?: ConnectApi; host?: HostChrome; singleAgent?: boolean; workspace?: WorkspaceSettingsOptions; initialPage?: SettingsInitialPage; initialPageSeq?: number }) {
   const hosted = Boolean(host);
   const dialog = useRef<HTMLDialogElement>(null);
   const skillControls = useRef<SkillLibraryControls>(null);
@@ -154,6 +155,7 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
     { label: hosted ? t('Tools') : t('Runtime'), entries: [
       { page: 'git', label: 'Git', icon: 'git', keywords: `${t('Version history')} ${t('Show advanced Git features')} ${t('Commit message language')}${hosted && singleAgent ? '' : ` ${t('Commit-message agent')} ${t('Conflict-resolution agent')}`}` },
       ...(showAgentsPage ? [{ page: 'agents' as const, label: t('Agents'), icon: 'terminal', keywords: `${t('Agent configuration')} ${t('Available models')} ${t('Usage & limits')}` }] : []),
+      ...(mcpApi && !hosted ? [{ page: 'mcp' as const, label: 'MCP', icon: 'key', keywords: `MCP ${t('Local MCP tools')} ${t('Remote MCP endpoint')} ${t('Remote authorization')} ${t('Create a token')} token` }] : []),
       ...(showLatexPage ? [{ page: 'latex' as const, label: 'LaTeX', icon: 'paper', keywords: 'TeX Live MacTeX BasicTeX MiKTeX' }] : []),
       ...(overleaf ? [{ page: 'overleaf' as const, label: 'Overleaf', icon: 'overleaf', keywords: `${t('Sync with Overleaf…')} ${t('Sign in')} ${t('Sign out')}` }] : []),
       ...(zotero ? [{ page: 'library' as const, label: t('Library'), icon: 'library', keywords: `OpenAlex Zotero ${t('Library')} ${t('OpenAlex API key')} ${t('Zotero API key')} ${t('Use PDFs from Zotero')} ${t('Zotero account')} ${t('API key')} Better BibTeX` }] : []),
@@ -243,7 +245,7 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
         <header className="settings-content-header">
           {resolvedPage !== 'connect-account' && <button type="button" className="settings-back settings-mobile-back" onClick={browseCategories}><Icon name="chevronLeft" size={14}/>{t('Settings')}</button>}
           {resolvedPage === 'licenses' && <button type="button" className="settings-back" onClick={() => goTo('about')}><Icon name="chevronLeft" size={14}/>{t('About Papilot')}</button>}
-          {resolvedPage === 'connect-account' && <button type="button" className="settings-back" onClick={() => goTo('connect')}><Icon name="chevronLeft" size={14}/>{t('Papilot Connect')}</button>}
+        {resolvedPage === 'connect-account' && <button type="button" className="settings-back" onClick={() => goTo('connect')}><Icon name="chevronLeft" size={14}/>{t('Papilot Connect')}</button>}
           {resolvedPage !== 'licenses' && resolvedPage !== 'connect-account' && <span className="settings-breadcrumb-root" aria-hidden="true">{t('Settings')}</span>}
           {resolvedPage !== 'licenses' && resolvedPage !== 'connect-account' && <span className="settings-breadcrumb-sep" aria-hidden="true">/</span>}
           <h2 id="settings-title" tabIndex={-1}>{(resolvedPage === 'latex' || resolvedPage === 'git' || resolvedPage === 'overleaf') && <BrandIcon name={resolvedPage} size={30}/>}{title}</h2>
@@ -318,6 +320,7 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
           {workspace && <WorkspaceSettings {...workspace}/>}
         </div>}
         {resolvedPage === 'connect' && !hosted && <>{connect && <ConnectSettings connect={connect.state} api={connect.api} onChanged={connect.onChanged} onOpenAccount={() => goTo('connect-account')}/>}{lanApi && <LanSettings api={lanApi}/>}</>}
+        {resolvedPage === 'mcp' && mcpApi && !hosted && <McpSettings api={mcpApi}/>}
         {resolvedPage === 'connect-account' && connect && !hosted && <AccountSettingsPage connect={connect.state} api={connect.api} onChanged={connect.onChanged} onBack={() => goTo('connect')}/>}
         {resolvedPage === 'appearance' && <AppearanceSettings theme={theme} onTheme={onTheme} resolved={resolved} appearance={appearance} onAppearance={onAppearance} themesApi={themesApi}/>}
         {resolvedPage === 'review' && <div className="settings-page"><section className="settings-card">

@@ -34,6 +34,7 @@ async function fixture() {
   fs.writeFileSync(path.join(dist, 'index.html'), '<html>app</html>');
   const store = new Store(':memory:');
   for (const id of ['thesis', 'grant']) store.saveProject({ id, name: id, path: `/unused/${id}`, createdAt: 1 });
+  store.savePreference('mcp-remote-enabled', true);
   const review: ReviewClient = { url: 'http://127.0.0.1:9', token: 'review-token', get: async () => ({}) as any, post: async () => ({}) as any };
   const workspace = new Workspace(store, new FakeAgent() as unknown as Codex, async () => review, {});
   const app = await buildApp({

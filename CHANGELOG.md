@@ -2,6 +2,12 @@
 
 Notable changes to Papilot, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **MCP settings**: Settings now has an MCP page with independent switches for the local MCP tools agents use during a task (on by default) and the remote MCP endpoint for outside models (off by default). Remote authorization is managed there too: create a token for one paper or all papers with a label, copy the endpoint addresses, and revoke tokens; a token is shown only once.
+
 ## [0.18.0-beta.yu.7] - 2026-12-20
 
 ### Fixed

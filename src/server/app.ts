@@ -297,6 +297,11 @@ export async function buildApp(options: AppOptions) {
   // Task rounds and the manuscript's Changes both follow it.
   const indirectChanges = () => store.preference<boolean>('indirect-changes') === true;
   workspace.indirectChanges = changes.indirectChanges = indirectChanges;
+  // MCP switches from Settings: local tools default on, the remote endpoint
+  // defaults off until the author turns it on and issues a token.
+  const localMcpEnabled = () => store.preference<boolean>('mcp-local-enabled') !== false;
+  const remoteMcpEnabled = () => store.preference<boolean>('mcp-remote-enabled') === true;
+  workspace.localMcpEnabled = localMcpEnabled;
   // An AI review resumed after a restart compiles its copy here too.
   // A task's document as the store has it now: a running turn may have
   // started before the paper first switched documents and stamped it.
@@ -442,6 +447,7 @@ export async function buildApp(options: AppOptions) {
     config: { csrf: false },
     bodyLimit: 16 * 1024 * 1024,
     onRequest: async (request, reply) => {
+      if (!remoteMcpEnabled()) return reply.code(403).send({ error: 'Remote MCP is turned off in Settings.' });
       const token = /^Bearer\s+(.+)$/i.exec(String(request.headers.authorization || ''))?.[1];
       const session = token ? remoteSessions.authenticate(token) : null;
       if (!session) {
@@ -461,7 +467,59 @@ export async function buildApp(options: AppOptions) {
     return reply.code(handled.status).send(handled.body);
   });
   app.get('/mcp', { config: { csrf: false } }, async (_request, reply) =>
-    reply.code(405).header('Allow', 'POST').send({ error: 'This MCP endpoint serves stateless JSON-RPC over POST.' }));
+    remoteMcpEnabled()
+      ? reply.code(405).header('Allow', 'POST').send({ error: 'This MCP endpoint serves stateless JSON-RPC over POST.' })
+      : reply.code(403).send({ error: 'Remote MCP is turned off in Settings.' }));
+  // MCP settings: switches and remote authorization, managed only from this
+  // computer like the local-network settings; tokens are shown once.
+  const requireLocalMcpSettings = (request: { headers: Record<string, unknown> }) => {
+    if (!isLocalRequest(request.headers as never, listener.port)) {
+      throw Object.assign(new Error('MCP settings are only available on this computer.'), { statusCode: 403 });
+    }
+  };
+  const mcpSettingsState = () => {
+    const projects = store.projects().map(project => ({ id: project.id, name: project.name }));
+    const names = new Map(projects.map(project => [project.id, project.name]));
+    const endpoints = [`http://127.0.0.1:${listener.port}/mcp`];
+    for (const address of options.lan?.status().addresses ?? []) endpoints.push(`${address.replace(/\/$/, '')}/mcp`);
+    const tunnelUrl = options.connect?.status().tunnelUrl;
+    if (tunnelUrl) endpoints.push(`${tunnelUrl.replace(/\/$/, '')}/mcp`);
+    return {
+      localEnabled: localMcpEnabled(),
+      remoteEnabled: remoteMcpEnabled(),
+      projects,
+      endpoints: [...new Set(endpoints)],
+      sessions: remoteSessions.list().map(session => ({ ...session, projectName: session.projectId === '*' ? null : names.get(session.projectId) ?? session.projectId })),
+    };
+  };
+  app.get('/api/mcp-settings', request => { requireLocalMcpSettings(request); return mcpSettingsState(); });
+  app.post('/api/mcp-settings', (request, reply) => {
+    requireLocalMcpSettings(request);
+    const body = (request.body || {}) as Record<string, unknown>;
+    for (const [key, preference] of [['localEnabled', 'mcp-local-enabled'], ['remoteEnabled', 'mcp-remote-enabled']] as const) {
+      if (body[key] === undefined) continue;
+      if (typeof body[key] !== 'boolean') return reply.code(400).send({ error: `Send ${key} as true or false.` });
+      store.savePreference(preference, body[key]);
+    }
+    return mcpSettingsState();
+  });
+  app.post('/api/mcp-settings/tokens', (request, reply) => {
+    requireLocalMcpSettings(request);
+    const body = (request.body || {}) as Record<string, unknown>;
+    const projectId = typeof body.projectId === 'string' ? body.projectId : '';
+    if (projectId !== '*' && !store.projects().some(project => project.id === projectId)) {
+      return reply.code(400).send({ error: 'Choose a paper for this token, or all papers.' });
+    }
+    const label = typeof body.label === 'string' ? body.label.trim().slice(0, 120) : '';
+    const created = remoteSessions.create({ projectId, label: label || undefined });
+    return { ...mcpSettingsState(), token: created.token, sessionId: created.session.id };
+  });
+  app.post('/api/mcp-settings/tokens/revoke', (request, reply) => {
+    requireLocalMcpSettings(request);
+    const id = typeof (request.body as Record<string, unknown> | null)?.id === 'string' ? (request.body as Record<string, string>).id : '';
+    if (!remoteSessions.revoke(id)) return reply.code(404).send({ error: 'That token no longer exists.' });
+    return mcpSettingsState();
+  });
   app.register(async uploads => {
     uploads.addContentTypeParser('application/octet-stream', (_request, payload, done) => done(null, payload));
     uploads.post<{ Params: { id: string } }>('/api/projects/:id/attachments', project(), async (request, reply) => {

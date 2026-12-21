@@ -672,6 +672,8 @@ export class Workspace extends EventEmitter {
   resolveReviewPdf?: (task: Task, snapshot: ReviewSnapshot) => Promise<string | undefined>;
   /** The manuscript pages where lines of a paper file print; app.ts connects the manuscript builds. */
   paperTools?: PaperToolCall;
+  /** Settings switch for the local MCP tools; buildApp reads the preference. */
+  localMcpEnabled: () => boolean = () => true;
   private toolBridge = new AgentToolBridge(PAPER_TOOLS);
   sourcePages: (task: Task, file: string, lines: number[]) => Promise<number[] | null> = async () => null;
   /** The paper's latest build in Papilot's preview, which Papilot Writer maps the paper from until it compiles the paper itself. */
@@ -2258,13 +2260,13 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
       let viewPdf = task.mode !== 'review' && usesCodexTools && documentFormat(this.paperRoot(task), task.document) !== 'markdown' && (task.threadId ? Boolean(task.viewPdf) : !this.noViewPdf);
       // Agents that start MCP servers get Papilot's tools natively; the
       // others use the JSON client named in each turn's instructions.
-      const mcp = this.paperTools && task.mode !== 'review' && !usesCodexTools && runAgent !== 'papilot' && !isCollabV2 ? { command: process.execPath, args: [path.join(ROOT, 'bin/papilot-mcp.mjs'), this.toolBridge.file(task.id)] } : undefined;
+      const mcp = this.paperTools && this.localMcpEnabled() && task.mode !== 'review' && !usesCodexTools && runAgent !== 'papilot' && !isCollabV2 ? { command: process.execPath, args: [path.join(ROOT, 'bin/papilot-mcp.mjs'), this.toolBridge.file(task.id)] } : undefined;
       const effectiveModel = isCollabV2 ? (isCollaborationStrategy(task.model) ? task.model : 'balanced') : activeModel;
       const options = (tool: boolean) => ({ cwd: task.worktree, ...(runAgent === 'papilot' ? { projectId: task.projectId } : {}), approvalPolicy: 'on-request', sandbox: 'workspace-write', ...effectiveReviewer, ...permissions?.thread, ...(mcp ? { mcp } : {}), config: { web_search: 'live', 'sandbox_workspace_write.network_access': true }, developerInstructions: this.instructions(task, scope, tool, memory) + (isLegacyCollab ? '\n\n' + workflowInstructions(this.collaborationRoutes) : ''), ...(effectiveModel ? { model: effectiveModel } : {}) });
       let result;
       if (task.threadId) result = await agent.request('thread/resume', { ...options(viewPdf), threadId: task.threadId, excludeTurns: true });
       else {
-        try { result = await agent.request('thread/start', isLegacyCollab ? { ...options(viewPdf), dynamicTools: [...WORKFLOW_TOOLS, ...(viewPdf ? [VIEW_PDF_TOOL] : []), ...(this.paperTools ? PAPER_TOOLS : [])] } : viewPdf ? { ...options(true), dynamicTools: [VIEW_PDF_TOOL, ...(this.paperTools ? PAPER_TOOLS : [])] } : options(false)); }
+        try { result = await agent.request('thread/start', isLegacyCollab ? { ...options(viewPdf), dynamicTools: [...WORKFLOW_TOOLS, ...(viewPdf ? [VIEW_PDF_TOOL] : []), ...(this.paperTools && this.localMcpEnabled() ? PAPER_TOOLS : [])] } : viewPdf ? { ...options(true), dynamicTools: [VIEW_PDF_TOOL, ...(this.paperTools && this.localMcpEnabled() ? PAPER_TOOLS : [])] } : options(false)); }
         catch (error) {
           // A Codex without the experimental tool API starts its threads without it.
           if (isLegacyCollab || !viewPdf || !(error instanceof RpcResponseError) || !VIEW_PDF_UNSUPPORTED.test(error.message)) throw error;
@@ -2329,7 +2331,7 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
       ? `Papilot settings update: current permissions are ${permissionMode.label}. This supersedes earlier Papilot messages fixing the access mode, including claims that shell commands are unavailable. ${taskAccessInstructions}\n\n${message}`
       : message);
     let paperInstructions = '';
-    if (this.paperTools && task.mode !== 'review' && !isCollabV2 && !(runAgent === 'cursor' && effectivePermissions !== 'full')) {
+    if (this.paperTools && this.localMcpEnabled() && task.mode !== 'review' && !isCollabV2 && !(runAgent === 'cursor' && effectivePermissions !== 'full')) {
       const epoch = this.connectionEpochs.get(runAgent);
       const current = () => !this.closing && agent.ready && runAttempt(this.active.get(task.id)) === runAttempt(run) && this.connectionEpochs.get(runAgent) === epoch;
       paperInstructions = '\n\n' + paperToolInstructions;
@@ -2340,7 +2342,7 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
       }
       if (!current()) return;
     }
-    if (this.paperTools && task.mode !== 'review' && runAgent === 'cursor' && effectivePermissions !== 'full') paperInstructions = '\n\nThe current Cursor sandbox blocks local network tools, so annotation operations are unavailable in this turn. Explain this limitation if asked to save annotations; never claim to have saved them.';
+    if (this.paperTools && this.localMcpEnabled() && task.mode !== 'review' && runAgent === 'cursor' && effectivePermissions !== 'full') paperInstructions = '\n\nThe current Cursor sandbox blocks local network tools, so annotation operations are unavailable in this turn. Explain this limitation if asked to save annotations; never claim to have saved them.';
     const linkInstructions = run.noteLinksRequested && task.mode !== 'review' && !isCollabV2 && !isLegacyCollab && !isManualAgent(runAgent) ? '\n\n' + noteLinksInstructions() : '';
     const input = [{ type: 'text', text: prompt + linkInstructions + paperInstructions + (isLegacyCollab ? '\n\nWorkflow annotation ledger (use these IDs in delegation and audit):\n' + JSON.stringify(this.workflowNotesFor(task, run)) : '') }, ...(run.attachments || []).filter(file => file.mime.startsWith('image/')).map(file => ({ type: 'localImage', path: this.attachments.path(file) }))];
     const attachmentPaths = runAgent === 'antigravity' && run.attachments?.length ? run.attachments.map(file => this.attachments.path(file)) : undefined;
@@ -2850,7 +2852,7 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
     if (![...this.requests.values()].some(r => r.taskId === request.taskId)) this.store.updateTask(request.taskId, { status: 'running' });
   }
   private async invokePaperTool(task: Task, tool: string, args: unknown, current: () => boolean, originRpcId?: string | number) {
-    if (!this.paperTools) throw agentToolError('Paper tools are unavailable.');
+    if (!this.paperTools || !this.localMcpEnabled()) throw agentToolError('Local MCP tools are turned off in Settings.');
     if (task.mode !== 'review' && task.permissions === 'supervised' && MEMORY_WRITE_TOOLS.has(tool)) {
       const scope = typeof (args as { scope?: unknown } | null)?.scope === 'string' ? (args as { scope: string }).scope : 'paper';
       const personalPath = path.join(this.memory.roots.user, this.memory.roots.file || 'memory.md');

@@ -615,3 +615,10 @@
 .lan-device-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0}
 .lan-device-row small{display:block;color:var(--text-3)}
 .lan-revoke-all{margin-top:8px}
+
+.mcp-endpoint-row{display:flex;align-items:center;gap:10px;padding:6px 0;min-width:0}
+.mcp-endpoint-row code{flex:1 1 0;min-width:0;overflow-wrap:anywhere}
+.mcp-endpoint-row .button{flex:none}
+.mcp-label-input{width:min(260px,100%);padding:7px 9px;border:1px solid color-mix(in srgb,var(--line) 70%,transparent);border-radius:8px;background:transparent;color:var(--text);font:inherit}
+.mcp-token-value{overflow-wrap:anywhere}
+@media(pointer:coarse){.mcp-endpoint-row .button{min-height:36px}.mcp-label-input{min-height:36px;font-size:16px}}

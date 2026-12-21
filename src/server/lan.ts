@@ -330,9 +330,12 @@ export class LanAccess {
     const method = (request.method || 'GET').toUpperCase();
 
     if (method === 'POST' && pathname === '/api/lan/pair') return this.pair(request, response);
-    // LAN settings are managed only from this computer; never forward them.
+    // LAN and MCP settings are managed only from this computer; never forward them.
     if (pathname === '/api/lan' || pathname.startsWith('/api/lan/')) {
       return this.json(response, 403, { error: 'Local network settings are only available on this computer.' });
+    }
+    if (pathname === '/api/mcp-settings' || pathname.startsWith('/api/mcp-settings/')) {
+      return this.json(response, 403, { error: 'MCP settings are only available on this computer.' });
     }
     if (method === 'GET' && pathname === '/api/health') return this.forward(request, response);
     if (!this.authenticate(request)) {
@@ -456,7 +459,7 @@ export class LanAccess {
   private handleUpgrade(request: http.IncomingMessage, socket: net.Socket, head: Buffer) {
     let pathname = '';
     try { pathname = decodeURIComponent(new URL(request.url || '/', 'http://localhost').pathname); } catch { /* rejected below */ }
-    if (!pathname || pathname === '/api/lan' || pathname.startsWith('/api/lan/') || !this.authenticate(request)) {
+    if (!pathname || pathname === '/api/lan' || pathname.startsWith('/api/lan/') || pathname === '/api/mcp-settings' || pathname.startsWith('/api/mcp-settings/') || !this.authenticate(request)) {
       socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
       return;
     }
