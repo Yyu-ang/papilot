@@ -2790,8 +2790,9 @@ export function createEdgeHandler(deps: EdgeDeps): {
 <style>body{font-family:ui-sans-serif,system-ui,sans-serif;margin:40px auto;max-width:640px;padding:0 16px;line-height:1.55}code{font-family:ui-monospace,monospace;overflow-wrap:anywhere}.code{font-size:28px;letter-spacing:.15em;font-weight:700}.card{border:1px solid #8884;border-radius:12px;padding:16px;margin:12px 0}</style></head>
 <body><h1>Approve connector access?</h1>
 <p><strong>${escapeHtml(label)}</strong> is asking to connect to your Papilot workstation over MCP (scope: mcp).</p>
-<div class="card"><p>1. On your enrolled computer, run:</p><p><code>${escapeHtml(command)}</code></p>
-<p>2. Enter this approval code when prompted:</p><p class="code">${escapeHtml(input.code)}</p></div>
+<div class="card"><p>1. On your enrolled computer, open Papilot Settings → MCP. This request is waiting there under “Approve a connector”.</p>
+<p>2. Enter this approval code there and choose Approve:</p><p class="code">${escapeHtml(input.code)}</p>
+<p>Or run <code>${escapeHtml(command)}</code> in a terminal and enter the code when prompted.</p></div>
 <p id="status">Waiting for approval… this request expires at ${escapeHtml(new Date(input.expiresAtMs).toISOString())}.</p>
 <p><a id="continue" href="#" hidden>Continue</a></p>
 <script>

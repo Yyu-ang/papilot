@@ -96,8 +96,9 @@ metadata advertises only `mcp`, authorize/token reject anything else.
   lock it, code stored only as deployment-secret HMAC; global pending cap
   128, per-client 4; an identical retry returns an "already pending" page).
   Every fresh authorization needs approval — there is no skip.
-- The approval page shows `papilot connector approve <request-id>` and the
-  6-digit code, and polls `GET /oauth/authorize/poll?request_id&resume_token`
+- The approval page shows the 6-digit code and tells the owner to approve
+  in Papilot Settings → MCP (the `papilot connector approve <request-id>`
+  CLI stays as an alternative), and polls `GET /oauth/authorize/poll?request_id&resume_token`
   every 1.5s (pending `202`, approved `{status, redirect}` with
   `code`+`iss`+`state`, re-pollable until expiry, locked `423`, bad resume
   `403`, expired `410`).

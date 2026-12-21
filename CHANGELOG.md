@@ -2,6 +2,12 @@
 
 Notable changes to Papilot, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.18.0-beta.yu.12] - 2026-12-21
+
+### Changed
+
+- **Approve remote MCP connectors inside Papilot**: a pending connector request now appears in Settings → MCP with its name and request time; entering the 6-digit code from its approval page approves it there with this computer's enrolled-device credential, and Reject cancels it. The operator CLI (`papilot connector approve <request-id>`) remains as an alternative. The Edge approval page now points at Settings first.
+
 ## [0.18.0-beta.yu.11] - 2026-12-21
 
 ### Changed

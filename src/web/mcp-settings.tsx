@@ -25,11 +25,13 @@ interface McpSettingsState {
 }
 
 interface PairingCreated { pairingId: string; code: string; expiresAt: number | null; pairingAddress: string }
+interface PendingConnector { requestId: string; clientName: string | null; status: string; createdAt: number; expiresAt: number }
 
-/** MCP switches, workspace roots and Edge enrollment. OAuth for outside
- *  connectors lives at the Cloudflare Edge (herdr-mcp pattern): this page
- *  enrolls this computer as a device and picks the papers a remote session
- *  may reach. Connector approval happens in the operator CLI, not here. */
+/** MCP switches, workspace roots, Edge enrollment and connector approval.
+ *  OAuth for outside connectors lives at the Cloudflare Edge (herdr-mcp
+ *  pattern): this page enrolls this computer as a device, picks the papers
+ *  a remote session may reach, and approves pending connectors with the
+ *  enrolled-device credential (same check as the operator CLI). */
 export function McpSettings({ api }: { api: ConnectApi }) {
   const localSwitchId = useId(), remoteSwitchId = useId();
   const [state, setState] = useState<McpSettingsState | null>(null);
@@ -43,6 +45,9 @@ export function McpSettings({ api }: { api: ConnectApi }) {
   const [deviceName, setDeviceName] = useState('');
   const [newPairing, setNewPairing] = useState<PairingCreated | null>(null);
   const [newSecret, setNewSecret] = useState('');
+  const [pending, setPending] = useState<PendingConnector[]>([]);
+  const [approveCodes, setApproveCodes] = useState<Record<string, string>>({});
+  const [approveNotice, setApproveNotice] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -56,6 +61,38 @@ export function McpSettings({ api }: { api: ConnectApi }) {
   }, [api]);
 
   useEffect(() => { void load(); }, [load]);
+
+  const loadPending = useCallback(async () => {
+    try {
+      const next = await api<{ pending: PendingConnector[] }>('/mcp-settings/connectors');
+      setPending(next.pending);
+    } catch { /* Edge unreachable: keep the last list; approval errors surface on action. */ }
+  }, [api]);
+
+  useEffect(() => {
+    if (!state?.edge.enrolled) return;
+    void loadPending();
+    const timer = window.setInterval(() => void loadPending(), 3000);
+    return () => window.clearInterval(timer);
+  }, [state?.edge.enrolled, loadPending]);
+
+  async function decideConnector(requestId: string, approve: boolean) {
+    setBusy(true);
+    setError('');
+    setApproveNotice('');
+    try {
+      await api(approve ? '/mcp-settings/connectors/approve' : '/mcp-settings/connectors/cancel',
+        approve ? { requestId, code: approveCodes[requestId] ?? '' } : { requestId });
+      setApproveCodes(current => ({ ...current, [requestId]: '' }));
+      setApproveNotice(approve ? t('Connector approved.') : t('Connector request rejected.'));
+      await loadPending();
+    } catch (failure) {
+      setError(errorText(failure instanceof Error ? failure.message : String(failure)));
+      await loadPending();
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function act(run: () => Promise<McpSettingsState>) {
     setBusy(true);
@@ -91,6 +128,9 @@ export function McpSettings({ api }: { api: ConnectApi }) {
 
   const formatDate = (ms: number) => {
     try { return new Intl.DateTimeFormat(locale(), { dateStyle: 'medium' }).format(new Date(ms)); } catch { return ''; }
+  };
+  const formatDateTime = (ms: number) => {
+    try { return new Intl.DateTimeFormat(locale(), { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(ms)); } catch { return ''; }
   };
   const toggleRoot = (projectId: string, checked: boolean) => {
     const workspaceRootIds = checked
@@ -235,13 +275,30 @@ export function McpSettings({ api }: { api: ConnectApi }) {
         <div className="settings-row">
           <div className="settings-text">
             <strong>{t('Approve a connector')}</strong>
-            <p>{t('Connector approval happens in the operator CLI on an enrolled computer, not on this page:')}</p>
-            <div className="mcp-endpoint-row">
-              <code>npm run connector -- approve &lt;request-id&gt;</code>
-              <button type="button" className="button secondary compact" onClick={() => void copy('npm run connector -- approve <request-id>')}>
-                {copied === 'npm run connector -- approve <request-id>' ? t('Copied') : t('Copy')}
-              </button>
-            </div>
+            <p>{t('When an outside model asks to connect, its request appears here. Enter the 6-digit code shown on its approval page to approve it from this computer.')}</p>
+            {approveNotice && <p role="status">{approveNotice}</p>}
+            {!state.edge.enrolled
+              ? <p>{t('Enroll this computer first; only an enrolled device can approve connectors.')}</p>
+              : pending.length === 0
+                ? <p>{t('No connector is waiting for approval.')}</p>
+                : pending.map(request => <div key={request.requestId} className="mcp-endpoint-row">
+                    <span className="settings-name">{request.clientName || t('Connector')}</span>
+                    <span>{formatDateTime(request.createdAt)}</span>
+                    <input className="mcp-label-input" type="text" inputMode="numeric" maxLength={6}
+                      value={approveCodes[request.requestId] ?? ''} disabled={busy || request.status !== 'pending'}
+                      aria-label={t('Approval code')} placeholder="000000"
+                      onChange={event => setApproveCodes(current => ({ ...current, [request.requestId]: event.target.value }))}/>
+                    <button type="button" className="button secondary compact"
+                      disabled={busy || request.status !== 'pending' || (approveCodes[request.requestId] ?? '').length !== 6}
+                      onClick={() => void decideConnector(request.requestId, true)}>
+                      {t('Approve')}
+                    </button>
+                    <button type="button" className="button secondary compact" disabled={busy}
+                      onClick={() => void decideConnector(request.requestId, false)}>
+                      {t('Reject')}
+                    </button>
+                  </div>)}
+            <p>{t('The operator CLI still works as an alternative:')} <code>npm run connector -- approve &lt;request-id&gt;</code></p>
           </div>
         </div>
       </div>

@@ -509,9 +509,11 @@ export async function buildApp(options: AppOptions) {
     remoteMcpEnabled()
       ? reply.code(405).header('Allow', 'POST').send({ error: 'This MCP endpoint serves stateless JSON-RPC over POST.' })
       : reply.code(403).send({ error: 'Remote MCP is turned off in Settings.' }));
-  // MCP settings: switches, workspace roots, Edge enrollment and the static
-  // bearer, managed only from this computer. Connector approval is not here:
-  // like herdr-mcp it happens in the operator CLI (`connector approve`).
+  // MCP settings: switches, workspace roots, Edge enrollment, connector
+  // approval and the static bearer, managed only from this computer.
+  // Approval here uses this computer's enrolled-device credential exactly
+  // like the operator CLI (`connector approve`), which stays as an
+  // alternative; the 6-digit code check happens at the Edge either way.
   const requireLocalMcpSettings = (request: { headers: Record<string, unknown> }) => {
     if (!isLocalRequest(request.headers as never, listener.port)
       || request.headers['x-papilot-lan-proxy']
@@ -623,6 +625,61 @@ export async function buildApp(options: AppOptions) {
     try {
       const pairing = await edgeDevice.createPairing();
       return { pairingId: pairing.pairingId, code: pairing.code, expiresAt: pairing.expiresAt, pairingAddress: pairing.pairingAddress };
+    } catch (error) {
+      return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+  // Pending connector approvals, for approval inside Settings. The Edge
+  // inventory already strips code/resume hashes; forward only the fields
+  // the page shows.
+  app.get('/api/mcp-settings/connectors', async (request, reply) => {
+    requireLocalMcpSettings(request);
+    if (!edgeDevice.identity()) return { enrolled: false, pending: [], connectors: [] };
+    try {
+      const inventory = await edgeDevice.connectorList() as {
+        pending?: Record<string, unknown>[]; connectors?: Record<string, unknown>[];
+      };
+      const pending = (inventory.pending ?? []).map(row => ({
+        requestId: String(row.request_id ?? ''),
+        clientName: typeof row.client_name === 'string' ? row.client_name : null,
+        status: String(row.status ?? 'pending'),
+        createdAt: Number(row.created_at_ms ?? 0),
+        expiresAt: Number(row.expires_at_ms ?? 0),
+      })).filter(row => row.requestId);
+      const connectors = (inventory.connectors ?? []).map(row => ({
+        connectorId: String(row.connector_id ?? ''),
+        clientName: typeof row.client_name === 'string' ? row.client_name : (typeof row.name === 'string' ? row.name : null),
+        status: String(row.status ?? ''),
+        approvedAt: Number(row.approved_at_ms ?? 0),
+      })).filter(row => row.connectorId);
+      return { enrolled: true, pending, connectors };
+    } catch (error) {
+      return reply.code(502).send({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+  const connectorRequestId = (body: Record<string, unknown>) =>
+    typeof body.requestId === 'string' && /^[A-Za-z0-9_-]{1,256}$/.test(body.requestId) ? body.requestId : null;
+  app.post('/api/mcp-settings/connectors/approve', async (request, reply) => {
+    requireLocalMcpSettings(request);
+    const body = (request.body || {}) as Record<string, unknown>;
+    const requestId = connectorRequestId(body);
+    const code = typeof body.code === 'string' ? body.code : '';
+    if (!requestId) return reply.code(400).send({ error: 'Send requestId of the pending connector request.' });
+    if (!/^\d{6}$/.test(code)) return reply.code(400).send({ error: 'The code is 6 digits.' });
+    try {
+      await edgeDevice.connectorApprove(requestId, code);
+      return { ok: true };
+    } catch (error) {
+      return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+  app.post('/api/mcp-settings/connectors/cancel', async (request, reply) => {
+    requireLocalMcpSettings(request);
+    const requestId = connectorRequestId((request.body || {}) as Record<string, unknown>);
+    if (!requestId) return reply.code(400).send({ error: 'Send requestId of the pending connector request.' });
+    try {
+      await edgeDevice.connectorCancel(requestId);
+      return { ok: true };
     } catch (error) {
       return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
     }

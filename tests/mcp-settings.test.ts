@@ -22,6 +22,14 @@ class FakeAgent extends EventEmitter { ready = false; async request() { return {
 // A fake Edge speaking the herdr-mcp device routes.
 function fakeEdge() {
   const calls: { url: string; method: string; headers: Record<string, string>; body: any }[] = [];
+  let pendingRows: Record<string, unknown>[] = [{
+    request_id: 'req_abc', connector_id: 'conn_pending', client_id: 'dcr-1', client_name: 'ChatGPT',
+    status: 'pending', attempts: 0, created_at_ms: 1_700_000_000_000, expires_at_ms: 1_700_000_600_000,
+    approval_code_hash: 'must-not-leak', resume_hash: 'must-not-leak',
+  }, {
+    request_id: 'req_xyz', connector_id: 'conn_pending2', client_id: 'dcr-2', client_name: 'Claude',
+    status: 'pending', attempts: 0, created_at_ms: 1_700_000_100_000, expires_at_ms: 1_700_000_700_000,
+  }];
   const fetchImpl: EdgeFetch = async (url, init) => {
     const body = init.body ? JSON.parse(init.body) : undefined;
     calls.push({ url, method: init.method, headers: init.headers, body });
@@ -34,6 +42,18 @@ function fakeEdge() {
     if (url.endsWith('/auth/challenge')) return reply({ ok: true, challenge_id: 'chl_1', nonce: 'nonce_1' });
     if (url.endsWith('/devices/self-claim')) return reply({ ok: true });
     if (url.endsWith('/devices/pairings')) return reply({ ok: true, pairing_id: 'pair_new', code: '654321', expires_at_ms: Date.now() + 600_000 });
+    if (url.endsWith('/connectors') && init.method === 'GET') {
+      return reply({ ok: true, connectors: [], pending: pendingRows, audit: [] });
+    }
+    if (url.endsWith('/connectors/approve')) {
+      if (body.code !== '246810') return reply({ ok: false, code: 'invalid_code' }, 401);
+      pendingRows = pendingRows.filter(row => row.request_id !== body.request_id);
+      return reply({ ok: true, connector_id: 'conn_1' });
+    }
+    if (url.endsWith('/connectors/cancel')) {
+      pendingRows = pendingRows.filter(row => row.request_id !== body.request_id);
+      return reply({ ok: true });
+    }
     return reply({ ok: false, code: 'not_found' }, 404);
   };
   return { calls, fetchImpl };
@@ -138,6 +158,39 @@ test('device enrollment and pairing go through the Edge client', async t => {
   assert.equal(create?.headers['x-papilot-workstation'], 'dev_1');
 });
 
+test('pending connectors approve and reject inside Settings with the enrolled-device credential', async t => {
+  const { app, post, edge } = await fixture();
+  t.after(() => app.close());
+  // Not enrolled yet: empty list, no Edge call needed.
+  const before = (await app.inject({ url: '/api/mcp-settings/connectors', headers: LOCAL })).json();
+  assert.deepEqual(before, { enrolled: false, pending: [], connectors: [] });
+  await post('/api/mcp-settings/device/enroll', {
+    pairingAddress: 'https://edge.example/pair#pair_abc', code: '123456', name: 'office',
+  });
+  const listed = (await app.inject({ url: '/api/mcp-settings/connectors', headers: LOCAL })).json();
+  assert.equal(listed.enrolled, true);
+  assert.equal(listed.pending.length, 2);
+  assert.deepEqual(listed.pending[0], {
+    requestId: 'req_abc', clientName: 'ChatGPT', status: 'pending',
+    createdAt: 1_700_000_000_000, expiresAt: 1_700_000_600_000,
+  }, 'only display fields forwarded, hashes stripped');
+  // Wrong code is refused by the Edge and the request stays pending.
+  assert.equal((await post('/api/mcp-settings/connectors/approve', { requestId: 'req_abc', code: '000000' })).statusCode, 400);
+  assert.equal((await app.inject({ url: '/api/mcp-settings/connectors', headers: LOCAL })).json().pending.length, 2);
+  // Malformed input never reaches the Edge.
+  assert.equal((await post('/api/mcp-settings/connectors/approve', { requestId: 'req_abc', code: '12' })).statusCode, 400);
+  assert.equal((await post('/api/mcp-settings/connectors/approve', { requestId: '../etc', code: '246810' })).statusCode, 400);
+  // Right code approves through the device credential.
+  assert.equal((await post('/api/mcp-settings/connectors/approve', { requestId: 'req_abc', code: '246810' })).statusCode, 200);
+  const approve = edge.calls.find(call => call.url.endsWith('/connectors/approve') && call.body.code === '246810');
+  assert.match(approve?.headers.authorization ?? '', /^Bearer devsec_/);
+  assert.equal(approve?.headers['x-papilot-workstation'], 'dev_1');
+  assert.equal((await app.inject({ url: '/api/mcp-settings/connectors', headers: LOCAL })).json().pending.length, 1);
+  // Reject cancels the other request.
+  assert.equal((await post('/api/mcp-settings/connectors/cancel', { requestId: 'req_xyz' })).statusCode, 200);
+  assert.equal((await app.inject({ url: '/api/mcp-settings/connectors', headers: LOCAL })).json().pending.length, 0);
+});
+
 test('MCP settings are refused away from this computer', async t => {
   const { app, post } = await fixture();
   t.after(() => app.close());
@@ -145,6 +198,9 @@ test('MCP settings are refused away from this computer', async t => {
   assert.equal((await app.inject({ url: '/api/mcp-settings', headers: remote })).statusCode, 403);
   assert.equal((await post('/api/mcp-settings/static-bearer/rotate', {}, remote)).statusCode, 403);
   assert.equal((await post('/api/mcp-settings/device/enroll', { pairingId: 'x', code: '123456' }, remote)).statusCode, 403);
+  assert.equal((await app.inject({ url: '/api/mcp-settings/connectors', headers: remote })).statusCode, 403);
+  assert.equal((await post('/api/mcp-settings/connectors/approve', { requestId: 'req_abc', code: '246810' }, remote)).statusCode, 403);
+  assert.equal((await post('/api/mcp-settings/connectors/cancel', { requestId: 'req_abc' }, remote)).statusCode, 403);
   const lan = { ...OWNER, 'x-papilot-lan-proxy': '1' };
   assert.equal((await app.inject({ url: '/api/mcp-settings', headers: lan })).statusCode, 403, 'LAN-forwarded settings refused');
 });
