@@ -4,9 +4,9 @@ import type { Workspace } from './workspace.ts';
 import type { Manuscripts } from './manuscript.ts';
 import { gitDiff, gitStatus } from './manuscript.ts';
 import { locateSource, placeSource, readFile, saveSource } from './manuscript-source.ts';
-import { searchPaper } from './paper-tools.ts';
+import { annotationContentRevision, annotationRevision, searchPaper } from './paper-tools.ts';
 import type { ReviewSnapshot } from './ai-review.ts';
-import type { Annotation, GitDiffScope } from '../shared.ts';
+import { isTaskReviewNote, type Annotation, type GitDiffScope } from '../shared.ts';
 import type { RemoteSession } from './remote-session-store.ts';
 import { RemoteWorkspace, WORKSPACE_TOOLS, WorkspaceToolError } from './remote-workspace.ts';
 
@@ -71,7 +71,9 @@ const PAPER_TOOLS: ToolDef[] = [
   { name: 'source_replace', description: 'Replace the zero-based line range [start, end) of a source file with newText while it is still at the given revision. This is the surgical edit for a few lines; it takes the same Git write and retry ledger as source_write.', inputSchema: object({ projectId: string, file: string, start: integer, end: integer, newText: string, revision: string, id: string }, ['projectId', 'file', 'start', 'end', 'newText', 'revision', 'id']) },
   { name: 'source_locate', description: 'Find the source lines a passage of the compiled PDF came from, as they are on disk now. Needs the build key from compile and the page (0-based) and box fractions of the passage.', inputSchema: object({ projectId: string, key: string, page: integer, rect, rects: { type: 'array', items: rect }, quote: string }, ['projectId', 'key', 'page', 'rect']) },
   { name: 'source_place', description: 'Find where a range of source lines is printed in the compiled PDF, as a page and box for a mark or annotation.', inputSchema: object({ projectId: string, key: string, file: string, start: integer, end: integer, near: integer }, ['projectId', 'key', 'file', 'start', 'end']) },
-  { name: 'annotations_list', description: 'List the paper\'s saved manuscript notes with their current revisions, newest changes first.', inputSchema: object({ projectId: string, includeDeleted: { type: 'boolean' } }, ['projectId']) },
+  { name: 'annotations_list', description: 'List the paper\'s unresolved manuscript notes with their current revisions, newest changes first. Resolved notes are hidden unless includeResolved is true; deleted notes need includeDeleted. After you edit the paper to address a note, you MUST call annotation_resolve for that note before finishing, so it leaves this list.', inputSchema: object({ projectId: string, includeDeleted: { type: 'boolean' }, includeResolved: { type: 'boolean' } }, ['projectId']) },
+  { name: 'annotation_resolve', description: 'Mark a manuscript note resolved after you have edited the paper to address it. You MUST call this for every note you fixed, before reporting the work done: a fixed note left unresolved stays on the author\'s list as if untouched. Resolving only marks the note handled and hides it from annotations_list; it never deletes it, and annotation_unresolve (or the author in Papilot) can bring it back. Supply the note ID and its current revision from annotations_list; optional note briefly says what you changed, optional commit names the commit that carries the fix. Do not resolve a note you have not actually addressed; leave it listed and tell the author why.', inputSchema: object({ projectId: string, id: string, revision: string, note: string, commit: string }, ['projectId', 'id', 'revision']) },
+  { name: 'annotation_unresolve', description: 'Bring a resolved manuscript note back onto the unresolved list, undoing annotation_resolve. Supply the note ID and its current revision from annotations_list with includeResolved: true.', inputSchema: object({ projectId: string, id: string, revision: string }, ['projectId', 'id', 'revision']) },
   { name: 'git_status', description: 'Show the paper repository\'s branch, ahead/behind counts and uncommitted files.', inputSchema: object({ projectId: string }, ['projectId']) },
   { name: 'git_diff', description: 'Show a file\'s uncommitted diff against its last commit, staged or unstaged.', inputSchema: object({ projectId: string, file: string, scope: { type: 'string', enum: ['all', 'staged', 'unstaged'] } }, ['projectId', 'file']) },
 ];
@@ -97,7 +99,7 @@ export class RemoteMcpService {
 
   async call(session: RemoteSession, name: string, raw: unknown): Promise<unknown> {
     const workspaceTool = WORKSPACE_TOOLS.some(tool => tool.name === name);
-    if (this.deps.readOnly && (name === 'source_write' || name === 'source_replace'
+    if (this.deps.readOnly && (name === 'source_write' || name === 'source_replace' || name === 'annotation_resolve' || name === 'annotation_unresolve'
       || ['fs_write', 'fs_edit', 'fs_patch', 'fs_delete', 'fs_mkdir', 'fs_move', 'exec', 'exec_start', 'exec_kill', 'git'].includes(name))) {
       throw new RemoteToolError('Remote writing is disabled on this server.');
     }
@@ -170,10 +172,44 @@ export class RemoteMcpService {
       }
       case 'annotations_list': {
         const project = projectOf(this.deps, session, args.projectId);
-        const includeDeleted = args.includeDeleted === true;
-        return this.deps.store.annotations(project.id)
-          .filter(note => !note.taskId && (includeDeleted || note.deletedAt === undefined))
+        const includeDeleted = args.includeDeleted === true, includeResolved = args.includeResolved === true;
+        return this.deps.store.annotations(project.id, true)
+          .filter(note => !note.taskId && !isTaskReviewNote(note)
+            && (includeDeleted || note.deletedAt === undefined)
+            && (includeResolved || !note.resolution))
           .map(describeNote).sort((a, b) => b.createdAt - a.createdAt);
+      }
+      case 'annotation_resolve':
+      case 'annotation_unresolve': {
+        const project = projectOf(this.deps, session, args.projectId);
+        const id = str(args.id, 'annotation id', 200), revision = str(args.revision, 'revision', 64);
+        const note = this.deps.store.findAnnotation(project.id, id);
+        if (!note || isTaskReviewNote(note)) throw new RemoteToolError('No manuscript note has this ID. List annotations again.');
+        if (note.deletedAt !== undefined) throw new RemoteToolError('This note has been deleted. It cannot be resolved or unresolved.');
+        if (note.taskId || this.deps.workspace.annotationSending(note.id)) throw new RemoteToolError('This note has already been sent to a Papilot task and cannot be resolved here.');
+        // Either revision annotations_list issued is accepted: the content
+        // revision survives the note being reanchored after a recompile.
+        if (revision !== annotationRevision(note) && revision !== annotationContentRevision(note))
+          throw new RemoteToolError('This annotation changed. List annotations again before resolving it.');
+        if (name === 'annotation_unresolve') {
+          if (!note.resolution) return { id: note.id, resolved: false, note: describeNote(note) };
+          const { resolution: _, ...reopened } = note;
+          const saved = this.deps.store.saveAnnotation(reopened);
+          this.deps.manuscripts.emit('change');
+          this.audit(session, 'annotation_unresolve', { projectId: project.id, id: note.id });
+          return { id: saved.id, resolved: false, note: describeNote(saved) };
+        }
+        if (note.resolution) return { id: note.id, resolved: true, alreadyResolved: true, note: describeNote(note) };
+        const summary = typeof args.note === 'string' && args.note.trim() ? args.note.trim().slice(0, 1000) : undefined;
+        const commit = typeof args.commit === 'string' && args.commit.trim() ? args.commit.trim().slice(0, 64) : undefined;
+        const cached = this.deps.manuscripts.cachedBuild(project.id, note.document);
+        const saved = this.deps.store.saveAnnotation({
+          ...note,
+          resolution: { actor: 'remote-mcp', at: Date.now(), buildKey: cached?.status === 'ready' ? cached.key : null, ...(commit ? { commit } : {}), ...(summary ? { note: summary } : {}) },
+        });
+        this.deps.manuscripts.emit('change');
+        this.audit(session, 'annotation_resolve', { projectId: project.id, id: note.id, ...(commit ? { commit } : {}) });
+        return { id: saved.id, resolved: true, note: describeNote(saved) };
       }
       case 'git_status': {
         const project = projectOf(this.deps, session, args.projectId);
@@ -255,6 +291,8 @@ const number = (value: unknown) => Number.isInteger(value) && (value as number) 
 const isRect = (value: unknown): value is [number, number, number, number] => Array.isArray(value) && value.length === 4 && value.every(part => typeof part === 'number' && part >= 0 && part <= 1);
 const describeNote = (note: Annotation) => ({
   id: note.id,
+  revision: annotationRevision(note),
+  contentRevision: annotationContentRevision(note),
   createdAt: note.createdAt,
   key: note.key,
   page: note.page,
@@ -264,4 +302,6 @@ const describeNote = (note: Annotation) => ({
   quote: note.quote.slice(0, 1200),
   comment: note.comment.slice(0, 2000),
   deleted: note.deletedAt !== undefined,
+  resolved: note.resolution !== undefined,
+  ...(note.resolution ? { resolution: note.resolution } : {}),
 });

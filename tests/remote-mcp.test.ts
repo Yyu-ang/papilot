@@ -130,3 +130,68 @@ test('a batch is bounded, cannot nest, and leaves notifications out of the answe
   assert.equal((nested.body as any).error.code, -32600);
   assert.match((nested.body as any).error.message, /cannot contain batches/);
 });
+
+test('annotation_resolve hides a fixed note from the list and unresolve brings it back', async () => {
+  const { Store } = await import('../src/server/store.ts');
+  const dir = tempData(), store = new Store(path.join(dir, 'papilot.sqlite'));
+  try {
+    store.saveProject({ id: 'paper-1', name: 'Paper', path: dir, createdAt: 1 });
+    store.saveAnnotation({
+      id: 'note-1', projectId: 'paper-1', key: 'build-1', page: 0,
+      rect: [0.1, 0.1, 0.5, 0.2], comment: 'Fix the units here.', quote: '10 m/s',
+      source: null, createdAt: 2,
+    });
+    const service = new RemoteMcpService({
+      store,
+      workspace: { annotationSending: () => false } as unknown as Workspace,
+      manuscripts: { cachedBuild: () => null, emit: () => true } as unknown as Manuscripts,
+      serialGit: (async (_projectId, run) => run()) as SerialGit,
+      version: 'test',
+    });
+    const session = sessionFor(['paper-1']);
+    type Listed = { id: string; revision: string; contentRevision: string; resolved: boolean }[];
+    const listed = await service.call(session, 'annotations_list', { projectId: 'paper-1' }) as Listed;
+    assert.deepEqual(listed.map(item => item.id), ['note-1']);
+    assert.equal(listed[0].resolved, false);
+    // A stale revision is refused, like the local annotation tools.
+    await assert.rejects(
+      service.call(session, 'annotation_resolve', { projectId: 'paper-1', id: 'note-1', revision: 'stale' }),
+      /changed\. List annotations again/);
+    const resolved = await service.call(session, 'annotation_resolve', {
+      projectId: 'paper-1', id: 'note-1', revision: listed[0].contentRevision, note: 'Units fixed.',
+    }) as { resolved: boolean; note: { resolution?: { actor: string; note?: string } } };
+    assert.equal(resolved.resolved, true);
+    assert.equal(resolved.note.resolution?.actor, 'remote-mcp');
+    assert.equal(resolved.note.resolution?.note, 'Units fixed.');
+    // Gone from the default list, still there (not deleted) when asked for.
+    assert.deepEqual(await service.call(session, 'annotations_list', { projectId: 'paper-1' }), []);
+    const withResolved = await service.call(session, 'annotations_list', { projectId: 'paper-1', includeResolved: true }) as Listed;
+    assert.deepEqual(withResolved.map(item => [item.id, item.resolved]), [['note-1', true]]);
+    assert.equal(store.annotation('paper-1', 'note-1').deletedAt, undefined);
+    // Retrying the resolve is a no-op, and unresolve restores the note.
+    const again = await service.call(session, 'annotation_resolve', {
+      projectId: 'paper-1', id: 'note-1', revision: withResolved[0].revision,
+    }) as { alreadyResolved?: boolean };
+    assert.equal(again.alreadyResolved, true);
+    const reopened = await service.call(session, 'annotation_unresolve', {
+      projectId: 'paper-1', id: 'note-1', revision: withResolved[0].revision,
+    }) as { resolved: boolean };
+    assert.equal(reopened.resolved, false);
+    assert.deepEqual(
+      (await service.call(session, 'annotations_list', { projectId: 'paper-1' }) as Listed).map(item => item.id),
+      ['note-1']);
+    // A read-only connector cannot resolve.
+    const readOnly = new RemoteMcpService({
+      store,
+      workspace: { annotationSending: () => false } as unknown as Workspace,
+      manuscripts: { cachedBuild: () => null, emit: () => true } as unknown as Manuscripts,
+      serialGit: (async (_projectId, run) => run()) as SerialGit,
+      version: 'test', readOnly: true,
+    });
+    await assert.rejects(
+      readOnly.call(session, 'annotation_resolve', { projectId: 'paper-1', id: 'note-1', revision: 'x' }),
+      /Remote writing is disabled/);
+  } finally {
+    store.close?.();
+  }
+});
