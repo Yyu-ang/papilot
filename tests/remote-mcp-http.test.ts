@@ -41,9 +41,9 @@ async function fixture() {
     store, workspace, manuscripts: new Manuscripts(), csrf: 'local-csrf', serialGit: gitQueue(), dist, version: '9.9.9',
     listener: { kind: 'local' as const, port: 7274, publicOrigin: 'http://127.0.0.1:7274', owner: 'owner@example' },
   });
-  const sessions = new RemoteSessionStore(DATA), post = (token: string | null, payload: Record<string, unknown> | string): Promise<LightMyRequestResponse> => app.inject({
+  const sessions = new RemoteSessionStore(DATA), post = (token: string | null, payload: Record<string, unknown> | string, extra: Record<string, string> = {}): Promise<LightMyRequestResponse> => app.inject({
     method: 'POST', url: '/mcp', payload,
-    headers: token === null ? LOCAL : { ...LOCAL, authorization: `Bearer ${token}` },
+    headers: token === null ? { ...LOCAL, ...extra } : { ...LOCAL, ...extra, authorization: `Bearer ${token}` },
   });
   return { app, sessions, post };
 }
@@ -51,9 +51,12 @@ async function fixture() {
 test('the endpoint refuses requests without a live token', async t => {
   const { app, sessions, post } = await fixture();
   t.after(() => app.close());
-  const anonymous = await post(null, ping);
+  // herdr-mcp pattern: loopback on this computer is open, but a forwarded
+  // (LAN/Connect) request without OAuth authorization is refused.
+  assert.equal((await post(null, ping)).statusCode, 200, 'loopback_open on this computer');
+  const anonymous = await post(null, ping, { 'x-papilot-lan-proxy': '1' });
   assert.equal(anonymous.statusCode, 401);
-  assert.equal(anonymous.headers['www-authenticate'], 'Bearer');
+  assert.match(String(anonymous.headers['www-authenticate']), /resource_metadata=/);
   assert.equal((await post('not-a-token', ping)).statusCode, 401);
   assert.equal((await post(sessions.create({ projectId: 'thesis', ttlMs: -1 }).token, ping)).statusCode, 401);
   const live = sessions.create({ projectId: 'thesis' });
@@ -89,7 +92,7 @@ test('an anonymous caller cannot make the endpoint buffer a body', async t => {
   const { app, sessions, post } = await fixture();
   t.after(() => app.close());
   const oversized = JSON.stringify({ ...ping, params: { pad: 'x'.repeat(17 * 1024 * 1024) } });
-  assert.equal((await post(null, oversized)).statusCode, 401, 'the token is checked before the payload is parsed');
+  assert.equal((await post(null, oversized, { 'x-papilot-lan-proxy': '1' })).statusCode, 401, 'authorization is checked before the payload is parsed');
   assert.equal((await post(sessions.create({ projectId: 'thesis' }).token, oversized)).statusCode, 413, 'a body that large is refused even with a token');
 });
 
@@ -97,6 +100,8 @@ test('an anonymous caller cannot make the endpoint buffer a body', async t => {
 // the tunnel must keep serving this route without a cookie.
 test('the Connect tunnel keeps POST /mcp reachable without a cookie', () => {
   assert.equal(isPublicTunnelRoute('POST', '/mcp'), true);
-  assert.equal(isPublicTunnelRoute('GET', '/mcp'), false);
+  assert.equal(isPublicTunnelRoute('GET', '/mcp'), true);
+  assert.equal(isPublicTunnelRoute('GET', '/mcp-oauth/authorize'), true);
+  assert.equal(isPublicTunnelRoute('POST', '/mcp-oauth/token'), true);
   assert.equal(isPublicTunnelRoute('POST', '/api/tasks'), false);
 });

@@ -82,6 +82,7 @@ import { resolveHostChrome, type HostChromeConfig } from './host-chrome.ts';
 import type { ConnectService } from './connect/service.ts';
 import { RemoteMcpService } from './remote-mcp.ts';
 import { RemoteSessionStore, type RemoteSession } from './remote-session-store.ts';
+import { RemoteOAuthStore } from './remote-oauth.ts';
 import { isRemoteProxiedRequest, registerConnectRoutes } from './connect/routes.ts';
 import { isConnectTunnelRequest } from './security.ts';
 import { registerLanRoutes, type LanAccess } from './lan.ts';
@@ -362,6 +363,7 @@ export async function buildApp(options: AppOptions) {
   // Remote MCP sessions outlive one task turn, so a cloud model can work on a
   // paper across requests. Each token is scoped to one project.
   const remoteSessions = new RemoteSessionStore(DATA);
+  const remoteOAuth = new RemoteOAuthStore(DATA);
   const remoteMcp = options.remoteMcp ?? new RemoteMcpService({
     store, workspace, manuscripts, serialGit, version: options.version,
     readOnly: process.env.PAPILOT_MCP_READONLY === '1',
@@ -448,13 +450,29 @@ export async function buildApp(options: AppOptions) {
     bodyLimit: 16 * 1024 * 1024,
     onRequest: async (request, reply) => {
       if (!remoteMcpEnabled()) return reply.code(403).send({ error: 'Remote MCP is turned off in Settings.' });
+      // herdr-mcp authorization pattern: outside connectors use OAuth and
+      // must be approved on this computer; a static bearer token and the
+      // loopback_open path are for this computer only. LAN and Connect
+      // forwards look like loopback, so they are marked and excluded.
+      const trueLocal = isLocalRequest(request.headers, listener.port)
+        && !request.headers['x-papilot-lan-proxy'] && !isRemoteProxiedRequest(request);
       const token = /^Bearer\s+(.+)$/i.exec(String(request.headers.authorization || ''))?.[1];
-      const session = token ? remoteSessions.authenticate(token) : null;
-      if (!session) {
-        reply.header('WWW-Authenticate', 'Bearer');
-        return reply.code(401).send({ error: 'A valid remote MCP token is required.' });
+      let session: RemoteSession | null = null;
+      if (token) {
+        const connector = remoteOAuth.authenticate(token);
+        if (connector) {
+          session = { id: connector.id, label: connector.name, projectId: connector.projectId, createdAt: connector.createdAt, expiresAt: Date.now() + 3_600_000, lastUsedAt: connector.lastUsedAt };
+        } else if (trueLocal) {
+          session = remoteSessions.authenticate(token);
+          if (session) remoteSessions.touch(session);
+        }
+      } else if (trueLocal) {
+        session = { id: 'loopback', label: 'Local (loopback)', projectId: '*', createdAt: Date.now(), expiresAt: Date.now() + 3_600_000, lastUsedAt: null };
       }
-      remoteSessions.touch(session);
+      if (!session) {
+        reply.header('WWW-Authenticate', `Bearer resource_metadata="${mcpOrigin(request)}/.well-known/oauth-protected-resource"`);
+        return reply.code(401).send({ error: 'A valid remote MCP authorization is required.' });
+      }
       mcpSessions.set(request, session);
     },
   }, async (request, reply) => {
@@ -470,10 +488,101 @@ export async function buildApp(options: AppOptions) {
     remoteMcpEnabled()
       ? reply.code(405).header('Allow', 'POST').send({ error: 'This MCP endpoint serves stateless JSON-RPC over POST.' })
       : reply.code(403).send({ error: 'Remote MCP is turned off in Settings.' }));
+  // OAuth for outside MCP connectors, following herdr-mcp: dynamic client
+  // registration only registers metadata; a new connector gets no token
+  // until the owner approves it in Settings with the 6-digit code shown on
+  // the authorize page. Connectors are listed and revoked in Settings.
+  const mcpOrigin = (request: { headers: Record<string, unknown> }) => {
+    const tunnelUrl = options.connect?.status().tunnelUrl;
+    const host = String(request.headers.host || '');
+    if (tunnelUrl && host && tunnelUrl.includes(host)) return tunnelUrl.replace(/\/$/, '');
+    return `http://${host || `127.0.0.1:${listener.port}`}`;
+  };
+  const approvedCodes = new Map<string, { code: string; redirectUri: string; state: string; expiresAt: number }>();
+  app.get('/.well-known/oauth-protected-resource', { config: { csrf: false } }, (request) => ({
+    resource: `${mcpOrigin(request)}/mcp`,
+    authorization_servers: [mcpOrigin(request)],
+    bearer_methods_supported: ['header'],
+  }));
+  app.get('/.well-known/oauth-authorization-server', { config: { csrf: false } }, (request) => ({
+    issuer: mcpOrigin(request),
+    authorization_endpoint: `${mcpOrigin(request)}/mcp-oauth/authorize`,
+    token_endpoint: `${mcpOrigin(request)}/mcp-oauth/token`,
+    registration_endpoint: `${mcpOrigin(request)}/mcp-oauth/register`,
+    revocation_endpoint: `${mcpOrigin(request)}/mcp-oauth/revoke`,
+    response_types_supported: ['code'],
+    grant_types_supported: ['authorization_code', 'refresh_token'],
+    code_challenge_methods_supported: ['S256'],
+    token_endpoint_auth_methods_supported: ['none'],
+  }));
+  app.post('/mcp-oauth/register', { config: { csrf: false } }, (request, reply) => {
+    if (!remoteMcpEnabled()) return reply.code(403).send({ error: 'Remote MCP is turned off in Settings.' });
+    const body = (request.body || {}) as Record<string, unknown>;
+    try {
+      const registered = remoteOAuth.registerClient({
+        clientName: typeof body.client_name === 'string' ? body.client_name : undefined,
+        redirectUris: Array.isArray(body.redirect_uris) ? body.redirect_uris.filter((uri): uri is string => typeof uri === 'string') : [],
+      });
+      return reply.code(201).send({ client_id: registered.clientId, client_name: body.client_name, redirect_uris: body.redirect_uris, token_endpoint_auth_method: 'none' });
+    } catch (error) {
+      return reply.code(400).send({ error: 'invalid_client_metadata', error_description: error instanceof Error ? error.message : String(error) });
+    }
+  });
+  app.get('/mcp-oauth/authorize', { config: { csrf: false } }, (request, reply) => {
+    const query = request.query as Record<string, string>;
+    const page = (title: string, body: string) => reply.type('text/html; charset=utf-8').send(
+      `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>`
+      + '<style>body{font-family:system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100vh;background:#faf9f7;color:#1c1a17}'
+      + 'main{width:min(92vw,380px);padding:28px;border:1px solid #e5e0d8;border-radius:16px;background:#fff}h1{font-size:19px;margin:0 0 10px}'
+      + 'p{color:#6b665e;font-size:14px;line-height:1.55}.code{font-size:34px;letter-spacing:.3em;text-align:center;font-weight:700;margin:18px 0}</style></head>'
+      + `<body><main>${body}</main></body></html>`);
+    if (!remoteMcpEnabled()) return page('Papilot', '<h1>Remote MCP is off</h1><p>Turn on the remote MCP endpoint in Papilot Settings on the computer, then try connecting again.</p>');
+    if (query.response_type !== 'code' || query.code_challenge_method !== 'S256' || !query.code_challenge) {
+      return page('Papilot', '<h1>Unsupported authorization request</h1><p>This connector must use the authorization code flow with PKCE (S256).</p>');
+    }
+    try {
+      const begun = remoteOAuth.beginAuthorize({ clientId: query.client_id || '', redirectUri: query.redirect_uri || '', codeChallenge: query.code_challenge, state: query.state });
+      const client = remoteOAuth.client(query.client_id || '');
+      const name = (client?.name || 'A connector').replace(/[<>&"]/g, '');
+      return page('Approve this connector',
+        `<h1>Approve this connector</h1><p><strong>${name}</strong> wants to work on your paper through Papilot remote MCP, with file and terminal access to the paper folder you choose.</p>`
+        + `<div class="code">${begun.code}</div>`
+        + '<p>On the computer, open Papilot Settings → MCP, enter this 6-digit code under the pending connector, choose the paper, and approve. This page continues by itself once approved. The code expires in 10 minutes.</p>'
+        + `<script>const id=${JSON.stringify(begun.approvalId)},state=${JSON.stringify(query.state || '')};`
+        + 'const timer=setInterval(async()=>{try{const r=await fetch("/mcp-oauth/authorize/status?approvalId="+encodeURIComponent(id));'
+        + 'const data=await r.json();if(data.status==="approved"){clearInterval(timer);const url=new URL(data.redirectUri);'
+        + 'url.searchParams.set("code",data.code);if(state)url.searchParams.set("state",state);location.assign(url.toString());}'
+        + 'else if(data.status==="gone"){clearInterval(timer);document.querySelector("main").innerHTML="<h1>Request expired</h1><p>Start connecting again from the connector.</p>";}}catch{}},2000);</script>');
+    } catch (error) {
+      return page('Papilot', `<h1>Cannot authorize</h1><p>${(error instanceof Error ? error.message : String(error)).replace(/[<>&"]/g, '')}</p>`);
+    }
+  });
+  app.get('/mcp-oauth/authorize/status', { config: { csrf: false } }, (request) => {
+    const approvalId = String((request.query as Record<string, string>).approvalId || '');
+    const approved = approvedCodes.get(approvalId);
+    if (approved && approved.expiresAt > Date.now()) return { status: 'approved', code: approved.code, redirectUri: approved.redirectUri };
+    if (approved) approvedCodes.delete(approvalId);
+    return { status: remoteOAuth.pending().some(item => item.id === approvalId) ? 'pending' : 'gone' };
+  });
+  app.post('/mcp-oauth/token', { config: { csrf: false } }, (request, reply) => {
+    const body = (typeof request.body === 'string' ? Object.fromEntries(new URLSearchParams(request.body)) : request.body || {}) as Record<string, string>;
+    const grant = body.grant_type === 'authorization_code'
+      ? remoteOAuth.exchangeCode({ code: body.code || '', clientId: body.client_id || '', redirectUri: body.redirect_uri || '', codeVerifier: body.code_verifier || '' })
+      : body.grant_type === 'refresh_token'
+        ? remoteOAuth.refresh({ refreshToken: body.refresh_token || '', clientId: body.client_id || '' })
+        : null;
+    if (!grant) return reply.code(400).send({ error: 'invalid_grant' });
+    return { access_token: grant.accessToken, token_type: 'Bearer', expires_in: 3600, refresh_token: grant.refreshToken };
+  });
+  app.post('/mcp-oauth/revoke', { config: { csrf: false } }, (request) => {
+    const body = (typeof request.body === 'string' ? Object.fromEntries(new URLSearchParams(request.body)) : request.body || {}) as Record<string, string>;
+    if (body.token) remoteOAuth.revokeToken(body.token);
+    return {};
+  });
   // MCP settings: switches and remote authorization, managed only from this
   // computer like the local-network settings; tokens are shown once.
   const requireLocalMcpSettings = (request: { headers: Record<string, unknown> }) => {
-    if (!isLocalRequest(request.headers as never, listener.port)) {
+    if (!isLocalRequest(request.headers as never, listener.port) || request.headers['x-papilot-lan-proxy']) {
       throw Object.assign(new Error('MCP settings are only available on this computer.'), { statusCode: 403 });
     }
   };
@@ -490,6 +599,8 @@ export async function buildApp(options: AppOptions) {
       projects,
       endpoints: [...new Set(endpoints)],
       sessions: remoteSessions.list().map(session => ({ ...session, projectName: session.projectId === '*' ? null : names.get(session.projectId) ?? session.projectId })),
+      connectors: remoteOAuth.connectors().map(connector => ({ ...connector, projectName: connector.projectId === '*' ? null : names.get(connector.projectId) ?? connector.projectId })),
+      pendingApprovals: remoteOAuth.pending(),
     };
   };
   app.get('/api/mcp-settings', request => { requireLocalMcpSettings(request); return mcpSettingsState(); });
@@ -518,6 +629,39 @@ export async function buildApp(options: AppOptions) {
     requireLocalMcpSettings(request);
     const id = typeof (request.body as Record<string, unknown> | null)?.id === 'string' ? (request.body as Record<string, string>).id : '';
     if (!remoteSessions.revoke(id)) return reply.code(404).send({ error: 'That token no longer exists.' });
+    return mcpSettingsState();
+  });
+  app.post('/api/mcp-settings/connectors/approve', (request, reply) => {
+    requireLocalMcpSettings(request);
+    const body = (request.body || {}) as Record<string, unknown>;
+    const projectId = typeof body.projectId === 'string' ? body.projectId : '';
+    if (projectId !== '*' && !store.projects().some(project => project.id === projectId)) {
+      return reply.code(400).send({ error: 'Choose a paper for this connector, or all papers.' });
+    }
+    try {
+      const approved = remoteOAuth.approve({
+        approvalId: typeof body.approvalId === 'string' ? body.approvalId : '',
+        code: typeof body.code === 'string' ? body.code.trim() : '',
+        projectId,
+      });
+      approvedCodes.set(typeof body.approvalId === 'string' ? body.approvalId : '', {
+        code: approved.code, redirectUri: approved.redirectUri, state: approved.state || '', expiresAt: Date.now() + 5 * 60_000,
+      });
+      return mcpSettingsState();
+    } catch (error) {
+      return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+  app.post('/api/mcp-settings/connectors/reject', (request, reply) => {
+    requireLocalMcpSettings(request);
+    const id = typeof (request.body as Record<string, unknown> | null)?.id === 'string' ? (request.body as Record<string, string>).id : '';
+    if (!remoteOAuth.reject(id)) return reply.code(404).send({ error: 'That request no longer exists.' });
+    return mcpSettingsState();
+  });
+  app.post('/api/mcp-settings/connectors/revoke', (request, reply) => {
+    requireLocalMcpSettings(request);
+    const id = typeof (request.body as Record<string, unknown> | null)?.id === 'string' ? (request.body as Record<string, string>).id : '';
+    if (!remoteOAuth.revoke(id)) return reply.code(404).send({ error: 'That connector no longer exists.' });
     return mcpSettingsState();
   });
   app.register(async uploads => {

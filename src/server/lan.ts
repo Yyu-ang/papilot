@@ -83,7 +83,7 @@ function stripForwardedHeaders(headers: http.IncomingHttpHeaders): http.Outgoing
   for (const [name, value] of Object.entries(headers)) {
     const lower = name.toLowerCase();
     if (value === undefined || HOP_BY_HOP.has(lower)) continue;
-    if (lower.startsWith('x-forwarded-') || lower.startsWith('tailscale-') || lower.startsWith('cf-')) continue;
+    if (lower.startsWith('x-forwarded-') || lower.startsWith('tailscale-') || lower.startsWith('cf-') || lower === 'x-papilot-lan-proxy') continue;
     out[lower] = value;
   }
   return out;
@@ -338,6 +338,11 @@ export class LanAccess {
       return this.json(response, 403, { error: 'MCP settings are only available on this computer.' });
     }
     if (method === 'GET' && pathname === '/api/health') return this.forward(request, response);
+    // Remote MCP and its OAuth endpoints carry their own authorization
+    // (herdr-mcp pattern: public OAuth, static bearer only on loopback), so
+    // an outside model reaches them without a paired-device cookie. The
+    // proxy marker keeps them from looking like loopback requests.
+    if (pathname === '/mcp' || pathname.startsWith('/mcp-oauth/') || pathname.startsWith('/.well-known/oauth-')) return this.forward(request, response);
     if (!this.authenticate(request)) {
       if (method === 'GET' || method === 'HEAD') {
         if (/^\/(api|review|oauth)(\/|$)/.test(pathname)) return this.json(response, 401, { error: 'Pair this device to access Papilot.', lanAuthRequired: true });
@@ -431,6 +436,7 @@ export class LanAccess {
     const mainPort = this.getMainPort();
     const headers = stripForwardedHeaders(request.headers);
     headers.host = `127.0.0.1:${mainPort}`;
+    headers['x-papilot-lan-proxy'] = '1';
     if (headers.origin) headers.origin = `http://127.0.0.1:${mainPort}`;
     if (typeof headers.referer === 'string') {
       try {
@@ -466,6 +472,7 @@ export class LanAccess {
     const mainPort = this.getMainPort();
     const headers = stripForwardedHeaders(request.headers);
     headers.host = `127.0.0.1:${mainPort}`;
+    headers['x-papilot-lan-proxy'] = '1';
     if (headers.origin) headers.origin = `http://127.0.0.1:${mainPort}`;
     const cookie = withoutLanCookie(request.headers.cookie);
     if (cookie) headers.cookie = cookie; else delete headers.cookie;

@@ -1214,5 +1214,14 @@
   "Remote authorization": "远程授权",
   "The token is shown only once, when you create it.": "令牌只在创建时显示一次。",
   "Tokens": "令牌",
-  "Use the local network or Connect address from another device; the first address works only on this computer.": "在其他设备上使用局域网或 Connect 地址；第一个地址只能在这台电脑上使用。"
+  "Use the local network or Connect address from another device; the first address works only on this computer.": "在其他设备上使用局域网或 Connect 地址；第一个地址只能在这台电脑上使用。",
+  "Let an outside model, such as ChatGPT or Claude, work on a paper through the MCP endpoint below, with file and terminal access to the paper folder. It connects with OAuth and gets nothing until you approve it here with the 6-digit code it shows; while this is off, every request is refused.": "让 ChatGPT、Claude 等外部模型通过下面的 MCP 端点处理论文，拥有论文文件夹的文件与终端权限。它用 OAuth 连接，在你用它显示的 6 位验证码在这里批准之前什么都拿不到；此开关关闭时，所有请求都会被拒绝。",
+  "{name} wants to connect": "{name} 请求连接",
+  "Enter the 6-digit code it shows, choose the paper it may work on, and approve. Registration alone gives it nothing.": "输入它显示的 6 位验证码，选择它可以处理的论文，然后批准。仅登记不给它任何权限。",
+  "Approval code": "批准验证码",
+  "Approve": "批准",
+  "Reject": "拒绝",
+  "Approved connectors": "已批准的连接器",
+  "Approved {date}": "批准于 {date}",
+  "A static token works only from this computer, for local clients. Outside models must use OAuth approval above. Treat a token like a password.": "静态 token 只在本机有效，给本地客户端用。外部模型必须走上面的 OAuth 批准。token 请当密码保管。"
 }

@@ -15,12 +15,30 @@ interface McpSession {
   lastUsedAt: number | null;
 }
 
+interface McpConnector {
+  id: string;
+  name: string;
+  projectId: string;
+  projectName: string | null;
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+
+interface McpPendingApproval {
+  id: string;
+  clientName: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
 interface McpSettingsState {
   localEnabled: boolean;
   remoteEnabled: boolean;
   projects: { id: string; name: string }[];
   endpoints: string[];
   sessions: McpSession[];
+  connectors: McpConnector[];
+  pendingApprovals: McpPendingApproval[];
   token?: string;
 }
 
@@ -37,6 +55,8 @@ export function McpSettings({ api }: { api: ConnectApi }) {
   const [newToken, setNewToken] = useState('');
   const [projectId, setProjectId] = useState('*');
   const [label, setLabel] = useState('');
+  const [approvalCodes, setApprovalCodes] = useState<Record<string, string>>({});
+  const [approvalProjects, setApprovalProjects] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     try {
@@ -101,7 +121,7 @@ export function McpSettings({ api }: { api: ConnectApi }) {
         <div className="settings-row settings-choice">
           <div className="settings-text">
             <label htmlFor={remoteSwitchId}><strong>{t('Remote MCP endpoint')}</strong></label>
-            <p>{t('Let an outside model, such as ChatGPT or Claude, work on a paper through the MCP endpoint below. It needs a token you create here; without one, or while this is off, every request is refused.')}</p>
+            <p>{t('Let an outside model, such as ChatGPT or Claude, work on a paper through the MCP endpoint below, with file and terminal access to the paper folder. It connects with OAuth and gets nothing until you approve it here with the 6-digit code it shows; while this is off, every request is refused.')}</p>
           </div>
           <input id={remoteSwitchId} type="checkbox" className="switch" role="switch" checked={state.remoteEnabled} disabled={busy}
             onChange={event => void act(() => api<McpSettingsState>('/mcp-settings', { remoteEnabled: event.target.checked }))}/>
@@ -123,10 +143,49 @@ export function McpSettings({ api }: { api: ConnectApi }) {
     <section>
       <h3 className="settings-section-title">{t('Remote authorization')}</h3>
       <div className="settings-card">
+        {state.pendingApprovals.map(pending => <div key={pending.id} className="settings-row settings-choice">
+          <div className="settings-text">
+            <strong>{t('{name} wants to connect', { name: pending.clientName })}</strong>
+            <p>{t('Enter the 6-digit code it shows, choose the paper it may work on, and approve. Registration alone gives it nothing.')}</p>
+            <div className="mcp-endpoint-row">
+              <input className="mcp-label-input" type="text" inputMode="numeric" maxLength={6} disabled={busy}
+                aria-label={t('Approval code')} placeholder="000000"
+                value={approvalCodes[pending.id] || ''}
+                onChange={event => setApprovalCodes(current => ({ ...current, [pending.id]: event.target.value }))}/>
+              <ChipSelect label={t('Paper')} value={approvalProjects[pending.id] || '*'}
+                onChange={value => setApprovalProjects(current => ({ ...current, [pending.id]: value }))}
+                options={[{ value: '*', label: t('All papers') }, ...state.projects.map(project => ({ value: project.id, label: project.name }))]}/>
+            </div>
+          </div>
+          <div>
+            <button type="button" className="button secondary compact" disabled={busy || (approvalCodes[pending.id] || '').length !== 6}
+              onClick={() => void act(() => api<McpSettingsState>('/mcp-settings/connectors/approve', {
+                approvalId: pending.id, code: approvalCodes[pending.id], projectId: approvalProjects[pending.id] || '*',
+              }))}>{t('Approve')}</button>
+            <button type="button" className="button secondary compact" disabled={busy}
+              onClick={() => void act(() => api<McpSettingsState>('/mcp-settings/connectors/reject', { id: pending.id }))}>{t('Reject')}</button>
+          </div>
+        </div>)}
+        {state.connectors.length > 0 && <div className="settings-row">
+          <div className="settings-text">
+            <strong>{t('Approved connectors')}</strong>
+            {state.connectors.map(connector => <div key={connector.id} className="lan-device-row">
+              <span>{connector.name}
+                <small>
+                  {connector.projectName ?? t('All papers')}
+                  {' · '}{t('Approved {date}', { date: formatDate(connector.createdAt) })}
+                  {connector.lastUsedAt ? ` · ${t('Last used {date}', { date: formatDate(connector.lastUsedAt) })}` : ''}
+                </small>
+              </span>
+              <button type="button" className="button secondary compact" disabled={busy}
+                onClick={() => void act(() => api<McpSettingsState>('/mcp-settings/connectors/revoke', { id: connector.id }))}>{t('Revoke')}</button>
+            </div>)}
+          </div>
+        </div>}
         <div className="settings-row settings-choice">
           <div className="settings-text">
             <strong>{t('Create a token')}</strong>
-            <p>{t('A token lets one outside model reach the chosen paper until it expires or you revoke it. Treat it like a password.')}</p>
+            <p>{t('A static token works only from this computer, for local clients. Outside models must use OAuth approval above. Treat a token like a password.')}</p>
           </div>
         </div>
         <div className="settings-row settings-choice">

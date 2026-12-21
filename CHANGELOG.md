@@ -2,6 +2,13 @@
 
 Notable changes to Papilot, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.18.0-beta.yu.9] - 2026-12-21
+
+### Changed
+
+- **Remote MCP follows herdr-mcp**: outside connectors now authorize with OAuth 2.1 and dynamic client registration, and registration alone grants nothing — the connector shows a 6-digit code and the owner approves it in Settings → MCP, choosing the paper it may work on. Approved connectors are listed and revoked there, and one unused for 30 days is removed. A static token and loopback access work only from this computer.
+- **Remote workspace tools**: an approved connector gets the paper folder as its workspace, like a local agent — `inspect`, `fs_read/list/grep/write/edit/patch/delete/mkdir/move`, `git`, and a terminal (`exec`, `exec_start/read/kill`) running in that folder, alongside the existing paper tools. File tools cannot leave the folder; absolute paths, `..` and escaping symlinks are refused.
+
 ## [0.18.0-beta.yu.8] - 2026-12-21
 
 ### Added

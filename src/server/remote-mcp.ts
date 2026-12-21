@@ -8,6 +8,7 @@ import { searchPaper } from './paper-tools.ts';
 import type { ReviewSnapshot } from './ai-review.ts';
 import type { Annotation, GitDiffScope } from '../shared.ts';
 import type { RemoteSession } from './remote-session-store.ts';
+import { RemoteWorkspace, WORKSPACE_TOOLS, WorkspaceToolError } from './remote-workspace.ts';
 
 // The remote MCP endpoint lets a cloud model work on one paper the way a local
 // agent does: read the compiled PDF and its LaTeX source, write the source with
@@ -61,7 +62,7 @@ const string = { type: 'string' };
 const integer = { type: 'integer', minimum: 0 };
 const rect = { type: 'array', items: { type: 'number', minimum: 0, maximum: 1 }, minItems: 4, maxItems: 4 };
 
-export const REMOTE_MCP_TOOLS: ToolDef[] = [
+const PAPER_TOOLS: ToolDef[] = [
   { name: 'project_list', description: 'List the papers this remote session may work on.', inputSchema: object({}, []) },
   { name: 'compile', description: 'Compile the paper (or report its current build) and return the build key, status and problems. Rebuild to verify edits. Returns a key that paper_search needs.', inputSchema: object({ projectId: string, document: string, rebuild: { type: 'boolean' } }, ['projectId']) },
   { name: 'paper_search', description: 'Search the compiled manuscript PDF for literal text (case insensitive, across line breaks). Returns small excerpts with page and line anchors; pass the returned cursor to continue.', inputSchema: object({ projectId: string, query: string, document: string, cursor: integer, page: { ...integer, minimum: 1 } }, ['projectId', 'query']) },
@@ -75,8 +76,11 @@ export const REMOTE_MCP_TOOLS: ToolDef[] = [
   { name: 'git_diff', description: 'Show a file\'s uncommitted diff against its last commit, staged or unstaged.', inputSchema: object({ projectId: string, file: string, scope: { type: 'string', enum: ['all', 'staged', 'unstaged'] } }, ['projectId', 'file']) },
 ];
 
+export const REMOTE_MCP_TOOLS: ToolDef[] = [...PAPER_TOOLS, ...WORKSPACE_TOOLS];
+
 /** Executes remote MCP tool calls against the workspace, scoped to a session. */
 export class RemoteMcpService {
+  private workspaces = new Map<string, RemoteWorkspace>();
   constructor(private deps: RemoteMcpDeps) {}
 
   tools() {
@@ -92,7 +96,9 @@ export class RemoteMcpService {
   }
 
   async call(session: RemoteSession, name: string, raw: unknown): Promise<unknown> {
-    if (this.deps.readOnly && (name === 'source_write' || name === 'source_replace')) {
+    const workspaceTool = WORKSPACE_TOOLS.some(tool => tool.name === name);
+    if (this.deps.readOnly && (name === 'source_write' || name === 'source_replace'
+      || ['fs_write', 'fs_edit', 'fs_patch', 'fs_delete', 'fs_mkdir', 'fs_move', 'exec', 'exec_start', 'exec_kill', 'git'].includes(name))) {
       throw new RemoteToolError('Remote writing is disabled on this server.');
     }
     const args = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
@@ -179,8 +185,25 @@ export class RemoteMcpService {
         const scope = args.scope === 'staged' || args.scope === 'unstaged' ? args.scope : 'all';
         return await gitDiff(project.path, file, scope as GitDiffScope);
       }
-      default:
-        throw new RemoteToolError(`Unknown tool ${name}.`);
+      default: {
+        if (!workspaceTool) throw new RemoteToolError(`Unknown tool ${name}.`);
+        // herdr-mcp style workspace tools: the paper folder is the
+        // workspace root, and file tools cannot leave it. `exec` runs a
+        // terminal in that folder with the same reach a local agent has.
+        const project = projectOf(this.deps, session, args.projectId);
+        try {
+          let workspace = this.workspaces.get(project.path);
+          if (!workspace) { workspace = new RemoteWorkspace(project.path); this.workspaces.set(project.path, workspace); }
+          const result = await workspace.call(name, args);
+          if (['fs_write', 'fs_edit', 'fs_patch', 'fs_delete', 'fs_mkdir', 'fs_move', 'exec', 'exec_start', 'git'].includes(name)) {
+            this.audit(session, name, { projectId: project.id, path: typeof args.path === 'string' ? args.path : undefined, command: typeof args.command === 'string' ? args.command.slice(0, 500) : undefined });
+          }
+          return result;
+        } catch (error) {
+          if (error instanceof WorkspaceToolError) throw new RemoteToolError(error.message);
+          throw error;
+        }
+      }
     }
   }
 

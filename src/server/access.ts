@@ -34,6 +34,14 @@ const PUBLIC_CONNECT_TUNNEL_ROUTES = new Set([
   'POST /api/connect/remote-auth/cancel',
   'POST /oauth/token',
   'POST /mcp',
+  'GET /mcp',
+  'GET /.well-known/oauth-protected-resource',
+  'GET /.well-known/oauth-authorization-server',
+  'POST /mcp-oauth/register',
+  'GET /mcp-oauth/authorize',
+  'GET /mcp-oauth/authorize/status',
+  'POST /mcp-oauth/token',
+  'POST /mcp-oauth/revoke',
 ]);
 
 /** Routes a Connect tunnel serves without its browser cookie, because each one
