@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import { Icon } from './icons.tsx';
 import { errorText, t } from './i18n.ts';
 import { browserStorage, onBrowserStorageWrite } from './storage.ts';
+import { applyHtmlReadingWidth, DEFAULT_HTML_READING_WIDTH, setHtmlReadingWidth, useHtmlReadingWidth } from './reading-width.ts';
+import { ReadingWidthHandles } from './reading-width.tsx';
 import { migrateHtmlAnchors, pdfAnchorsKey, readPdfAnchors, savePdfAnchors, type PdfAnchor } from './pdf-anchors.ts';
 import { findInSegments, type FindSegment } from './html-find.ts';
 import { clearWordMarks, elementText, paintWordMarks, selectionSpan, spanFromCaret, type TextSpan, type WordNote } from './html-note-span.ts';
@@ -79,6 +81,11 @@ interface Peek { title: string; body: string; x: number; y: number; above: boole
 
 const SIZE_KEY = 'papilot:html-reading-size';
 const SIZES = [70, 80, 90, 100, 110, 125, 140, 160, 180];
+// Stable empty defaults keep the annotation sync effect from repainting marks
+// on every internal render (width, progress, section) when a list is absent.
+const NO_NOTES: Annotation[] = [];
+const NO_IN_FLIGHT_MARKS: InFlightMark[] = [];
+const NO_EVIDENCE: EvidenceMark[] = [];
 function savedSize(): number {
   const value = Number(browserStorage.getItem(SIZE_KEY));
   return SIZES.includes(value) ? value : 100;
@@ -100,8 +107,8 @@ function readingStyle(): string {
   return `
 :root{color-scheme:${dark ? 'dark' : 'light'}}
 html{background:${page}}
-body{max-width:var(--papilot-column,44rem);margin:0 auto;padding:1.25rem 1.1rem 4rem;background:${page};color:${text};
-  font-size:calc(1.0625rem * var(--papilot-reading-scale,1));line-height:1.65;overflow-wrap:break-word}
+body{box-sizing:border-box;max-width:var(--papilot-column,44rem);margin:0 auto;padding:1.25rem 1.1rem 4rem;background:${page};color:${text};
+  font-size:calc(1.0625rem * var(--papilot-reading-scale,1));line-height:1.65;overflow-wrap:anywhere}
 .ltx_page_main,.ltx_page_content,.ltx_document{max-width:100%!important;width:auto!important;margin-inline:auto}
 a{color:${accent}}
 .ltx_tocentry a,.ltx_ref{text-decoration:none}
@@ -469,9 +476,8 @@ function notesAtElement(notes: Annotation[], assigned: Map<string, Element>, ele
   });
 }
 
-function prepareDocument(doc: Document, size: number, wide: boolean, handlers: () => FrameHandlers, frame: () => HTMLIFrameElement | null) {
+function prepareDocument(doc: Document, size: number, handlers: () => FrameHandlers, frame: () => HTMLIFrameElement | null) {
   doc.documentElement.style.setProperty('--papilot-reading-scale', String(size / 100));
-  doc.documentElement.style.setProperty('--papilot-column', wide ? 'none' : '44rem');
   let style = doc.getElementById('papilot-reading-style') as HTMLStyleElement | null;
   if (!style) {
     style = doc.createElement('style');
@@ -849,9 +855,9 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   evidenceFocus?: { id: string; at: number } | null;
   /** Report an open draft/edit so history locks, as the PDF card does. */
   onEditing?: (editing: boolean) => void;
-}>(function HtmlReading({ projectId, place, buildKey, load, lead, tools, onBackToPdf, notes = [], onAnnotate, onViewInPdf, loadChanges, decideChanges, onOpenChanges, compare = false,
-  active = '', locate, onSelectNote, onDeselect, group = null, onGroupChange, history, markingDisabled, onSource, noteActions, inFlightMarks = [], onOpenTask,
-  evidence = [], evidenceActions, evidenceFocus, onEditing }, ref) {
+}>(function HtmlReading({ projectId, place, buildKey, load, lead, tools, onBackToPdf, notes = NO_NOTES, onAnnotate, onViewInPdf, loadChanges, decideChanges, onOpenChanges, compare = false,
+  active = '', locate, onSelectNote, onDeselect, group = null, onGroupChange, history, markingDisabled, onSource, noteActions, inFlightMarks = NO_IN_FLIGHT_MARKS, onOpenTask,
+  evidence = NO_EVIDENCE, evidenceActions, evidenceFocus, onEditing }, ref) {
   const [state, setState] = useState<HtmlReadingState | null>(null);
   const [loadError, setLoadError] = useState('');
   const [shownKey, setShownKey] = useState('');
@@ -901,8 +907,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const navStack = useRef<{ back: number[]; forward: number[] }>({ back: [], forward: [] });
   const [, setNavTick] = useState(0);
   const [findOpen, setFindOpen] = useState(false);
-  const [wide, setWide] = useState(false);
-  const wideRef = useRef(false); wideRef.current = wide;
+  const width = useHtmlReadingWidth();
+  const widthRef = useRef(width); widthRef.current = width;
   const [query, setQuery] = useState('');
   const [matches, setMatches] = useState<Range[]>([]);
   // The framed document's text segments, cached per document for find.
@@ -1148,10 +1154,22 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   // (elementForNote): overlap, then quote, then nearest stamped passage,
   // with bib/generated/section notes placed by quote first -- so a
   // bibliography entry carries its badge even though it is unstamped.
+  const lastMarkSync = useRef<{ doc: Document; signature: string } | null>(null);
   const syncMarks = useCallback(() => {
     const doc = frame.current?.contentDocument;
     if (!doc?.body) return;
     const { notes: current, savedHere: local, cards: changed, active: activeId, inFlightMarks: flying, evidence: checked } = marksRef.current;
+    // Repainting unwraps and recreates every word mark, so a sync whose
+    // inputs are unchanged (width drags, scroll progress, delayed timers)
+    // must leave the framed document's nodes exactly as they are. Local
+    // saves anchored to a live element bypass the guard: element identity
+    // is not part of the signature.
+    const signature = local.some(entry => entry.element) ? '' : JSON.stringify({
+      current, local, changed, activeId, flying, checked,
+      lang: document.documentElement.lang,
+    });
+    if (signature && lastMarkSync.current?.doc === doc && lastMarkSync.current.signature === signature) return;
+    lastMarkSync.current = { doc, signature };
     // Word marks are repainted from scratch each sync: unwrap first so
     // removed notes leave nothing behind and marks never nest deeper
     // with every render.
@@ -1453,7 +1471,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const applyToFrame = useCallback(() => {
     const doc = frame.current?.contentDocument;
     if (doc?.body) {
-      prepareDocument(doc, sizeRef.current, wideRef.current, () => handlersRef.current, () => frame.current);
+      prepareDocument(doc, sizeRef.current, () => handlersRef.current, () => frame.current);
+      applyHtmlReadingWidth(doc, widthRef.current);
       doc.body.classList.toggle('papilot-region', toolRef.current === 'region');
       syncMarks();
       if (!doc.querySelector('[data-papilot-file]'))
@@ -1465,6 +1484,14 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       handlersRef.current.onScroll();
     }
   }, [syncMarks]);
+  // Reflow in place, keeping the loaded document, its source spans and all
+  // annotation ranges intact.
+  useEffect(() => {
+    const doc = frame.current?.contentDocument;
+    if (!doc?.body) return;
+    applyHtmlReadingWidth(doc, width);
+    handlersRef.current.onScroll();
+  }, [width]);
 
   const scrollFraction = () => {
     const el = frame.current?.contentDocument?.documentElement;
@@ -2254,10 +2281,6 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   }, [spaceHand, shownKey]);
   // Text size and theme reach into the frame without reloading it.
   useEffect(() => {
-    const doc = frame.current?.contentDocument;
-    doc?.documentElement.style.setProperty('--papilot-column', wide ? 'none' : '44rem');
-  }, [wide, shownKey]);
-  useEffect(() => {
     browserStorage.setItem(SIZE_KEY, String(size));
     const doc = frame.current?.contentDocument;
     doc?.documentElement.style.setProperty('--papilot-reading-scale', String(size / 100));
@@ -2430,7 +2453,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         onBack={() => travel('back')} onForward={() => travel('forward')}/>
       <div className="pdf-toolbar-spacer"/>
       <span className="html-reading-progress" aria-hidden="true">{Math.round(progress * 100)}%</span>
-      <button type="button" className={'icon-button' + (wide ? ' active' : '')} aria-label={t('Fit width')} title={t('Fit width')} aria-pressed={wide} onClick={() => setWide(v => !v)}><Icon name="crop" size={16}/></button>
+      <button type="button" className={'icon-button' + (width === 'full' ? ' active' : '')} aria-label={t('Fit width')} title={t('Fit width')} aria-pressed={width === 'full'} onClick={() => setHtmlReadingWidth(width === 'full' ? DEFAULT_HTML_READING_WIDTH : 'full')}><Icon name="crop" size={16}/></button>
       <PdfFindButton open={findOpen} onClick={() => { if (findOpen) closeFind(); else openFind(); }}/>
       <div className="html-reading-size" role="group" aria-label={t('Text size')}>
         <button type="button" aria-label={t('Smaller text')} title={t('Smaller text')} disabled={size === SIZES[0]} onClick={() => stepSize(-1)}>A−</button>
@@ -2467,10 +2490,13 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
           disabled={markingDisabled} editing={Boolean(draft)} stamps={stamps} locked={locked} onLock={lockSlot}
           history={history} sourceTool={Boolean(onSource)}
           anchors={anchorsRail}/>}
-        <iframe ref={frame} className="html-reading-frame" title={t('HTML reading view')}
-        sandbox="allow-same-origin"
-        src={`/api/projects/${encodeURIComponent(projectId)}/manuscript/html/content?key=${encodeURIComponent(shownKey)}`}
-        onLoad={onFrameLoad}/>
+        <div className="html-reading-stage">
+          <iframe ref={frame} className="html-reading-frame" title={t('HTML reading view')}
+          sandbox="allow-same-origin"
+          src={`/api/projects/${encodeURIComponent(projectId)}/manuscript/html/content?key=${encodeURIComponent(shownKey)}`}
+          onLoad={onFrameLoad}/>
+          <ReadingWidthHandles frame={frame} width={width}/>
+        </div>
       </div>
       : blocked ? <div className="review-placeholder">
           <div className="placeholder-icon"><Icon name="alert" size={22}/></div>

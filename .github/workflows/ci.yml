@@ -530,6 +530,9 @@ jobs:
       - name: workspace-switcher
         if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node --import tsx scripts/check-workspace-switcher.mjs
+      - name: html-reading-width
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
+        run: node scripts/check-html-reading-width.mjs
       - name: academic-reader
         if: ${{ !cancelled() }}
         run: node --import tsx scripts/check-academic-reader.mjs
@@ -560,6 +563,7 @@ jobs:
             test-results/history-comparison-*.png
             test-results/typeless-*.png
             test-results/in-flight-marks/*.png
+            test-results/html-reading-width/*.png
           if-no-files-found: ignore
           retention-days: 7
       - name: Keep screenshots of a failed check

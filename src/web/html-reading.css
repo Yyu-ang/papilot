@@ -1,7 +1,23 @@
 /* The HTML reading view: toolbar, status line and the framed document fill
    the manuscript panel; the document itself is styled from html-reading.tsx. */
 .html-reading{display:flex;flex:1;flex-direction:column;min-height:0;background:var(--bg)}
-.html-reading-frame{flex:1;width:100%;min-height:0;border:0;background:var(--pdf-page)}
+.html-reading-frame{display:block;flex:1;width:100%;min-height:0;border:0;background:var(--pdf-page)}
+.html-reading-stage{position:relative;isolation:isolate;display:flex;flex:1;min-height:0;min-width:0}
+/* Handles belong to the viewer, not the paper HTML. Pointer capture keeps the
+   gesture alive beyond the handle; only the handle suppresses selection, and
+   its hit area stays a short grip so the page remains scrollable elsewhere. */
+.html-reading-width-handles{position:absolute;inset:0;z-index:12;pointer-events:none;--reading-gutter:max(0px,calc((100% - var(--reading-width,44rem)) / 2));--reading-handle-size:24px}
+.html-reading-width-handle{position:absolute;inset-block-start:50%;inline-size:var(--reading-handle-size);block-size:64px;margin:0;padding:0;border:0;border-radius:var(--r-pill);background:transparent;color:var(--text-2);cursor:ew-resize;pointer-events:auto;touch-action:none;-webkit-user-select:none;user-select:none;overscroll-behavior:contain;transform:translateY(-50%)}
+.html-reading-width-handle.left{inset-inline-start:clamp(0px,calc(var(--reading-left,var(--reading-gutter)) - var(--reading-handle-size) / 2),calc(100% - var(--reading-handle-size)))}
+.html-reading-width-handle.right{inset-inline-start:clamp(0px,calc(var(--reading-right,calc(100% - var(--reading-gutter))) - var(--reading-handle-size) / 2),calc(100% - var(--reading-handle-size)))}
+.html-reading-width-handle>span{position:absolute;inset-block-start:50%;inset-inline-start:50%;display:grid;place-items:center;block-size:44px;inline-size:14px;transform:translate(-50%,-50%);border:1px solid var(--line-strong);border-radius:var(--r-pill);background:var(--raised);box-shadow:var(--shadow-sm);opacity:.7;transition:opacity var(--motion-fast) var(--ease),border-color var(--motion-fast) var(--ease)}
+.html-reading-width-handle:hover>span,.html-reading-width-handle:active>span,.html-reading-width-handle:focus-visible>span{border-color:var(--accent);color:var(--accent);opacity:1}
+.html-reading-width-handle:active{cursor:grabbing;z-index:13}
+.html-reading-width-handle:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+@media (pointer:coarse){.html-reading-width-handles{--reading-handle-size:32px}}
+@media (max-width:680px){.html-reading-width-handle>span{inline-size:10px;block-size:36px;opacity:.55}}
+@media (prefers-reduced-motion:reduce){.html-reading-width-handle>span{transition:none}}
+@media (forced-colors:active){.html-reading-width-handle>span{border-color:ButtonText;background:Canvas;color:ButtonText}.html-reading-width-handle:focus-visible{outline-color:Highlight}}
 .html-reading-banner{display:flex;align-items:center;gap:10px}
 .html-reading-banner .note-link{flex-shrink:0;color:inherit;font-weight:500;text-decoration:underline;text-underline-offset:2px}
 .html-reading-size{display:inline-grid;grid-template-columns:repeat(2,1fr);gap:0;padding:2px;border-radius:6px;background:var(--bg-muted);flex-shrink:0}

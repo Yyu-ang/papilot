@@ -1131,7 +1131,7 @@
     "model": "gemini-4-argon-medium"
   },
   "Left margin": {
-    "revision": "b010bbdcd70da5fcd1335b95311a9bd8584f9e0a941d8d6afc36ea05891d3cb9",
+    "revision": "31a7c7530c32c7ecb7bec99fa50511b35d27adf9ddd1a04bc40d84f5d39d44d3",
     "textHash": "d3135e07741619e0fd66c45cf3ec94147f50b8c37b98a3cc137f996ad4ccc248",
     "model": "codex"
   },
@@ -1901,7 +1901,7 @@
     "model": "codex"
   },
   "Right margin": {
-    "revision": "4d238615ff09f6de5a7688c079c498ed9142289596b1b6f4c7523d9b53c34d40",
+    "revision": "d03d01b08b19ea8c34e0f4efd686345fb276381b7e147935b9aa130834d25048",
     "textHash": "994450ecaf84e7e4213367e8a11f82a1f09461fe8a805b3b37987d4f22fa3f00",
     "model": "codex"
   },

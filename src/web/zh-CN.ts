@@ -966,4 +966,13 @@ export const zhCN: Record<string, string> = {
   'Showing an earlier version while the reading view updates.': '阅读视图更新中，当前显示的是旧版本。',
   'The HTML reading view could not be built.': 'HTML 阅读视图构建失败。',
   'Updating the HTML reading view…': '正在更新 HTML 阅读视图…', 'Try building again': '重新构建', 'This part of the HTML view cannot be annotated yet. Switch to PDF to mark it.': 'HTML 视图的这一部分还不能批注，请切到 PDF 标记。', 'Notes are being sent; wait a moment and try again.': '笔记正在发送，请稍等再试。',
+  'Content width': '内容宽度',
+  'Custom width': '自定义宽度',
+  'Drag or use the arrow keys. Hold Shift for larger steps; Home for narrowest, End for full width.': '拖动边缘或使用方向键。按住 Shift 可加大步长；Home 最小宽度，End 全宽。',
+  'Narrower': '更窄',
+  'Reading': '阅读',
+  'Used in HTML reading and HTML comparison. Drag either edge of the manuscript to adjust it; the PDF layout is unchanged.': '用于 HTML 阅读和 HTML 对比。拖动论文原稿任一侧边即可调整；PDF 排版不受影响。',
+  'Wider': '更宽',
+  'Width presets': '宽度档位',
+  '{width} rem': '{width} rem',
 };

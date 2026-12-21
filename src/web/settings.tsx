@@ -20,6 +20,7 @@ import { saveFollowUpBehavior, useFollowUpBehavior, type FollowUpBehavior } from
 import type { CommitMessageLanguage } from '../commit.ts';
 import { AppearanceSettings, type AppearanceSettingsProps } from './appearance-settings.tsx';
 import { ShortcutSettings } from './shortcut-settings.tsx';
+import { HtmlReadingWidthSettings } from './reading-width.tsx';
 import { QuickNoteSettings } from './quick-note-settings.tsx';
 import { AboutSettings, LicenseSettings } from './about-settings.tsx';
 import { DiagnosticsSettings, type DiagnosticsSettingsProps } from './diagnostics-settings.tsx';
@@ -44,7 +45,7 @@ import { useConnectAuth } from './connect/provider.tsx';
 import { initialsFor } from './host-account-menu.tsx';
 import type { ConnectState, HostChrome, OverleafState } from '../shared.ts';
 
-export type SettingsPage = 'general' | 'connect' | 'connect-account' | 'appearance' | 'review' | 'quickNotes' | 'shortcuts' | 'statistics' | 'about' | 'licenses' | 'agents' | 'git' | 'latex' | 'skills' | 'memory' | 'overleaf' | 'library' | 'experiments' | 'mcp';
+export type SettingsPage = 'general' | 'connect' | 'connect-account' | 'appearance' | 'reading' | 'review' | 'quickNotes' | 'shortcuts' | 'statistics' | 'about' | 'licenses' | 'agents' | 'git' | 'latex' | 'skills' | 'memory' | 'overleaf' | 'library' | 'experiments' | 'mcp';
 export type SettingsInitialPage = SettingsPage | 'git-conflicts' | 'updates';
 type SettingsEntry = { page: SettingsPage; label: string; icon: string; keywords?: string };
 
@@ -143,6 +144,7 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
     { label: t('Personal'), entries: [
       { page: 'general', label: t('General'), icon: 'settings', keywords: `${t('Language')} ${t('Send message with')} ${t('Follow-up behavior')} ${t('Queue')} ${t('Steer')} ${t('Notifications')} ${t('Quick model')} ${t('Background model')}${onOpenSetupGuide ? ` ${t('Setup guide')} ${t('Open setup guide')} onboarding wizard welcome` : ''}${showUpdatesPage ? ` ${t('Updates')} ${t('Check for updates')} ${t('Update channel')}` : ''}${showHostAccount ? ` ${t('Account')} ${t('Usage & limits')}` : ''}` },
       { page: 'appearance', label: t('Appearance'), icon: 'sun', keywords: `${t('Light')} ${t('Dark')} ${t('System')} ${t('Theme')} ${t('Create theme')} ${t('Add theme')} Open VSX ${t('Accent')} ${t('Background')} ${t('Foreground')} ${t('Interface size')} ${t('Text size')} ${t('Editor font size')}` },
+      { page: 'reading', label: t('Reading'), icon: 'book', keywords: 'HTML HTML comparison content width margins comfortable narrow full text' },
       { page: 'shortcuts', label: t('Keyboard shortcuts'), icon: 'keyboard' },
     ] },
     // How agents write and review for the author: their review, quick notes, skills and memory.
@@ -342,6 +344,7 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
           </div>
         </section></div>}
         {resolvedPage === 'shortcuts' && <ShortcutSettings/>}
+        {resolvedPage === 'reading' && <HtmlReadingWidthSettings/>}
         {resolvedPage === 'quickNotes' && <QuickNoteSettings/>}
         {resolvedPage === 'about' && <AboutSettings onLicenses={() => goTo('licenses')}/>}
         {resolvedPage === 'experiments' && showExperimentsPage && <ExperimentSettings compiler={diagnostics?.compiler} workflow={workflow} chatgptPro={chatgptPro} online={diagnostics?.online ?? workflow?.online ?? chatgptPro?.online ?? true}/>}
