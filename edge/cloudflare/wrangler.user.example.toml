@@ -1,0 +1,59 @@
+# Papilot Edge — user deployment template.
+# Copy to wrangler.user.toml (keep that local, do not commit real values) and
+# replace the placeholders. A custom domain is OPTIONAL: workers.dev is the
+# zero-domain bootstrap and a fully supported final endpoint. When the
+# account already has an active zone, prefer the Custom Domain block below
+# BEFORE registering OAuth/MCP clients, then freeze OAUTH_ISSUER to that
+# origin — changing the issuer later invalidates issued tokens/connectors.
+
+name = "papilot-edge"
+main = "src/index.ts"
+compatibility_date = "2024-09-23"
+workers_dev = true
+routes = []
+
+[vars]
+EDGE_ENV = "prod"
+EDGE_PROJECT = "papilot-edge"
+EDGE_VERSION = "0.1.0"
+# For workers.dev, set this to the exact stable Worker origin:
+OAUTH_ISSUER = "https://papilot-edge.YOUR_ACCOUNT_SUBDOMAIN.workers.dev"
+# Optional legacy single-workstation id for the LINK_SHARED_SECRET fallback:
+# DEFAULT_WORKSTATION_ID = "my-workstation"
+# Device auth rollout: off (bearer only) | accept (default, bearer+Ed25519)
+# | enforce (Ed25519 only; pairing must be direct_only).
+# DEVICE_AUTH_MODE = "accept"
+
+[durable_objects]
+bindings = [
+  { name = "WORKSTATION_DO", class_name = "WorkstationDO" },
+  { name = "OAUTH_STORE_DO", class_name = "OAuthStoreDO" },
+  { name = "DEVICE_REGISTRY_DO", class_name = "DeviceRegistryDO" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["WorkstationDO"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["OAuthStoreDO"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["DeviceRegistryDO"]
+
+[triggers]
+crons = ["*/10 * * * *"]
+
+# Recommended after workers.dev bootstrap validation when the account has an
+# active zone. Finalize before registering OAuth/MCP clients; Cloudflare
+# Custom Domains manage the Worker DNS record/certificate.
+# [[routes]]
+# pattern = "papilot.example.com"
+# custom_domain = true
+#
+# If you switch to a Custom Domain, set OAUTH_ISSUER to that same stable
+# origin BEFORE connecting new connectors, and set LINK_UPSTREAM_ORIGIN to
+# the workers.dev origin so newly paired devices learn the link fallback:
+# LINK_UPSTREAM_ORIGIN = "https://papilot-edge.YOUR_ACCOUNT_SUBDOMAIN.workers.dev"

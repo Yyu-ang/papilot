@@ -1,0 +1,43 @@
+# Papilot Edge — development config (workers.dev only, no routes).
+# Copy wrangler.user.example.toml to wrangler.user.toml for a real deployment
+# and keep that file local. Secrets go through `wrangler secret put`, never here.
+
+name = "papilot-edge-dev"
+main = "src/index.ts"
+compatibility_date = "2024-09-23"
+workers_dev = true
+routes = []
+
+[vars]
+EDGE_ENV = "dev"
+EDGE_PROJECT = "papilot-edge-dev"
+EDGE_VERSION = "0.1.0-dev"
+# Fixed OAuth issuer. Must be the exact stable origin clients connect to;
+# it is never derived from the request Host. Missing issuer fails closed.
+OAUTH_ISSUER = "https://papilot-edge-dev.YOUR_ACCOUNT_SUBDOMAIN.workers.dev"
+# Legacy single-workstation fallback id (LINK_SHARED_SECRET link). Optional.
+# DEFAULT_WORKSTATION_ID = "my-workstation"
+# off | accept (default) | enforce
+# DEVICE_AUTH_MODE = "accept"
+
+[durable_objects]
+bindings = [
+  { name = "WORKSTATION_DO", class_name = "WorkstationDO" },
+  { name = "OAUTH_STORE_DO", class_name = "OAuthStoreDO" },
+  { name = "DEVICE_REGISTRY_DO", class_name = "DeviceRegistryDO" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["WorkstationDO"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["OAuthStoreDO"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["DeviceRegistryDO"]
+
+[triggers]
+crons = ["*/10 * * * *"]

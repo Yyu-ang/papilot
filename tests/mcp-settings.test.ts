@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Codex } from '../src/server/codex.ts';
 import type { ReviewClient } from '../src/server/review.ts';
+import { EdgeDeviceClient, type EdgeFetch } from '../src/server/edge-device.ts';
 
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-mcp-settings-'));
 process.env.PAPILOT_DATA = data;
@@ -18,72 +19,130 @@ const LOCAL = { host: '127.0.0.1:7274', 'content-type': 'application/json' };
 const OWNER = { ...LOCAL, origin: 'http://127.0.0.1:7274', 'x-papilot-token': 'local-csrf' };
 class FakeAgent extends EventEmitter { ready = false; async request() { return {}; } respond() {} reject() {} close() {} }
 
+// A fake Edge speaking the herdr-mcp device routes.
+function fakeEdge() {
+  const calls: { url: string; method: string; headers: Record<string, string>; body: any }[] = [];
+  const fetchImpl: EdgeFetch = async (url, init) => {
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    calls.push({ url, method: init.method, headers: init.headers, body });
+    const reply = (payload: unknown, status = 200) => ({ ok: status < 300, status, json: async () => payload });
+    if (url.endsWith('/devices/pairings/consume')) {
+      return body.code === '123456'
+        ? reply({ ok: true, device_id: 'dev_1', workstation_id: 'dev_1', credential_id: 'cred_1', device_secret: 'devsec_test' })
+        : reply({ ok: false, code: 'pairing_rejected' }, 401);
+    }
+    if (url.endsWith('/auth/challenge')) return reply({ ok: true, challenge_id: 'chl_1', nonce: 'nonce_1' });
+    if (url.endsWith('/devices/self-claim')) return reply({ ok: true });
+    if (url.endsWith('/devices/pairings')) return reply({ ok: true, pairing_id: 'pair_new', code: '654321', expires_at_ms: Date.now() + 600_000 });
+    return reply({ ok: false, code: 'not_found' }, 404);
+  };
+  return { calls, fetchImpl };
+}
+
 async function fixture() {
   const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-mcp-settings-dist-'));
   fs.writeFileSync(path.join(dist, 'index.html'), '<html>app</html>');
   const store = new Store(':memory:');
-  store.saveProject({ id: 'thesis', name: 'Thesis', path: '/unused/thesis', createdAt: 1 });
+  const paper = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-thesis-'));
+  store.saveProject({ id: 'thesis', name: 'Thesis', path: paper, createdAt: 1 });
+  store.saveProject({ id: 'home-paper', name: 'Home', path: os.homedir(), createdAt: 1 });
   const review: ReviewClient = { url: 'http://127.0.0.1:9', token: 'review-token', get: async () => ({}) as any, post: async () => ({}) as any };
   const workspace = new Workspace(store, new FakeAgent() as unknown as Codex, async () => review, {});
+  const edge = fakeEdge();
+  const edgeData = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-edge-device-'));
   const app = await buildApp({
     store, workspace, manuscripts: new Manuscripts(), csrf: 'local-csrf', serialGit: gitQueue(), dist, version: '9.9.9',
     listener: { kind: 'local' as const, port: 7274, publicOrigin: 'http://127.0.0.1:7274', owner: 'owner@example' },
+    edgeDevice: new EdgeDeviceClient(edgeData, edge.fetchImpl),
   });
   const post = (url: string, payload: unknown, headers = OWNER) => app.inject({ method: 'POST', url, headers, payload: payload as never });
   const mcp = (token: string | null, payload: unknown) => app.inject({
     method: 'POST', url: '/mcp', payload: payload as never,
     headers: token === null ? LOCAL : { ...LOCAL, authorization: `Bearer ${token}` },
   });
-  return { app, store, workspace, post, mcp };
+  return { app, store, workspace, post, mcp, edge, edgeData };
 }
 
-test('local MCP defaults on, remote defaults off, and the switches are independent', async t => {
+test('switches default local on / remote off, and workspace roots bound the local endpoint', async t => {
   const { app, workspace, post, mcp } = await fixture();
   t.after(() => app.close());
   const initial = (await app.inject({ url: '/api/mcp-settings', headers: LOCAL })).json();
   assert.equal(initial.localEnabled, true);
   assert.equal(initial.remoteEnabled, false);
+  assert.deepEqual(initial.workspaceRootIds, []);
+  assert.equal(initial.edge.enrolled, false);
+  assert.equal(initial.staticBearer.configured, false);
   assert.deepEqual(initial.endpoints, ['http://127.0.0.1:7274/mcp']);
   assert.equal(workspace.localMcpEnabled(), true);
 
-  const created = (await post('/api/mcp-settings/tokens', { projectId: 'thesis', label: 'ChatGPT' })).json();
-  assert.ok(created.token, 'token shown once at creation');
   const ping = { jsonrpc: '2.0', id: 1, method: 'ping' };
-  assert.equal((await mcp(created.token, ping)).statusCode, 403, 'remote off refuses even a valid token');
-
-  await post('/api/mcp-settings', { remoteEnabled: true });
-  assert.equal((await mcp(created.token, ping)).statusCode, 200);
+  assert.equal((await mcp(null, ping)).statusCode, 403, 'remote off refuses loopback too');
+  await post('/api/mcp-settings', { remoteEnabled: true, workspaceRootIds: ['thesis'] });
+  assert.equal((await mcp(null, ping)).statusCode, 200);
   assert.equal(workspace.localMcpEnabled(), true, 'remote switch does not touch local');
-
   await post('/api/mcp-settings', { localEnabled: false });
   assert.equal(workspace.localMcpEnabled(), false);
-  assert.equal((await mcp(created.token, ping)).statusCode, 200, 'local switch does not touch remote');
+  assert.equal((await mcp(null, ping)).statusCode, 200, 'local switch does not touch remote');
+
+  // Unknown papers and unsafe folders are refused as workspace roots.
+  assert.equal((await post('/api/mcp-settings', { workspaceRootIds: ['nope'] })).statusCode, 400);
+  const homeRoot = await post('/api/mcp-settings', { workspaceRootIds: ['home-paper'] });
+  assert.equal(homeRoot.statusCode, 400);
+  assert.match(homeRoot.json().error, /HOME/);
 });
 
-test('tokens are created, listed without secrets, and revoked', async t => {
+test('the static bearer is generated once, rotated and revoked from Settings', async t => {
   const { app, post, mcp } = await fixture();
   t.after(() => app.close());
-  await post('/api/mcp-settings', { remoteEnabled: true });
-  assert.equal((await post('/api/mcp-settings/tokens', { projectId: 'nope' })).statusCode, 400);
+  await post('/api/mcp-settings', { remoteEnabled: true, workspaceRootIds: ['thesis'] });
+  const created = (await post('/api/mcp-settings/static-bearer/rotate', {})).json();
+  assert.ok(created.staticBearerSecret, 'secret shown once at generation');
+  assert.equal(created.staticBearer.configured, true);
+  assert.equal(created.staticBearer.expiresAt, null, 'no expiry means it never expires');
+  const ping = { jsonrpc: '2.0', id: 1, method: 'ping' };
+  assert.equal((await mcp(created.staticBearerSecret, ping)).statusCode, 200);
+  const state = (await app.inject({ url: '/api/mcp-settings', headers: LOCAL })).json();
+  assert.ok(!JSON.stringify(state).includes(created.staticBearerSecret), 'state never repeats the secret');
+  const rotated = (await post('/api/mcp-settings/static-bearer/rotate', {})).json();
+  assert.equal((await mcp(created.staticBearerSecret, ping)).statusCode, 401, 'rotation kills the old secret');
+  assert.equal((await mcp(rotated.staticBearerSecret, ping)).statusCode, 200);
+  await post('/api/mcp-settings/static-bearer/revoke', {});
+  assert.equal((await mcp(rotated.staticBearerSecret, ping)).statusCode, 401);
+});
 
-  const created = (await post('/api/mcp-settings/tokens', { projectId: 'thesis', label: 'Claude' })).json();
-  const mine = created.sessions.find((session: { id: string }) => session.id === created.sessionId);
-  assert.equal(mine.label, 'Claude');
-  assert.equal(mine.projectName, 'Thesis');
-  assert.ok(!JSON.stringify(created.sessions).includes(created.token), 'listing never repeats the token');
-
-  const tools = (await mcp(created.token, { jsonrpc: '2.0', id: 2, method: 'tools/list' })).json();
-  assert.ok(tools.result.tools.some((tool: { name: string }) => tool.name === 'source_read'));
-
-  const revoked = (await post('/api/mcp-settings/tokens/revoke', { id: created.sessionId })).json();
-  assert.ok(!revoked.sessions.some((session: { id: string }) => session.id === created.sessionId));
-  assert.equal((await mcp(created.token, { jsonrpc: '2.0', id: 4, method: 'ping' })).statusCode, 401);
+test('device enrollment and pairing go through the Edge client', async t => {
+  const { app, post, edge, edgeData } = await fixture();
+  t.after(() => app.close());
+  const enrolled = (await post('/api/mcp-settings/device/enroll', {
+    pairingAddress: 'https://edge.example/pair#pair_abc', code: '123456', name: 'office',
+  })).json();
+  assert.equal(enrolled.edge.enrolled, true);
+  assert.equal(enrolled.edge.deviceId, 'dev_1');
+  assert.equal(enrolled.edge.origin, 'https://edge.example');
+  assert.deepEqual(enrolled.endpoints, ['http://127.0.0.1:7274/mcp', 'https://edge.example/mcp']);
+  const consume = edge.calls.find(call => call.url.endsWith('/devices/pairings/consume'));
+  assert.deepEqual(consume?.body, { pairing_id: 'pair_abc', code: '123456', name: 'office' });
+  const identity = JSON.parse(fs.readFileSync(path.join(edgeData, 'edge-device.json'), 'utf8'));
+  assert.equal(identity.publicKeyBound, true, 'Ed25519 key bound via self-claim');
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(path.join(edgeData, 'edge-device.json')).mode & 0o777, 0o600);
+  }
+  const pairing = (await post('/api/mcp-settings/device/pairing', {})).json();
+  assert.equal(pairing.pairingId, 'pair_new');
+  assert.equal(pairing.code, '654321');
+  assert.equal(pairing.pairingAddress, 'https://edge.example/pair#pair_new');
+  const create = edge.calls.find(call => call.url.endsWith('/devices/pairings'));
+  assert.equal(create?.headers.authorization, 'Bearer devsec_test');
+  assert.equal(create?.headers['x-papilot-workstation'], 'dev_1');
 });
 
 test('MCP settings are refused away from this computer', async t => {
-  const { app } = await fixture();
+  const { app, post } = await fixture();
   t.after(() => app.close());
   const remote = { host: 'example.com', 'content-type': 'application/json', origin: 'https://example.com', 'x-papilot-token': 'local-csrf' };
   assert.equal((await app.inject({ url: '/api/mcp-settings', headers: remote })).statusCode, 403);
-  assert.equal((await app.inject({ method: 'POST', url: '/api/mcp-settings/tokens', headers: remote, payload: { projectId: '*' } })).statusCode, 403);
+  assert.equal((await post('/api/mcp-settings/static-bearer/rotate', {}, remote)).statusCode, 403);
+  assert.equal((await post('/api/mcp-settings/device/enroll', { pairingId: 'x', code: '123456' }, remote)).statusCode, 403);
+  const lan = { ...OWNER, 'x-papilot-lan-proxy': '1' };
+  assert.equal((await app.inject({ url: '/api/mcp-settings', headers: lan })).statusCode, 403, 'LAN-forwarded settings refused');
 });

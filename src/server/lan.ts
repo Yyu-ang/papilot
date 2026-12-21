@@ -338,11 +338,11 @@ export class LanAccess {
       return this.json(response, 403, { error: 'MCP settings are only available on this computer.' });
     }
     if (method === 'GET' && pathname === '/api/health') return this.forward(request, response);
-    // Remote MCP and its OAuth endpoints carry their own authorization
-    // (herdr-mcp pattern: public OAuth, static bearer only on loopback), so
-    // an outside model reaches them without a paired-device cookie. The
-    // proxy marker keeps them from looking like loopback requests.
-    if (pathname === '/mcp' || pathname.startsWith('/mcp-oauth/') || pathname.startsWith('/.well-known/oauth-')) return this.forward(request, response);
+    // The local MCP endpoint refuses forwarded requests itself (loopback_open
+    // and the static bearer are true-loopback only; outside connectors use
+    // OAuth at the Cloudflare Edge). The proxy marker keeps a forwarded
+    // request from looking like loopback.
+    if (pathname === '/mcp') return this.forward(request, response);
     if (!this.authenticate(request)) {
       if (method === 'GET' || method === 'HEAD') {
         if (/^\/(api|review|oauth)(\/|$)/.test(pathname)) return this.json(response, 401, { error: 'Pair this device to access Papilot.', lanAuthRequired: true });

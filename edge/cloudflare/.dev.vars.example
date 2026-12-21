@@ -1,0 +1,6 @@
+# Local dev secrets for `wrangler dev`. Copy to .dev.vars and change values.
+# The edge fails closed when LINK_SHARED_SECRET / OAUTH_ISSUER are missing.
+# Never commit real values.
+LINK_SHARED_SECRET=change-me-long-random
+STATIC_MCP_BEARER_SECRET=change-me-operator-bearer
+# STATIC_MCP_BEARER_EXPIRES_AT_MS=1893456000000

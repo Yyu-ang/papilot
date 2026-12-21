@@ -2,6 +2,12 @@
 
 Notable changes to Papilot, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.18.0-beta.yu.10] - 2026-12-21
+
+### Changed
+
+- **Remote MCP now replicates herdr-mcp's Cloudflare device registration**: OAuth lives on a Cloudflare Edge Worker (`edge/cloudflare/`, deploy it to your own account), this computer enrolls as a registered device through one-time pairing, and a new connector gets nothing until an enrolled device approves it with `papilot connector approve <request-id>` and the 6-digit code. Scope is the single `mcp`, access tokens last 24 hours, refresh tokens rotate for 30 days, connectors unused for 30 days are recycled with an audit record, and revocation is per connector or per client. The local endpoint no longer runs its own OAuth server: loopback and the single static bearer work only on this computer and only inside the workspace roots selected in Settings → MCP.
+
 ## [0.18.0-beta.yu.9] - 2026-12-21
 
 ### Changed

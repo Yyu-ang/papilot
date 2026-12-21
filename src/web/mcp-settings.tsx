@@ -1,50 +1,34 @@
 import { useCallback, useEffect, useId, useState } from 'react';
 import type { ConnectApi } from './connect/session-cleanup.ts';
-import { ChipSelect } from './chip-select.tsx';
 import { errorText, locale, t } from './i18n.ts';
 import { copyText } from './owner-window.ts';
 import './settings.css';
-
-interface McpSession {
-  id: string;
-  label: string;
-  projectId: string;
-  projectName: string | null;
-  createdAt: number;
-  expiresAt: number;
-  lastUsedAt: number | null;
-}
-
-interface McpConnector {
-  id: string;
-  name: string;
-  projectId: string;
-  projectName: string | null;
-  createdAt: number;
-  lastUsedAt: number | null;
-}
-
-interface McpPendingApproval {
-  id: string;
-  clientName: string;
-  createdAt: number;
-  expiresAt: number;
-}
 
 interface McpSettingsState {
   localEnabled: boolean;
   remoteEnabled: boolean;
   projects: { id: string; name: string }[];
+  workspaceRootIds: string[];
+  workspaceRootsError: string | null;
+  edge: {
+    origin: string;
+    deviceId: string | null;
+    workstationId: string | null;
+    enrolled: boolean;
+    linkConnected: boolean;
+    linkError: string | null;
+  };
+  staticBearer: { configured: boolean; createdAt: number | null; expiresAt: number | null; source: string | null };
   endpoints: string[];
-  sessions: McpSession[];
-  connectors: McpConnector[];
-  pendingApprovals: McpPendingApproval[];
-  token?: string;
+  staticBearerSecret?: string;
 }
 
-/** MCP switches and remote authorization. Local tools serve agents on this
- *  computer; the remote endpoint serves outside models with a bearer token.
- *  The two are independent, and this page is managed only from this computer. */
+interface PairingCreated { pairingId: string; code: string; expiresAt: number | null; pairingAddress: string }
+
+/** MCP switches, workspace roots and Edge enrollment. OAuth for outside
+ *  connectors lives at the Cloudflare Edge (herdr-mcp pattern): this page
+ *  enrolls this computer as a device and picks the papers a remote session
+ *  may reach. Connector approval happens in the operator CLI, not here. */
 export function McpSettings({ api }: { api: ConnectApi }) {
   const localSwitchId = useId(), remoteSwitchId = useId();
   const [state, setState] = useState<McpSettingsState | null>(null);
@@ -52,15 +36,18 @@ export function McpSettings({ api }: { api: ConnectApi }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState('');
-  const [newToken, setNewToken] = useState('');
-  const [projectId, setProjectId] = useState('*');
-  const [label, setLabel] = useState('');
-  const [approvalCodes, setApprovalCodes] = useState<Record<string, string>>({});
-  const [approvalProjects, setApprovalProjects] = useState<Record<string, string>>({});
+  const [edgeOrigin, setEdgeOrigin] = useState('');
+  const [pairingId, setPairingId] = useState('');
+  const [pairingCode, setPairingCode] = useState('');
+  const [deviceName, setDeviceName] = useState('');
+  const [newPairing, setNewPairing] = useState<PairingCreated | null>(null);
+  const [newSecret, setNewSecret] = useState('');
 
   const load = useCallback(async () => {
     try {
-      setState(await api<McpSettingsState>('/mcp-settings'));
+      const next = await api<McpSettingsState>('/mcp-settings');
+      setState(next);
+      setEdgeOrigin(current => current || next.edge.origin);
       setUnavailable(false);
     } catch {
       setUnavailable(true);
@@ -75,7 +62,7 @@ export function McpSettings({ api }: { api: ConnectApi }) {
     try {
       const next = await run();
       setState(next);
-      if (next.token) setNewToken(next.token);
+      if (next.staticBearerSecret) setNewSecret(next.staticBearerSecret);
       return next;
     } catch (failure) {
       setError(errorText(failure instanceof Error ? failure.message : String(failure)));
@@ -104,6 +91,12 @@ export function McpSettings({ api }: { api: ConnectApi }) {
   const formatDate = (ms: number) => {
     try { return new Intl.DateTimeFormat(locale(), { dateStyle: 'medium' }).format(new Date(ms)); } catch { return ''; }
   };
+  const toggleRoot = (projectId: string, checked: boolean) => {
+    const workspaceRootIds = checked
+      ? [...state.workspaceRootIds, projectId]
+      : state.workspaceRootIds.filter(id => id !== projectId);
+    void act(() => api<McpSettingsState>('/mcp-settings', { workspaceRootIds }));
+  };
 
   return <div className="settings-page mcp-settings">
     <section>
@@ -120,8 +113,8 @@ export function McpSettings({ api }: { api: ConnectApi }) {
         </div>
         <div className="settings-row settings-choice">
           <div className="settings-text">
-            <label htmlFor={remoteSwitchId}><strong>{t('Remote MCP endpoint')}</strong></label>
-            <p>{t('Let an outside model, such as ChatGPT or Claude, work on a paper through the MCP endpoint below, with file and terminal access to the paper folder. It connects with OAuth and gets nothing until you approve it here with the 6-digit code it shows; while this is off, every request is refused.')}</p>
+            <label htmlFor={remoteSwitchId}><strong>{t('Remote MCP')}</strong></label>
+            <p>{t('Let an outside model, such as ChatGPT or Claude, work on the workspace-root papers below through your Cloudflare Edge, with file and terminal access to those paper folders. OAuth and connector approval happen at the Edge; while this is off, the local endpoint and the Edge link both refuse everything.')}</p>
           </div>
           <input id={remoteSwitchId} type="checkbox" className="switch" role="switch" checked={state.remoteEnabled} disabled={busy}
             onChange={event => void act(() => api<McpSettingsState>('/mcp-settings', { remoteEnabled: event.target.checked }))}/>
@@ -135,101 +128,140 @@ export function McpSettings({ api }: { api: ConnectApi }) {
                 {copied === endpoint ? t('Copied') : t('Copy')}
               </button>
             </div>)}
-            <p>{t('Use the local network or Connect address from another device; the first address works only on this computer.')}</p>
+            <p>{t('The first address is the local endpoint and works only on this computer. Outside connectors use the Edge address.')}</p>
           </div>
         </div>
       </div>
     </section>
     <section>
-      <h3 className="settings-section-title">{t('Remote authorization')}</h3>
+      <h3 className="settings-section-title">{t('Workspace roots')}</h3>
       <div className="settings-card">
-        {state.pendingApprovals.map(pending => <div key={pending.id} className="settings-row settings-choice">
+        <div className="settings-row">
           <div className="settings-text">
-            <strong>{t('{name} wants to connect', { name: pending.clientName })}</strong>
-            <p>{t('Enter the 6-digit code it shows, choose the paper it may work on, and approve. Registration alone gives it nothing.')}</p>
+            <p>{t('The papers a remote session may reach. Nothing is reachable until you check a paper here; there is no all-papers option.')}</p>
+            {state.workspaceRootsError && <p className="settings-warning" role="alert">{state.workspaceRootsError}</p>}
+          </div>
+        </div>
+        {state.projects.map(project => <div key={project.id} className="settings-row settings-choice">
+          <div className="settings-text"><span className="settings-name">{project.name}</span></div>
+          <input type="checkbox" className="switch" role="switch" aria-label={project.name}
+            checked={state.workspaceRootIds.includes(project.id)} disabled={busy}
+            onChange={event => toggleRoot(project.id, event.target.checked)}/>
+        </div>)}
+      </div>
+    </section>
+    <section>
+      <h3 className="settings-section-title">{t('Edge device')}</h3>
+      <div className="settings-card">
+        <div className="settings-row settings-choice">
+          <div className="settings-text">
+            <span className="settings-name">{t('Edge origin')}</span>
+            <p>{state.edge.enrolled
+              ? t('Enrolled as device {deviceId}.', { deviceId: state.edge.deviceId ?? '' })
+              : t('This computer is not enrolled with an Edge yet.')}</p>
+            <p>{state.edge.linkConnected
+              ? t('Edge link connected.')
+              : state.edge.linkError || t('Edge link not connected.')}</p>
+          </div>
+          <div className="mcp-endpoint-row">
+            <input className="mcp-label-input" type="url" value={edgeOrigin} disabled={busy}
+              aria-label={t('Edge origin')} placeholder="https://papilot-edge.example.workers.dev"
+              onChange={event => setEdgeOrigin(event.target.value)}/>
+            <button type="button" className="button secondary compact" disabled={busy}
+              onClick={() => void act(() => api<McpSettingsState>('/mcp-settings', { edgeOrigin: edgeOrigin.trim() }))}>
+              {t('Save')}
+            </button>
+          </div>
+        </div>
+        <div className="settings-row">
+          <div className="settings-text">
+            <strong>{t('Enroll this computer')}</strong>
+            <p>{t('Create a pairing on an enrolled computer (or bootstrap the first device with the operator CLI), then enter the pairing address or pairing ID and its 6-digit code here.')}</p>
             <div className="mcp-endpoint-row">
-              <input className="mcp-label-input" type="text" inputMode="numeric" maxLength={6} disabled={busy}
-                aria-label={t('Approval code')} placeholder="000000"
-                value={approvalCodes[pending.id] || ''}
-                onChange={event => setApprovalCodes(current => ({ ...current, [pending.id]: event.target.value }))}/>
-              <ChipSelect label={t('Paper')} value={approvalProjects[pending.id] || '*'}
-                onChange={value => setApprovalProjects(current => ({ ...current, [pending.id]: value }))}
-                options={[{ value: '*', label: t('All papers') }, ...state.projects.map(project => ({ value: project.id, label: project.name }))]}/>
+              <input className="mcp-label-input" type="text" value={pairingId} disabled={busy}
+                aria-label={t('Pairing address or pairing ID')} placeholder="https://…/pair#pair_…"
+                onChange={event => setPairingId(event.target.value)}/>
+              <input className="mcp-label-input" type="text" inputMode="numeric" maxLength={6} value={pairingCode} disabled={busy}
+                aria-label={t('Pairing code')} placeholder="000000"
+                onChange={event => setPairingCode(event.target.value)}/>
+              <input className="mcp-label-input" type="text" value={deviceName} maxLength={128} disabled={busy}
+                aria-label={t('Device name')} placeholder={t('Device name')}
+                onChange={event => setDeviceName(event.target.value)}/>
+              <button type="button" className="button secondary compact"
+                disabled={busy || !pairingId.trim() || pairingCode.length !== 6}
+                onClick={() => void act(() => api<McpSettingsState>('/mcp-settings/device/enroll', pairingId.includes('/pair#')
+                  ? { pairingAddress: pairingId.trim(), code: pairingCode, name: deviceName.trim() }
+                  : { edgeOrigin: edgeOrigin.trim(), pairingId: pairingId.trim(), code: pairingCode, name: deviceName.trim() }))}>
+                {t('Enroll')}
+              </button>
             </div>
           </div>
-          <div>
-            <button type="button" className="button secondary compact" disabled={busy || (approvalCodes[pending.id] || '').length !== 6}
-              onClick={() => void act(() => api<McpSettingsState>('/mcp-settings/connectors/approve', {
-                approvalId: pending.id, code: approvalCodes[pending.id], projectId: approvalProjects[pending.id] || '*',
-              }))}>{t('Approve')}</button>
-            <button type="button" className="button secondary compact" disabled={busy}
-              onClick={() => void act(() => api<McpSettingsState>('/mcp-settings/connectors/reject', { id: pending.id }))}>{t('Reject')}</button>
-          </div>
-        </div>)}
-        {state.connectors.length > 0 && <div className="settings-row">
-          <div className="settings-text">
-            <strong>{t('Approved connectors')}</strong>
-            {state.connectors.map(connector => <div key={connector.id} className="lan-device-row">
-              <span>{connector.name}
-                <small>
-                  {connector.projectName ?? t('All papers')}
-                  {' · '}{t('Approved {date}', { date: formatDate(connector.createdAt) })}
-                  {connector.lastUsedAt ? ` · ${t('Last used {date}', { date: formatDate(connector.lastUsedAt) })}` : ''}
-                </small>
-              </span>
-              <button type="button" className="button secondary compact" disabled={busy}
-                onClick={() => void act(() => api<McpSettingsState>('/mcp-settings/connectors/revoke', { id: connector.id }))}>{t('Revoke')}</button>
-            </div>)}
-          </div>
-        </div>}
-        <div className="settings-row settings-choice">
-          <div className="settings-text">
-            <strong>{t('Create a token')}</strong>
-            <p>{t('A static token works only from this computer, for local clients. Outside models must use OAuth approval above. Treat a token like a password.')}</p>
-          </div>
-        </div>
-        <div className="settings-row settings-choice">
-          <div className="settings-text"><span className="settings-name">{t('Paper')}</span></div>
-          <ChipSelect label={t('Paper')} value={projectId} onChange={setProjectId}
-            options={[{ value: '*', label: t('All papers') }, ...state.projects.map(project => ({ value: project.id, label: project.name }))]}/>
-        </div>
-        <div className="settings-row settings-choice">
-          <div className="settings-text"><span className="settings-name">{t('Label')}</span><p>{t('For example, the name of the model or connector using it.')}</p></div>
-          <input className="mcp-label-input" type="text" value={label} maxLength={120} disabled={busy}
-            aria-label={t('Label')} placeholder="ChatGPT" onChange={event => setLabel(event.target.value)}/>
         </div>
         <div className="settings-row settings-choice">
           <div className="settings-text">
-            {newToken
-              ? <><p className="settings-warning" role="note">{t('Copy this token now. It is shown only once.')}</p>
-                <div className="mcp-endpoint-row"><code className="mcp-token-value">{newToken}</code>
-                  <button type="button" className="button secondary compact" onClick={() => void copy(newToken)}>
-                    {copied === newToken ? t('Copied') : t('Copy token')}
+            <strong>{t('Pair a new device')}</strong>
+            {newPairing
+              ? <><p className="settings-warning" role="note">{t('Copy this pairing now. The code is shown only once.')}</p>
+                <div className="mcp-endpoint-row"><code className="mcp-token-value">{newPairing.pairingAddress}</code>
+                  <button type="button" className="button secondary compact" onClick={() => void copy(newPairing.pairingAddress)}>
+                    {copied === newPairing.pairingAddress ? t('Copied') : t('Copy')}
                   </button>
-                </div></>
-              : <p>{t('The token is shown only once, when you create it.')}</p>}
+                </div>
+                <p>{t('6-digit code: {code}', { code: newPairing.code })}{newPairing.expiresAt ? ` · ${t('Expires {date}', { date: formatDate(newPairing.expiresAt) })}` : ''}</p></>
+              : <p>{t('Create a one-time pairing address and 6-digit code for another computer.')}</p>}
           </div>
-          <button type="button" className="button secondary compact" disabled={busy}
-            onClick={() => void act(() => api<McpSettingsState>('/mcp-settings/tokens', { projectId, label: label.trim() }))}>
-            {t('Create token')}
+          <button type="button" className="button secondary compact" disabled={busy || !state.edge.enrolled}
+            onClick={() => {
+              setBusy(true); setError('');
+              api<PairingCreated>('/mcp-settings/device/pairing', {})
+                .then(setNewPairing)
+                .catch(failure => setError(errorText(failure instanceof Error ? failure.message : String(failure))))
+                .finally(() => setBusy(false));
+            }}>
+            {t('Create pairing')}
           </button>
         </div>
-        {state.sessions.length > 0 && <div className="settings-row">
+        <div className="settings-row">
           <div className="settings-text">
-            <strong>{t('Tokens')}</strong>
-            {state.sessions.map(session => <div key={session.id} className="lan-device-row">
-              <span>{session.label}
-                <small>
-                  {session.projectName ?? t('All papers')}
-                  {' · '}{t('Expires {date}', { date: formatDate(session.expiresAt) })}
-                  {session.lastUsedAt ? ` · ${t('Last used {date}', { date: formatDate(session.lastUsedAt) })}` : ''}
-                </small>
-              </span>
-              <button type="button" className="button secondary compact" disabled={busy}
-                onClick={() => void act(() => api<McpSettingsState>('/mcp-settings/tokens/revoke', { id: session.id }))}>{t('Revoke')}</button>
-            </div>)}
+            <strong>{t('Approve a connector')}</strong>
+            <p>{t('Connector approval happens in the operator CLI on an enrolled computer, not on this page:')}</p>
+            <div className="mcp-endpoint-row">
+              <code>npm run connector -- approve &lt;request-id&gt;</code>
+              <button type="button" className="button secondary compact" onClick={() => void copy('npm run connector -- approve <request-id>')}>
+                {copied === 'npm run connector -- approve <request-id>' ? t('Copied') : t('Copy')}
+              </button>
+            </div>
           </div>
-        </div>}
+        </div>
+      </div>
+    </section>
+    <section>
+      <h3 className="settings-section-title">{t('Static bearer')}</h3>
+      <div className="settings-card">
+        <div className="settings-row settings-choice">
+          <div className="settings-text">
+            <p>{state.staticBearer.configured
+              ? t('One static bearer is configured for local clients on this computer. It never works from another device or through the Edge.')
+              : t('No static bearer is configured. Local clients on this computer can still use loopback access without a token.')}</p>
+            {state.staticBearer.expiresAt && <p>{t('Expires {date}', { date: formatDate(state.staticBearer.expiresAt) })}</p>}
+            {newSecret && <><p className="settings-warning" role="note">{t('Copy this static bearer now. It is shown only once.')}</p>
+              <div className="mcp-endpoint-row"><code className="mcp-token-value">{newSecret}</code>
+                <button type="button" className="button secondary compact" onClick={() => void copy(newSecret)}>
+                  {copied === newSecret ? t('Copied') : t('Copy')}
+                </button>
+              </div></>}
+          </div>
+          <div>
+            <button type="button" className="button secondary compact" disabled={busy}
+              onClick={() => void act(() => api<McpSettingsState>('/mcp-settings/static-bearer/rotate', {}))}>
+              {state.staticBearer.configured ? t('Rotate') : t('Generate')}
+            </button>
+            {state.staticBearer.configured && <button type="button" className="button secondary compact" disabled={busy}
+              onClick={() => void act(() => api<McpSettingsState>('/mcp-settings/static-bearer/revoke', {}))}>
+              {t('Revoke')}
+            </button>}
+          </div>
+        </div>
       </div>
     </section>
   </div>;

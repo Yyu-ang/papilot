@@ -43,7 +43,7 @@ const str = (value: unknown, name: string, max = 4096) => {
 const projectOf = (deps: RemoteMcpDeps, session: RemoteSession, value: unknown) => {
   const id = typeof value === 'string' ? value : '';
   if (!id) throw new RemoteToolError('Provide the projectId.');
-  if (session.projectId !== '*' && session.projectId !== id) throw new RemoteToolError(`This session is limited to project ${session.projectId}.`);
+  if (!session.projectIds.includes(id)) throw new RemoteToolError('This session is limited to the configured workspace roots.');
   try { return deps.store.project(id); } catch { throw new RemoteToolError(`No project has the ID ${id}.`); }
 };
 // The middleware's own messages can name absolute paths or quote raw Git output,
@@ -104,7 +104,7 @@ export class RemoteMcpService {
     const args = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
     switch (name) {
       case 'project_list': {
-        const projects = session.projectId === '*' ? this.deps.store.projects() : [this.deps.store.project(session.projectId)];
+        const projects = session.projectIds.flatMap(id => { try { return [this.deps.store.project(id)]; } catch { return []; } });
         return projects.map(project => ({ id: project.id, name: project.name }));
       }
       case 'compile': {

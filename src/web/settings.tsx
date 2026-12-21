@@ -155,7 +155,7 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
     { label: hosted ? t('Tools') : t('Runtime'), entries: [
       { page: 'git', label: 'Git', icon: 'git', keywords: `${t('Version history')} ${t('Show advanced Git features')} ${t('Commit message language')}${hosted && singleAgent ? '' : ` ${t('Commit-message agent')} ${t('Conflict-resolution agent')}`}` },
       ...(showAgentsPage ? [{ page: 'agents' as const, label: t('Agents'), icon: 'terminal', keywords: `${t('Agent configuration')} ${t('Available models')} ${t('Usage & limits')}` }] : []),
-      ...(mcpApi && !hosted ? [{ page: 'mcp' as const, label: 'MCP', icon: 'key', keywords: `MCP ${t('Local MCP tools')} ${t('Remote MCP endpoint')} ${t('Remote authorization')} ${t('Create a token')} token` }] : []),
+      ...(mcpApi && !hosted ? [{ page: 'mcp' as const, label: 'MCP', icon: 'key', keywords: `MCP ${t('Local MCP tools')} ${t('Remote MCP')} ${t('Workspace roots')} ${t('Edge device')} ${t('Static bearer')} token` }] : []),
       ...(showLatexPage ? [{ page: 'latex' as const, label: 'LaTeX', icon: 'paper', keywords: 'TeX Live MacTeX BasicTeX MiKTeX' }] : []),
       ...(overleaf ? [{ page: 'overleaf' as const, label: 'Overleaf', icon: 'overleaf', keywords: `${t('Sync with Overleaf…')} ${t('Sign in')} ${t('Sign out')}` }] : []),
       ...(zotero ? [{ page: 'library' as const, label: t('Library'), icon: 'library', keywords: `OpenAlex Zotero ${t('Library')} ${t('OpenAlex API key')} ${t('Zotero API key')} ${t('Use PDFs from Zotero')} ${t('Zotero account')} ${t('API key')} Better BibTeX` }] : []),

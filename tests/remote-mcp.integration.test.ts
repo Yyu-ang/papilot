@@ -31,7 +31,7 @@ function temporaryPaper(initial: string) {
 }
 
 const serviceFor = (paper: string, root: string) => {
-  const session = { id: 's', label: 't', projectId: 'paper-1', createdAt: Date.now(), expiresAt: Date.now() + 60_000, lastUsedAt: null };
+  const session = { id: 's', label: 't', projectIds: ['paper-1'], createdAt: Date.now(), expiresAt: Date.now() + 60_000, lastUsedAt: null };
   const service = new RemoteMcpService({
     store: {
       projects: () => [{ id: 'paper-1', name: 'Paper', path: paper }],
@@ -84,8 +84,8 @@ test('a remote source write is revision locked, idempotent and visible to Git', 
 test('a session cannot reach another project', async () => {
   const { root, paper } = temporaryPaper('one\n');
   const { session, service } = serviceFor(paper, root);
-  const other = { ...session, projectId: 'paper-2' };
-  await assert.rejects(service.call(other, 'source_read', { projectId: 'paper-1', file: 'manuscript/main.tex' }), /limited to project paper-2/);
-  await assert.rejects(service.call(session, 'source_read', { projectId: 'missing', file: 'manuscript/main.tex' }), /limited to project paper-1/);
+  const other = { ...session, projectIds: ['paper-2'] };
+  await assert.rejects(service.call(other, 'source_read', { projectId: 'paper-1', file: 'manuscript/main.tex' }), /limited to the configured workspace roots/);
+  await assert.rejects(service.call(session, 'source_read', { projectId: 'missing', file: 'manuscript/main.tex' }), /limited to the configured workspace roots/);
   fs.rmSync(root, { recursive: true, force: true });
 });

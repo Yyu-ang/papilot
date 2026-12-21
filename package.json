@@ -1,6 +1,6 @@
 {
   "name": "papilot",
-  "version": "0.18.0-beta.yu.9",
+  "version": "0.18.0-beta.yu.10",
   "description": "A Cursor-like workspace for your papers: annotate and review PDFs directly without ever touching LaTeX.",
   "keywords": [
     "latex",
@@ -98,7 +98,9 @@
     "build:playground-example": "tsx scripts/build-playground-example.ts",
     "dev:playground": "vite --mode playground",
     "test:playground": "npm run build:playground && node --import tsx --test tests/playground.test.ts && node scripts/check-playground.mjs",
-    "mcp": "tsx bin/papilot-remote-mcp.ts"
+    "mcp": "tsx bin/papilot-connector.ts",
+    "connector": "tsx bin/papilot-connector.ts connector",
+    "worker": "tsx bin/papilot-connector.ts worker"
   },
   "dependencies": {
     "@embedpdf/pdfium": "2.15.1",

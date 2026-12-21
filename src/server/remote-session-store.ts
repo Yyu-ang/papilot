@@ -1,134 +1,105 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-// Persistent bearer sessions for the remote MCP endpoint. A token is shown once
-// when it is created; only its SHA-256 digest is stored, so reading the file
-// does not leak a usable credential. Sessions are scoped to one project, or to
-// every project with '*', and expire on their own.
+// Remote MCP authorization follows whshang/herdr-mcp: public connectors use
+// OAuth at the Cloudflare Edge and never see a static bearer. The one static
+// bearer secret (herdr's STATIC_MCP_BEARER_SECRET, with an optional absolute
+// expiry) is only for clients on this computer. There are no per-paper
+// tokens and no "all papers" scope: every session is bounded by the
+// configured workspace roots (the paper folders the owner selected), the
+// same whitelist herdr-mcp calls workspace_roots.
 export interface RemoteSession {
   id: string;
   label: string;
-  projectId: string;
+  /** Paper project IDs whose folders are the configured workspace roots. */
+  projectIds: string[];
   createdAt: number;
   expiresAt: number;
   lastUsedAt: number | null;
 }
-interface StoredSession extends RemoteSession { tokenHash: string }
-interface FileShape { version: 1; sessions: StoredSession[] }
 
-const DEFAULT_TTL_MS = 90 * 24 * 60 * 60 * 1000;
-// One session per connector and paper is plenty; the bound only stops a
-// long-lived server from growing the file without limit.
-const MAX_SESSIONS = 200;
-// Use is recorded at most once a minute per session, so an authorized request
-// does not rewrite the whole file.
-const TOUCH_INTERVAL_MS = 60_000;
-const digest = (token: string) => createHash('sha256').update(token).digest('hex');
+interface StoredStaticBearer {
+  version: 1;
+  digest: string;
+  createdAt: number;
+  expiresAt: number | null;
+}
 
-/** Reads, creates, lists and revokes remote MCP sessions in one JSON file. */
-export class RemoteSessionStore {
+const digest = (secret: string) => createHash('sha256').update(secret).digest('hex');
+
+/** The single static MCP bearer secret for clients on this computer. */
+export class StaticMcpBearerStore {
   private file: string;
-  // `papilot mcp revoke` rewrites this file from another process while the
-  // server runs, so the version behind `cache` is checked before every use
-  // rather than trusting one parse for the life of the process.
-  private version: string | null = null;
-  private cache: FileShape = { version: 1, sessions: [] };
   constructor(dataDir: string) {
-    this.file = path.join(dataDir, 'remote-mcp-sessions.json');
+    this.file = path.join(dataDir, 'static-mcp-bearer.json');
   }
-
-  /** The file's modification time and size, which change whenever anyone rewrites it. */
-  private stamp(): string | null {
+  private read(): StoredStaticBearer | null {
     try {
-      const stat = fs.statSync(this.file, { bigint: true });
-      return `${stat.mtimeNs}:${stat.size}`;
-    } catch { return null; } // Missing yet: an empty file and an empty cache agree.
+      const parsed = JSON.parse(fs.readFileSync(this.file, 'utf8')) as StoredStaticBearer;
+      return parsed && typeof parsed.digest === 'string' ? parsed : null;
+    } catch { return null; }
   }
-
-  private read(): FileShape {
-    const stamp = this.stamp();
-    if (stamp === this.version) return this.cache;
-    let parsed: unknown = null;
-    try { parsed = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch { /* missing or unreadable */ }
-    const sessions = parsed && typeof parsed === 'object' && Array.isArray((parsed as FileShape).sessions)
-      ? ((parsed as FileShape).sessions.filter(item => item && typeof item === 'object' && typeof item.tokenHash === 'string') as StoredSession[])
-      : [];
-    this.version = stamp;
-    this.cache = this.live(sessions);
-    return this.cache;
-  }
-
-  /** Drops expired sessions and keeps the most recently used ones only. */
-  private live(sessions: StoredSession[]): FileShape {
-    const now = Date.now();
-    return {
-      version: 1,
-      sessions: sessions
-        .filter(item => item.expiresAt > now)
-        .sort((a, b) => (b.lastUsedAt ?? b.createdAt) - (a.lastUsedAt ?? a.createdAt))
-        .slice(0, MAX_SESSIONS),
-    };
-  }
-
-  private write(value: FileShape) {
-    this.cache = value;
+  private write(value: StoredStaticBearer) {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const temporary = `${this.file}.${randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(temporary, JSON.stringify(value), { mode: 0o600 });
     fs.renameSync(temporary, this.file);
-    this.version = this.stamp();
     try { fs.chmodSync(this.file, 0o600); } catch { /* Windows has no POSIX mode bits */ }
   }
-
-  /** Creates a session and returns it with its one-time plaintext token. */
-  create(input: { projectId: string; label?: string; ttlMs?: number }): { session: RemoteSession; token: string } {
-    const now = Date.now(), token = randomBytes(32).toString('hex');
-    const session: StoredSession = {
-      id: randomBytes(8).toString('hex'),
-      label: input.label?.slice(0, 120) || 'Remote MCP session',
-      projectId: input.projectId,
-      createdAt: now,
-      expiresAt: now + (input.ttlMs ?? DEFAULT_TTL_MS),
-      lastUsedAt: null,
-      tokenHash: digest(token),
-    };
-    const value = this.read();
-    value.sessions.push(session);
-    this.write(this.live(value.sessions));
-    const { tokenHash: _tokenHash, ...publicSession } = session;
-    return { session: publicSession, token };
+  status(): { configured: boolean; createdAt: number | null; expiresAt: number | null } {
+    const stored = this.read();
+    return { configured: stored !== null, createdAt: stored?.createdAt ?? null, expiresAt: stored?.expiresAt ?? null };
   }
-
-  /** The session behind a presented token, or null when it is unknown or expired. */
-  authenticate(token: string): RemoteSession | null {
-    const hash = digest(token), now = Date.now();
-    const match = this.read().sessions.find(item => item.tokenHash === hash && item.expiresAt > now);
-    if (!match) return null;
-    const { tokenHash: _tokenHash, ...session } = match;
-    return session;
+  /** Creates or rotates the single secret; the plaintext is returned once. */
+  rotate(expiresAt: number | null = null): string {
+    const secret = randomBytes(32).toString('hex');
+    this.write({ version: 1, digest: digest(secret), createdAt: Date.now(), expiresAt });
+    return secret;
   }
-
-  /** Records use at most once a minute, so a request does not rewrite the file. */
-  touch(session: RemoteSession) {
-    const value = this.read(), stored = value.sessions.find(item => item.id === session.id);
-    if (!stored || (stored.lastUsedAt !== null && Date.now() - stored.lastUsedAt < TOUCH_INTERVAL_MS)) return;
-    stored.lastUsedAt = Date.now();
-    this.write(value);
+  revoke(): boolean {
+    try { fs.unlinkSync(this.file); return true; } catch { return false; }
   }
-
-  list(projectId?: string): RemoteSession[] {
-    return this.read().sessions
-      .filter(item => projectId === undefined || item.projectId === projectId)
-      .map(({ tokenHash: _tokenHash, ...session }) => session)
-      .sort((a, b) => b.createdAt - a.createdAt);
+  authenticate(secret: string): boolean {
+    const stored = this.read();
+    if (!stored) return false;
+    if (stored.expiresAt !== null && stored.expiresAt <= Date.now()) return false;
+    const presented = Buffer.from(digest(secret)), expected = Buffer.from(stored.digest);
+    return presented.length === expected.length && timingSafeEqual(presented, expected);
   }
+}
 
-  revoke(id: string): boolean {
-    const value = this.read(), index = value.sessions.findIndex(item => item.id === id);
-    if (index < 0) return false;
-    value.sessions.splice(index, 1);
-    this.write(value);
-    return true;
-  }
+/**
+ * The static bearer may also come from the environment, herdr-mcp style:
+ * PAPILOT_STATIC_MCP_BEARER_SECRET (STATIC_MCP_BEARER_SECRET accepted as the
+ * Edge operator name) with an optional absolute expiry in
+ * PAPILOT_STATIC_MCP_BEARER_EXPIRES_AT_MS. No expiry set means it never
+ * expires. Either way it is only ever honored for true-loopback requests;
+ * the public Edge side is where an operator static bearer may approve
+ * connectors, never Papilot's local /mcp.
+ */
+export function envStaticBearer(env: NodeJS.ProcessEnv = process.env): { secret: string; expiresAt: number | null } | null {
+  const secret = env.PAPILOT_STATIC_MCP_BEARER_SECRET || env.STATIC_MCP_BEARER_SECRET || '';
+  if (!secret) return null;
+  const rawExpiry = env.PAPILOT_STATIC_MCP_BEARER_EXPIRES_AT_MS || env.STATIC_MCP_BEARER_EXPIRES_AT_MS || '';
+  const expiresAt = rawExpiry ? Number(rawExpiry) : null;
+  return { secret, expiresAt: expiresAt !== null && Number.isFinite(expiresAt) ? expiresAt : null };
+}
+
+export function authenticateStaticBearer(store: StaticMcpBearerStore, presented: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (store.authenticate(presented)) return true;
+  const fromEnv = envStaticBearer(env);
+  if (!fromEnv) return false;
+  if (fromEnv.expiresAt !== null && fromEnv.expiresAt <= Date.now()) return false;
+  const a = Buffer.from(digest(presented)), b = Buffer.from(digest(fromEnv.secret));
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export function staticBearerStatus(store: StaticMcpBearerStore, env: NodeJS.ProcessEnv = process.env) {
+  const stored = store.status();
+  if (stored.configured) return { ...stored, source: 'settings' as const };
+  const fromEnv = envStaticBearer(env);
+  return fromEnv
+    ? { configured: true, createdAt: null, expiresAt: fromEnv.expiresAt, source: 'environment' as const }
+    : { configured: false, createdAt: null, expiresAt: null, source: null };
 }
