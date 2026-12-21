@@ -529,6 +529,7 @@ export async function buildApp(options: AppOptions) {
       remoteEnabled: remoteMcpEnabled(),
       projects: store.projects().map(project => ({ id: project.id, name: project.name })),
       workspaceRootIds: roots.ids,
+      workspaceAllPapers: roots.allPapers,
       workspaceRootsError: roots.error,
       edge: {
         origin,
@@ -559,13 +560,27 @@ export async function buildApp(options: AppOptions) {
         return reply.code(400).send({ error: error instanceof Error ? error.message : String(error) });
       }
     }
-    if (body.workspaceRootIds !== undefined) {
-      if (!Array.isArray(body.workspaceRootIds) || body.workspaceRootIds.some(id => typeof id !== 'string')) {
+    if (body.workspaceAllPapers !== undefined || body.workspaceRootIds !== undefined) {
+      if (body.workspaceAllPapers !== undefined && typeof body.workspaceAllPapers !== 'boolean') {
+        return reply.code(400).send({ error: 'Send workspaceAllPapers as true or false.' });
+      }
+      if (body.workspaceRootIds !== undefined
+        && (!Array.isArray(body.workspaceRootIds) || body.workspaceRootIds.some(id => typeof id !== 'string'))) {
         return reply.code(400).send({ error: 'Send workspaceRootIds as an array of paper project IDs.' });
       }
-      const resolved = resolveWorkspaceRootIds(body.workspaceRootIds, store.projects());
-      if (resolved.error) return reply.code(400).send({ error: resolved.error });
-      store.savePreference('mcp-workspace-roots', resolved.ids);
+      // All papers is the default; only an explicit subset restricts the
+      // session. An empty selection with no all-papers flag also means all.
+      const allPapers = body.workspaceAllPapers === true
+        || (body.workspaceAllPapers === undefined
+          && Array.isArray(body.workspaceRootIds) && body.workspaceRootIds.length === 0);
+      if (allPapers) {
+        store.savePreference('mcp-workspace-roots', { all: true });
+      } else {
+        const ids = Array.isArray(body.workspaceRootIds) ? body.workspaceRootIds : [];
+        const resolved = resolveWorkspaceRootIds({ all: false, ids }, store.projects());
+        if (resolved.error) return reply.code(400).send({ error: resolved.error });
+        store.savePreference('mcp-workspace-roots', { all: false, ids: resolved.ids });
+      }
     }
     syncEdgeLink();
     return mcpSettingsState();

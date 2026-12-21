@@ -2,6 +2,12 @@
 
 Notable changes to Papilot, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.18.0-beta.yu.11] - 2026-12-21
+
+### Changed
+
+- **Remote MCP reaches all papers by default**: Settings → MCP now has an All papers option, on by default, so an approved remote session can list and work on every paper without checking each one. The workspace-roots whitelist is an optional restriction — turn All papers off and check a subset to limit the session. Papers with unsafe folders (HOME, secret paths, macOS TCC folders) stay excluded.
+
 ## [0.18.0-beta.yu.10] - 2026-12-21
 
 ### Changed

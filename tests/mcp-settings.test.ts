@@ -69,7 +69,9 @@ test('switches default local on / remote off, and workspace roots bound the loca
   const initial = (await app.inject({ url: '/api/mcp-settings', headers: LOCAL })).json();
   assert.equal(initial.localEnabled, true);
   assert.equal(initial.remoteEnabled, false);
-  assert.deepEqual(initial.workspaceRootIds, []);
+  assert.equal(initial.workspaceAllPapers, true, 'all papers reachable by default');
+  assert.deepEqual(initial.workspaceRootIds, ['thesis'], 'unsafe HOME paper excluded from the default');
+  assert.match(initial.workspaceRootsError, /Excluded/);
   assert.equal(initial.edge.enrolled, false);
   assert.equal(initial.staticBearer.configured, false);
   assert.deepEqual(initial.endpoints, ['http://127.0.0.1:7274/mcp']);

@@ -129,7 +129,7 @@ const printIdentity = (identity: { deviceId: string; workstationId: string; edge
   console.log(identity.publicKeyBound
     ? 'Ed25519 public key bound at the Edge (self-claim).'
     : 'Ed25519 key kept locally; the Edge did not bind it (bearer identity only).');
-  console.log('Turn on Remote MCP in Papilot Settings and choose the workspace-root papers.');
+  console.log('Turn on Remote MCP in Papilot Settings (all papers are reachable by default; restrict there if wanted).');
 };
 
 async function main(argv: string[]) {

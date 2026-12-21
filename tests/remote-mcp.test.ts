@@ -10,7 +10,7 @@ import { StaticMcpBearerStore, authenticateStaticBearer, staticBearerStatus } fr
 import { RemoteMcpService, REMOTE_MCP_TOOLS, type SerialGit } from '../src/server/remote-mcp.ts';
 
 // herdr-mcp authorization: one static bearer for this computer, no per-paper
-// tokens and no all-papers scope. Sessions are bounded by workspace roots.
+// tokens; sessions are bounded by workspace roots (all papers by default).
 const tempData = () => fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-remote-mcp-'));
 
 test('the single static bearer rotates, expires and revokes', () => {
@@ -82,7 +82,7 @@ test('the MCP protocol initializes, lists tools and bounds sessions to workspace
   const failed = await service.handle(session, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'compile', arguments: { projectId: 'paper-2' } } });
   assert.equal((failed.body as any).result.isError, true);
   assert.match((failed.body as any).result.content[0].text, /limited to the configured workspace roots/);
-  // An empty workspace-root list reaches nothing; it never widens.
+  // An explicit empty subset reaches nothing.
   assert.deepEqual(await service.call(sessionFor([]), 'project_list', {}), []);
   const malformed = await service.handle(session, { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'source_write', arguments: { projectId: 'paper-1', file: 'main.tex', text: 'x', revision: 'not-a-hash', id: 'edit-1' } } });
   assert.match((malformed.body as any).result.content[0].text, /revision/);

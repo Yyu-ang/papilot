@@ -58,10 +58,10 @@ async function fixture() {
 test('workspace tools serve the workspace-root paper and stay inside its folder', async t => {
   const fx = await fixture();
   t.after(() => fx.app.close());
-  // Remote off, then on without roots: nothing is reachable.
+  // Remote off refuses; on with nothing checked reaches all papers by default.
   assert.equal((await fx.call('inspect', {})).statusCode, 403);
   await fx.post('/api/mcp-settings', { remoteEnabled: true });
-  assert.equal((await fx.call('inspect', {})).json().result.isError, true, 'empty workspace roots reach no paper');
+  assert.equal((await fx.call('inspect', {})).json().result.isError, false, 'all papers reachable by default');
   await fx.post('/api/mcp-settings', { workspaceRootIds: ['thesis'] });
   assert.equal((await fx.call('inspect', {}, LAN)).statusCode, 401, 'forwarded requests get no loopback_open');
   const tools = (await fx.app.inject({
@@ -136,7 +136,11 @@ test('workspace root validation follows the herdr-mcp rules and fails closed', (
     'TCC folders are a macOS rule; Windows papers may live in Documents');
   // One bad entry fails the whole list closed; empty stays empty.
   const projects = [{ id: 'a', name: 'A', path: paper }, { id: 'b', name: 'B', path: home }];
-  assert.deepEqual(resolveWorkspaceRootIds([], projects, { home }), { ids: [], error: null });
+  const all = resolveWorkspaceRootIds([], projects, { home });
+  assert.equal(all.allPapers, true, 'empty selection means all papers');
+  assert.deepEqual(all.ids, ['a'], 'unsafe folders excluded from the default');
+  assert.match(all.error ?? '', /Excluded/);
+  assert.deepEqual(resolveWorkspaceRootIds({ all: false, ids: [] }, projects, { home }).ids, [], 'explicit empty subset reaches nothing');
   assert.deepEqual(resolveWorkspaceRootIds(['a'], projects, { home, platform: 'linux' }).ids, ['a']);
   const mixed = resolveWorkspaceRootIds(['a', 'b'], projects, { home, platform: 'linux' });
   assert.deepEqual(mixed.ids, []);

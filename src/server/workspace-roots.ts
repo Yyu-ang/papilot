@@ -2,10 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-// workspace_roots, following whshang/herdr-mcp: the owner explicitly lists the
-// folders a remote session may reach (here: paper project IDs whose folders
-// are the roots). An empty list is an empty topology — it never falls back to
-// the working directory or HOME. Any invalid entry fails the whole list
+// workspace_roots, following whshang/herdr-mcp: the folders a remote session
+// may reach (here: paper project IDs whose folders are the roots). The
+// whitelist is an optional restriction: by default every paper is a root
+// ("all papers"), and only an explicit subset selection limits the session.
+// It never falls back to the working directory or HOME. In subset mode any
+// invalid entry fails the whole list
 // closed: HOME itself or an ancestor of HOME, secret/credential path
 // components, macOS TCC-protected folders (~/Documents, ~/Desktop,
 // ~/Downloads), relative paths, `..` segments and missing directories are all
@@ -79,30 +81,59 @@ export function validateWorkspaceRoot(raw: string, options: WorkspaceRootOptions
 
 export interface WorkspaceRootProject { id: string; name: string; path: string }
 
+export interface WorkspaceRootsResolution { ids: string[]; error: string | null; allPapers: boolean }
+
 /**
- * Resolves configured workspace-root project IDs to the IDs a session may
- * reach. Unknown IDs and invalid folders fail the whole list closed (an
- * empty result), matching herdr-mcp: one bad entry never silently widens or
- * partially applies the whitelist.
+ * Resolves the configured workspace roots to the paper IDs a session may
+ * reach. Unset, an empty legacy list, or `{ all: true }` means all papers
+ * (the default): every paper whose folder passes validation is a root, and
+ * papers with unsafe folders are excluded with a warning rather than
+ * emptying the whole list. A non-empty legacy array or
+ * `{ all: false, ids }` is an explicit subset restriction, matching
+ * herdr-mcp: unknown IDs and invalid folders fail the whole list closed.
  */
 export function resolveWorkspaceRootIds(
   configured: unknown,
   projects: WorkspaceRootProject[],
   options: WorkspaceRootOptions = {},
-): { ids: string[]; error: string | null } {
-  if (!Array.isArray(configured) || configured.length === 0) return { ids: [], error: null };
+): WorkspaceRootsResolution {
+  const subset = Array.isArray(configured)
+    ? (configured.length ? configured : null)
+    : (configured && typeof configured === 'object' && (configured as { all?: unknown }).all === false
+      ? ((configured as { ids?: unknown }).ids ?? [])
+      : null);
+  if (subset === null) {
+    const ids: string[] = [];
+    const excluded: string[] = [];
+    for (const project of projects) {
+      try {
+        validateWorkspaceRoot(project.path, options);
+        ids.push(project.id);
+      } catch {
+        excluded.push(project.name);
+      }
+    }
+    return {
+      ids,
+      allPapers: true,
+      error: excluded.length
+        ? `Excluded from all-papers workspace roots (unsafe folder): ${excluded.join(', ')}.`
+        : null,
+    };
+  }
+  if (!Array.isArray(subset)) return { ids: [], error: 'Workspace roots must be paper project IDs.', allPapers: false };
   const byId = new Map(projects.map(project => [project.id, project]));
   const ids: string[] = [];
-  for (const entry of configured) {
-    if (typeof entry !== 'string' || !entry) return { ids: [], error: 'Workspace roots must be paper project IDs.' };
+  for (const entry of subset) {
+    if (typeof entry !== 'string' || !entry) return { ids: [], error: 'Workspace roots must be paper project IDs.', allPapers: false };
     const project = byId.get(entry);
-    if (!project) return { ids: [], error: `Workspace root '${entry}' is not a paper in Papilot.` };
+    if (!project) return { ids: [], error: `Workspace root '${entry}' is not a paper in Papilot.`, allPapers: false };
     try {
       validateWorkspaceRoot(project.path, options);
     } catch (error) {
-      return { ids: [], error: error instanceof Error ? error.message : String(error) };
+      return { ids: [], error: error instanceof Error ? error.message : String(error), allPapers: false };
     }
     if (!ids.includes(entry)) ids.push(entry);
   }
-  return { ids, error: null };
+  return { ids, error: null, allPapers: false };
 }

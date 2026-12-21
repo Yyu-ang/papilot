@@ -9,6 +9,7 @@ interface McpSettingsState {
   remoteEnabled: boolean;
   projects: { id: string; name: string }[];
   workspaceRootIds: string[];
+  workspaceAllPapers: boolean;
   workspaceRootsError: string | null;
   edge: {
     origin: string;
@@ -95,7 +96,7 @@ export function McpSettings({ api }: { api: ConnectApi }) {
     const workspaceRootIds = checked
       ? [...state.workspaceRootIds, projectId]
       : state.workspaceRootIds.filter(id => id !== projectId);
-    void act(() => api<McpSettingsState>('/mcp-settings', { workspaceRootIds }));
+    void act(() => api<McpSettingsState>('/mcp-settings', { workspaceAllPapers: false, workspaceRootIds }));
   };
 
   return <div className="settings-page mcp-settings">
@@ -138,14 +139,24 @@ export function McpSettings({ api }: { api: ConnectApi }) {
       <div className="settings-card">
         <div className="settings-row">
           <div className="settings-text">
-            <p>{t('The papers a remote session may reach. Nothing is reachable until you check a paper here; there is no all-papers option.')}</p>
+            <p>{t('The papers a remote session may reach. All papers are reachable by default; turn that off and check a subset to restrict the session.')}</p>
             {state.workspaceRootsError && <p className="settings-warning" role="alert">{state.workspaceRootsError}</p>}
           </div>
+        </div>
+        <div className="settings-row settings-choice">
+          <div className="settings-text"><span className="settings-name">{t('All papers')}</span></div>
+          <input type="checkbox" className="switch" role="switch" aria-label={t('All papers')}
+            checked={state.workspaceAllPapers} disabled={busy}
+            onChange={event => void act(() => api<McpSettingsState>('/mcp-settings',
+              event.target.checked
+                ? { workspaceAllPapers: true }
+                : { workspaceAllPapers: false, workspaceRootIds: [] }))}/>
         </div>
         {state.projects.map(project => <div key={project.id} className="settings-row settings-choice">
           <div className="settings-text"><span className="settings-name">{project.name}</span></div>
           <input type="checkbox" className="switch" role="switch" aria-label={project.name}
-            checked={state.workspaceRootIds.includes(project.id)} disabled={busy}
+            checked={state.workspaceAllPapers || state.workspaceRootIds.includes(project.id)}
+            disabled={busy || state.workspaceAllPapers}
             onChange={event => toggleRoot(project.id, event.target.checked)}/>
         </div>)}
       </div>

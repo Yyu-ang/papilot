@@ -119,3 +119,28 @@ test('the Connect tunnel exposes no OAuth routes', () => {
   assert.equal(isPublicTunnelRoute('GET', '/.well-known/oauth-protected-resource'), false);
   assert.equal(isPublicTunnelRoute('POST', '/api/tasks'), false);
 });
+
+test('all papers are reachable by default; an explicit subset restricts the session', async t => {
+  const { app, store, call } = await fixture();
+  t.after(() => app.close());
+  const listedIds = async () => {
+    const listed = (await call(null, 'project_list', {})).json().result;
+    assert.equal(listed.isError, false);
+    return JSON.parse(listed.content[0].text).map((paper: { id: string }) => paper.id);
+  };
+  // Nothing checked (unset, then the legacy empty list) reaches every paper.
+  store.savePreference('mcp-workspace-roots', undefined);
+  assert.deepEqual(await listedIds(), ['thesis', 'grant']);
+  store.savePreference('mcp-workspace-roots', []);
+  assert.deepEqual(await listedIds(), ['thesis', 'grant']);
+  store.savePreference('mcp-workspace-roots', { all: true });
+  assert.deepEqual(await listedIds(), ['thesis', 'grant']);
+  // Checking a subset is the restriction.
+  store.savePreference('mcp-workspace-roots', { all: false, ids: ['grant'] });
+  assert.deepEqual(await listedIds(), ['grant']);
+  const other = (await call(null, 'compile', { projectId: 'thesis' })).json().result;
+  assert.equal(other.isError, true);
+  // Reading a paper outside the subset is refused; inside it works.
+  const inside = (await call(null, 'fs_list', { projectId: 'grant', path: '.' })).json().result;
+  assert.equal(inside.isError, false);
+});
