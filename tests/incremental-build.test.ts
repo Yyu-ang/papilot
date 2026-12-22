@@ -267,7 +267,7 @@ test('chapter comparisons reuse yesterday’s exact seed without compiling the f
   }
 });
 
-for (const entry of ['task', 'uncommitted']) test(`${entry} full comparisons ${entry === 'task' ? 'pin both dates across midnight' : 'share the ordinary preview cache'} without replacing ordinary preview caches`, { skip: !tex && 'needs latexmk and pdflatex', timeout: 180000 }, async t => {
+for (const entry of ['task', 'uncommitted']) test(`${entry} full comparisons pin both dates across midnight without replacing ordinary preview caches`, { skip: !tex && 'needs latexmk and pdflatex', timeout: 180000 }, async t => {
   const f = fixture(), epoch = process.env.SOURCE_DATE_EPOCH;
   delete process.env.SOURCE_DATE_EPOCH;
   t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 10, 6, 12) });
@@ -286,15 +286,14 @@ for (const entry of ['task', 'uncommitted']) test(`${entry} full comparisons ${e
     app = entry === 'task' ? new App(f.root) : undefined;
     const task = app?.tasks.create('dates');
     fs.writeFileSync(path.join(task?.worktree ?? f.root, 'main.tex'), paper('Revised wording. Date: \\today.'));
-    const compile = Builder.prototype.build, dates: string[] = [], completed: BuildInfo[] = [], requested: { tree: string; dated: boolean }[] = [];
+    const compile = Builder.prototype.build, dates: string[] = [], completed: BuildInfo[] = [];
     t.mock.method(Builder.prototype, 'build', function (this: Builder, ...args: Parameters<Builder['build']>) {
       const date = args[3]?.date;
-      requested.push({ tree: args[0], dated: Boolean(date) });
       if (date) {
         dates.push(date.SOURCE_DATE_EPOCH);
         if (dates.length === 1) t.mock.timers.setTime(new Date(2026, 10, 8, 0, 1).getTime());
       }
-      return compile.apply(this, args).then(built => { completed.push(built); return built; });
+      return compile.apply(this, args).then(built => { if (date) completed.push(built); return built; });
     });
     if (app && task) {
       const job = app.publisher.submit(task.name, undefined, true);
@@ -308,21 +307,11 @@ for (const entry of ['task', 'uncommitted']) test(`${entry} full comparisons ${e
       const state = await changes.state('paper', f.root, 'csrf');
       assert.equal(state.state, 'reviewing', JSON.stringify(state.job));
     }
-    if (entry === 'task') {
-      assert.ok(dates.length >= 2);
-      assert.equal(new Set(dates).size, 1, 'Baseline, revision and any variants share one date');
-      assert.ok(completed.length >= 2);
-      for (const built of completed) {
-        assert.match(pdfText(built.pdf), /November 7, 2026/);
-      }
-    } else {
-      // The uncommitted comparison pins no date: its baseline is the
-      // ordinary preview build itself, reused across days instead of
-      // compiling the same tree again under a dated key.
-      assert.ok(requested.length >= 2);
-      assert.ok(requested.every(request => !request.dated), 'No comparison build carries a date');
-      assert.ok(completed.some(built => built.key === preview.key), 'The baseline reuses the preview cache');
-      assert.match(pdfText(completed.find(built => built.key === preview.key)!.pdf), /November 6, 2026/);
+    assert.ok(dates.length >= 2);
+    assert.equal(new Set(dates).size, 1, 'Baseline, revision and any variants share one date');
+    assert.ok(completed.length >= 2);
+    for (const built of completed) {
+      assert.match(pdfText(built.pdf), /November 7, 2026/);
     }
     assert.equal((await builder.build(before)).key, preview.key, 'The ordinary preview remains cached across days');
   } finally {

@@ -25,7 +25,7 @@ import { parseLatexRepair } from './latex-repair.ts';
 import { MEMORY_PATHS } from './memory.ts';
 import { MARKDOWN_FILE } from './documents.ts';
 import { followLines, sourceExcerpt, type LineOp, type Located } from './note-location.ts';
-import { watchManuscript, type ManuscriptWatch } from './manuscript-watch.ts';
+import { WATCH_MAX_WAIT_MS, watchManuscript, type ManuscriptWatch } from './manuscript-watch.ts';
 // Where a note comes from in the source, worked out in the PDF reader's worker.
 export { anchor, followLines, parseSynctex, settleLines, sourceExcerpt, type Anchor } from './note-location.ts';
 
@@ -955,6 +955,11 @@ interface Build {
 
 
 
+interface WatchEntry {
+  root: string; dirty: boolean; dirtyAt: number; generation: number; lastSnapshot: number;
+  healthy: boolean; retryAt: number; closed: boolean; pendingTree?: string; watch?: ManuscriptWatch;
+}
+
 export class Manuscripts extends EventEmitter {
   private reviewSnapshots = new ReviewSnapshots();
   // Notes are located and placed on PDFs off the event loop.
@@ -987,25 +992,67 @@ export class Manuscripts extends EventEmitter {
   private speculation = new Map<string, AbortController>();
   // Papers watched for edits made outside Papilot, by paper/session id.
   // `dirty` means the watcher saw a change no snapshot has taken in yet;
-  // `lastSnapshot` bounds how long a clean watcher lets a state read skip
-  // its working-tree snapshot before one runs anyway as a fallback.
-  private watchers = new Map<string, { root: string; dirty: boolean; generation: number; lastSnapshot: number; healthy: boolean; watch?: ManuscriptWatch }>();
+  // `dirtyAt` is the first event of that burst, matching the debounce's
+  // maxWait; `lastSnapshot` bounds how long a clean watcher lets a state
+  // read skip its working-tree snapshot before one runs as a fallback.
+  private watchers = new Map<string, WatchEntry>();
   private watchOptions: { debounceMs?: number; maxWaitMs?: number };
   private snapshotFallbackMs: number;
+  private watchSettleMs: number;
   private watchingEnabled: boolean;
   // Every open event stream listens for builds.
   constructor(options: { watchDebounceMs?: number; watchMaxWaitMs?: number; snapshotFallbackMs?: number; watch?: boolean } = {}) {
     super(); this.setMaxListeners(0);
     this.watchOptions = { debounceMs: options.watchDebounceMs, maxWaitMs: options.watchMaxWaitMs };
     this.snapshotFallbackMs = options.snapshotFallbackMs ?? 30_000;
+    this.watchSettleMs = (options.watchMaxWaitMs ?? WATCH_MAX_WAIT_MS) + 1000;
     this.watchingEnabled = options.watch !== false;
+  }
+  // Move an accessed paper to the end so eviction drops the least recently
+  // used session, not merely the one inserted first.
+  private touchWatch(projectId: string, entry: WatchEntry) {
+    this.watchers.delete(projectId);
+    this.watchers.set(projectId, entry);
+  }
+  private watchActive(projectId: string, entry: WatchEntry) {
+    return !entry.closed && this.watchers.get(projectId) === entry;
+  }
+  private openWatch(projectId: string, entry: WatchEntry) {
+    if (!this.watchingEnabled) return;
+    const root = entry.root;
+    entry.healthy = true;
+    try {
+      entry.watch = watchManuscript(root,
+        () => {
+          if (!this.watchActive(projectId, entry)) return;
+          entry.pendingTree = undefined;
+          if (!entry.dirty) entry.dirtyAt = Date.now();
+          entry.dirty = true; entry.generation++;
+        },
+        () => {
+          if (!this.watchActive(projectId, entry)) return;
+          void this.refresh(projectId, root).catch(() => undefined);
+        },
+        () => {
+          if (!this.watchActive(projectId, entry)) return;
+          entry.healthy = false; entry.retryAt = Date.now() + this.snapshotFallbackMs;
+          const watch = entry.watch; entry.watch = undefined;
+          if (watch) void watch.close().catch(() => undefined);
+        },
+        this.watchOptions);
+    } catch {
+      entry.watch = undefined; entry.healthy = false; entry.retryAt = Date.now() + this.snapshotFallbackMs;
+    }
   }
   private ensureWatch(projectId: string, root: string) {
     const existing = this.watchers.get(projectId);
-    if (existing?.root === root) return existing;
-    if (existing?.watch) void existing.watch.close().catch(() => undefined);
-    const entry: { root: string; dirty: boolean; generation: number; lastSnapshot: number; healthy: boolean; watch?: ManuscriptWatch } =
-      { root, dirty: false, generation: 0, lastSnapshot: 0, healthy: this.watchingEnabled };
+    if (existing && !existing.closed && existing.root === root) {
+      this.touchWatch(projectId, existing);
+      if (this.watchingEnabled && !existing.healthy && !existing.watch && Date.now() >= existing.retryAt) this.openWatch(projectId, existing);
+      return existing;
+    }
+    if (existing) this.closeWatch(projectId);
+    const entry: WatchEntry = { root, dirty: false, dirtyAt: 0, generation: 0, lastSnapshot: 0, healthy: this.watchingEnabled, retryAt: 0, closed: false };
     this.watchers.set(projectId, entry);
     // Import probes and document sessions come and go; bound the watchers
     // to the papers most recently looked at. An evicted paper falls back
@@ -1015,21 +1062,16 @@ export class Manuscripts extends EventEmitter {
       if (oldest === projectId) break;
       this.closeWatch(oldest);
     }
-    if (this.watchingEnabled) {
-      try {
-        entry.watch = watchManuscript(root,
-          () => { entry.dirty = true; entry.generation++; },
-          () => { void this.refresh(projectId, root).catch(() => undefined); },
-          () => { entry.healthy = false; },
-          this.watchOptions);
-      } catch { entry.healthy = false; }
-    }
+    this.openWatch(projectId, entry);
     return entry;
   }
   private closeWatch(projectId: string) {
     const entry = this.watchers.get(projectId);
     this.watchers.delete(projectId);
-    if (entry?.watch) void entry.watch.close().catch(() => undefined);
+    if (!entry) return;
+    entry.closed = true;
+    const watch = entry.watch; entry.watch = undefined;
+    if (watch) void watch.close().catch(() => undefined);
   }
   // A snapshot that also settles the watcher: edits the watcher reported
   // before it started are in the tree, so the paper is clean until the
@@ -1037,7 +1079,7 @@ export class Manuscripts extends EventEmitter {
   private async snapshotTree(projectId: string, root: string) {
     const entry = this.watchers.get(projectId), generation = entry?.generation;
     const tree = await this.snapshot(root);
-    if (entry && entry.generation === generation) { entry.dirty = false; entry.lastSnapshot = Date.now(); }
+    if (entry && !entry.closed && entry.generation === generation) { entry.dirty = false; entry.dirtyAt = 0; entry.pendingTree = undefined; entry.lastSnapshot = Date.now(); }
     return tree;
   }
   private sessions = new Map<string, { projectId: string; document: string }>();
@@ -1257,9 +1299,9 @@ export class Manuscripts extends EventEmitter {
   }
 
   async state(projectId: string, root: string, rebuild = false): Promise<{ git: GitStatus; build: ManuscriptBuild }> {
-    const current = this.builds.get(projectId), building = current?.status === 'building';
+    const current = this.builds.get(projectId), wasBuilding = current?.status === 'building';
     this.viewed.set(projectId, Date.now());
-    if (building) void engine().then(({ reprioritize }) => reprioritize()).catch(() => undefined);
+    if (wasBuilding) void engine().then(({ reprioritize }) => reprioritize()).catch(() => undefined);
     if (current?.previewOnly) {
       const matches = current.previewOnly();
       const error = rebuild || !matches ? 'Install Git to compile changes to the example paper.' : undefined;
@@ -1267,40 +1309,58 @@ export class Manuscripts extends EventEmitter {
         build: { status: error ? 'failed' : 'ready', key: current.key, pages: current.pages, builtAt: current.builtAt, current: matches, error } };
     }
     // Polling an in-flight build needs its status, not another source snapshot.
-    // Once it finishes, the next read checks for edits made during compilation.
-    // Between builds the paper's watcher reports outside edits and starts
-    // their compile itself, so a clean watcher lets this read reuse the
-    // build's tree instead of snapshotting the whole working tree on every
-    // poll; a snapshot still runs when the watcher is dirty or unhealthy,
-    // and at least every snapshotFallbackMs in case an event was missed.
+    // Watched edits arrive after the debounce and supersede the build; snapshot
+    // polling below remains for an unavailable watcher and as a bounded check
+    // for missed events. Between builds a clean watcher lets this read reuse
+    // the build's tree instead of snapshotting the whole working tree on every
+    // poll, while a dirty one waits for its debounce instead of bypassing it.
     const watch = this.ensureWatch(projectId, root);
-    let tree = building ? current.tree
-      : !rebuild && current && watch.healthy && !watch.dirty && Date.now() - watch.lastSnapshot < this.snapshotFallbackMs ? current.tree
-      : await this.snapshotTree(projectId, root);
+    const now = Date.now();
+    let tree: string, deferred = false;
+    if (wasBuilding && current) {
+      const check = !watch.healthy || (!watch.dirty && now - watch.lastSnapshot >= this.snapshotFallbackMs);
+      tree = check ? await this.snapshotTree(projectId, root) : current.tree;
+    } else if (!rebuild && current && watch.healthy && watch.dirty && now - watch.dirtyAt < this.watchSettleMs) {
+      // An edit burst is still inside its debounce: observe the current tree
+      // for this read, but leave starting the compile to the watcher timer.
+      if (watch.pendingTree === undefined) watch.pendingTree = await this.snapshot(root);
+      tree = watch.pendingTree;
+      deferred = true;
+    } else if (!rebuild && current && watch.healthy && !watch.dirty && now - watch.lastSnapshot < this.snapshotFallbackMs) {
+      tree = current.tree;
+    } else {
+      tree = await this.snapshotTree(projectId, root);
+    }
+    const building = this.builds.get(projectId)?.status === 'building';
     const status = await this.gitStatus(root, building, building ? undefined : tree);
     let build = this.builds.get(projectId);
-    if (building && build?.status !== 'building') {
+    if (wasBuilding && build?.status !== 'building') {
       // The in-flight build settled while this poll waited on gitStatus;
       // inspect the working tree now instead of reporting the old build as current.
       tree = await this.snapshotTree(projectId, root);
       build = this.builds.get(projectId);
     }
-    if (!build || (build.status !== 'building' && (build.tree !== tree || rebuild))) build = this.start(projectId, root, tree, build, rebuild);
+    // A deferred burst reports a pending compile without starting it early,
+    // keeping the old PDF addressable while the observed tree is exposed.
+    const pending = Boolean(build && deferred && build.tree !== tree && build.status !== 'building');
+    if (!build || (!pending && (build.tree !== tree || (build.status !== 'building' && rebuild)))) build = this.start(projectId, root, tree, build, rebuild);
     const { status: state, key, pages, builtAt, failedAt, error, failureId } = build, document = key ? this.documentOf(projectId, key) : undefined;
-    return { git: status, build: { status: state, key, ...(document ? { document } : {}), pages, builtAt, failedAt, error, failureId, tree: build.tree, current: build.tree === tree && state === 'ready', problems: build.problems && countProblems(build.problems), ...(state === 'building' && build.progress ? { progress: build.progress } : {}) } };
+    return { git: status, build: { status: pending ? 'building' : state, key, ...(document ? { document } : {}), pages, builtAt, failedAt, error, failureId, tree: pending ? tree : build.tree, current: !pending && build.tree === tree && state === 'ready' && !(watch.healthy && watch.dirty), problems: build.problems && countProblems(build.problems), ...(!pending && state === 'building' && build.progress ? { progress: build.progress } : {}) } };
   }
-
   /** Compiles the working tree if it changed, without waiting for anyone to
    *  look: after a commit, an applied task or a Git action, the PDF is on its
    *  way before the manuscript is opened. */
   async refresh(projectId: string, root: string) {
     this.statuses.delete(root);
-    this.ensureWatch(projectId, root);
+    const watch = this.ensureWatch(projectId, root);
     const tree = await this.snapshotTree(projectId, root), build = this.builds.get(projectId);
+    // The project may have been forgotten or its watcher replaced while the
+    // snapshot ran; do not revive it for a stale callback.
+    if (!this.watchActive(projectId, watch)) return;
     // Latest wins: an edit that lands mid-compile supersedes the running
     // build instead of queueing behind it, so a burst of saves compiles
     // only the newest tree. The superseded build keeps its PDF on screen
-    // through `previous`, and its cancellation leaves no cache folder.
+    // through previous, and its cancellation leaves no cache folder.
     if (!build || build.tree !== tree) this.start(projectId, root, tree, build);
   }
 
@@ -1309,12 +1369,11 @@ export class Manuscripts extends EventEmitter {
    *  recognizes the build of its write by this tree. */
   async written(projectId: string, root: string) {
     this.statuses.delete(root);
-    this.ensureWatch(projectId, root);
+    const watch = this.ensureWatch(projectId, root);
     const tree = await this.snapshotTree(projectId, root), build = this.builds.get(projectId);
-    if (!build || build.tree !== tree) this.start(projectId, root, tree, build);
+    if (this.watchActive(projectId, watch) && (!build || build.tree !== tree)) this.start(projectId, root, tree, build);
     return tree;
   }
-
   /** Compiles in the background what the manuscript will be once the given
    *  files are written into the working tree, such as a reviewed task that is
    *  about to be applied. When that happens, the build of the working tree is

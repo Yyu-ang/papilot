@@ -3,13 +3,14 @@
 Notable changes to Papilot, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
 ### Added
 
 - Read LaTeX papers as a single reflowed HTML column with the new **HTML** manuscript mode, made for phones: adjustable text size, MathML formulas, sideways-scrolling wide equations and tables, and tap-to-enlarge figures. The host converts the source in the background with latexml-oxide and caches the result per source revision; Papilot Desktop bundles the pinned converter on supported platforms so HTML reading works out of the box, while other hosts install it so `latexml_oxide` is on PATH or set `PAPILOT_LATEXML_OXIDE`. Annotate and review agent changes right in the HTML view: notes are shared with the PDF, word selections highlight the marked words in both views, and passages the converter does not stamp with source lines (such as bibliography entries) anchor approximately by quote instead. Chinese stored arguments such as `\abstracttitle{摘要}` no longer render as Latin-1 mojibake when the converter raw-loads a local ctex.
 
 ### Changed
 
-- The manuscript preview now watches the paper for edits made in other editors and compiles them after a short debounce, instead of snapshotting the whole working tree on every poll; polling remains as a fallback. An edit that lands while a compile is running supersedes it, and the uncommitted-changes comparison reuses the preview's cached builds instead of compiling the same sources again under a dated cache key.
+- The manuscript preview watches the paper for edits made in other editors when the platform watcher is available and falls back to snapshot polling otherwise. Watched edits compile after a short debounce with a bounded maximum wait; a compile still running for an older tree is superseded when a newer tree is detected. The uncommitted-changes comparison pins one build date for both sides and reuses its dated builds on the same day, so date-dependent commands do not create false PDF differences; ordinary preview caches keep their existing undated keys.
 - Refined chat quote bubbles, the composer quote shelf, the frosted selection capsule, theme-aware chat highlights, and New Task PDF annotation cards across light, dark OLED, and mobile layouts; chat quotes without inline comments can now be sent directly with a main composer reply or skill. ([#516](https://github.com/PapilotAI/papilot/pull/516))
 
 ## [0.18.0] - 2026-12-17
