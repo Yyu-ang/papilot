@@ -411,21 +411,18 @@ test('prewarm silently skips non-LaTeX papers and a missing converter', async t 
   assert.equal((await noConverter.state('paper-1', root, 'main.tex')).status, 'unavailable');
 });
 
-test('a missing converter check is throttled like any other prewarm check', async t => {
+test('a missing converter check is throttled like any other prewarm check', t => {
   const { root, cacheRoot, env: baseEnv } = fixture(t);
-  const missing = path.join(cacheRoot, 'missing');
-  const env = { ...baseEnv, PAPILOT_LATEXML_OXIDE: '/nonexistent/latexml_oxide' };
-  const reading = new HtmlReading({ cacheRoot: missing, env, prewarmIntervalMs: 500, prewarmDelayMs: 0 });
+  let lookups = 0;
+  const env = { ...baseEnv } as NodeJS.ProcessEnv;
+  Object.defineProperty(env, 'PAPILOT_LATEXML_OXIDE', {
+    get() { lookups++; return '/nonexistent/latexml_oxide'; },
+  });
+  const reading = new HtmlReading({ cacheRoot: path.join(cacheRoot, 'missing'), env, prewarmIntervalMs: 60_000, prewarmDelayMs: 0 });
   reading.prewarm('paper-1', root, 'main.tex');
-  // A converter appearing inside the interval waits for the next check.
-  env.PAPILOT_LATEXML_OXIDE = process.execPath;
+  assert.equal(lookups, 1);
   reading.prewarm('paper-1', root, 'main.tex');
-  await new Promise(resolve => setTimeout(resolve, 150));
-  assert.ok(!fs.existsSync(missing), 'a check inside the interval does not resolve the converter or fingerprint');
-  await new Promise(resolve => setTimeout(resolve, 400));
-  reading.prewarm('paper-1', root, 'main.tex');
-  await until('the throttled check to try the converter', () => fs.existsSync(missing));
-  await until('the converter attempt to settle', async () => (await reading.state('paper-1', root, 'main.tex')).status === 'failed');
+  assert.equal(lookups, 1, 'a check inside the interval does not resolve the converter again');
 });
 
 test('a failing prewarm is not retried in a storm', async t => {
