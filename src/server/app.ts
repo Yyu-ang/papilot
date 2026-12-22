@@ -932,9 +932,13 @@ export async function buildApp(options: AppOptions) {
     // the next poll after its PDF settles; prewarm throttles its checks,
     // skips non-LaTeX papers and a missing converter silently, and never
     // holds up this response. Task sessions read their own copies and do
-    // not prewarm the paper.
-    if (session === id && state.build.status !== 'building')
-      htmlReading.prewarm(id, root, scopeDocument.document);
+    // not prewarm the paper. A paper opened on an explicit document is still
+    // the paper's manuscript, so it prewarms that document too. When the
+    // paper's build starts while a prewarm waits in line, prewarm checks
+    // again before it converts.
+    const busy = () => manuscripts.busyForProject(id);
+    if (state.build.status !== 'building')
+      htmlReading.prewarm(id, root, scopeDocument.document, () => !busy());
     const paperNote = (note: Annotation) => !note.taskId && includes(note);
     const notes = store.annotations(id).filter(paperNote);
     const placed = await manuscripts.reanchor(session, root, notes).catch(() => notes);

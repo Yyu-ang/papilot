@@ -14,8 +14,8 @@ import { annotateHtmlAnchors, buildHtmlSourceIndex, type HtmlSourceIndex } from 
 // sources; the state route starts it when needed and reports progress,
 // while the content and asset routes serve one finished conversion by key.
 // Opening a paper also prewarms the conversion in the background (see
-// prewarm), so switching to HTML reading usually finds it already done
-// instead of waiting for the converter then.
+// prewarm): it starts after the PDF build is no longer running, so switching
+// to HTML reading may find it ready instead of waiting for the converter then.
 
 const TIMEOUT_MS = 600_000;
 // A failed conversion is not retried on every poll; after this long the
@@ -299,7 +299,7 @@ export class HtmlReading {
   private readonly prewarmChecks = new Map<string, number>();
   private readonly prewarmIntervalMs: number;
   private readonly prewarmReadyAt: number;
-  private readonly prewarmQueue: { slot: string; projectId: string; root: string; document: string }[] = [];
+  private readonly prewarmQueue: { slot: string; projectId: string; root: string; document: string; canStart?: () => boolean }[] = [];
   private prewarmRunning = false;
 
   constructor(options: { cacheRoot?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; converter?: Converter; prewarmIntervalMs?: number; prewarmDelayMs?: number } = {}) {
@@ -312,7 +312,7 @@ export class HtmlReading {
   }
 
   /** Starts converting the paper's current sources in the background, so
-   *  HTML reading is ready when the reader switches to it instead of
+   *  HTML reading may be ready when the reader switches to it instead of
    *  starting the converter then. Fire-and-forget and silent: a paper that
    *  is not LaTeX, a missing converter, and a recent failure (state()'s
    *  retry window) all skip without a word, because nobody asked for HTML
@@ -321,43 +321,55 @@ export class HtmlReading {
    *  the one-job-per-paper dedup, and the failure window with a reader who
    *  switches mid-conversion. Checks are throttled per paper; the caller
    *  decides when prewarming is welcome at all (the manuscript route waits
-   *  until the PDF build is not running, so the converter never competes
-   *  with it). */
-  prewarm(projectId: string, root: string, document: string | undefined): void {
+   *  until the PDF build is not running, so prewarm does not start beside
+   *  it). Prewarming is serialized server-wide and checked again when its
+   *  turn comes, so a paper whose PDF build started while it waited is
+   *  skipped rather than converted beside the build; after the startup
+   *  delay and while a paper is queued, further polls add no work. */
+  prewarm(projectId: string, root: string, document: string | undefined, canStart?: () => boolean): void {
     // Best-effort background work: a surprise here must never break the
     // manuscript response that triggered it.
-    try { this.prewarmChecked(projectId, root, document); } catch { /* the reader path reports real problems */ }
+    try { this.prewarmChecked(projectId, root, document, canStart); } catch { /* the reader path reports real problems */ }
   }
 
-  private prewarmChecked(projectId: string, root: string, document: string | undefined): void {
+  private prewarmChecked(projectId: string, root: string, document: string | undefined, canStart?: () => boolean): void {
     if (!document || documentFormat(root, document) !== 'latex') return;
+    if (canStart && !canStart()) return;
     const slot = `${projectId}\0${document}`;
     const now = Date.now();
     if (now - (this.prewarmChecks.get(slot) ?? -Infinity) < this.prewarmIntervalMs) return;
-    this.prewarmChecks.set(slot, now);
-    if (this.prewarmChecks.size > 64)
-      for (const [key, at] of this.prewarmChecks) if (now - at >= this.prewarmIntervalMs) this.prewarmChecks.delete(key);
     // Resolve before state() so a missing converter skips the source
     // fingerprint too; a converter installed meanwhile is picked up by
     // the next check.
     if (!this.converterOverride && 'error' in resolveConverter(this.env)) return;
+    this.prewarmChecks.set(slot, now);
+    if (this.prewarmChecks.size > 64)
+      for (const [key, at] of this.prewarmChecks) if (now - at >= this.prewarmIntervalMs) this.prewarmChecks.delete(key);
     // One prewarm at a time, server-wide: papers opened together queue
     // instead of each starting a converter (and a fingerprint) at once.
-    // A paper already queued keeps its place with the newest root.
+    // A paper already queued keeps its place with the newest root and
+    // condition, and while it waits no interval has to expire for it.
     const queued = this.prewarmQueue.find(entry => entry.slot === slot);
-    if (queued) { queued.root = root; return; }
-    this.prewarmQueue.push({ slot, projectId, root, document });
+    if (queued) { queued.root = root; queued.canStart = canStart; return; }
+    this.prewarmQueue.push({ slot, projectId, root, document, canStart });
+    // The startup delay is waited for once by the worker, not by every
+    // prewarm call that arrives during it.
+    if (this.prewarmRunning) return;
     void this.drainPrewarm();
   }
 
   private async drainPrewarm(): Promise<void> {
-    if (this.prewarmRunning) return;
     this.prewarmRunning = true;
     try {
       const wait = this.prewarmReadyAt - Date.now();
       if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait).unref());
       while (this.prewarmQueue.length) {
         const entry = this.prewarmQueue.shift()!;
+        // A paper already being converted (by prewarm or by the reader) is
+        // left to that job; the reader path joins or starts its own.
+        const slot = `${entry.projectId}\0${entry.document}`;
+        if (this.jobs.has(slot)) continue;
+        if (entry.canStart && !entry.canStart()) continue;
         try {
           const { job } = await this.stateInternal(entry.projectId, entry.root, entry.document);
           // Hold the lane until this conversion ends, so the next paper's
@@ -365,7 +377,11 @@ export class HtmlReading {
           await job?.done;
         } catch { /* the reader path reports real problems */ }
       }
-    } finally { this.prewarmRunning = false; }
+    } finally {
+      this.prewarmRunning = false;
+      // An entry queued while the loop was finishing its last turn.
+      if (this.prewarmQueue.length) void this.drainPrewarm();
+    }
   }
 
   private projectDir(projectId: string) {
