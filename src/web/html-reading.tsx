@@ -113,7 +113,23 @@ body{box-sizing:border-box;max-width:var(--papilot-column,44rem);margin:0 auto;p
 a{color:${accent}}
 .ltx_tocentry a,.ltx_ref{text-decoration:none}
 img,svg,video{max-width:100%;height:auto}
+/* !important: a figure inside \\resizebox carries an inline em height, so
+   capping its width alone would squash it instead of scaling it. */
+img,svg{height:auto!important}
 img{cursor:zoom-in${dark ? ';background:#fff;border-radius:4px' : ''}}
+/* \\resizebox/\\scalebox/\\rotatebox around a table or figure converts to a
+   transformed box: the outer box reserves the size TeX measured (in pt)
+   and the inner content is absolutely positioned and scaled into it. In
+   the reading column the browser's fonts and line height make the real
+   table far taller than that reservation, so it spilled over the
+   paragraphs around it (and a scaled figure landed off-column). Reading
+   reflows instead of reproducing the page: drop the transform and let
+   the content take its natural size in the flow, scrolling sideways
+   when it is wider than the column. Inline transformed material (a
+   rotated symbol in a sentence) keeps the converter's layout. */
+.ltx_transformed_outer:has(table,img,svg,math[display="block"]){
+  display:block;width:auto!important;height:auto!important;max-width:100%;vertical-align:baseline!important}
+.ltx_transformed_inner:has(table,img,svg,math[display="block"]){position:static;transform:none!important}
 .papilot-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%;margin:1em 0;text-align:center}
 /* inline-table, not margin:auto: a table wider than the column centred
    with auto margins overflows on both sides and its left half can never
