@@ -2340,7 +2340,6 @@
   "Welcome to Papilot": "Benvenuto in Papilot",
   "What are we revising next?": "Cosa revisioniamo adesso?",
   "What changed since the last commit, to stage, revert and commit change by change": "Cosa è cambiato dall'ultimo commit, per preparare, ripristinare ed eseguire il commit modifica per modifica",
-  "What changed since the last commit, in the HTML column, to stage, revert and commit change by change": "Cosa è cambiato dall'ultimo commit, nella colonna HTML, per preparare, ripristinare ed eseguire il commit modifica per modifica",
   "What does this skill help with?": "In cosa aiuta questa abilità?",
   "What is staged, in {n} file:": "Modifiche preparate, in {n} file:",
   "What is staged, in {n} files:": "Modifiche preparate, in {n} file:",
@@ -2675,5 +2674,13 @@
   "Stage all": "Metti tutto in stage",
   "Revert all": "Ripristina tutto",
   "Unstaged": "Non in stage",
-  "No uncommitted changes.": "Nessuna modifica non commessa."
+  "No uncommitted changes.": "Nessuna modifica non commessa.",
+  "What changed since the last commit, in the HTML column, to stage, unstage or revert changes": "Cosa è cambiato dopo l'ultimo commit, nella colonna HTML, per preparare, annullare la preparazione o ripristinare modifiche",
+  "Source change": "Modifica del sorgente",
+  "Source change (truncated)": "Modifica del sorgente (troncata)",
+  "No text preview for this change.": "Nessuna anteprima testuale per questa modifica.",
+  "Source preview truncated. Review the full change in Changes.": "Anteprima del sorgente troncata. Esamina la modifica completa in Modifiche.",
+  "Raw source": "Sorgente",
+  "Not shown inline": "Non mostrato in linea",
+  "Undo revert": "Annulla ripristino"
 }

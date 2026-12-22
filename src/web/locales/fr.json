@@ -2340,7 +2340,6 @@
   "Welcome to Papilot": "Bienvenue dans Papilot",
   "What are we revising next?": "Que révisons-nous ensuite ?",
   "What changed since the last commit, to stage, revert and commit change by change": "Modifications depuis le dernier commit, à indexer, annuler et valider une par une",
-  "What changed since the last commit, in the HTML column, to stage, revert and commit change by change": "Modifications depuis le dernier commit, dans la colonne HTML, à indexer, annuler et valider une par une",
   "What does this skill help with?": "À quoi sert cette compétence ?",
   "What is staged, in {n} file:": "Modifications indexées dans {n} fichier :",
   "What is staged, in {n} files:": "Modifications indexées dans {n} fichiers :",
@@ -2675,5 +2674,13 @@
   "Stage all": "Tout indexer",
   "Revert all": "Tout annuler",
   "Unstaged": "Non indexé",
-  "No uncommitted changes.": "Aucune modification non validée."
+  "No uncommitted changes.": "Aucune modification non validée.",
+  "What changed since the last commit, in the HTML column, to stage, unstage or revert changes": "Ce qui a changé depuis le dernier commit, dans la colonne HTML, pour indexer, désindexer ou rétablir des modifications",
+  "Source change": "Modification de la source",
+  "Source change (truncated)": "Modification de la source (tronquée)",
+  "No text preview for this change.": "Aucun aperçu textuel pour cette modification.",
+  "Source preview truncated. Review the full change in Changes.": "Aperçu de la source tronqué. Consultez la modification complète dans Modifications.",
+  "Raw source": "Source brute",
+  "Not shown inline": "Non affiché en ligne",
+  "Undo revert": "Annuler le rétablissement"
 }

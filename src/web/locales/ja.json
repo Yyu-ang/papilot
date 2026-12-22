@@ -2340,7 +2340,6 @@
   "Welcome to Papilot": "Papilot へようこそ",
   "What are we revising next?": "次はどこを改訂しますか？",
   "What changed since the last commit, to stage, revert and commit change by change": "直前のコミット以降の変更内容を確認し、変更ごとにステージング、元に戻す、コミットを行う",
-  "What changed since the last commit, in the HTML column, to stage, revert and commit change by change": "直前のコミット以降の変更内容をHTML列で確認し、変更ごとにステージング、元に戻す、コミットを行う",
   "What does this skill help with?": "このスキルは何に役立ちますか？",
   "What is staged, in {n} file:": "ステージ済みの内容（{n} ファイル）:",
   "What is staged, in {n} files:": "ステージ済みの内容（{n} ファイル）:",
@@ -2675,5 +2674,13 @@
   "Stage all": "すべてステージ",
   "Revert all": "すべて元に戻す",
   "Unstaged": "未ステージ",
-  "No uncommitted changes.": "未コミットの変更はありません。"
+  "No uncommitted changes.": "未コミットの変更はありません。",
+  "What changed since the last commit, in the HTML column, to stage, unstage or revert changes": "最後のコミット以降の変更（HTML 列）。変更をステージ、ステージ解除、または元に戻します",
+  "Source change": "ソースの変更",
+  "Source change (truncated)": "ソースの変更（省略）",
+  "No text preview for this change.": "この変更のテキストプレビューはありません。",
+  "Source preview truncated. Review the full change in Changes.": "ソースのプレビューは省略されています。完全な変更は「変更」で確認してください。",
+  "Raw source": "生のソース",
+  "Not shown inline": "インライン表示なし",
+  "Undo revert": "復元を元に戻す"
 }

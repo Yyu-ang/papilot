@@ -1137,5 +1137,13 @@
   "Revert all": "全部撤销",
   "Staged": "已暂存",
   "Unstaged": "未暂存",
-  "No uncommitted changes.": "没有未提交的改动。"
+  "No uncommitted changes.": "没有未提交的改动。",
+  "What changed since the last commit, in the HTML column, to stage, unstage or revert changes": "查看自上次提交以来的改动（HTML 栏），可暂存、取消暂存或撤销改动",
+  "Source change": "源码修改",
+  "Source change (truncated)": "源码修改（已截断）",
+  "No text preview for this change.": "此修改没有文本预览。",
+  "Source preview truncated. Review the full change in Changes.": "源码预览已截断，请在“改动”中查看完整修改。",
+  "Raw source": "原始源码",
+  "Not shown inline": "未在正文中显示",
+  "Undo revert": "撤销还原"
 }

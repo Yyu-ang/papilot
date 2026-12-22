@@ -72,3 +72,11 @@
 .html-reading-card-diff del{background:color-mix(in srgb,#dc2626 18%,transparent);text-decoration:line-through;border-radius:2px}
 .html-reading-card-actions{display:flex;gap:8px}
 .html-reading-card-lock{margin:0;font-size:13px;color:var(--text-2)}
+.html-reading-card-tags{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap}
+.html-reading-card-inline-note{font-size:11px;color:var(--text-2)}
+.html-reading-card-source-note{margin:0;font-size:12px;font-weight:700;color:#b45309}
+.html-reading-card-source{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.5}
+.html-reading-card-source ins{background:color-mix(in srgb,#16a34a 22%,transparent);text-decoration:none;border-radius:2px}
+.html-reading-card-source del{background:color-mix(in srgb,#dc2626 18%,transparent);text-decoration:line-through;border-radius:2px}
+.html-reading-card-raw summary{cursor:pointer;font-size:12px;color:var(--text-2)}
+.html-reading-card-raw pre{margin-top:4px}

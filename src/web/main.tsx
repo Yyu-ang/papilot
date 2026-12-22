@@ -1071,7 +1071,7 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
     // a note placed on the current PDF stays in PDF mode.
     if (!markdownDoc && latexDoc && note.source && (mode === 'html' || mode === 'html-changes' || !hasPdfAnchor(note) || note.key !== build?.key)) {
       if (!await closeReadingNotes()) return;
-      setMode('html');
+      if (mode !== 'html-changes') setMode('html');
       setActive(note.id);
       setHtmlLocate({ id: note.id, at: Date.now() });
       if (phone()) setView('pdf');
@@ -1114,10 +1114,15 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
         }}
         evidence={evidence.length && evidenceActions ? evidence : undefined}
         evidenceActions={evidenceActions} evidenceFocus={shownEvidence}
-        loadChanges={() => api(`/projects/${project.id}/manuscript/html/changes${rootDocument ? `?document=${encodeURIComponent(rootDocument)}` : ''}`)}
+        loadChanges={() => api(`/projects/${project.id}/manuscript/html/changes`)}
         decideChanges={async (action, chosen) => {
-          const state = await api(`/projects/${project.id}/manuscript/html/changes/decide${rootDocument ? `?document=${encodeURIComponent(rootDocument)}` : ''}`,
+          const state = await api(`/projects/${project.id}/manuscript/html/changes/decide`,
             { action, changes: chosen.map(card => `${card.id}:${card.signature}`) });
+          reloadGit();
+          return state;
+        }}
+        undoChanges={async id => {
+          const state = await api(`/projects/${project.id}/manuscript/html/changes/undo`, { id });
           reloadGit();
           return state;
         }}

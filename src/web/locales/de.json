@@ -2340,7 +2340,6 @@
   "Welcome to Papilot": "Willkommen bei Papilot",
   "What are we revising next?": "Was überarbeiten wir als Nächstes?",
   "What changed since the last commit, to stage, revert and commit change by change": "Was sich seit dem letzten Commit geändert hat, um Änderung für Änderung vorzumerken, zurückzusetzen und zu committen",
-  "What changed since the last commit, in the HTML column, to stage, revert and commit change by change": "Was sich seit dem letzten Commit geändert hat, in der HTML-Spalte, um Änderung für Änderung vorzumerken, zurückzusetzen und zu committen",
   "What does this skill help with?": "Wobei hilft dieser Skill?",
   "What is staged, in {n} file:": "Vorgemerkt in {n} Datei:",
   "What is staged, in {n} files:": "Vorgemerkt in {n} Dateien:",
@@ -2675,5 +2674,13 @@
   "Stage all": "Alle bereitstellen",
   "Revert all": "Alle zurücksetzen",
   "Unstaged": "Nicht bereitgestellt",
-  "No uncommitted changes.": "Keine nicht übernommenen Änderungen."
+  "No uncommitted changes.": "Keine nicht übernommenen Änderungen.",
+  "What changed since the last commit, in the HTML column, to stage, unstage or revert changes": "Was sich seit dem letzten Commit geändert hat, in der HTML-Spalte, um Änderungen vorzumerken, die Vormerkung aufzuheben oder sie zurückzusetzen",
+  "Source change": "Quelltextänderung",
+  "Source change (truncated)": "Quelltextänderung (gekürzt)",
+  "No text preview for this change.": "Keine Textvorschau für diese Änderung.",
+  "Source preview truncated. Review the full change in Changes.": "Quellvorschau gekürzt. Prüfen Sie die vollständige Änderung in Änderungen.",
+  "Raw source": "Quelltext",
+  "Not shown inline": "Nicht inline angezeigt",
+  "Undo revert": "Zurücksetzen rückgängig"
 }

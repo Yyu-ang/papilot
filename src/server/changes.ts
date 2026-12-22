@@ -21,7 +21,7 @@ interface Round { number: number; before: string; after: string; key: string; un
 interface Job { key: string; phase: 'build' | 'render'; status: 'running' | 'failed'; created: number; error?: string; details?: string[]; log?: string }
 interface Snapshot { before: string | null; after: string }
 interface Entry { mode: string; sha: string }
-interface Revert { id: string; files: { path: string; disk: Buffer | null; diskMode: number | null; written: Buffer | null; index: Entry | null; indexAfter: Entry | null }[]; signatures: string[] }
+interface Revert { id: string; files: { path: string; disk: Buffer | null; diskMode: number | null; written: Buffer | null; index: Entry | null; indexAfter: Entry | null }[]; signatures: string[]; unitIds: string[] }
 interface Comparison { rounds: Round[]; job: Job | null; next: number; settingsVersion: number; undo: Revert | null; reverted: Set<string>; snapshot?: { at: number; value: Promise<Snapshot> }; current?: { key: string; units: Unit[] } }
 
 const conflict = (message: string) => Object.assign(new Error(message), { statusCode: 409 });
@@ -343,10 +343,10 @@ export class Changes {
   // version: the HTML reading view shows and decides them from source
   // alone, so it never waits on the PDF comparison build.
   async sourceState(projectId: string, root: string) {
-    const snapshot = await this.snapshot(projectId, root);
+    const comparison = this.comparison(projectId), snapshot = await this.snapshot(projectId, root, true);
     const decisionLock = mergeInProgress(root) ? 'Finish or abort the merge in the Git panel before staging or reverting changes.'
       : !snapshot.before ? 'This repository has no commits yet. Commit once to compare later changes.' : null;
-    if (!snapshot.before) return { decisionLock, units: [] };
+    if (!snapshot.before) return { decisionLock, units: [], undo: null };
     const units = await this.units(projectId, root, snapshot), staged = await this.staged(root, snapshot, units);
     return {
       decisionLock,
@@ -356,6 +356,7 @@ export class Changes {
         before: unit.old_text, after: unit.new_text, truncated: unit.truncated,
         decision: staged.has(unit.id) ? 'accepted' : 'pending',
       })),
+      undo: comparison.undo ? { id: comparison.undo.id, changes: comparison.undo.unitIds } : null,
     };
   }
 
@@ -477,7 +478,7 @@ export class Changes {
       }
       if (next.join('') !== lines(index[file]).join('')) writeIndex(file, next);
     };
-    const revert: Revert = { id: randomUUID(), files: [], signatures: units.map(signature) };
+    const revert: Revert = { id: randomUUID(), files: [], signatures: units.map(signature), unitIds: units.map(unit => unit.id) };
     if (action === 'revert') {
       // Validate and compute every file's revert before mutating disk or the index.
       const planned = files.map(file => {
@@ -561,7 +562,7 @@ export class Changes {
     if (mergeInProgress(root)) throw conflict('Finish or abort the merge in the Git panel before staging or reverting changes.');
     const current = await this.units(projectId, root, snapshot);
     const units = ids.map(entry => {
-      const [id, sig] = entry.split(':');
+      const at = entry.indexOf(':'), id = at < 0 ? entry : entry.slice(0, at), sig = at < 0 ? undefined : entry.slice(at + 1);
       const found = current.find(unit => unit.id === id && signature(unit) === sig);
       if (!found) throw conflict('A change changed since it was shown. Wait for it to update.');
       return found;
@@ -571,7 +572,7 @@ export class Changes {
   }
 
   // Undo puts back what the last revert replaced, unless a file changed since.
-  async undo(projectId: string, root: string, csrf: string, id: string) {
+  async undo(projectId: string, root: string, csrf: string, id: string, source = false) {
     const comparison = this.comparison(projectId), revert = comparison.undo;
     if (!revert || revert.id !== id) throw conflict('There is no revert to undo.');
     const { Repo } = await engine(), repo = new Repo(root);
@@ -587,6 +588,10 @@ export class Changes {
     comparison.undo = null;
     revert.signatures.forEach(key => comparison.reverted.delete(key));
     comparison.snapshot = undefined;
+    if (source) {
+      const state = await this.sourceState(projectId, root);
+      return { ...state, restored: state.units.filter(card => revert.signatures.includes(card.signature)).map(card => card.id) };
+    }
     const latest = comparison.rounds.at(-1);
     return { ...(await this.state(projectId, root, csrf)), restored: latest ? latest.units.filter(unit => revert.signatures.includes(signature(unit))).map(unit => unit.id) : [] };
   }
