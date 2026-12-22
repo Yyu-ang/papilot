@@ -1,0 +1,690 @@
+/* Composer Power Features: Draft Stash, Auto-Collapse Preview, Pasted-Text Chips
+ * Root font size is 11px in Papilot — ALWAYS use px units, NEVER rem.
+ * Strictly neutral/monochrome surfaces (--raised, --bg-muted, --line), crisp hairlines,
+ * flat matte --primary, zero middle dots, and full dark/light/mobile/forced-colors support. */
+
+.composer-shell {
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.composer-shell > form.composer {
+  position: relative;
+  z-index: 2;
+}
+
+/* --- Draft Stash Badge (shoulder tab docked above composer card) --- */
+.composer-stash-bar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 14px;
+  margin-bottom: -1px;
+  position: relative;
+  z-index: 3;
+}
+
+.composer-stash-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px 0 9px;
+  border: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+  background: var(--raised);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color .15s ease-out, color .15s ease-out, border-color .15s ease-out;
+}
+
+:root[data-theme="dark"] .composer-stash-badge {
+  border-color: var(--line);
+  background: var(--raised);
+}
+
+.composer-stash-badge:hover,
+.composer-stash-badge.is-open {
+  background: var(--bg-muted);
+  color: var(--text);
+}
+
+.composer-stash-badge:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.composer-stash-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  background: var(--bg-muted);
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-theme="dark"] .composer-stash-count {
+  background: var(--bg-hover);
+}
+
+@keyframes composer-stash-pulse-a {
+  0% { background: color-mix(in srgb, var(--accent-soft) 70%, var(--raised)); }
+  100% { background: var(--raised); }
+}
+
+@keyframes composer-stash-pulse-b {
+  0% { background: color-mix(in srgb, var(--accent-soft) 70%, var(--raised)); }
+  100% { background: var(--raised); }
+}
+
+@keyframes composer-stash-count-pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .composer-stash-badge.pulse {
+    animation: composer-stash-pulse-a .42s ease-out;
+  }
+
+  .composer-stash-badge.pulse-alt {
+    animation: composer-stash-pulse-b .42s ease-out;
+  }
+
+  .composer-stash-count.is-pulsed {
+    animation: composer-stash-count-pop .28s ease-out;
+  }
+}
+
+/* --- Draft Stash Drawer (docked above composer card) --- */
+.composer-stash-menu {
+  margin: 0 10px -12px;
+  padding: 4px 4px 18px;
+  border: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
+  border-bottom: 0;
+  border-radius: 14px 14px 0 0;
+  background: var(--raised);
+  box-shadow: 0 -2px 10px rgb(0 0 0 / 4%);
+  position: relative;
+  z-index: 1;
+  outline: none;
+}
+
+:root[data-theme="dark"] .composer-stash-menu {
+  border-color: var(--line);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 4%);
+}
+
+.composer-stash-menu-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color .15s ease-out, color .15s ease-out;
+}
+
+.composer-stash-menu-header:hover {
+  background: var(--bg-muted);
+  color: var(--text);
+}
+
+.composer-stash-menu-header:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.composer-stash-menu-title,
+.composer-stash-menu-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.composer-stash-list {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+  max-height: min(220px, 34dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.composer-stash-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 3px 4px 3px 8px;
+  border-radius: 8px;
+  color: var(--text);
+  transition: background-color .12s ease-out;
+}
+
+.composer-stash-row.is-highlighted {
+  background: var(--menu-selection);
+  color: var(--menu-selection-fg);
+}
+
+.composer-stash-row.is-highlighted .composer-stash-row-icon,
+.composer-stash-row.is-highlighted .composer-stash-time,
+.composer-stash-row.is-highlighted .composer-stash-delete {
+  color: color-mix(in srgb, var(--menu-selection-fg) 68%, transparent);
+}
+
+.composer-stash-row.is-highlighted .composer-stash-delete:hover {
+  color: var(--menu-selection-fg);
+}
+
+.composer-stash-restore {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 12.5px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.composer-stash-restore::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+}
+
+.composer-stash-restore:focus-visible {
+  outline: none;
+}
+
+.composer-stash-restore:focus-visible::before {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.composer-stash-row-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--text-3);
+}
+
+.composer-stash-snippet {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-stash-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.composer-stash-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.composer-stash-time {
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.composer-stash-delete {
+  position: relative;
+  z-index: 2;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r);
+  color: var(--text-3);
+}
+
+.composer-stash-delete:hover {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+}
+
+/* --- Subtle Stash Action Button inside Composer Footer --- */
+form.composer .composer-stash-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color .15s ease-out, color .15s ease-out;
+}
+
+form.composer .composer-stash-action:hover:not(:disabled) {
+  background: var(--bg-muted);
+  color: var(--text);
+}
+
+form.composer .composer-stash-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* --- Auto-Collapsed Tall Composer 1-Line Preview Bar --- */
+form.composer.is-collapsed {
+  cursor: default;
+}
+
+form.composer.is-collapsed > :not(.composer-collapsed-bar) {
+  display: none;
+}
+
+.composer-collapsed-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 8px 6px 6px;
+  box-sizing: border-box;
+}
+
+.composer-collapsed-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 6px 4px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color .15s ease-out;
+}
+
+.composer-collapsed-preview:hover {
+  background: var(--bg-muted);
+}
+
+.composer-collapsed-preview:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.composer-collapsed-leading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.composer-collapsed-skill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--r);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.composer-collapsed-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.composer-collapsed-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.composer-collapsed-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  background: var(--bg-muted);
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.composer-collapsed-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-3);
+  flex-shrink: 0;
+}
+
+.composer-collapsed-preview:hover .composer-collapsed-chevron {
+  color: var(--text-2);
+}
+
+.composer-collapsed-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* --- Pasted-Long-Text Auto-Chips Strip --- */
+.composer-pasted-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 10px 12px 0;
+  max-height: min(160px, 24dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.pasted-chip {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 1 1 240px;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-muted);
+  color: var(--text);
+  padding: 4px 4px 4px 5px;
+  transition: border-color .15s ease-out, background-color .15s ease-out;
+}
+
+:root[data-theme="dark"] .pasted-chip {
+  border-color: var(--line);
+  background: var(--bg-muted);
+}
+
+.pasted-chip:hover {
+  border-color: var(--line-strong);
+}
+
+.pasted-chip-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 2px;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pasted-chip-main:hover {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+
+.pasted-chip-main:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.pasted-chip-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+
+.pasted-chip-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.pasted-chip-title {
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pasted-chip-snippet {
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pasted-chip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.pasted-chip-inline,
+.pasted-chip-remove {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r);
+  color: var(--text-3);
+}
+
+.pasted-chip-inline:hover:not(:disabled),
+.pasted-chip-remove:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+}
+
+.pasted-chip-inline:focus-visible,
+.pasted-chip-remove:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* --- Pasted-Text Preview / Edit Modal Dialog --- */
+.modal.pasted-dialog {
+  width: min(640px, 100%);
+  display: flex;
+  flex-direction: column;
+}
+
+.modal.pasted-dialog .pasted-dialog-editor {
+  width: 100%;
+  min-height: 260px;
+  max-height: 55dvh;
+  height: 320px;
+  margin-top: 4px;
+  padding: 10px 12px;
+  resize: vertical;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.modal.pasted-dialog .pasted-dialog-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.modal.pasted-dialog .pasted-dialog-spacer {
+  flex: 1;
+}
+
+.modal.pasted-dialog .pasted-dialog-remove {
+  color: var(--red);
+}
+
+/* --- Responsive Mobile Layout (<= 680px / coarse pointers) --- */
+@media (max-width: 680px), (pointer: coarse) {
+  form.composer .composer-stash-action {
+    width: 36px;
+    height: 36px;
+  }
+
+  .composer-stash-badge {
+    height: 36px;
+    min-height: 36px;
+    padding: 0 12px;
+  }
+
+  .composer-stash-row {
+    min-height: 40px;
+  }
+
+  .composer-stash-delete {
+    width: 36px;
+    height: 36px;
+  }
+
+  .composer-collapsed-preview {
+    min-height: 36px;
+  }
+
+  .pasted-chip-inline,
+  .pasted-chip-remove {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+  }
+}
+
+@media (max-width: 680px) {
+  .composer-stash-menu {
+    margin: 0 4px -10px;
+  }
+
+  .composer-stash-time {
+    display: none;
+  }
+
+  .composer-collapsed-pill {
+    display: none;
+  }
+
+  .pasted-chip {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .pasted-chip-main {
+    max-width: none;
+    flex: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-stash-badge,
+  .composer-stash-badge.pulse,
+  .composer-stash-badge.pulse-alt,
+  .composer-stash-count.is-pulsed,
+  .composer-stash-menu-header,
+  .composer-stash-row,
+  form.composer .composer-stash-action,
+  .composer-collapsed-preview,
+  .pasted-chip,
+  .pasted-chip-inline {
+    animation: none;
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .composer-stash-badge,
+  .composer-stash-menu,
+  .pasted-chip {
+    border: 1px solid CanvasText;
+  }
+
+  .composer-stash-row.is-highlighted {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

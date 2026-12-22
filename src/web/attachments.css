@@ -1,7 +1,10 @@
-.composer-attachments,.message-attachments{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0;padding:0;min-width:0;white-space:normal}
+.composer-attachments,.message-file-attachments{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0;padding:0;min-width:0;white-space:normal}
 .composer-attachments{padding:8px 8px 0;max-height:min(220px,28svh);overflow:auto;overscroll-behavior:contain}
-.message-attachments{margin-top:8px}
-.message-attachments>li{max-width:100%;min-width:0}
+.message-attachments{display:flex;flex-direction:column;gap:8px;margin-top:8px;min-width:0;white-space:normal}
+.message-attachments:first-child,.message-attachments-standalone{margin-top:0}
+.message-media-standalone,.message-media-above{display:flex;flex-direction:column;max-width:100%}
+.message-media-above{margin-bottom:4px}
+.message-file-attachments>li{max-width:100%;min-width:0}
 .attachment{display:flex;align-items:center;gap:8px;min-width:0;max-width:100%;width:240px;padding:6px 4px 6px 6px;border:1px solid var(--line);border-radius:8px;font:12px/1.45 var(--sans);color:var(--text);text-decoration:none;background:var(--bg)}
 .attachment-icon{width:32px;height:32px;display:flex;align-items:center;justify-content:center;flex-shrink:0;border-radius:5px;background:var(--bg-muted);color:var(--text-2)}
 .attachment-icon img{display:block;width:32px;height:32px;object-fit:cover;border-radius:5px}
@@ -15,4 +18,48 @@ a.attachment:hover{border-color:var(--line-hover);background:var(--bg-muted)}
 .composer.dragging{outline:1px solid var(--accent);outline-offset:-1px}
 .attachment-drop-hint{position:absolute;inset:0;z-index:3;display:flex;align-items:center;justify-content:center;border-radius:inherit;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:500;pointer-events:none}
 .attachment-agent-hint{margin:6px 12px 0;color:var(--text-3);font-size:11px;line-height:1.45}
-@media(max-width:680px){.attachment .icon-button{width:36px;height:44px}.attachment{width:260px;font-size:13px}}
+
+/* Inline image thumbnails & T3-style collage inside chat messages */
+.message-image-gallery{display:grid;max-width:100%;overflow:hidden;border-radius:var(--r-lg)}
+.message-image-gallery[data-layout="single"]{display:inline-flex;width:fit-content;max-width:min(360px,100%);background:var(--bg)}
+.message-image-gallery[data-layout="pair"],.message-image-gallery[data-layout="trio"],.message-image-gallery[data-layout="grid"]{width:340px;max-width:100%;gap:2px;background:var(--line);border:1px solid var(--line)}
+.message-image-gallery[data-layout="pair"]{grid-template-columns:repeat(2,1fr);grid-auto-rows:156px}
+.message-image-gallery[data-layout="trio"]{grid-template-columns:3fr 2fr;grid-auto-rows:92px}
+.message-image-gallery[data-layout="grid"]{grid-template-columns:repeat(2,1fr);grid-auto-rows:112px}
+
+.attachment.attachment-image-tile{position:relative;display:block;width:100%;height:100%;max-width:100%;padding:0;border:0;border-radius:0;overflow:hidden;background:var(--raised);cursor:zoom-in}
+a.attachment.attachment-image-tile{cursor:pointer}
+a.attachment.attachment-image-tile:hover{background:var(--raised)}
+.message-image-gallery[data-layout="single"] .attachment.attachment-image-tile{display:flex;align-items:center;justify-content:center;width:auto;height:auto;min-width:24px;min-height:24px;border-radius:var(--r-lg)}
+.message-image-gallery[data-layout="single"] .attachment.attachment-image-tile::after{content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;box-shadow:inset 0 0 0 1px var(--line-strong)}
+.attachment.attachment-image-tile[data-span-rows="2"]{grid-row:span 2}
+.attachment.attachment-image-tile[data-span-cols="2"]{grid-column:span 2}
+.attachment.attachment-image-tile:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;z-index:1}
+.attachment.attachment-image-tile img{display:block;width:100%;height:100%;object-fit:cover;transition:transform .16s var(--ease)}
+.attachment.attachment-image-tile:hover img{transform:scale(1.015)}
+.message-image-gallery[data-layout="single"] .attachment.attachment-image-tile img{width:auto;height:auto;max-width:min(360px,100%);max-height:220px;object-fit:contain}
+.attachment-image-placeholder{display:flex;align-items:center;justify-content:center;width:100%;height:100%;min-height:96px;padding:8px 12px;font-size:11px;color:var(--text-3);text-align:center}
+
+/* Tighten inner corners where standalone media pairs with right-aligned user text bubble below (T3 parity) */
+.message.user.message-media-only .user-message-bubble-wrap{display:flex;flex-direction:column;align-items:flex-end}
+.message.user .message-media-standalone{align-items:flex-end;max-width:100%}
+.message.user .message-media-above{align-items:flex-end;max-width:80%}
+.message.user .message-attachments-standalone{align-items:flex-end}
+.message.user.message-has-media-above .message-attachments-above .message-image-gallery,
+.message.user.message-has-media-above .message-attachments-above .message-image-gallery[data-layout="single"] .attachment.attachment-image-tile{border-bottom-right-radius:var(--r)}
+.message.user.message-has-media-above .message-body{border-top-right-radius:var(--r)}
+.message.user[data-grouped-prev="true"] .message-media-standalone .message-image-gallery,
+.message.user[data-grouped-prev="true"] .message-media-standalone .message-image-gallery[data-layout="single"] .attachment.attachment-image-tile,
+.message.user[data-grouped-prev="true"] .message-media-above .message-image-gallery,
+.message.user[data-grouped-prev="true"] .message-media-above .message-image-gallery[data-layout="single"] .attachment.attachment-image-tile{border-top-right-radius:var(--r)}
+.message.user[data-grouped-next="true"] .message-media-standalone .message-image-gallery,
+.message.user[data-grouped-next="true"] .message-media-standalone .message-image-gallery[data-layout="single"] .attachment.attachment-image-tile{border-bottom-right-radius:var(--r)}
+
+/* Fold toggle for > 4 non-image file attachments */
+.message-attachments-fold{display:flex;align-items:center}
+.message-attachments-toggle{display:inline-flex;align-items:center;min-height:28px;padding:0 10px;border:1px solid var(--line);border-radius:var(--r);background:var(--bg);color:var(--text-2);font-size:12px;font-weight:500;cursor:pointer;transition:background-color .14s,color .14s,border-color .14s}
+.message-attachments-toggle:hover{background:var(--bg-hover);color:var(--text);border-color:var(--line-hover)}
+.message-attachments-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+@media(max-width:680px){.attachment .icon-button{width:36px;height:44px}.attachment{width:260px;font-size:13px}.message-attachments-toggle{min-height:36px}.message.user .message-media-above{max-width:90%}}
+@media(prefers-reduced-motion:reduce){.attachment.attachment-image-tile img{transition:none}.attachment.attachment-image-tile:hover img{transform:none}}

@@ -33,7 +33,7 @@ test('fenced code blocks render an accessible Copy button outside <pre> while in
     assert.doesNotMatch(inner, /markdown-code-copy|Copy/);
   }
   // Live region sits outside <button> so screen readers announce status updates reliably.
-  assert.match(html, /<\/button><span class="sr-only" role="status"><\/span><\/div><pre tabindex="0">/);
+  assert.match(html, /<\/button><\/div><span class="sr-only" role="status"><\/span><\/div><pre tabindex="0">/);
 });
 
 test('code block copy button labels follow interface language switches', () => {

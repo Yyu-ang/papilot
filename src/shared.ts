@@ -128,8 +128,8 @@ export interface Task {
   /** The local agent that last ran an implementation turn on this manual task's thread. */
   manualExecutor?: { agent: AgentId; model: string | null; effort?: string | null } | null;
   // Papilot 0.13 and earlier switched agents by replaying a task's original
-  // request in a new task; such a task links to the one it replaced.
-  restart?: { taskId: string; draftAttachments?: Attachment[] };
+  // request in a new task; forked tasks also link to the task they branched from.
+  restart?: { taskId: string; kind?: 'restart' | 'fork'; forkPoint?: { itemId?: string; beforeItemId?: string }; draftAttachments?: Attachment[] };
   // The agent's session has not seen the task's earlier conversation, as
   // after switching agents; its next turn is given it.
   handoff?: boolean;
@@ -290,8 +290,9 @@ export interface CollaborationRaceResultMeta {
   winnerItemIds: string[];
   synthesized?: boolean;
 }
+export type UserMessageIntent = 'steer' | 'promoted_queued_to_steer';
 // request: the author's own overall request sent with notes, which the prompt otherwise only embeds.
-export interface MessageMeta { attachments?: Attachment[]; browserResources?: BrowserResource[]; skill?: { id: string; name: string; icon?: SkillIcon }; notes?: NoteSummary[]; request?: string; groupInstructions?: GroupInstructions; feedback?: FeedbackSummary; sendsFeedback?: boolean; build?: BuildFailure; author?: Author; advisor?: string; dispatch?: CollaborationDispatchMeta; raceResult?: CollaborationRaceResultMeta }
+export interface MessageMeta { attachments?: Attachment[]; browserResources?: BrowserResource[]; skill?: { id: string; name: string; icon?: SkillIcon }; notes?: NoteSummary[]; request?: string; groupInstructions?: GroupInstructions; feedback?: FeedbackSummary; sendsFeedback?: boolean; build?: BuildFailure; author?: Author; advisor?: string; dispatch?: CollaborationDispatchMeta; raceResult?: CollaborationRaceResultMeta; intent?: UserMessageIntent }
 // Historical attribution on messages and notes from older shared workspaces.
 export interface Author { id: string; name: string }
 // A failed review build as the engine reports it; log is the compiler log's path.
@@ -779,6 +780,33 @@ export interface BuildRepairResult { kind: 'settings' | 'source' | 'advice'; sum
 // name of a quick note the author picked; its comment holds the instruction.
 export type MarkKind = 'delete' | 'point';
 export const isMarkKind = (value: unknown): value is MarkKind => value === 'delete' || value === 'point';
+// How firmly a note's source anchor names the passage it was made on, so the
+// other reading mode can place it: `exact` lines (SyncTeX or an HTML block
+// match), a bibliography entry (`bib`), text the build generated with no
+// source lines of its own (`generated`), the enclosing section's heading
+// (`section`), or only the quoted text to search by (`quote`). Absent on
+// notes from before the two modes shared anchors; those read as exact.
+export type AnchorPrecision = 'exact' | 'bib' | 'generated' | 'section' | 'quote';
+// Where a note's quote sits inside its anchored element's normalized text
+// (whitespace collapsed, trimmed): start/end offsets plus ~32 characters of
+// context on each side, so the HTML view can highlight the marked words
+// rather than the whole passage and re-find them after edits. Absent on
+// whole-passage, region and older notes; those locate by quote alone.
+export interface TextSpan { start: number; end: number; before?: string; after?: string }
+/** A client-supplied span, kept only when well-formed; anything else is
+ *  dropped rather than failing the note it rode in on. */
+export const readTextSpan = (value: unknown): TextSpan | undefined => {
+  if (!value || typeof value !== 'object') return undefined;
+  const { start, end, before, after } = value as Record<string, unknown>;
+  if (!Number.isInteger(start) || !Number.isInteger(end)) return undefined;
+  const from = start as number, to = end as number;
+  if (from < 0 || to <= from || to > 1_000_000) return undefined;
+  const context = (item: unknown) => typeof item === 'string' && item.length <= 64 ? item : undefined;
+  const head = context(before), tail = context(after);
+  return { start: from, end: to, ...(head ? { before: head } : {}), ...(tail ? { after: tail } : {}) };
+};
+export const isAnchorPrecision = (value: unknown): value is AnchorPrecision =>
+  value === 'exact' || value === 'bib' || value === 'generated' || value === 'section' || value === 'quote';
 // The magic pen's saved quick notes. A preset that is
 // unchanged stores only its id, so its name and instruction follow the
 // interface language; anything changed or added stores its own text.
@@ -812,7 +840,7 @@ export function validateQuickNotes(value: unknown): QuickNote[] | null {
   return out;
 }
 export interface AnnotationResolution { actor: string; at: number; buildKey: string | null; commit?: string; note?: string }
-export interface Annotation { returnAction?: { taskId: string; id: string; key: string; originalId: string; undone?: boolean }; returnDecisions?: string[]; returnReplay?: string; returnReplays?: string[]; agentAnnotation?: { taskId?: string; source?: 'cli'; request: string }; resolution?: AnnotationResolution; context?: string[]; groupInstruction?: string; /** The root document whose PDF it is on; absent on notes from before a paper could compile several. */ document?: string; aiReview?: { taskId: string; agent: AgentId; sourceId?: string; copiedTo?: string }; pdfImport?: { id?: string; subtype?: string; replyTo?: string }; group?: NoteGroup; kind?: MarkKind; stamp?: string; id: string; projectId: string; key: string; page: number; rect: [number, number, number, number]; rects?: [number, number, number, number][]; comment: string; quote: string; source: { file: string; lines: [number, number]; excerpt?: string } | null; createdAt: number; taskId?: string; author?: Author; deletedAt?: number; deletedBatch?: string }
+export interface Annotation { returnAction?: { taskId: string; id: string; key: string; originalId: string; undone?: boolean }; returnDecisions?: string[]; returnReplay?: string; returnReplays?: string[]; agentAnnotation?: { taskId?: string; source?: 'cli'; request: string }; resolution?: AnnotationResolution; context?: string[]; groupInstruction?: string; /** The root document whose PDF it is on; absent on notes from before a paper could compile several. */ document?: string; aiReview?: { taskId: string; agent: AgentId; sourceId?: string; copiedTo?: string }; pdfImport?: { id?: string; subtype?: string; replyTo?: string }; group?: NoteGroup; kind?: MarkKind; stamp?: string; anchorPrecision?: AnchorPrecision; textSpan?: TextSpan; id: string; projectId: string; key: string; page: number; rect: [number, number, number, number]; rects?: [number, number, number, number][]; comment: string; quote: string; source: { file: string; lines: [number, number]; excerpt?: string } | null; createdAt: number; taskId?: string; author?: Author; deletedAt?: number; deletedBatch?: string }
 // Review findings stay with their task; only explicit copies belong to the manuscript.
 export const isTaskReviewNote = (note: Annotation) => Boolean(note.aiReview && !note.aiReview.sourceId);
 export interface NoteSection { id: string; title: string; level: number; notes: string[] }
@@ -831,6 +859,11 @@ export interface AnnotationBatch { document: string | null; batch: string; ids: 
 export interface AnnotationBatchResult { changed: string[]; restoredIds?: string[]; failed: { id: string; error: string }[]; annotations: Annotation[] }
 export interface PdfAnnotationImportResult { imported: Annotation[]; updated: Annotation[]; skippedDuplicates: number; skippedOutOfRange: number; totalFound: number }
 export interface Manuscript { git: GitStatus; build: ManuscriptBuild; document?: string; annotations: Annotation[]; inFlightMarks?: InFlightMark[]; noteSections?: NoteSection[]; unplacedSectionNotes?: number; notePageLayouts?: Record<number, PageReadingLayout> }
+// The manuscript converted to HTML for reading (mobile): `key` names the
+// converted output of one source fingerprint, served by the html/content and
+// html/asset routes. While a newer conversion runs, the previous key is
+// served with `stale` set so the reader keeps its place.
+export interface HtmlReadingState { status: 'ready' | 'building' | 'failed' | 'unsupported' | 'unavailable'; key?: string; error?: string; builtAt?: number; stale?: boolean; document?: string }
 // A source file for manual editing, as it is on disk: `revision` names its
 // bytes, so a save refuses when the file changed meanwhile, and `base` is the
 // file at the last commit (null when it has none), to show what changed.
@@ -859,8 +892,13 @@ export interface TaskSourceSave { source: SourceFile; state: unknown }
 // A saved file, the lines that changed, the working tree whose build shows
 // it, and when it was written, by the server's clock (as builds' `builtAt`).
 export interface SourceSave { source: SourceFile; changed: [number, number]; tree: string; at: number }
-// Where saved lines were printed in a PDF: a page (0-based) and a box as fractions of it.
-export interface SourcePlace { page: number; rect: [number, number, number, number] }
+// Where saved lines were printed in a PDF: a page (0-based) and a box as
+// fractions of it. When a word selection was narrowed to its printed words,
+// `rects` holds one box per printed line and `rect` is their bounding box;
+// `narrowed` says whether that search found the words, so a caller that
+// asked for it can lower the note's precision when it fell back to the
+// passage box.
+export interface SourcePlace { page: number; rect: [number, number, number, number]; rects?: [number, number, number, number][]; narrowed?: boolean }
 /** A 1-based inclusive range in a durable source snapshot. */
 export interface SourceAnchor { file: string; revision: string; lines: [number, number]; quote?: string }
 // Folders on the computer running Papilot, for choosing a location from a browser.

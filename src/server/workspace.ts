@@ -1410,6 +1410,11 @@ export class Workspace extends EventEmitter {
       return `Earlier turn ${index + 1}, request:\n${request}\n\nEarlier turn ${index + 1}, ${reply.length ? 'reply:\n' + reply.join('\n\n') : 'no reply.'}`;
     });
     if (!turns.length) return '';
+    if (task.restart?.kind === 'fork') {
+      return 'Papilot handoff: this task was forked from an earlier conversation in another agent session, which you cannot see. The conversation up to the fork point follows, oldest first. '
+        + 'This forked task starts in a fresh worktree from the repository\'s current manuscript state, so uncommitted edits from the original task\'s worktree are not automatically present; inspect the files in your worktree before making changes. The author\'s new message comes after it.\n\n'
+        + turns.join('\n\n') + '\n\nNew message from the author:\n';
+    }
     return 'Papilot handoff: earlier turns of this task ran in another agent session, which you cannot see. Its conversation follows, oldest first. '
       + 'Your worktree already contains the files as that session left them; read them rather than relying on this record. The author\'s new message comes after it.\n\n'
       + turns.join('\n\n') + '\n\nNew message from the author:\n';
@@ -1489,6 +1494,233 @@ export class Workspace extends EventEmitter {
     });
     this.schedule();
     return this.store.task(taskId);
+  }
+  // Forks a task from a specific message (inclusive via itemId, or strictly
+  // before beforeItemId), preserving inert conversation history via handoff on
+  // a fresh worktree while cloning inherited attachments independently so the
+  // original task remains completely decoupled.
+  async forkTask(taskId: string, options: { itemId?: string; beforeItemId?: string; title?: string; id?: string } = {}): Promise<Task> {
+    if (options.itemId && options.beforeItemId) {
+      throw Object.assign(new Error('Specify either itemId or beforeItemId, not both.'), { statusCode: 400 });
+    }
+    const newId = options.id || randomUUID();
+    if (!/^[\w-]{16,64}$/.test(newId)) throw Object.assign(new Error('Invalid task ID.'), { statusCode: 400 });
+    const forkPoint = options.beforeItemId
+      ? { beforeItemId: options.beforeItemId }
+      : options.itemId
+        ? { itemId: options.itemId }
+        : undefined;
+    const created = this.store.transaction(() => {
+      const source = this.store.task(taskId);
+      if (source.status === 'deleting') throw Object.assign(new Error('This task is being deleted.'), { statusCode: 409 });
+      if (source.preparation) throw Object.assign(new Error('Wait for this task to finish preparing before forking.'), { statusCode: 409 });
+      if (source.mode === 'citations') throw Object.assign(new Error('Citation check tasks cannot be forked.'), { statusCode: 400 });
+      if (source.mode === 'review') throw Object.assign(new Error('AI review tasks cannot be forked.'), { statusCode: 400 });
+      if (this.store.taskDeleted(newId)) {
+        throw Object.assign(new Error('This task ID is already in use.'), { statusCode: 409 });
+      }
+      const existing = this.store.findTask(newId);
+      if (existing) {
+        const sameForkPoint = (existing.restart?.forkPoint?.itemId ?? undefined) === (forkPoint?.itemId ?? undefined)
+          && (existing.restart?.forkPoint?.beforeItemId ?? undefined) === (forkPoint?.beforeItemId ?? undefined);
+        if (existing.projectId !== source.projectId || existing.restart?.taskId !== taskId || existing.restart?.kind !== 'fork' || !sameForkPoint) {
+          throw Object.assign(new Error('This task ID is already in use.'), { statusCode: 409 });
+        }
+        return existing;
+      }
+      const sourceItems = this.store.items(taskId);
+      let slicedItems = sourceItems;
+      if (options.beforeItemId) {
+        const idx = sourceItems.findIndex(item => item.id === options.beforeItemId);
+        if (idx === -1) throw Object.assign(new Error('Target message was not found.'), { statusCode: 404 });
+        slicedItems = sourceItems.slice(0, idx);
+      } else if (options.itemId) {
+        const idx = sourceItems.findIndex(item => item.id === options.itemId);
+        if (idx === -1) throw Object.assign(new Error('Target message was not found.'), { statusCode: 404 });
+        slicedItems = sourceItems.slice(0, idx + 1);
+      }
+      const idMap = new Map<string, string>();
+      const sourcePrefix = `${source.id}:`;
+      slicedItems.forEach((item, index) => {
+        const mapped = item.id.startsWith(sourcePrefix)
+          ? `${newId}:${item.id.slice(sourcePrefix.length)}`
+          : `${newId}:item:${index}:${randomUUID().slice(0, 8)}`;
+        idMap.set(item.id, mapped);
+      });
+      const keptSourceItemIds = new Set(slicedItems.map(item => item.id));
+      const excludedUserIds = new Set(sourceItems.slice(slicedItems.length).filter(item => item.type === 'user').map(item => item.id));
+      const lastKeptTime = slicedItems.at(-1)?.createdAt ?? -1;
+      const sourceRuns = this.store.runs()
+        .filter(run => run.taskId === taskId && run.status !== 'queued')
+        .sort((a, b) => (a.startedAt ?? a.createdAt) - (b.startedAt ?? b.createdAt));
+      const keptRuns = slicedItems.length === 0
+        ? []
+        : sourceRuns.filter(run => !excludedUserIds.has(run.id) && (keptSourceItemIds.has(run.id) || (run.startedAt ?? run.createdAt) <= lastKeptTime));
+
+      // Collect and independently clone all attachments referenced in the kept slice
+      // so deleting the source task never removes files still shown in the fork.
+      const sourceAttachmentsById = new Map<string, Attachment>();
+      const registerAttachment = (file: Attachment | undefined) => {
+        if (file?.id && !sourceAttachmentsById.has(file.id)) sourceAttachmentsById.set(file.id, file);
+      };
+      for (const item of slicedItems) {
+        for (const file of item.meta?.attachments ?? []) registerAttachment(file);
+        for (const res of item.meta?.browserResources ?? []) registerAttachment(res.image);
+      }
+      for (const run of keptRuns) {
+        for (const file of run.attachments ?? []) registerAttachment(file);
+        for (const file of run.meta?.attachments ?? []) registerAttachment(file);
+        for (const res of run.meta?.browserResources ?? []) registerAttachment(res.image);
+      }
+      const clonedAttachments = this.attachments.cloneForTask(source.projectId, [...sourceAttachmentsById.keys()], newId);
+      const promptPathPairs: Array<[string, string]> = [];
+      for (const [sourceId, clonedFile] of clonedAttachments) {
+        const sourceFile = sourceAttachmentsById.get(sourceId);
+        if (!sourceFile) continue;
+        const srcPath = this.attachments.path(sourceFile);
+        const dstPath = this.attachments.path(clonedFile);
+        if (srcPath === dstPath) continue;
+        promptPathPairs.push([srcPath, dstPath]);
+        const srcJson = JSON.stringify(srcPath).slice(1, -1);
+        const dstJson = JSON.stringify(dstPath).slice(1, -1);
+        if (srcJson !== srcPath) promptPathPairs.push([srcJson, dstJson]);
+      }
+      const remapPromptPaths = (text: string): string => {
+        let out = text;
+        for (const [from, to] of promptPathPairs) {
+          if (out.includes(from)) out = out.replaceAll(from, to);
+        }
+        return out;
+      };
+      const remapMeta = (meta: MessageMeta | undefined): MessageMeta | undefined => {
+        if (!meta) return undefined;
+        const next: MessageMeta = { ...meta };
+        if (meta.attachments) {
+          const mappedFiles = meta.attachments.map(file => clonedAttachments.get(file.id)).filter((file): file is Attachment => Boolean(file));
+          if (mappedFiles.length) next.attachments = mappedFiles;
+          else delete next.attachments;
+        }
+        if (meta.browserResources) {
+          next.browserResources = meta.browserResources.map(res => {
+            if (!res.image) return res;
+            const mappedImg = clonedAttachments.get(res.image.id);
+            if (mappedImg) return { ...res, image: mappedImg };
+            const { image: _dropped, ...restRes } = res;
+            return restRes;
+          });
+        }
+        if (meta.notes) {
+          next.notes = meta.notes.map(note => {
+            if (!note.chat) return note;
+            const mappedTarget = idMap.get(note.chat.itemId);
+            if (mappedTarget) return { ...note, chat: { ...note.chat, itemId: mappedTarget } };
+            const { chat: _droppedChat, ...restNote } = note;
+            return restNote;
+          });
+        }
+        return next;
+      };
+
+      // Generate an independent engine worktree name verified unique in the project
+      // so case-sensitive task IDs can never collide onto the same engine worktree.
+      const existingNames = new Set(this.store.tasks().filter(t => t.projectId === source.projectId).map(t => t.name.toLowerCase()));
+      let name = '';
+      do {
+        name = 'p-' + randomUUID().replace(/-/g, '').slice(0, 24);
+      } while (existingNames.has(name));
+
+      // Derive instructions strictly from retained user history so an empty fork
+      // never sends a discarded original instruction in developerInstructions.
+      const firstRetainedUser = slicedItems.find(item => item.type === 'user');
+      const retainedInstructions = firstRetainedUser
+        ? (firstRetainedUser.meta?.request?.trim() || firstRetainedUser.text || '').trim()
+        : '';
+
+      const now = Date.now();
+      const title = (options.title?.trim() || `${source.title} (fork)`).slice(0, 120);
+      const forked: Task = {
+        id: newId,
+        projectId: source.projectId,
+        ...(source.document ? { document: source.document } : {}),
+        name,
+        title,
+        titleSource: 'manual',
+        instructions: retainedInstructions,
+        permissions: source.permissions,
+        worktree: '',
+        deferred: true,
+        threadId: null,
+        turnId: null,
+        agent: source.agent || this.defaultAgentId(),
+        model: source.model,
+        effort: source.effort ?? null,
+        ...(source.serviceTier ? { serviceTier: source.serviceTier } : {}),
+        restart: { taskId: source.id, kind: 'fork', ...(forkPoint ? { forkPoint } : {}) },
+        ...(keptRuns.length > 0 ? { handoff: true } : {}),
+        status: 'preparing',
+        preparation: {},
+        createdAt: now,
+        updatedAt: now,
+        feedbackCursor: 0,
+        error: null,
+        review: null,
+      };
+      this.store.saveTask(forked);
+      for (const item of slicedItems) {
+        // Strip source-worktree-bound artifacts (pages PNGs & file diffs/changes)
+        // that do not exist in the forked task's fresh manuscript copy.
+        const { parent, pages: _pages, changes: _changes, meta, ...rest } = item;
+        const mappedParent = parent ? idMap.get(parent) : undefined;
+        const mappedMeta = remapMeta(meta);
+        const cloned: TimelineItem = {
+          ...rest,
+          id: idMap.get(item.id)!,
+          taskId: newId,
+          ...(mappedMeta ? { meta: mappedMeta } : {}),
+          ...(mappedParent ? { parent: mappedParent } : {}),
+          ...(item.status === 'inProgress' ? { status: 'interrupted' } : {}),
+        };
+        this.store.saveItem(cloned);
+      }
+      keptRuns.forEach((run, index) => {
+        // Normalize inherited runs into inert historical records so review rounds,
+        // note links, workflow audits, or uncertain states never affect the fork.
+        const {
+          workflowAudit: _wa,
+          attemptId: _aid,
+          turnId: _tid,
+          reviewRound: _rr,
+          noteRounds: _nr,
+          noteOptionsRequested: _nor,
+          noteOptions: _no,
+          noteLinksRequested: _nlr,
+          noteLinks: _nl,
+          feedbackCursor: _fc,
+          feedbackAfter: _fa,
+          feedbackBasePrompt: _fbp,
+          attachments: runAttachments,
+          meta: runMeta,
+          ...restRun
+        } = run;
+        const mappedRunFiles = runAttachments?.map(file => clonedAttachments.get(file.id)).filter((file): file is Attachment => Boolean(file));
+        const mappedRunMeta = remapMeta(runMeta);
+        const clonedRun: Run = {
+          ...restRun,
+          prompt: remapPromptPaths(restRun.prompt),
+          id: idMap.get(run.id) ?? randomUUID(),
+          taskId: newId,
+          requestKey: `fork-${newId}-${index}`,
+          ...(mappedRunFiles?.length ? { attachments: mappedRunFiles } : {}),
+          ...(mappedRunMeta ? { meta: mappedRunMeta } : {}),
+          status: run.status === 'running' || run.status === 'uncertain' ? 'interrupted' : run.status,
+          finishedAt: run.finishedAt ?? now,
+        };
+        this.store.saveRun(clonedRun);
+      });
+      return this.store.task(newId);
+    });
+    if (created.preparation) void this.prepareTask(created.id);
+    return this.store.task(created.id);
   }
   // Makes a saved task's manuscript copy: connecting to the review engine,
   // its task and worktree, and an AI review's PDF; then the queued first
@@ -1673,6 +1905,9 @@ export class Workspace extends EventEmitter {
       const heldByFailureOrInterrupt = isCurrentlyHeld && !sameOriginHold;
       const isBehindActive = !options.admit && !options.build && !options.merge && (BUSY.has(current.status) || this.active.has(taskId) || existingQueued.length > 0 || heldByFailureOrInterrupt);
       const wantsSteer = options.dispatch === 'steer' && isBehindActive;
+      if (wantsSteer) {
+        meta.intent = 'steer';
+      }
       const pinnedQueued = existingQueued.filter(r => !r.queuedOnly);
       const followUpQueued = existingQueued.filter(r => r.queuedOnly);
       let queueOrder = run.createdAt;
@@ -3054,16 +3289,22 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
       const restQueued = allQueued.filter(r => r.queuedOnly && r.id !== runId);
       const target = allQueued.find(r => r.id === runId);
       if (!target) throw Object.assign(new Error('This queued message is no longer queued.'), { statusCode: 409 });
+      const active = this.active.get(taskId);
       const next = [...pinned, target, ...restQueued];
       const base = Math.min(...next.map(r => r.queueOrder ?? r.createdAt));
       next.forEach((entry, index) => {
         const nextOrder = base + index;
-        if (entry.queueOrder !== nextOrder) this.store.saveRun({ ...entry, queueOrder: nextOrder });
+        const promotedMeta = active && entry.id === runId
+          ? { ...(entry.meta ?? {}), intent: (entry.meta?.intent === 'steer' ? 'steer' : 'promoted_queued_to_steer') as 'steer' | 'promoted_queued_to_steer' }
+          : entry.meta;
+        const metaChanged = active && entry.id === runId && entry.meta?.intent !== promotedMeta?.intent;
+        if (entry.queueOrder !== nextOrder || metaChanged) {
+          this.store.saveRun({ ...entry, queueOrder: nextOrder, ...(promotedMeta ? { meta: promotedMeta } : {}) });
+        }
       });
       if (!BUSY.has(task.status) && !this.active.has(taskId)) {
         this.store.updateTask(taskId, { status: 'queued', error: null, failedRunId: null });
       }
-      const active = this.active.get(taskId);
       if (active) steerTargetAttempt = active.attemptId || active.id;
     });
     if (steerTargetAttempt) await this.steerActiveTurn(taskId, steerTargetAttempt, runId);

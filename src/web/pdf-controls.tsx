@@ -5,9 +5,9 @@ import { Icon } from './icons.tsx';
 import { t } from './i18n.ts';
 import { PDF_ZOOM_STEPS, type OutlineItem } from '../../engine/src/web/pdf-reader.ts';
 
-export function PdfContents({ outline, section, ready = true, onSelect }: { outline: OutlineItem[]; section: number; ready?: boolean; onSelect: (item: OutlineItem) => void }) {
+export function PdfContents({ outline, section, ready = true, showPage = true, onSelect }: { outline: OutlineItem[]; section: number; ready?: boolean; showPage?: boolean; onSelect: (item: OutlineItem) => void }) {
   return <ActionMenu label={t('Contents')} className="pdf-contents-trigger" menuClassName="pdf-contents-menu" align="start" actions={outline.length ? outline.map((item, index) => ({
-    id: String(index), label: item.title, hint: String(item.page), indent: Math.min(item.level, 4), checked: index === section, select: () => onSelect(item),
+    id: String(index), label: item.title, hint: showPage ? String(item.page) : undefined, indent: Math.min(item.level, 4), checked: index === section, select: () => onSelect(item),
   })) : [{ label: ready ? t('This PDF has no bookmarks.') : t('Contents will appear when the PDF is ready.'), disabled: true }]}>
     <Icon name="list" size={16}/><span>{t('Contents')}</span><Icon name="chevronDown" size={12}/>
   </ActionMenu>;

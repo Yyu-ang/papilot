@@ -166,6 +166,42 @@ export class Attachments {
       this.store.db.prepare('UPDATE attachments SET data=? WHERE id=?').run(JSON.stringify({ ...file, taskId }), id);
     }
   }
+  // Clones attachments referenced by a forked task into independent files owned
+  // by targetTaskId so deleting the source task never removes files still in use.
+  cloneForTask(projectId: string, sourceIds: readonly string[], targetTaskId: string): Map<string, Attachment> {
+    const cloned = new Map<string, Attachment>();
+    const writtenPaths: string[] = [];
+    const uniqueIds = [...new Set(sourceIds)];
+    if (!uniqueIds.length) return cloned;
+    fs.mkdirSync(this.root(), { recursive: true, mode: 0o700 });
+    try {
+      for (const sourceId of uniqueIds) {
+        const row = this.store.db.prepare('SELECT data FROM attachments WHERE id=? AND project_id=?').get(sourceId, projectId) as { data: string } | undefined;
+        if (!row) continue;
+        const sourceFile: SavedAttachment = JSON.parse(row.data);
+        const sourcePath = this.path(sourceFile);
+        if (!fs.existsSync(sourcePath)) continue;
+        const copy: SavedAttachment = {
+          id: randomUUID(),
+          projectId,
+          name: sourceFile.name,
+          size: sourceFile.size,
+          mime: sourceFile.mime,
+          createdAt: Date.now(),
+          taskId: targetTaskId,
+        };
+        const destPath = this.path(copy);
+        fs.copyFileSync(sourcePath, destPath);
+        writtenPaths.push(destPath);
+        this.store.db.prepare('INSERT INTO attachments VALUES(?,?,?)').run(copy.id, projectId, JSON.stringify(copy));
+        cloned.set(sourceId, publicFile(copy));
+      }
+      return cloned;
+    } catch (error) {
+      for (const written of writtenPaths) fs.rmSync(written, { force: true });
+      throw error;
+    }
+  }
   prompt(files: Attachment[]) {
     if (!files.length) return '';
     return '\n\nUser-provided attachments (reference material):\n' + files.map(file => JSON.stringify({ name: file.name, path: this.path(file), mime: file.mime, bytes: file.size })).join('\n')

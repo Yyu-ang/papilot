@@ -1,3 +1,10 @@
-.note-quote{margin:4px 0 0;padding:0 0 0 8px;border-left:2px solid var(--line-strong)}
-.note-quote .note-quote-text{margin:0;padding:0;border:0;font:12px/1.5 var(--sans);color:var(--text-2);white-space:pre-wrap;overflow-wrap:anywhere;max-height:8em;overflow:auto}
-.note-body{margin-top:4px;padding:0 2px}
+/* Compact recessed quote well: uniformly rounded 8px surface with a crisp 2px
+ * inset pill rail and high-contrast quote text in both light and dark modes. */
+.note-quote{position:relative;margin:5px 0 0;padding:6px 10px 6px 14px;border:0;border-radius:8px;background:color-mix(in srgb,var(--text) 3.5%,transparent)}
+:root[data-theme="dark"] .note-quote{background:rgb(0 0 0 / 38%);box-shadow:inset 0 0 0 1px rgb(255 255 255 / 7%)}
+.note-quote::before{content:"";position:absolute;inset-inline-start:6px;inset-block:7px;inline-size:2px;border-radius:999px;background:var(--note-color,color-mix(in srgb,var(--text) 24%,transparent))}
+:root[data-theme="dark"] .note-quote::before{background:var(--note-color,rgb(255 255 255 / 26%))}
+.note-quote .note-quote-text{margin:0;padding:0;border:0;font:12px/1.48 var(--sans);color:var(--text-2);white-space:pre-wrap;overflow-wrap:anywhere;max-height:7em;overflow:auto;scrollbar-width:thin}
+:root[data-theme="dark"] .note-quote .note-quote-text{color:color-mix(in srgb,var(--text) 82%,transparent)}
+.note-body{margin-top:6px;padding:0 2px}
+@media(forced-colors:active){.note-quote{border:1px solid CanvasText;box-shadow:none}.note-quote::before{forced-color-adjust:none;background:Highlight}}

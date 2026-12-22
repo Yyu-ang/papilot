@@ -75,7 +75,7 @@ function resolveUserPreviewText(item: TimelineItem, labels: TimelineMinimapLabel
     const first = notes[0];
     const firstText = first ? stripMarkdownPreview(first.comment || first.quote || '', 160) : '';
     if (firstText) return firstText;
-    const allChat = notes.length > 0 && notes.every(note => Boolean(note.chat) || /^Chat · /i.test(note.where));
+    const allChat = notes.length > 0 && notes.every(note => Boolean(note.chat) || /^Chat (?:·|-) /i.test(note.where));
     return allChat ? labels.chatAnnotations : labels.notes;
   }
 

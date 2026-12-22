@@ -1,0 +1,444 @@
+/* T3 Code parity: user & assistant hover action bars, grouped floating actions,
+ * day-aware tabular timestamps, steer intent markers, long user message
+ * auto-collapse with soft-edge fade mask, and native Edit/Rewind dialog.
+ * Root font size is 11px — always use px units, never rem. */
+
+/* User message container: right-aligned T3 bubble layout with container queries
+ * for floating hover actions beside consecutive user messages. */
+.message.user {
+  --user-bubble-bg: color-mix(in srgb, var(--bg-active) 55%, var(--bg-muted));
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  align-self: stretch;
+  max-width: none;
+  margin: 0 0 12px;
+}
+
+:root[data-theme="dark"] .message.user {
+  --user-bubble-bg: color-mix(in srgb, var(--raised) 92%, var(--text) 8%);
+}
+
+.message.user[data-grouped-next="true"] {
+  margin-bottom: 4px;
+}
+
+.message.user .message-author {
+  align-self: flex-end;
+  margin: 0 4px 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-3);
+}
+
+.user-message-bubble-wrap {
+  position: relative;
+  max-width: 80%;
+  min-width: 0;
+}
+
+.message.user.notes-message .user-message-bubble-wrap {
+  max-width: 85%;
+}
+
+.message.user .message-body {
+  background: var(--user-bubble-bg);
+  padding: 10px 14px;
+  border-radius: var(--r-2xl);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text);
+}
+
+:root[data-theme="dark"] .message.user .message-body {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 35%, transparent);
+}
+
+.message.user[data-grouped-prev="true"] .message-body {
+  border-top-right-radius: var(--r);
+}
+
+.message.user[data-grouped-next="true"] .message-body {
+  border-bottom-right-radius: var(--r);
+}
+
+.message.user.notes-message .message-body {
+  white-space: normal;
+  padding: 10px 14px 12px;
+}
+
+/* Subtle Steer / Promoted intent marker right above the user bubble. */
+.user-message-intent {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  margin-inline-end: 4px;
+  font-size: 11.5px;
+  line-height: 1.2;
+  color: var(--text-3);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.user-message-intent > svg {
+  flex-shrink: 0;
+}
+
+/* Shared hover action bar and compact icon-only ghost buttons. */
+.message-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  font-size: 11.5px;
+  opacity: 0;
+  transition: opacity .2s ease-out;
+}
+
+.user-message-actions {
+  justify-content: flex-end;
+  padding-inline-end: 4px;
+}
+
+.user-actions-below {
+  width: 100%;
+  max-width: 80%;
+}
+
+.message.user.notes-message .user-actions-below {
+  max-width: 85%;
+}
+
+.assistant-message-actions {
+  justify-content: flex-start;
+  margin-top: 6px;
+  margin-inline-start: -4px;
+}
+
+/* Latest completed assistant message stays visible like T3's trailing meta row. */
+.assistant-message-actions[data-always-visible="true"] {
+  opacity: 1;
+}
+
+.message.user:hover .user-message-actions,
+.message.user:focus-within .user-message-actions,
+.message.assistant:hover .assistant-message-actions,
+.message.assistant:focus-within .assistant-message-actions {
+  opacity: 1;
+}
+
+/* Float actions to the left of consecutive user bubbles on wide fine-pointer lanes. */
+.user-actions-float {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  @container (min-width: 592px) {
+    .message.user[data-grouped-next="true"] .user-actions-below {
+      display: none;
+    }
+
+    .message.user[data-grouped-next="true"] .user-actions-float {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      column-gap: 6px;
+      row-gap: 2px;
+      position: absolute;
+      inset-inline-end: 100%;
+      top: 50%;
+      transform: translateY(-50%);
+      padding-inline-end: 8px;
+      width: max-content;
+      max-width: calc(100cqi - 100% - 8px);
+    }
+  }
+}
+
+.msg-timestamp {
+  font-size: 11.5px;
+  line-height: 1;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.msg-action-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.msg-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-3);
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background-color .12s ease-out, color .12s ease-out, transform .1s ease-out;
+}
+
+.msg-action-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.msg-action-btn:active:not(:disabled) {
+  background: var(--bg-active);
+  transform: scale(.96);
+}
+
+.msg-action-btn:disabled {
+  opacity: .38;
+  cursor: default;
+}
+
+.msg-action-btn:focus-visible,
+.user-message-collapse-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.msg-action-btn[data-copied] {
+  color: var(--primary);
+}
+
+.msg-action-btn[data-busy="true"] > svg {
+  animation: msg-action-pulse 1s ease-in-out infinite;
+}
+
+@keyframes msg-action-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .4; }
+}
+
+/* Long user message auto-collapse + soft-edge bottom fade mask (modern-web-guidance: soft-edge-content-fade). */
+.user-message-collapsible {
+  min-width: 0;
+}
+
+.user-message-fold {
+  position: relative;
+}
+
+.user-message-fold.is-collapsed {
+  max-height: 176px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+}
+
+@supports (not (mask-image: linear-gradient(to bottom, #000, transparent))) and (not (-webkit-mask-image: linear-gradient(to bottom, #000, transparent))) {
+  .user-message-fold.is-collapsed::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    bottom: 0;
+    height: 28px;
+    background: linear-gradient(to bottom, transparent, var(--user-bubble-bg));
+    pointer-events: none;
+  }
+}
+
+.user-message-collapse-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin-top: 2px;
+  margin-bottom: -2px;
+}
+
+.user-message-collapse-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 24px;
+  padding: 2px 8px;
+  margin-inline-end: -4px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background-color .12s ease-out, color .12s ease-out;
+}
+
+.user-message-collapse-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+/* Native Edit/Rewind confirmation modal dialog (modern-web-guidance: dialog, light-dismiss-a-dialog). */
+dialog.edit-message-dialog {
+  width: min(460px, calc(100vw - 32px));
+  max-width: 100%;
+  margin: auto;
+  padding: 18px 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: var(--float);
+}
+
+dialog.edit-message-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.edit-message-dialog::backdrop {
+  background: var(--scrim);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.edit-message-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.edit-message-dialog-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text);
+}
+
+.edit-message-dialog-desc {
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.edit-message-dialog-preview {
+  margin: 0 0 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--bg-muted);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.edit-message-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.edit-message-dialog-actions .button.ghost {
+  background: transparent;
+  color: var(--text-2);
+  border: 1px solid transparent;
+}
+
+.edit-message-dialog-actions .button.ghost:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+/* Coarse pointers & touch devices: always show action bars with touch-friendly targets. */
+@media (hover: none), (pointer: coarse) {
+  .message-actions {
+    opacity: 1;
+  }
+
+  .msg-action-btn {
+    min-inline-size: 36px;
+    min-block-size: 36px;
+  }
+
+  .user-message-collapse-toggle {
+    min-block-size: 36px;
+    padding: 0 10px;
+  }
+}
+
+/* Mobile viewport adjustments. */
+@media (max-width: 680px) {
+  .user-message-bubble-wrap,
+  .user-actions-below {
+    max-width: 90%;
+  }
+
+  .message.user.notes-message .user-message-bubble-wrap,
+  .message.user.notes-message .user-actions-below {
+    max-width: 92%;
+  }
+
+  .message.user .message-body {
+    padding: 10px 14px;
+    font-size: 15px;
+    line-height: 1.5;
+  }
+
+  .msg-action-btn {
+    min-inline-size: 36px;
+    min-block-size: 36px;
+  }
+
+  .user-message-collapse-toggle {
+    min-block-size: 36px;
+    padding: 0 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message-actions,
+  .msg-action-btn,
+  .user-message-collapse-toggle {
+    transition: none;
+  }
+
+  .msg-action-btn:active:not(:disabled) {
+    transform: none;
+  }
+
+  .msg-action-btn[data-busy="true"] > svg {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .message.user .message-body {
+    border: 1px solid CanvasText;
+  }
+
+  .msg-action-btn:focus-visible,
+  .user-message-collapse-toggle:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}

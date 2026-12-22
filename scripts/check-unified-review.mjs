@@ -343,9 +343,22 @@ try {
   await expect(fourthChip).toBeVisible();
   await fourthChip.click();
   await expect(fourthChip).toHaveAttribute('aria-pressed', 'true');
+  const zoomChip = page.getByRole('combobox', { name: 'Zoom', exact: true });
+  await expect(zoomChip).toHaveAttribute('data-value', 'page-width');
   await viewer().locator('button.layout-toggle').click();
   const multiSpot = viewer().locator('.compare-spot[data-stop="2"][data-units="third fourth"]');
   await expect(multiSpot).toBeVisible();
+  await expect(zoomChip).toHaveAttribute('data-value', 'page-fit');
+  await expect.poll(() => viewer().locator('#paper').evaluate(root => {
+    const pages = [...(root.querySelector('.compare-row')?.querySelectorAll('.compare-page:not(.compare-blank)') ?? [])];
+    const viewport = root.getBoundingClientRect();
+    return pages.length === 2 && pages.every(el => {
+      const box = el.getBoundingClientRect();
+      return box.height <= root.clientHeight + 1 && box.width <= root.clientWidth + 1
+        && box.top >= viewport.top - 1 && box.bottom <= viewport.bottom + 1
+        && box.left >= viewport.left - 1 && box.right <= viewport.right + 1;
+    });
+  })).toBe(true);
   await expect(multiSpot).toHaveAttribute('data-papilot-has-notes', 'true');
   await expect(multiSpot.locator('.papilot-compare-note-badge')).toHaveCount(0);
   await multiSpot.locator('.compare-bar').click();

@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { alignPages, BAR_HEIGHT, BAR_SPACING, blockReadableInCrop, carveContext, freeSlot, inferSpanning, inferTwoColumns, locator, pageReferences, paperPlan, resolvePageColumns, scope, stripMatchesPhysicalPage, stripReadableInCrop, type PageBand, type PlacedChange } from "../../src/web/paper.ts";
+import { DEFAULT_COMPARE_ZOOM, DEFAULT_PDF_ZOOM, PDF_COMPARE_ZOOM_STORAGE, PDF_ZOOM_STORAGE, pdfZoom } from "../../src/web/pdf-reader.ts";
 import type { PageColumnLayout, Rect, Strip } from "../../src/types.ts";
 
 const strip = ([left, top, right, bottom]: Rect, page = 1, label = String(page)): Strip => ({
@@ -691,4 +692,15 @@ it("puts the bars of changes with nothing to mark in free places, never on anoth
   // On an empty page, the first goes where it was asked.
   expect(freeSlot([], 0.03)).toBeCloseTo(BAR_SPACING);
   expect(freeSlot([], 0.5)).toBeCloseTo(0.5);
+});
+
+it("defaults side-by-side zoom to fit page separately from single-page zoom", () => {
+  expect(DEFAULT_PDF_ZOOM).toBe("page-width");
+  expect(DEFAULT_COMPARE_ZOOM).toBe("page-fit");
+  expect(PDF_COMPARE_ZOOM_STORAGE).not.toBe(PDF_ZOOM_STORAGE);
+  expect(pdfZoom(null)).toBe("page-width");
+  expect(pdfZoom(null, DEFAULT_COMPARE_ZOOM)).toBe("page-fit");
+  expect(pdfZoom("invalid", DEFAULT_COMPARE_ZOOM)).toBe("page-fit");
+  expect(pdfZoom("page-width", DEFAULT_COMPARE_ZOOM)).toBe("page-width");
+  expect(pdfZoom("1.25", DEFAULT_COMPARE_ZOOM)).toBe("1.25");
 });

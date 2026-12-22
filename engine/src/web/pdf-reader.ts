@@ -3,10 +3,12 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 // Shared by the manuscript reader and the PDF with inline review changes.
 export interface OutlineItem { title: string; level: number; dest: unknown; page: number; top: number | null; left?: number | null }
 export const DEFAULT_PDF_ZOOM = 'page-width';
+export const DEFAULT_COMPARE_ZOOM = 'page-fit';
 export const PDF_ZOOM_STORAGE = 'papilot:pdf-zoom';
+export const PDF_COMPARE_ZOOM_STORAGE = 'papilot:pdf-compare-zoom';
 export const PDF_ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
-export function pdfZoom(value?: string | null) {
-  return value === 'page-width' || value === 'page-fit' || (value && Number(value) >= 0.1 && Number(value) <= 10) ? value! : DEFAULT_PDF_ZOOM;
+export function pdfZoom(value?: string | null, fallback = DEFAULT_PDF_ZOOM) {
+  return value === 'page-width' || value === 'page-fit' || (value && Number(value) >= 0.1 && Number(value) <= 10) ? value! : fallback;
 }
 
 export async function readOutline(document: PDFDocumentProxy) {

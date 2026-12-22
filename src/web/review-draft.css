@@ -1,23 +1,431 @@
-.review-draft{margin:12px 12px 0;border-bottom:1px solid var(--line);padding-bottom:8px}
-.review-draft-heading{display:flex;align-items:center;gap:6px;width:100%;min-height:24px;border:0;background:none;color:var(--text-2);padding:0 0 6px;font:inherit;text-align:left;cursor:pointer}
-.review-draft-heading strong{font-size:12px;font-weight:500;color:var(--text)}
-.review-draft-heading>span{font-size:11px;margin-left:auto;color:var(--text-3)}
-.review-draft-list{max-height:min(40vh,340px);overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:4px;scrollbar-width:thin}
-.review-draft-decisions{font-size:11px;color:var(--text-3);margin:2px 0}
-.review-draft-note{border:0;border-radius:8px;background:var(--bg-muted);padding:6px 8px 8px}
-.review-draft-location{display:flex;align-items:center;justify-content:space-between;gap:6px}
-.review-draft-location button{display:flex;align-items:center;gap:6px;background:none;border:0;color:var(--text-3);font:11px/1.45 var(--sans);padding:0;cursor:pointer;min-height:24px}
-.review-draft-location button:hover{color:var(--accent)}
-.review-draft-location .review-draft-number{display:inline-grid;place-items:center;min-width:16px;height:16px;padding:0 3px;border-radius:4px;background:var(--bg-active);color:var(--text-2);font-size:10px;font-weight:600;font-variant-numeric:tabular-nums}
-.review-draft-note[data-version=before]{--review-side:var(--red);--review-side-bg:var(--red-soft)}
-.review-draft-note[data-version=after]{--review-side:var(--green);--review-side-bg:var(--green-soft)}
-.review-draft-note[data-version=chat]{--review-side:var(--accent);--review-side-bg:var(--accent-soft)}
-.review-draft-side{padding:0 4px;border-radius:4px;color:var(--review-side,var(--text-2));background:var(--review-side-bg,var(--bg-active));font-weight:500}
-.review-draft-page{color:var(--text-3)}
-.review-draft-note blockquote{margin:4px 0 6px;padding-left:8px;border-left:2px solid var(--review-side,var(--note-color,var(--line-strong)));font-size:12px;line-height:1.5;color:var(--text-2);white-space:pre-wrap;max-height:80px;overflow:auto;overflow-wrap:anywhere}
-.review-draft-note small{display:block;font-size:11px;color:var(--text-3);margin-bottom:4px}
-.composer .review-draft textarea{width:100%;box-sizing:border-box;font:12px/1.5 var(--sans);min-height:40px;max-height:140px;padding:0;background:transparent;border:0;resize:vertical;color:var(--text)}
-.composer .review-draft textarea::placeholder{color:var(--text-3)}
-.composer .review-draft textarea:focus{outline:none}
-.review-draft-note:focus-within{box-shadow:inset 0 0 0 1px var(--accent);background:var(--bg)}
-@media(max-width:520px){.review-draft-list{max-height:31dvh}.composer .review-draft textarea{font-size:16px}.review-draft-location button{min-height:30px;font-size:13px}}
+/* Composer reference shelf: clean elevated cards with crisp semantic source
+ * tags, bounded inset quote wells with a 2px left rail strictly on the quoted
+ * excerpt, and calm borderless auto-growing inline note inputs. */
+.review-draft {
+  margin: 0;
+  padding: 6px 10px 8px;
+  border-radius: 0;
+  background: transparent;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 82%, transparent);
+}
+
+.review-draft:first-child {
+  border-radius: 15px 15px 0 0;
+}
+
+:root[data-theme="dark"] .review-draft {
+  border-bottom-color: rgb(255 255 255 / 8%);
+}
+
+.review-draft-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-block-size: 24px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-2);
+  padding: 2px 4px 4px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: color .14s ease-out;
+}
+
+.review-draft-heading:hover {
+  color: var(--text);
+}
+
+.review-draft-heading:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.review-draft-heading > svg:first-child {
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+
+.review-draft-heading strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.review-draft-heading > span {
+  font-size: 11px;
+  margin-inline-start: auto;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.review-draft-heading > svg:last-child {
+  flex-shrink: 0;
+  color: var(--text-2);
+  transition: transform .16s ease-out;
+}
+
+.review-draft-heading[aria-expanded="true"] > svg:last-child {
+  transform: rotate(180deg);
+}
+
+.review-draft-list {
+  max-height: min(36vh, 300px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 2px;
+  scrollbar-width: thin;
+}
+
+.review-draft-decisions {
+  font-size: 11px;
+  color: var(--text-2);
+  margin: 0;
+  padding: 2px 4px;
+}
+
+.review-draft-note {
+  --review-rail: var(--note-color, var(--line-strong));
+  position: relative;
+  padding: 8px 10px 8px;
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: background-color .14s ease-out, box-shadow .14s ease-out;
+}
+
+:where(:root[data-theme="dark"]) .review-draft-note {
+  --review-rail: var(--note-color, rgb(255 255 255 / 26%));
+  background: rgb(255 255 255 / 3%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 9%);
+}
+
+.review-draft-note[data-version="before"] {
+  --review-rail: var(--red);
+}
+
+.review-draft-note[data-version="after"] {
+  --review-rail: var(--green);
+}
+
+.review-draft-note[data-version="chat"] {
+  --review-rail: var(--accent);
+}
+
+.review-draft-note:focus-within {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, var(--line-strong));
+}
+
+:root[data-theme="dark"] .review-draft-note:focus-within {
+  background: rgb(255 255 255 / 4.5%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, rgb(255 255 255 / 14%));
+}
+
+.review-draft-location {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+
+.review-draft-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-block-size: 20px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font: 11.5px/1.35 var(--sans);
+  text-align: left;
+  cursor: pointer;
+  transition: color .14s ease-out;
+}
+
+.review-draft-jump:hover {
+  color: var(--text);
+}
+
+.review-draft-jump:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.review-draft-number {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 18px;
+  block-size: 18px;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: var(--bg-muted);
+  color: var(--text-2);
+  font: 600 10.5px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+:root[data-theme="dark"] .review-draft-number {
+  background: rgb(255 255 255 / 9%);
+  color: var(--text-2);
+}
+
+.review-draft-side {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg-muted);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.review-draft-note[data-version="before"] .review-draft-side {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.review-draft-note[data-version="after"] .review-draft-side {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.review-draft-note[data-version="chat"] .review-draft-side {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+:root[data-theme="dark"] .review-draft-note[data-version="chat"] .review-draft-side {
+  color: var(--accent-hover);
+}
+
+.review-draft-page {
+  color: var(--text-2);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review-draft-note:not([data-version="chat"]) .review-draft-page {
+  color: var(--text-2);
+  font-weight: 400;
+}
+
+.review-draft-jump > svg:last-child {
+  flex-shrink: 0;
+  color: var(--text-3);
+  opacity: 0.65;
+  transition: opacity .14s ease-out, transform .14s ease-out, color .14s ease-out;
+}
+
+.review-draft-jump:hover > svg:last-child,
+.review-draft-jump:focus-visible > svg:last-child {
+  opacity: 1;
+  color: var(--text);
+  transform: translateX(1.5px);
+}
+
+.review-draft-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-inline-size: 20px;
+  min-block-size: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  opacity: 0.72;
+  cursor: pointer;
+  transition: background-color .14s ease-out, color .14s ease-out, opacity .14s ease-out;
+}
+
+.review-draft-note:hover .review-draft-remove,
+.review-draft-note:focus-within .review-draft-remove {
+  opacity: 1;
+}
+
+.review-draft-remove:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+}
+
+.review-draft-remove:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.review-draft-remove:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* Distinct recessed quote well with a crisp 2px semantic rail strictly beside
+ * the quoted passage so it stays unmistakably separate from the user's comment. */
+.review-draft-note blockquote {
+  position: relative;
+  margin: 0 0 6px;
+  padding: 5px 9px 5px 13px;
+  border: 0;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--text) 3.5%, transparent);
+  font-size: 12px;
+  line-height: 1.46;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  max-height: 58px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+}
+
+:root[data-theme="dark"] .review-draft-note blockquote {
+  background: rgb(0 0 0 / 38%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 6%);
+  color: color-mix(in srgb, var(--text) 82%, transparent);
+}
+
+.review-draft-note blockquote::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 5px;
+  inset-block: 6px;
+  inline-size: 2px;
+  border-radius: 999px;
+  background: var(--review-rail);
+}
+
+.review-draft-note small {
+  display: block;
+  font-size: 11px;
+  color: var(--text-3);
+  margin: -1px 0 4px;
+}
+
+.review-draft-note .group-instruction-sent {
+  margin: 2px 0 5px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.review-draft-note .group-instruction-label {
+  font-weight: 500;
+  color: var(--text);
+  margin-inline-end: 6px;
+}
+
+.composer .review-draft textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  field-sizing: content;
+  font: 12.5px/1.5 var(--sans);
+  min-block-size: 21px;
+  max-block-size: 120px;
+  padding: 1px 1px 0;
+  background: transparent;
+  border: 0;
+  resize: none;
+  color: var(--text);
+  overflow-y: auto;
+}
+
+.composer .review-draft textarea::placeholder {
+  color: var(--text-3);
+}
+
+.composer .review-draft textarea:focus {
+  outline: none;
+}
+
+.composer .review-draft .review-group-instructions {
+  padding: 8px 10px;
+  min-block-size: 38px;
+  border-radius: 9px;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .review-draft-jump > svg:last-child {
+    opacity: 0.7;
+    transform: none;
+  }
+
+  .review-draft-remove {
+    opacity: 1;
+    min-inline-size: 36px;
+    min-block-size: 36px;
+  }
+
+  .review-draft-jump {
+    min-block-size: 36px;
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 680px), (pointer: coarse) {
+  .review-draft-list {
+    max-height: 30dvh;
+  }
+
+  .composer .review-draft textarea {
+    font-size: 16px;
+    min-block-size: 26px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .review-draft-heading,
+  .review-draft-heading > svg:last-child,
+  .review-draft-note,
+  .review-draft-jump,
+  .review-draft-jump > svg:last-child,
+  .review-draft-remove {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .review-draft {
+    border-bottom: 1px solid CanvasText;
+  }
+
+  .review-draft-note,
+  .review-draft-note blockquote {
+    border: 1px solid CanvasText;
+    box-shadow: none;
+  }
+
+  .review-draft-note:focus-within {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+
+  .composer .review-draft textarea:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+
+  .review-draft-note blockquote::before {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+}

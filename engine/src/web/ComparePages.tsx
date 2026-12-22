@@ -8,7 +8,7 @@ import { StripMarks } from "./PdfStrip.tsx";
 import { CMapData } from "./FullPaper.tsx";
 import { alignPages, BAR_HEIGHT, BAR_SPACING, freeSlot, locator, pageReferences, scope, type PagePair, type PlacedChange } from "./paper.ts";
 import { fullPaperReader } from "./full-paper-reader.ts";
-import type { PdfReaderCrop } from "./pdf-reader.ts";
+import { DEFAULT_COMPARE_ZOOM, PDF_COMPARE_ZOOM_STORAGE, type PdfReaderCrop } from "./pdf-reader.ts";
 
 const markingActive = () => {
   const tool = document.documentElement.dataset.reviewTool;
@@ -247,10 +247,16 @@ export function ComparePages({ active, restorePlace = true, before, after, befor
     };
   }, [docs, scrollRoot, active, beforeSvg, afterSvg]);
   // The workspace's page, outline, zoom and find controls read the new
-  // version's pages, as in the full paper; fit to width fits both versions.
+  // version's pages, as in the full paper; side by side defaults to fit page
+  // so both full pages stay in view together.
   useLayoutEffect(() => {
     if (!docs || !active) return;
-    const reader = fullPaperReader(box.current!, scrollRoot.current!, docs.after.pdf, readingPlace, restorePlace, undefined, { crop: cropRef.current, onCrop: (next) => onCropRef.current?.(next) });
+    const reader = fullPaperReader(box.current!, scrollRoot.current!, docs.after.pdf, readingPlace, restorePlace, undefined, {
+      crop: cropRef.current,
+      onCrop: (next) => onCropRef.current?.(next),
+      defaultZoom: DEFAULT_COMPARE_ZOOM,
+      zoomStorage: PDF_COMPARE_ZOOM_STORAGE,
+    });
     readerRef.current = reader;
     ready.current(reader.restored);
     return () => { readerRef.current = null; reader.dispose(); };

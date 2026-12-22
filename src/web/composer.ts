@@ -135,7 +135,7 @@ const INTERACTIVE_COMPOSER_SELECTOR = [
   '[role="menuitemradio"]', '[role="menuitemcheckbox"]', '[role="option"]', '[role="listbox"]',
   '[role="tablist"]', '[role="tab"]', '[role="radiogroup"]', '[role="radio"]',
   '[contenteditable="true"]',
-  '.review-draft', '.composer-attachments', '.message-attachments', '.browser-resources', '.browser-resource-card', '.skill-chip',
+  '.review-draft', '.composer-attachments', '.composer-pasted-chips', '.composer-collapsed-bar', '.composer-collapsed-preview', '.composer-stash-bar', '.composer-stash-menu', '.message-attachments', '.browser-resources', '.browser-resource-card', '.skill-chip',
   '.attachment-error', '.attachment-agent-hint',
   '.agent-picker-panel', '.task-permissions-menu', '.context-panel', '.action-menu',
 ].join(', ');
@@ -196,17 +196,18 @@ export class ComposerDraft {
 
   async submit(source: 'draft' | 'feedback', send: (message: Message) => Promise<unknown>, skill?: string, attachments: string[] = [], notes: NoteSummary[] = [], instructions = '', browserResources: BrowserResourceInput[] = [], dispatch?: FollowUpBehavior): Promise<boolean> {
     const draftText = this.text;
-    const text = source === 'draft' ? [draftText.trim(), instructions.trim()].filter(Boolean).join('\n\n') : '';
+    const instructionsText = instructions.trim() ? instructions.trimEnd() : '';
+    const text = source === 'draft' ? [draftText.trim(), instructionsText].filter(Boolean).join('\n\n') : '';
     if (this.sending || (source === 'draft' && !text.trim() && !skill && !attachments.length && !browserResources.length && !notes.length)) return false;
     const requestStorage = this.key + (source === 'draft' ? ':request' : ':feedback-request');
-    const requestKeyParts = [text.trim(), skill || '', attachments, notes, ...(browserResources.length ? [browserResources.map(r => r.id)] : []), ...(dispatch ? [dispatch] : [])];
+    const requestKeyParts = [text, skill || '', attachments, notes, ...(browserResources.length ? [browserResources.map(r => r.id)] : []), ...(dispatch ? [dispatch] : [])];
     this.requestKeys[source] = requestId(this.storage, requestStorage, JSON.stringify(requestKeyParts), this.newId);
     this.sending = true; this.sendingSource = source;
     this.changed();
     const revision = this.revision;
     const requestKey = this.requestKeys[source], savedRequest = this.storage.getItem(requestStorage);
     try {
-      await send({ text: text.trim(), requestKey, ...(source === 'feedback' ? { feedback: true as const } : {}), ...(notes.length ? { notes } : {}), ...(skill ? { skill } : {}), ...(source === 'draft' && attachments.length ? { attachments } : {}), ...(source === 'draft' && browserResources.length ? { browserResources } : {}), ...(dispatch ? { dispatch } : {}) });
+      await send({ text, requestKey, ...(source === 'feedback' ? { feedback: true as const } : {}), ...(notes.length ? { notes } : {}), ...(skill ? { skill } : {}), ...(source === 'draft' && attachments.length ? { attachments } : {}), ...(source === 'draft' && browserResources.length ? { browserResources } : {}), ...(dispatch ? { dispatch } : {}) });
       if (this.storage.getItem(requestStorage) === savedRequest) this.storage.removeItem(requestStorage);
       if (source === 'draft' && this.revision === revision) {
         // A task can be reopened while its previous request is still pending.

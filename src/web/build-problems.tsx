@@ -43,8 +43,11 @@ export function fixRequest(problems: BuildProblem[], limit = 40) {
 export const ProblemsButton = forwardRef<ProblemsHandle, {
   counts?: BuildProblemCounts; status?: ManuscriptBuild['status']; failureId?: string; pdfKey?: string; logUrl: string;
   load: () => Promise<ManuscriptProblems>; onJump: (problem: BuildProblem) => void;
+  /** Which problems can be shown where the reader is; the PDF needs a page
+   * and rect from this build, the HTML view only the source place. */
+  canJump?: (problem: BuildProblem) => boolean;
   onFix?: (problems: BuildProblem[], sourceDiagnosis?: string) => void; diagnose?: (failureId: string) => Promise<BuildRepairResult>;
-}>(function ProblemsButton({ counts, status, failureId, pdfKey, logUrl, load, onJump, onFix, diagnose }, ref) {
+}>(function ProblemsButton({ counts, status, failureId, pdfKey, logUrl, load, onJump, canJump, onFix, diagnose }, ref) {
   const id = useId(), trigger = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false), [data, setData] = useState<ManuscriptProblems | null>(null), [error, setError] = useState('');
   const pendingRepair = useRef(false), [repairing, setRepairing] = useState(false);
@@ -101,12 +104,14 @@ export const ProblemsButton = forwardRef<ProblemsHandle, {
   }
   const label = errors ? tn(errors, '{n} compilation error', '{n} compilation errors') : warnings ? tn(warnings, '{n} compilation warning', '{n} compilation warnings') : t('Compilation log');
   const row = (problem: BuildProblem, index: number) => {
-    const where = problemPlace(problem), canJump = problem.page !== undefined && Boolean(problem.rect) && data?.key === pdfKey;
+    const where = problemPlace(problem);
+    const jumpable = canJump ? canJump(problem)
+      : problem.page !== undefined && Boolean(problem.rect) && data?.key === pdfKey;
     const content = <>
       <span className="problem-title">{problem.message.includes('\n') && problem.kind === 'error' ? <span className="problem-output">{problem.message}</span> : <span>{problemTitle(problem)}</span>}{hasKey(problem) && <code>{problem.key}</code>}{(problem.count || 0) > 1 && <span className="problem-repeat" title={t('Reported {n} times', { n: problem.count! })}>×{problem.count}</span>}</span>
       {(where || problem.page !== undefined) && <span className="problem-place">{where && <span className="problem-file" title={where}>{where}</span>}{problem.page !== undefined && <span className="problem-page">{t('p. {page}', { page: problem.page + 1 })}</span>}</span>}
     </>;
-    return <li key={index} data-severity={problem.severity}>{canJump
+    return <li key={index} data-severity={problem.severity}>{jumpable
       ? <button type="button" onClick={() => { panel.current?.hidePopover(); onJump(problem); }}>{content}</button>
       : <div className="problem-static">{content}</div>}</li>;
   };

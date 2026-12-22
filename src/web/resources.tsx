@@ -20,6 +20,10 @@ export function useResourceLink() {
   return (route: string) => (link ? link(route) : route);
 }
 
+export function useHasExternalResourceLink() {
+  return Boolean(useContext(Resources)?.link);
+}
+
 export function ResourceLink({ route, ...props }: Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href' | 'target' | 'rel'> & { route: string }) {
   const link = useContext(Resources)?.link;
   return <a {...props} href={link ? link(route) : route} target={link ? undefined : '_blank'} rel="noreferrer"/>;

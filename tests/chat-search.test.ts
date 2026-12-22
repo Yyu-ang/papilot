@@ -135,6 +135,22 @@ test('ReviewDraft supports multiple chat annotations mixed with PDF notes across
   assert.equal(reopened.undo(), true);
   assert.equal(reopened.getSnapshot().notes.length, 3);
   assert.equal(reopened.getSnapshot().notes[1].comment, 'Move this to the appendix.');
+
+  // A chat quote without an inline note still submits when paired with a main composer message
+  // or skill, while color-group instructions alone and empty PDF notes do not submit it.
+  const quickDraft = new ReviewDraft('chat-quick-reply', storage());
+  quickDraft.add(chatMark1, true);
+  quickDraft.add(pdfMark, false);
+  assert.equal(reviewSubmission(quickDraft.getSnapshot()).notes.length, 0);
+  quickDraft.instructions('Yellow group: tighten notation.');
+  assert.equal(reviewSubmission(quickDraft.getSnapshot()).notes.length, 0);
+  const withMainReply = reviewSubmission(quickDraft.getSnapshot(), 'Explain this bound.');
+  assert.equal(withMainReply.notes.length, 1);
+  assert.equal(withMainReply.notes[0].quote, chatMark1.quote);
+  assert.equal(withMainReply.notes[0].comment, '');
+  const withSkillReply = reviewSubmission(quickDraft.getSnapshot(), '', 'polish');
+  assert.equal(withSkillReply.notes.length, 1);
+  assert.equal(withSkillReply.notes[0].quote, chatMark1.quote);
 });
 
 test('reviewNotesInstructions serializes chat-only and mixed notes and round-trips through readNotesInstructions', () => {

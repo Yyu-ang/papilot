@@ -348,6 +348,7 @@ form.composer .send-button.stop.stop-active:disabled {
 
 @media (max-width: 680px) {
   div.composer-wrap {
+    border-top: 0;
     padding: 8px 10px max(10px, env(safe-area-inset-bottom));
     background: var(--bg);
   }

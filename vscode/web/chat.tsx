@@ -10,6 +10,7 @@ import { t } from '../../src/web/i18n.ts';
 import type { Snapshot, Task, TimelineItem, Skill } from '../../src/shared.ts';
 import { api, command, ready, resource, resourceLink, useHost } from './bridge.ts';
 import '../../src/web/style.css';
+import '../../src/web/markdown-rich.css';
 import '../../src/web/note-controls.css';
 import './style.css';
 const { Activity } = createConversation(api);

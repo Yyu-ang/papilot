@@ -21,15 +21,21 @@ export function NoteBody({ children }: { children: ReactNode }) {
 }
 
 export function SubmittedNoteContent({ note, index, children }: { note: NoteSummary; index: number; children?: ReactNode }) {
-  const location = note.chat
-    ? `${t('Chat')} · ${note.chat.speaker === 'You' ? t('You') : note.chat.speaker}`
-    : noteLocation(note.where);
+  const speaker = note.chat ? (note.chat.speaker === 'You' ? t('You') : note.chat.speaker) : '';
+  const source = note.chat ? 'chat' : 'document';
   return <>
-    <div className="sent-note-heading">
-      <span className="sent-note-where"><span className="sent-note-number" aria-hidden="true">{index + 1}</span><span className="sent-note-location">{location}</span></span>
-      {children}
+    <div className="sent-note-excerpt" data-source={source}>
+      <div className="sent-note-heading" data-source={source}>
+        <span className="sent-note-where">
+          <span className="sent-note-number" aria-hidden="true">{index + 1}</span>
+          <span className="sent-note-location">{note.chat
+            ? <><span className="sent-note-source">{t('Chat')}</span><span className="sent-note-speaker">{speaker}</span></>
+            : noteLocation(note.where)}</span>
+        </span>
+        {children}
+      </div>
+      {note.quote ? <blockquote data-kind={note.kind} data-source={source}>{note.quote}</blockquote> : <span className="sent-note-region">{t('Marked region')}</span>}
     </div>
-    {note.quote ? <blockquote data-kind={note.kind}>{note.quote}</blockquote> : <span className="sent-note-region">{t('Marked region')}</span>}
     {(note.comment || note.kind === 'delete' || note.stamp) && <p>{note.stamp && <span className="pdf-note-stamp"><Icon name="spark" size={12}/>{note.stamp}</span>}{markText(note)}</p>}
   </>;
 }

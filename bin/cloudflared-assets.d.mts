@@ -21,6 +21,8 @@ export declare function downloadHttpsAssetWithLimits(options: {
   fetcher?: typeof fetch;
   timeoutMs?: number;
   maxBytes?: number;
+  label?: string;
+  codePrefix?: string;
 }): Promise<Buffer>;
 
 export declare function downloadCloudflaredAsset(options?: {

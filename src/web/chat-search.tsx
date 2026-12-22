@@ -178,7 +178,7 @@ export function ChatSelectionAction({
       onMouseDown={event => event.preventDefault()}
       onClick={() => onAnnotate(selection)}
     >
-      <Icon name="notes" size={14}/>
+      <Icon name="quote" size={13}/>
       <span>{t('Annotate')}</span>
     </button>
   );
