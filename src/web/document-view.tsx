@@ -158,6 +158,8 @@ export const DocumentView = forwardRef<DocumentViewHandle, {
   projectId?: string;
   load: (key: string) => Promise<{ text: string }>;
   buildKey: string;
+  /** Another manuscript mode is in front; keep the document loaded but hide its toolbar. */
+  parked?: boolean;
   /** Unsaved live text from the open source editor, rendered directly as the author types. */
   liveText?: string | null;
   /** True while the manuscript source editor is open; closing it clears the passage highlight. */
@@ -179,7 +181,7 @@ export const DocumentView = forwardRef<DocumentViewHandle, {
   history?: DocumentHistoryActions;
   onOpenTask?: (id: string) => void;
 }>(function DocumentView({
-  projectId, load, buildKey, liveText = null, sourceOpen = false, lead, tools, onSource,
+  projectId, load, buildKey, liveText = null, sourceOpen = false, parked = false, lead, tools, onSource,
   notes = [], inFlightMarks = [], active = '', group = null, onGroupChange,
   revealNote, onNoteShown, onSelect, onDeselect, onCreate, noteActions, history, onOpenTask,
 }, ref) {
@@ -574,13 +576,13 @@ export const DocumentView = forwardRef<DocumentViewHandle, {
   }, [passage]);
 
   return <div ref={rootRef} className={`document-view tool-${tool}` + (selection ? ' has-selection-actions' : '')}>
-    <div className="pdf-toolbar manuscript-lead" role="toolbar" aria-label={t('Document controls')}>
+    {parked ? <div className="pdf-toolbar-stub" aria-hidden="true"/> : <div className="pdf-toolbar manuscript-lead" role="toolbar" aria-label={t('Document controls')}>
       {lead}
       <div className="pdf-toolbar-spacer"/>
       {counts && <span className="document-counts" title={t('Conference rebuttal style')}>{t('{words} words · {chars} chars', { words: counts.words, chars: counts.chars })}</span>}
       {styleMenu}
       {tools}
-    </div>
+    </div>}
     <div className="pdf-body">
       {onCreate && <PdfToolRail tool={tool} onTool={pickTool} tools={railTools} group={group} onGroup={onGroupChange} disabled={noteLocked} editing={Boolean(editing)} stamps={stamps} locked={locked} onLock={lockSlot} history={railHistory} sourceTool={Boolean(onSource)}/>}
       <div className="pdf-scroll-host">

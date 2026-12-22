@@ -303,6 +303,8 @@ export const PdfView = forwardRef<PdfHandle, {
   place?: string;
   /** Keep reading state mounted while another workspace view is in front. */
   suspended?: boolean;
+  /** Another manuscript mode is in front; keep the loaded PDF but skip fetching and hide its toolbar. */
+  parked?: boolean;
   /** Offers the source tool; a click or drag with it names a passage, on the PDF named `key`. */
   onSource?: (target: Target, key?: string) => void;
   passage?: PdfPassage;
@@ -1122,7 +1124,7 @@ export const PdfView = forwardRef<PdfHandle, {
   // A recompiled manuscript opens at the same place and zoom. A card opened
   // during its download cancels that replacement until the card closes.
   useEffect(() => {
-    if (editing || cropping || (loaded.current && shownRef.current.url === props.url)) return;
+    if (props.parked || editing || cropping || (loaded.current && shownRef.current.url === props.url)) return;
     const next: typeof shown = { url: props.url, words: props.words, key: props.pdfKey };
     const current = tools.current!, box = container.current!;
     const controller = new AbortController();
@@ -1177,7 +1179,7 @@ export const PdfView = forwardRef<PdfHandle, {
       setLoading(false);
     });
     return () => { cancelled = true; controller.abort(); if (!attached) { restore.current = null; closeDocument(task); } };
-  }, [props.url, props.sourceInfo, props.words, props.pdfKey, editing, cropping]);
+  }, [props.url, props.sourceInfo, props.words, props.pdfKey, editing, cropping, props.parked]);
 
   // Opening a suggestion from the task or navigation reveals its passage.
   // Page views exist after pagesinit even when their canvases have not rendered.
@@ -1464,7 +1466,7 @@ export const PdfView = forwardRef<PdfHandle, {
     event.preventDefault(); event.stopPropagation();
     adjacentNote(event.key === 'ArrowLeft' ? -1 : 1);
   }}>
-    <div className="pdf-toolbar" role="toolbar" aria-label={t('PDF controls')}>
+    {props.parked ? <div className="pdf-toolbar-stub" aria-hidden="true"/> : <div className="pdf-toolbar" role="toolbar" aria-label={t('PDF controls')}>
       {props.lead}
       <PdfContents outline={props.outline} section={props.section} ready={!loading} onSelect={item => { void tools.current?.links.goToDestination(item.dest as string | unknown[]); }}/>
       <PdfHistoryControls canBack={jumpNav.canBack} canForward={jumpNav.canForward} onBack={() => { travel('back'); }} onForward={() => { travel('forward'); }}/>
@@ -1481,8 +1483,8 @@ export const PdfView = forwardRef<PdfHandle, {
       </span>}
       {suggestions.length > 0 && <button type="button" className="pdf-suggestion-trigger" aria-label={t('AI suggestions')} title={t('AI suggestions')} aria-pressed={Boolean(activeSuggestion)} disabled={noteLocked} onClick={() => activeSuggestion ? closeNote() : props.onSelect(suggestions.find(({ note }) => note.page >= page - 1)?.note || suggestions[0].note)}><Icon name="spark" size={15}/><span>{suggestions.length}</span></button>}
       {props.tools}
-    </div>
-    {findOpen && <PdfFind inputRef={findInput} query={query} matches={matches} notFound={notFound} onQuery={text => { setQuery(text); search(false, false, text); }} onNext={previous => search(true, previous)} onClose={closeFind}/>}
+    </div>}
+    {!props.parked && findOpen && <PdfFind inputRef={findInput} query={query} matches={matches} notFound={notFound} onQuery={text => { setQuery(text); search(false, false, text); }} onNext={previous => search(true, previous)} onClose={closeFind}/>}
     {!!shown.errors?.length && <details className="pdf-compilation-problems">
       <summary>{t('Compilation problems')}</summary>
       <pre tabIndex={0} role="region" aria-label={t('Compilation problems')}>{shown.errors.join('\n\n')}</pre>

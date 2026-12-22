@@ -877,7 +877,9 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   evidenceFocus?: { id: string; at: number } | null;
   /** Report an open draft/edit so history locks, as the PDF card does. */
   onEditing?: (editing: boolean) => void;
-}>(function HtmlReading({ projectId, place, buildKey, load, lead, tools, onBackToPdf, notes = NO_NOTES, onAnnotate, onViewInPdf, loadChanges, decideChanges, onOpenChanges, compare = false,
+  /** Another manuscript mode is in front; keep the frame loaded but pause polling and hide controls. */
+  parked?: boolean;
+}>(function HtmlReading({ projectId, place, buildKey, load, lead, tools, onBackToPdf, notes = NO_NOTES, onAnnotate, onViewInPdf, loadChanges, decideChanges, onOpenChanges, compare = false, parked = false,
   active = '', locate, onSelectNote, onDeselect, group = null, onGroupChange, history, markingDisabled, onSource, noteActions, inFlightMarks = NO_IN_FLIGHT_MARKS, onOpenTask,
   evidence = NO_EVIDENCE, evidenceActions, evidenceFocus, onEditing }, ref) {
   const [state, setState] = useState<HtmlReadingState | null>(null);
@@ -887,6 +889,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const [zoom, setZoom] = useState<{ src: string; alt: string } | null>(null);
   const [retry, setRetry] = useState(0);
   const frame = useRef<HTMLIFrameElement>(null);
+  const parkedRef = useRef(parked); parkedRef.current = parked;
   const sizeRef = useRef(size);
   sizeRef.current = size;
   const zoomRef = useRef(setZoom);
@@ -1461,6 +1464,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   }, [draft, notes]);
 
   useEffect(() => {
+    if (parked) return;
     let cancelled = false, timer: ReturnType<typeof setTimeout> | undefined;
     const poll = async () => {
       try {
@@ -1486,7 +1490,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     return () => { cancelled = true; clearTimeout(timer); };
     // A new PDF build or an explicit retry asks the server again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, buildKey, retry]);
+  }, [projectId, buildKey, retry, parked]);
 
   const onFrameLoad = () => {
     applyToFrame();
@@ -1726,7 +1730,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   useEffect(() => {
     if (!suggestion) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (parkedRef.current || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       const target = event.target as Element | null;
       if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="combobox"],[role="menu"],[role="listbox"]')) return;
@@ -1754,7 +1758,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   useEffect(() => {
     if (!draft || zoom || peek || evidenceOpen || anchorsOpen || wheel) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      if (parkedRef.current || event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
       const target = event.target as Element | null;
       if (target?.closest('input,textarea,select,[contenteditable]')) return;
       event.preventDefault();
@@ -2176,7 +2180,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     return true;
   };
   const handleKey = (event: KeyboardEvent, source: 'parent' | 'frame'): boolean => {
-    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return false;
+    if (parkedRef.current || event.defaultPrevented || event.isComposing || event.keyCode === 229) return false;
     const target = event.target instanceof Element ? event.target : null;
     const typing = Boolean(target?.closest(
       'input,textarea,select,[contenteditable]:not([contenteditable="false"])'));
@@ -2474,7 +2478,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         travel(event.button === 3 ? 'back' : 'forward');
       }
     }}>
-    <div className="pdf-toolbar manuscript-lead" role="toolbar" aria-label={t('HTML reading controls')}>
+    {parked ? <div className="pdf-toolbar-stub" aria-hidden="true"/> : <div className="pdf-toolbar manuscript-lead" role="toolbar" aria-label={t('HTML reading controls')}>
       {lead}
       <PdfContents outline={outline} section={outline.findIndex(item => item.dest === section)} ready={Boolean(shownKey)} showPage={false}
         onSelect={item => goElement(frame.current?.contentDocument?.querySelectorAll('h1,h2,h3,h4')[item.dest as number], 'start')}/>
@@ -2501,8 +2505,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         }}>
         <Icon name="spark" size={15}/><span>{suggestions.length}</span></button>}
       {tools}
-    </div>
-    {findOpen && <PdfFind inputRef={findInput} query={query}
+    </div>}
+    {!parked && findOpen && <PdfFind inputRef={findInput} query={query}
       matches={{ current: matches.length ? matchIndex + 1 : 0, total: matches.length }}
       notFound={query.trim().length >= 1 && !matches.length}
       onQuery={runFind} onNext={stepFind} onClose={closeFind}/>}
@@ -2515,7 +2519,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       {status === 'failed' && <button type="button" className="note-link" onClick={onBackToPdf}>{t('Back to PDF')}</button>}
     </div>}
     {shownKey && (!blocked || status === 'failed') ? <div className="pdf-body html-reading-body">
-        {onAnnotate && <PdfToolRail controller={railRef} tool={spaceHand ? 'hand' : tool} onTool={pickToolKey} group={group} onGroup={onGroupChange}
+        {!parked && onAnnotate && <PdfToolRail controller={railRef} tool={spaceHand ? 'hand' : tool} onTool={pickToolKey} group={group} onGroup={onGroupChange}
           disabled={markingDisabled} editing={Boolean(draft)} stamps={stamps} locked={locked} onLock={lockSlot}
           history={history} sourceTool={Boolean(onSource)}
           anchors={anchorsRail}/>}
@@ -2524,7 +2528,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
           sandbox="allow-same-origin"
           src={`/api/projects/${encodeURIComponent(projectId)}/manuscript/html/content?key=${encodeURIComponent(shownKey)}`}
           onLoad={onFrameLoad}/>
-          <ReadingWidthHandles frame={frame} width={width}/>
+          {!parked && <ReadingWidthHandles frame={frame} width={width}/>}
         </div>
       </div>
       : blocked ? <div className="review-placeholder">

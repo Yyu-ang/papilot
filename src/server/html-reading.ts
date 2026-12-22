@@ -296,6 +296,8 @@ export class HtmlReading {
   private readonly converterOverride?: Converter;
   private readonly jobs = new Map<string, Job>();
   private readonly failures = new Map<string, Failure>();
+  // Sanitized documents by conversion key; the key fingerprints the sources, so one entry stays valid for its build. Kept small: one page's HTML is about a megabyte.
+  private readonly contentCache = new Map<string, { html: string; anchored: boolean }>();
   private readonly prewarmChecks = new Map<string, number>();
   private readonly prewarmIntervalMs: number;
   private readonly prewarmReadyAt: number;
@@ -507,6 +509,13 @@ export class HtmlReading {
    *  paper's root, block elements carry source anchors matched against the
    *  current sources; anchoring failure never blocks reading. */
   async content(projectId: string, key: string, root?: string): Promise<{ html: string; anchored: boolean } | null> {
+    const cacheKey = projectId + ':' + key + ':' + (root ? 1 : 0);
+    const cached = this.contentCache.get(cacheKey);
+    if (cached) {
+      this.contentCache.delete(cacheKey);
+      this.contentCache.set(cacheKey, cached);
+      return cached;
+    }
     const dir = this.buildDir(projectId, key);
     if (!dir) return null;
     const html = await fs.promises.readFile(path.join(dir, 'index.html'), 'utf8').catch(() => null);
@@ -520,7 +529,13 @@ export class HtmlReading {
       } catch { /* unanchored reading beats no reading, but say so */ }
     }
     const clean = sanitizeHtml(html, this.assetUrl(projectId, key), anchors);
-    return { html: clean, anchored: clean.includes('data-papilot-file') };
+    const result = { html: clean, anchored: clean.includes('data-papilot-file') };
+    this.contentCache.set(cacheKey, result);
+    if (this.contentCache.size > 8) {
+      const oldest = this.contentCache.keys().next().value;
+      if (oldest !== undefined) this.contentCache.delete(oldest);
+    }
+    return result;
   }
 
   /** The root document one finished conversion was built from, when the

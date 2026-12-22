@@ -312,7 +312,7 @@ function useDragHoles(host: RefObject<HTMLElement | null>, frame: RefObject<HTML
 // onCurrentChange follows the viewer's current change; sources asks the
 // viewer for the change at a line of a file.
 export interface ReviewSources { select: (file: string, line: number) => void; saved: (state: unknown, file: string, line: number) => void; decide: (round: number, changes: string[], action: string) => void }
-export function ReviewFrame({ task, changesOf, tools, lead, completion, onComment, onDecided, onReadyChange, keepPdf, onCurrentChange, sources, onOpenSource, onRetryComparison, retryBusy, onChanges }: { task?: Task; changesOf?: string; tools?: ReactNode; lead?: ReactNode; completion?: ReactNode; onComment?: () => void; onDecided?: () => void; onReadyChange?: (ready: boolean, round?: number) => void; keepPdf?: boolean;
+export function ReviewFrame({ task, changesOf, tools, lead, completion, onComment, onDecided, onReadyChange, keepPdf, suspended = false, onCurrentChange, sources, onOpenSource, onRetryComparison, retryBusy, onChanges }: { task?: Task; changesOf?: string; tools?: ReactNode; lead?: ReactNode; completion?: ReactNode; onComment?: () => void; onDecided?: () => void; onReadyChange?: (ready: boolean, round?: number) => void; keepPdf?: boolean; suspended?: boolean;
   onCurrentChange?: (change: CurrentChange) => void; sources?: Ref<ReviewSources>;
   /** Opens a change's source in the workspace's editor. */
   onOpenSource?: (request: OpenSource) => boolean;
@@ -354,7 +354,7 @@ export function ReviewFrame({ task, changesOf, tools, lead, completion, onCommen
     if (readingPdf) setKeptControls(true);
     else if (!paperPending) setKeptControls(false);
   }, [readingPdf, paperPending]);
-  const pdfControls = readingPdf || (paperPending && keptControls);
+  const pdfControls = !suspended && (readingPdf || (paperPending && keptControls));
   const readerCommand = (detail: PdfReaderCommand) => document?.defaultView?.dispatchEvent(new CustomEvent(PDF_READER_COMMAND, { detail }));
   const closeFind = () => { setFindOpen(false); setQuery(''); readerCommand({ type: 'closeFind' }); };
   useEffect(() => { if (!readingPdf) { setFindOpen(false); setQuery(''); setCropping(false); } }, [readingPdf]);
@@ -494,6 +494,9 @@ export function ReviewFrame({ task, changesOf, tools, lead, completion, onCommen
     if (document && frame.current) return installReviewScroll(frame.current, document);
   }, [document]);
   useEffect(() => { if (document) return connectWorkspaceKeys(document); }, [document]);
+  useEffect(() => {
+    if (document) document.documentElement.toggleAttribute('data-papilot-inactive', suspended);
+  }, [document, suspended]);
   useEffect(() => {
     const view = document?.defaultView;
     if (!view) return;

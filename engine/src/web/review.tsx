@@ -817,12 +817,14 @@ export function ReviewApp({
       left = Math.max(0, startLeft + artBox.left - rootBox.left - paddingLeft);
     }
     const maxScrollLeft = Math.max(0, root.scrollWidth - root.clientWidth),
-      clampedLeft = Math.min(left, maxScrollLeft);
+      clampedLeft = Math.min(left, maxScrollLeft),
+      targetTop = root.scrollTop - past(article) + offset,
+      far = Math.abs(targetTop - root.scrollTop) > root.clientHeight * 1.5 || Math.abs(clampedLeft - startLeft) > root.clientWidth * 1.5;
     scrollTargetX.current = {
       min: Math.min(startLeft, clampedLeft),
       max: Math.max(startLeft, clampedLeft),
     };
-    root.scrollTo({ top: root.scrollTop - past(article) + offset, left: clampedLeft, behavior });
+    root.scrollTo({ top: targetTop, left: clampedLeft, behavior: behavior === "smooth" && far ? "instant" : behavior });
   }
   useEffect(() => {
     const root = paper.current;
@@ -1002,7 +1004,9 @@ export function ReviewApp({
       timer: ReturnType<typeof setTimeout>;
     // While decisions wait for confirmation, a poll could show them undone.
     const waiting = () => snapshot.current.busy || queue.current!.pending.length > 0;
+    const parked = () => document.documentElement.hasAttribute("data-papilot-inactive");
     async function poll() {
+      if (parked()) return;
       if (polling) { again = true; return; }
       polling = true;
       clearTimeout(timer);
@@ -1118,7 +1122,7 @@ export function ReviewApp({
         polling = false;
         if (cancelled) { /* Stopped. */ }
         else if (again) { again = false; void poll(); }
-        else timer = setTimeout(poll, document.hidden ? 10000 : 1500);
+        else if (!parked()) timer = setTimeout(poll, document.hidden ? 10000 : 1500);
       }
     }
     pollNow.current = () => void poll();
@@ -1129,6 +1133,17 @@ export function ReviewApp({
       pollNow.current = () => {};
     };
   }, [task, pinned, transport]);
+  useEffect(() => {
+    const root = document.documentElement;
+    let parked = root.hasAttribute("data-papilot-inactive");
+    const watcher = new MutationObserver(() => {
+      const next = root.hasAttribute("data-papilot-inactive");
+      if (parked && !next) pollNow.current();
+      parked = next;
+    });
+    watcher.observe(root, { attributes: true, attributeFilter: ["data-papilot-inactive"] });
+    return () => watcher.disconnect();
+  }, []);
   useEffect(() => {
     if (paperView) return;
     if (detail && current >= 0)
@@ -2952,7 +2967,7 @@ export function ReviewApp({
     if (changes || !live || !task) return;
     const mode = paperView ? "pdf" : "changes";
     // Only with the page's token, which the first state brings.
-    const look = () => { if (!document.hidden && snapshot.current.state?.csrf) void api("/look", { mode }).catch(() => undefined); };
+    const look = () => { if (!document.hidden && !document.documentElement.hasAttribute("data-papilot-inactive") && snapshot.current.state?.csrf) void api("/look", { mode }).catch(() => undefined); };
     look();
     const timer = setInterval(look, 5000);
     document.addEventListener("visibilitychange", look);
