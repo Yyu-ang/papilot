@@ -315,8 +315,200 @@ test('watcher failures fall back to polling, retry later and a closed watcher is
   }
 });
 
-test('uncommitted comparisons pin one build date for both sides and reuse only same-day caches', { timeout: 120000 }, async t => {
-  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-dates-')), root = path.join(base, 'paper');
+test('a stale snapshot cannot supersede a newer build from state, refresh or written', { timeout: 60000 }, async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-order-')), root = path.join(base, 'paper');
+  const stub = compilerStub(base), restorePath = stub.install();
+  const manuscripts = new Manuscripts({ watch: false });
+  const paperText = (wording: string) => `\\documentclass{article}\n\\begin{document}\n${wording}\n\\end{document}\n`;
+  try {
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, 'main.tex'), paperText('First wording.'));
+    const paper = gitPaper(root);
+    paper.git('add', '.');
+    paper.commit();
+    const first = await untilReady(manuscripts, 'paper', root);
+    assert.equal(first.status, 'ready', first.error);
+    const firstTree = first.tree!;
+    const internal = manuscripts as unknown as {
+      watchers: Map<string, { lastSnapshot: number }>;
+      builds: Map<string, { tree: string; treeOrder?: number }>;
+      snapshotTree: (...args: any[]) => Promise<{ tree: string; order: number }>;
+      gitStatus: (...args: any[]) => Promise<unknown>;
+    };
+    internal.watchers.get('paper')!.lastSnapshot = Date.now();
+    // state() reads the old build's tree and then waits on gitStatus; while it
+    // waits, a newer edit is snapshotted and compiled by written().
+    let releaseGit!: () => void, enteredGit!: () => void;
+    const gitGate = new Promise<void>(resolve => { releaseGit = resolve; });
+    const gitEntered = new Promise<void>(resolve => { enteredGit = resolve; });
+    const originalGitStatus = internal.gitStatus.bind(manuscripts);
+    let blocked = false;
+    internal.gitStatus = async (...args: any[]) => {
+      if (!blocked) { blocked = true; enteredGit(); await gitGate; }
+      return originalGitStatus(...args);
+    };
+    fs.writeFileSync(path.join(root, 'main.tex'), paperText('Second wording.'));
+    const staleState = manuscripts.state('paper', root);
+    await gitEntered;
+    const writtenTree = await manuscripts.written('paper', root);
+    releaseGit();
+    const page = await staleState;
+    assert.notEqual(writtenTree, first.tree);
+    assert.equal(page.build.tree, writtenTree, 'state reported the newer tree instead of regressing');
+    const second = await untilReady(manuscripts, 'paper', root);
+    assert.equal(second.status, 'ready', second.error);
+    assert.equal(second.tree, writtenTree);
+    assert.deepEqual(stub.entries().map(entry => entry.label), ['first', 'second'], 'the stale state read did not restart the old tree');
+
+    // The same ordering guard protects refresh and written when their snapshot
+    // resolves after a newer build is already in place.
+    internal.snapshotTree = async () => ({ tree: firstTree, order: 1 });
+    await manuscripts.refresh('paper', root);
+    await manuscripts.written('paper', root);
+    assert.deepEqual(stub.entries().map(entry => entry.label), ['first', 'second'], 'stale refresh/written snapshots did not supersede the newer build');
+    assert.equal(internal.builds.get('paper')!.tree, writtenTree);
+  } finally {
+    manuscripts.forgetProject('paper');
+    await sleep(100);
+    restorePath();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('a session forgotten while state awaits its snapshot cannot restart a build', { timeout: 30000 }, async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-closed-')), root = path.join(base, 'paper');
+  const stub = compilerStub(base), restorePath = stub.install();
+  const manuscripts = new Manuscripts({ watchDebounceMs: 50, watchMaxWaitMs: 200 });
+  try {
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, 'main.tex'), '\\documentclass{article}\n\\begin{document}\nFirst wording.\n\\end{document}\n');
+    const paper = gitPaper(root);
+    paper.git('add', '.');
+    paper.commit();
+    const internal = manuscripts as unknown as {
+      watchers: Map<string, unknown>;
+      builds: Map<string, unknown>;
+      rootWatches: Map<string, unknown>;
+      snapshotTree: (...args: any[]) => Promise<{ tree: string; order: number }>;
+    };
+    const originalSnapshotTree = internal.snapshotTree.bind(manuscripts);
+    let release!: () => void, entered!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const waitEntered = new Promise<void>(resolve => { entered = resolve; });
+    internal.snapshotTree = async (...args: any[]) => {
+      entered();
+      await gate;
+      return originalSnapshotTree(...args);
+    };
+    const pending = manuscripts.state('paper', root);
+    await waitEntered;
+    manuscripts.forgetProject('paper');
+    release();
+    await pending;
+    await sleep(100);
+    assert.equal(internal.builds.has('paper'), false, 'closed session did not start a build');
+    assert.equal(internal.watchers.has('paper'), false, 'closed session watcher was not revived');
+    assert.equal(internal.rootWatches.size, 0, 'closed session left a shared watcher behind');
+    assert.deepEqual(stub.entries(), [], 'closed session did not invoke the compiler');
+  } finally {
+    manuscripts.forgetProject('paper');
+    await sleep(100);
+    restorePath();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('an unhealthy watcher bounds fallback scans without delaying edits', { timeout: 30000 }, async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-unhealthy-')), root = path.join(base, 'paper');
+  const stub = compilerStub(base), restorePath = stub.install();
+  const manuscripts = new Manuscripts({ watchDebounceMs: 50, watchMaxWaitMs: 200 });
+  try {
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, 'notes.md'), '# Notes\n\nFirst wording.\n');
+    const paper = gitPaper(root);
+    writeSettings(root, { main: 'notes.md', source_dir: '' });
+    paper.git('add', '.');
+    paper.commit();
+    const first = await untilReady(manuscripts, 'paper', root);
+    assert.equal(first.status, 'ready', first.error);
+    const internal = manuscripts as unknown as {
+      watchers: Map<string, { healthy: boolean; retryAt: number; lastSnapshot: number; watch?: { close: () => Promise<void> } }>;
+      snapshotResult: (...args: any[]) => Promise<{ tree: string; order: number }>;
+    };
+    const entry = internal.watchers.get('paper')!;
+    await entry.watch!.close();
+    entry.watch = undefined; entry.healthy = false; entry.retryAt = Date.now() + 100000;
+    entry.lastSnapshot = Date.now();
+    let scans = 0;
+    const originalSnapshotResult = internal.snapshotResult.bind(manuscripts);
+    internal.snapshotResult = (...args: any[]) => { scans++; return originalSnapshotResult(...args); };
+    fs.writeFileSync(path.join(root, 'notes.md'), '# Notes\n\nSecond wording.\n');
+    for (let index = 0; index < 3; index++) await manuscripts.state('paper', root);
+    assert.equal(scans, 0, 'rapid polls did not rescan while the unhealthy fallback interval was still fresh');
+    assert.equal(manuscripts.cachedBuild('paper')!.tree, first.tree, 'the edit was not compiled early by rapid polling');
+    await sleep(1100);
+    await manuscripts.state('paper', root);
+    assert.equal(scans, 1, 'the unhealthy watcher fell back to one bounded scan');
+    let build = manuscripts.cachedBuild('paper')!;
+    for (let attempt = 0; attempt < 200 && !(build.status === 'ready' && build.tree !== first.tree); attempt++) {
+      await sleep(25);
+      build = manuscripts.cachedBuild('paper')!;
+    }
+    assert.equal(build.status, 'ready', build.error ?? undefined);
+    assert.notEqual(build.tree, first.tree, 'the edit compiled after the bounded fallback interval');
+  } finally {
+    manuscripts.forgetProject('paper');
+    await sleep(100);
+    restorePath();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('document sessions sharing a root share one watcher and one build per document', { timeout: 30000 }, async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-shared-')), root = path.join(base, 'paper');
+  const stub = compilerStub(base), restorePath = stub.install();
+  const manuscripts = new Manuscripts({ watchDebounceMs: 50, watchMaxWaitMs: 200 });
+  try {
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, 'main.tex'), '\\documentclass{article}\n\\begin{document}\nFirst wording.\n\\end{document}\n');
+    const paper = gitPaper(root);
+    paper.git('add', '.');
+    paper.commit();
+    const documentSession = manuscripts.session('paper', 'main.tex');
+    const internal = manuscripts as unknown as {
+      builds: Map<string, { tree: string }>;
+      rootWatches: Map<string, unknown>;
+    };
+    await Promise.all([manuscripts.state('paper', root), manuscripts.state(documentSession, root)]);
+    const first = await untilReady(manuscripts, 'paper', root);
+    const firstDocument = await untilReady(manuscripts, documentSession, root);
+    assert.equal(first.status, 'ready', first.error);
+    assert.equal(firstDocument.status, 'ready', firstDocument.error);
+    assert.equal(internal.builds.get('paper'), internal.builds.get(documentSession), 'same root/document sessions share one build');
+    assert.equal(internal.rootWatches.size, 1, 'sessions sharing a root share one native watcher');
+    assert.deepEqual(stub.entries().map(entry => entry.label), ['first'], 'the shared root/document compiled once');
+    fs.writeFileSync(path.join(root, 'main.tex'), '\\documentclass{article}\n\\begin{document}\nSecond wording.\n\\end{document}\n');
+    let cached = manuscripts.cachedBuild('paper')!;
+    for (let attempt = 0; attempt < 200 && !(cached.status === 'ready' && cached.tree !== first.tree); attempt++) {
+      await sleep(25);
+      cached = manuscripts.cachedBuild('paper')!;
+    }
+    assert.equal(cached.status, 'ready');
+    assert.notEqual(cached.tree, first.tree);
+    const secondDocument = await untilReady(manuscripts, documentSession, root);
+    assert.equal(secondDocument.tree, cached.tree, 'both sessions observe the shared rebuild');
+    assert.deepEqual(stub.entries().map(entry => entry.label), ['first', 'second'], 'one shared rebuild ran for both sessions');
+    assert.equal(internal.builds.get('paper'), internal.builds.get(documentSession));
+    assert.equal(internal.rootWatches.size, 1);
+  } finally {
+    manuscripts.forgetProject('paper');
+    await sleep(100);
+    restorePath();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('uncommitted comparisons pin one build date for both sides and reuse only same-day caches', { timeout: 120000 }, async t => {  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-dates-')), root = path.join(base, 'paper');
   const stub = compilerStub(base), restorePath = stub.install();
   t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 10, 6, 12) });
   const paperText = (wording: string) => `\\documentclass{article}\n\\begin{document}\n${wording} Date: \\today.\n\\end{document}\n`;
