@@ -2,6 +2,12 @@
 
 Notable changes to Papilot, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **HTML reading resized tables and figures**: a table or figure wrapped in `\resizebox`, `\scalebox` or `\rotatebox` converts to a box that reserves the size TeX measured and scales the content into it; at reading size the real table is far taller than that reservation, so it rendered on top of the surrounding paragraphs and a scaled figure could land outside the column. Resized tables and figures now take their natural size in the flow — wide tables scroll sideways — and a resized figure keeps its aspect ratio instead of being squashed by its inline height.
+
 ## [0.18.0-beta.yu.14] - 2026-12-22
 
 ### Fixed

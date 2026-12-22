@@ -56,13 +56,41 @@ const paragraphs = Array.from({ length: 16 }, (_, index) => {
 const wideMath = Array.from({ length: 32 }, (_, index) => `<mi>x</mi><mo>+</mo><mi>y</mi>${index < 31 ? '<mo>+</mo>' : ''}`).join('');
 const tableCells = Array.from({ length: 14 }, (_, index) => `<th>Column ${index + 1}</th>`).join('');
 const tableValues = Array.from({ length: 14 }, (_, index) => `<td>Measured value ${index + 1}</td>`).join('');
-const htmlDocument = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Example paper</title></head><body>
+// A \resizebox table/figure as latexml-oxide emits it: the outer box
+// reserves the TeX-measured size, the inner content is absolutely
+// positioned and scaled. The fixture carries the converter's own rules
+// for that shape, since no LaTeXML.css is served here.
+const transformedCss = `<style>
+.ltx_inline-block{display:inline-block}
+.ltx_transformed_outer{position:relative;overflow:visible}
+.ltx_transformed_inner{display:block;position:absolute;bottom:0;left:0}
+:where([style*="--ltx-box-width:"]){width:var(--ltx-box-width)!important}
+:where([style*="--ltx-box-height:"][style*="--ltx-box-depth:"]){height:calc(var(--ltx-box-height) + var(--ltx-box-depth))!important}
+.ltx_table,.ltx_figure{display:flex;flex-direction:column;align-items:center;margin:.5em;text-align:center}
+.ltx_td,.ltx_th{white-space:nowrap}
+</style>`;
+const resizedRows = Array.from({ length: 8 }, (_, index) =>
+  `<tr>${Array.from({ length: 10 }, (_, column) => `<td><span style="font-size:80%">Value ${index + 1}-${column + 1}</span></td>`).join('')}</tr>`).join('');
+const resizedTable = `<figure class="ltx_table" id="resized-table"><figcaption class="ltx_caption">Table 1: Specimen parameters</figcaption>
+<div class="ltx_inline-block ltx_align_center ltx_transformed_outer" style="--ltx-box-width:390.0pt;--ltx-box-height:37.6pt;--ltx-box-depth:34.2pt;"><span class="ltx_transformed_inner" style="transform:translate(-40.4pt,7.4pt) scale(0.828,0.828);">
+<table class="ltx_tabular"><tbody>${resizedRows}</tbody></table></span></div></figure>`;
+const resizedFigure = `<figure class="ltx_figure" id="resized-figure">
+<div class="ltx_inline-block ltx_align_center ltx_transformed_outer" style="--ltx-box-width:312.0pt;--ltx-box-height:195.0pt;--ltx-box-depth:0.0pt;"><span class="ltx_transformed_inner" style="transform:translate(-44.7pt,28.0pt) scale(0.777,0.777);">
+<img class="ltx_graphics" style="width:40.150em;height:25.094em;aspect-ratio:400/250;" width="400" height="250" alt="Resized figure"
+ src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='250'%3E%3Crect width='400' height='250' fill='%232563eb'/%3E%3C/svg%3E"></span></div>
+<figcaption class="ltx_caption">Figure 1: Loading setup</figcaption></figure>`;
+const htmlDocument = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Example paper</title>${transformedCss}</head><body>
 <article class="ltx_document">
 <h1 class="ltx_title">A Representative Paper</h1>
 <h2>1 Introduction</h2>
 ${paragraphs.join('\n')}
 <div class="ltx_equation" data-papilot-file="main.tex" data-papilot-lines="106-108" data-papilot-kind="equation"><math display="block"><mrow>${wideMath}</mrow></math></div>
 <table style="min-width:1800px"><thead><tr>${tableCells}</tr></thead><tbody><tr>${tableValues}</tr></tbody></table>
+<p class="ltx_p" id="before-resized">The paragraph before the resized table and figure must stay clear of both.</p>
+${resizedTable}
+<p class="ltx_p" id="between-resized">The paragraph between the resized table and figure must stay clear of both.</p>
+${resizedFigure}
+<p class="ltx_p" id="after-resized">The paragraph after the resized figure must stay clear of it.</p>
 <p class="ltx_p" data-papilot-file="main.tex" data-papilot-lines="110-112" data-papilot-kind="paragraph">Long reference: https://example.org/a/very/long/unbroken/path/that/should/wrap/inside/the/column/without/page/overflow</p>
 </article></body></html>`;
 
@@ -202,6 +230,24 @@ const frameMetrics = async page => {
     const root = document.documentElement;
     const tableBox = document.querySelector('.papilot-scroll');
     const equation = document.querySelector('.ltx_equation');
+    // A resized table/figure must sit in its own block: its visual box
+    // (the table or image itself, not just the reserved outer box) may
+    // not cross the paragraphs around it, and the image keeps its ratio.
+    const boxOf = selector => {
+      const element = document.querySelector(selector);
+      if (!element) return null;
+      const rect = element.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right,
+        width: rect.width, height: rect.height };
+    };
+    const resized = {
+      before: boxOf('#before-resized'), tableFigure: boxOf('#resized-table'),
+      table: boxOf('#resized-table table'), caption: boxOf('#resized-table figcaption'),
+      between: boxOf('#between-resized'), figure: boxOf('#resized-figure'),
+      image: boxOf('#resized-figure img'), after: boxOf('#after-resized'),
+      tableScrolls: (() => { const box = document.querySelector('#resized-table .papilot-scroll');
+        return Boolean(box && box.scrollWidth > box.clientWidth); })(),
+    };
     const mark = document.querySelector('mark.papilot-note');
     const diff = document.querySelector('.papilot-diff-block');
     return {
@@ -216,6 +262,7 @@ const frameMetrics = async page => {
       markCount: document.querySelectorAll('mark.papilot-note').length,
       diffCount: document.querySelectorAll('.papilot-diff-block').length,
       tableScrolls: Boolean(tableBox && tableBox.scrollWidth > tableBox.clientWidth && getComputedStyle(tableBox).overflowX === 'auto'),
+      resized,
       equationOverflowX: equation ? getComputedStyle(equation).overflowX : '',
       markSame: Boolean(window.__papilotMark && mark === window.__papilotMark && mark.isConnected),
       diffSame: Boolean(window.__papilotDiff && diff === window.__papilotDiff && diff.isConnected),
@@ -261,6 +308,18 @@ const assertHtmlLayout = async (page, label) => {
   assert.ok(metrics.scrollWidth <= metrics.clientWidth + 1, `${label}: HTML document overflows horizontally (${metrics.scrollWidth} > ${metrics.clientWidth})`);
   assert.ok(metrics.tableScrolls, `${label}: wide table scrolls inside its own box`);
   assert.ok(['auto', 'scroll'].includes(metrics.equationOverflowX), `${label}: wide equation scrolls horizontally (${metrics.equationOverflowX})`);
+  const resized = metrics.resized;
+  assert.ok(resized.table && resized.image, `${label}: resized table and figure render`);
+  assert.ok(resized.table.top >= resized.before.bottom - 1 && resized.caption.top >= resized.before.bottom - 1,
+    `${label}: resized table does not overlap the paragraph before it (${JSON.stringify(resized)})`);
+  assert.ok(resized.table.bottom <= resized.between.top + 1,
+    `${label}: resized table does not overlap the paragraph after it (${JSON.stringify(resized)})`);
+  assert.ok(resized.image.top >= resized.between.bottom - 1 && resized.image.bottom <= resized.after.top + 1,
+    `${label}: resized figure does not overlap its neighbouring paragraphs (${JSON.stringify(resized)})`);
+  assert.ok(resized.image.left >= -1 && resized.image.right <= metrics.clientWidth + 1,
+    `${label}: resized figure stays inside the column (${JSON.stringify(resized.image)})`);
+  assert.ok(Math.abs(resized.image.width / resized.image.height - 400 / 250) < 0.02,
+    `${label}: resized figure keeps its aspect ratio (${resized.image.width}x${resized.image.height})`);
   const geometry = await handleGeometry(page);
   const edgeCenter = (edge, width) => Math.min(Math.max(edge, width / 2), geometry.frameWidth - width / 2);
   assert.ok(Math.abs(geometry.leftCenter - edgeCenter(metrics.bodyLeft, geometry.leftBox.width)) <= 1.5, `${label}: left handle ${geometry.leftCenter} on text edge ${metrics.bodyLeft}`);
