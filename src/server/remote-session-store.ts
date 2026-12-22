@@ -81,9 +81,12 @@ export class StaticMcpBearerStore {
 export function envStaticBearer(env: NodeJS.ProcessEnv = process.env): { secret: string; expiresAt: number | null } | null {
   const secret = env.PAPILOT_STATIC_MCP_BEARER_SECRET || env.STATIC_MCP_BEARER_SECRET || '';
   if (!secret) return null;
-  const rawExpiry = env.PAPILOT_STATIC_MCP_BEARER_EXPIRES_AT_MS || env.STATIC_MCP_BEARER_EXPIRES_AT_MS || '';
-  const expiresAt = rawExpiry ? Number(rawExpiry) : null;
-  return { secret, expiresAt: expiresAt !== null && Number.isFinite(expiresAt) ? expiresAt : null };
+  const rawExpiry = (env.PAPILOT_STATIC_MCP_BEARER_EXPIRES_AT_MS || env.STATIC_MCP_BEARER_EXPIRES_AT_MS || '').trim();
+  if (!rawExpiry) return { secret, expiresAt: null };
+  const expiresAt = Number(rawExpiry);
+  // Like the Edge, an invalid expiry disables the environment bearer instead of making it permanent.
+  if (!Number.isFinite(expiresAt)) return null;
+  return { secret, expiresAt };
 }
 
 export function authenticateStaticBearer(store: StaticMcpBearerStore, presented: string, env: NodeJS.ProcessEnv = process.env): boolean {

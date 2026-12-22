@@ -46,6 +46,14 @@ test('the static bearer may come from the environment, with optional expiry', ()
     PAPILOT_STATIC_MCP_BEARER_SECRET: 'env-secret',
     PAPILOT_STATIC_MCP_BEARER_EXPIRES_AT_MS: String(Date.now() - 1),
   }), false, 'an expired environment bearer is refused');
+  assert.equal(authenticateStaticBearer(store, 'env-secret', {
+    PAPILOT_STATIC_MCP_BEARER_SECRET: 'env-secret',
+    PAPILOT_STATIC_MCP_BEARER_EXPIRES_AT_MS: 'not-a-number',
+  }), false, 'an invalid expiry refuses the environment bearer instead of making it permanent');
+  assert.equal(staticBearerStatus(store, {
+    STATIC_MCP_BEARER_SECRET: 'env-secret',
+    STATIC_MCP_BEARER_EXPIRES_AT_MS: 'not-a-number',
+  }).configured, false, 'an invalid expiry is not reported as configured');
   assert.equal(staticBearerStatus(store, { PAPILOT_STATIC_MCP_BEARER_SECRET: 'x' }).source, 'environment');
   assert.equal(staticBearerStatus(store, {}).configured, false);
 });
