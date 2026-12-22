@@ -209,6 +209,8 @@ export const DocumentView = forwardRef<DocumentViewHandle, {
   const dismissedAt = useRef(0);
   const revealedRef = useRef('');
   const undoTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const parkedRef = useRef(parked); parkedRef.current = parked;
+  useEffect(() => { if (parked) setSelection(null); }, [parked]);
 
   const railTools = useMemo<readonly PdfTool[]>(() => ['magic', 'note', 'delete', ...(onSource ? ['source' as const] : []), 'select'], [onSource]);
   const railHistory = useMemo(() => history ? {
@@ -440,7 +442,7 @@ export const DocumentView = forwardRef<DocumentViewHandle, {
   // Single-key tool shortcuts matching PdfView (V T Q D E, 1-9 for Magic pen, Esc to unlock/return to Select).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (parkedRef.current || event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
       if (isTyping(event.target) || editing || wheel) return;
       const activeEl = document.activeElement;
       if (activeEl && activeEl !== document.body && !rootRef.current?.contains(activeEl)) return;
@@ -470,7 +472,7 @@ export const DocumentView = forwardRef<DocumentViewHandle, {
   useEffect(() => {
     let frame = 0;
     const onSelectionChange = () => {
-      if (editing) return;
+      if (parkedRef.current || editing) return;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const next = readCurrentSelection();
@@ -569,6 +571,7 @@ export const DocumentView = forwardRef<DocumentViewHandle, {
     // Allow Escape to clear a passage highlight even when focus is outside rootRef (e.g. page body).
     if (!passage) return;
     const onKey = (event: KeyboardEvent) => {
+      if (parkedRef.current) return;
       if (event.key === 'Escape' && !event.defaultPrevented && !isTyping(event.target)) setPassage(null);
     };
     window.addEventListener('keydown', onKey);

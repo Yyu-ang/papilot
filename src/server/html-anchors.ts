@@ -31,6 +31,8 @@ export interface HtmlSourceIndex {
   math: Corpus;
   /** Source lines by relative path, for expanding float/equation ranges. */
   fileLines: Map<string, string[]>;
+  /** Relative include candidates whose absence affected target resolution. */
+  missedPaths?: string[];
 }
 
 const emptyCorpus = (): Corpus => ({ text: '', files: [], lines: [] });
@@ -47,7 +49,7 @@ const stripComment = (line: string) => line.replace(/(^|[^\\])%.*$/, '$1');
 /** Resolves an \input target inside the paper, or null. Targets are tried
  *  relative to the including file first, then the paper root, with the
  *  usual implicit .tex. */
-function includeTarget(root: string, fromFile: string, target: string): string | null {
+function includeTarget(root: string, fromFile: string, target: string, missed?: Set<string>): string | null {
   const cleaned = target.trim().replace(/\\/g, '/');
   if (!cleaned || cleaned.startsWith('/') || /^[a-z]:/i.test(cleaned)) return null;
   const bases = [path.posix.dirname(fromFile), '.'];
@@ -58,6 +60,7 @@ function includeTarget(root: string, fromFile: string, target: string): string |
       try {
         if (fs.statSync(path.join(root, rel)).isFile()) return rel;
       } catch { /* try the next spelling */ }
+      missed?.add(rel);
     }
   }
   return null;
@@ -67,8 +70,8 @@ function includeTarget(root: string, fromFile: string, target: string): string |
  *  place, preamble dropped except the title block, so the stream follows
  *  the converted document. Macro definitions are collected from every file
  *  reached, preamble included, for simple text macros. */
-function flatten(root: string, document: string): { segments: Segment[]; macros: Map<string, string>; fileLines: Map<string, string[]> } {
-  const segments: Segment[] = [], macros = new Map<string, string>(), fileLines = new Map<string, string[]>();
+function flatten(root: string, document: string): { segments: Segment[]; macros: Map<string, string>; fileLines: Map<string, string[]>; missedPaths: string[] } {
+  const segments: Segment[] = [], macros = new Map<string, string>(), fileLines = new Map<string, string[]>(), missed = new Set<string>();
   const read = (rel: string): string[] | null => {
     const known = fileLines.get(rel);
     if (known) return known;
@@ -76,10 +79,10 @@ function flatten(root: string, document: string): { segments: Segment[]; macros:
       const lines = fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n?/g, '\n').split('\n');
       fileLines.set(rel, lines);
       return lines;
-    } catch { return null; }
+    } catch { missed.add(rel); return null; }
   };
   const rootLines = read(document);
-  if (!rootLines) return { segments, macros, fileLines };
+  if (!rootLines) return { segments, macros, fileLines, missedPaths: [...missed].sort() };
   // A root without \begin{document} is a fragment compiled as-is; index it all.
   let inDocument = !rootLines.some(line => /\\begin\s*\{document\}/.test(stripComment(line)));
   let done = false;
@@ -137,7 +140,7 @@ function flatten(root: string, document: string): { segments: Segment[]; macros:
         if (/\\(?:title|author|date)\b/.test(line)) { segments.push({ file: rel, line: number, raw }); continue; }
         // Preamble includes still matter for macros and a title defined there.
         for (const match of line.matchAll(INCLUDE)) {
-          const target = includeTarget(root, rel, match[1] ?? path.posix.join(match[2], match[3]));
+          const target = includeTarget(root, rel, match[1] ?? path.posix.join(match[2], match[3]), missed);
           if (target && !stack.includes(target)) expand(target, [...stack, target]);
         }
         continue;
@@ -149,7 +152,7 @@ function flatten(root: string, document: string): { segments: Segment[]; macros:
       for (const match of includes) {
         const before = raw.slice(at, match.index);
         if (before.trim()) segments.push({ file: rel, line: number, raw: before });
-        const target = includeTarget(root, rel, match[1] ?? path.posix.join(match[2], match[3]));
+        const target = includeTarget(root, rel, match[1] ?? path.posix.join(match[2], match[3]), missed);
         if (target && !stack.includes(target)) expand(target, [...stack, target]);
         at = match.index + match[0].length;
         if (done) return;
@@ -159,7 +162,7 @@ function flatten(root: string, document: string): { segments: Segment[]; macros:
     }
   };
   expand(document, [document]);
-  return { segments, macros, fileLines };
+  return { segments, macros, fileLines, missedPaths: [...missed].sort() };
 }
 
 // Commands whose argument is not typeset text: keys, paths, lengths, setup.
@@ -235,7 +238,7 @@ function readGroup(raw: string, at: number): { inner: string; next: number } | n
 
 /** Builds the normalized text and display-math streams for one manuscript. */
 export function buildHtmlSourceIndex(root: string, document: string): HtmlSourceIndex {
-  const { segments, macros, fileLines } = flatten(root, document);
+  const { segments, macros, fileLines, missedPaths } = flatten(root, document);
   const text = emptyCorpus(), math = emptyCorpus();
   const state: TokenizerState = { mode: 'text', mathEnd: '', envStack: [] };
   const emit = (corpus: Corpus, segment: Segment, value: string) => {
@@ -388,7 +391,7 @@ export function buildHtmlSourceIndex(root: string, document: string): HtmlSource
     }
   };
   for (const segment of segments) tokenize(segment, segment.raw, 0);
-  return { text, math, fileLines };
+  return { text, math, fileLines, missedPaths };
 }
 
 // --- Matching one element against a stream ---

@@ -368,7 +368,7 @@ export function ReviewFrame({ task, changesOf, tools, lead, completion, onCommen
     let focusFrame: number | undefined;
     const rememberFrame = () => markFindRegion(viewport.current);
     const key = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || !frame.current?.clientHeight) return;
+      if (suspendedRef.current || event.defaultPrevented || !frame.current?.clientHeight) return;
       const inFrame = event.currentTarget === document?.defaultView;
       if (event.metaKey || event.ctrlKey) {
         // Only find: Ctrl/⌘ +/−/0 stay with the window zoom.
@@ -423,6 +423,7 @@ export function ReviewFrame({ task, changesOf, tools, lead, completion, onCommen
   }, [document, readingPdf, Boolean(reader), crop]);
   const [railSlot, setRailSlot] = useState<HTMLDivElement | null>(null);
   const frame = useRef<HTMLIFrameElement>(null), viewport = useRef<HTMLDivElement>(null);
+  const suspendedRef = useRef(suspended); suspendedRef.current = suspended;
   const readyRef = useRef(ready); readyRef.current = ready;
   const following = useRef(onCurrentChange); following.current = onCurrentChange;
   const opening = useRef(onOpenSource); opening.current = onOpenSource;
@@ -433,11 +434,11 @@ export function ReviewFrame({ task, changesOf, tools, lead, completion, onCommen
   useEffect(() => {
     const view = document?.defaultView;
     if (!view) return;
-    const current = (event: Event) => following.current?.((event as CustomEvent<CurrentChange>).detail);
+    const current = (event: Event) => { if (!suspendedRef.current) following.current?.((event as CustomEvent<CurrentChange>).detail); };
     // Cancelling the viewer's request keeps it from editing the lines itself.
-    const open = (event: Event) => { if (opening.current?.((event as CustomEvent<OpenSource>).detail)) event.preventDefault(); };
+    const open = (event: Event) => { if (!suspendedRef.current && opening.current?.((event as CustomEvent<OpenSource>).detail)) event.preventDefault(); };
     const retry = (event: Event) => {
-      if (!retrying.current) return;
+      if (suspendedRef.current || !retrying.current) return;
       event.preventDefault();
       if (!retryBusyRef.current) retrying.current();
     };
@@ -451,21 +452,21 @@ export function ReviewFrame({ task, changesOf, tools, lead, completion, onCommen
     return () => { view.removeEventListener(CURRENT_CHANGE_EVENT, current); view.removeEventListener(OPEN_SOURCE_EVENT, open); view.removeEventListener(RETRY_COMPARISON_EVENT, retry); view.removeEventListener(REVIEW_CHANGES_EVENT, changed); view.removeEventListener(REVIEW_ACTION_EVENT, reviewAction); };
   }, [document, task?.id]);
   useEffect(() => {
-    if (!document) return;
+    if (!document || suspended) return;
     return registerReviewFrame({
       doc: document,
       mode: task ? 'review' : 'changes',
       taskId: task?.id,
       projectId: changesOf,
-      ready: () => readyRef.current && Boolean(document.body),
+      ready: () => !suspendedRef.current && readyRef.current && Boolean(document.body),
       dispatchUndo: () => {
-        if (!readyRef.current || !document.body) return 'blocked';
+        if (suspendedRef.current || !readyRef.current || !document.body) return 'blocked';
         if (viewport.current?.querySelector('.note-options[aria-busy="true"]') || document.querySelector('.note-options[aria-busy="true"]')) return 'blocked';
         document.defaultView?.dispatchEvent(new Event(UNDO_EVENT));
         return 'handled';
       },
     });
-  }, [document, task?.id, changesOf]);
+  }, [document, task?.id, changesOf, suspended]);
   useEffect(() => {
     if (!document) return;
     if (onRetryComparison) document.documentElement.dataset.papilotRetry = retryBusy ? 'busy' : '1';
@@ -486,6 +487,7 @@ export function ReviewFrame({ task, changesOf, tools, lead, completion, onCommen
   const decided = useRef(onDecided); decided.current = onDecided;
   const observer = useRef<MutationObserver | null>(null);
   const cropper = useRef<MutationObserver | null>(null);
+  const cropPending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [attempt, setAttempt] = useState(0);
   const [displayedRound, setDisplayedRound] = useState<number>();
   // A new language reloads the viewer in that language.
@@ -495,7 +497,9 @@ export function ReviewFrame({ task, changesOf, tools, lead, completion, onCommen
   }, [document]);
   useEffect(() => { if (document) return connectWorkspaceKeys(document); }, [document]);
   useEffect(() => {
-    if (document) document.documentElement.toggleAttribute('data-papilot-inactive', suspended);
+    if (!document) return;
+    document.documentElement.toggleAttribute('data-papilot-inactive', suspended);
+    return () => { document.documentElement.removeAttribute('data-papilot-inactive'); };
   }, [document, suspended]);
   useEffect(() => {
     const view = document?.defaultView;
@@ -533,7 +537,7 @@ export function ReviewFrame({ task, changesOf, tools, lead, completion, onCommen
   const taskBuilding = Boolean(task && (task.status === 'building' || task.pendingBuild || task.review?.state === 'building'));
   useEffect(() => {
     setPhase('loading'); setPaperError(false); setDisplayedRound(undefined);
-    return () => { observer.current?.disconnect(); cropper.current?.disconnect(); };
+    return () => { observer.current?.disconnect(); cropper.current?.disconnect(); clearTimeout(cropPending.current); };
   }, [attempt, shown, linkedRound, focusSequence]);
   useEffect(() => {
     if (phase === 'slow' && taskBuilding) { setPhase('loading'); return; }
@@ -644,7 +648,7 @@ export function ReviewFrame({ task, changesOf, tools, lead, completion, onCommen
         if (scrolled && (scrolled.scrollTop || scrolled.scrollLeft)) scrolled.scrollTo(0, 0);
       }, true);
       // Strips render after the viewer starts; re-measure the text edges when they change.
-      let pending: ReturnType<typeof setTimeout> | undefined;
+      clearTimeout(cropPending.current);
       cropper.current?.disconnect();
       cropper.current = new MutationObserver(records => {
         // Moving the current toolbar, adding notes and updating the minimap do
@@ -654,7 +658,7 @@ export function ReviewFrame({ task, changesOf, tools, lead, completion, onCommen
           : [...record.addedNodes, ...record.removedNodes].some(node => node.nodeType === 1 &&
             ((node as Element).matches('.pdf-strip,.pdf-text') || (node as Element).querySelector('.pdf-strip,.pdf-text'))));
         if (!contentChanged) return;
-        clearTimeout(pending); pending = setTimeout(() => cropMargins(doc), 150);
+        clearTimeout(cropPending.current); cropPending.current = setTimeout(() => cropMargins(doc), 150);
       });
       cropper.current.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
       const inspect = () => {

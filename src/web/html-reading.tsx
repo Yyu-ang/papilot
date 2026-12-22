@@ -1363,7 +1363,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     } catch (error) { setMarkError(error instanceof Error ? error.message : String(error)); void refreshCards(); }
     finally { setDeciding(false); }
   };
-  useEffect(() => { void refreshCards(); }, [refreshCards, buildKey]);
+  useEffect(() => { if (parked) return; void refreshCards(); }, [refreshCards, buildKey, parked]);
   // Entering HTML comparison opens the change list once its cards arrive,
   // so deciding never starts with hunting for the entry; closing it leaves
   // the inline diff blocks in the column. Leaving the mode closes it.
@@ -1662,11 +1662,23 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     restoreTimers.current.push(setTimeout(() => { restoringRef.current = false; }, 1200));
   };
   useEffect(() => {
-    const hidden = () => { if (document.visibilityState === 'hidden') savePlaceNow(); };
+    if (!parked) return;
+    clearTimeout(placeTimer.current);
+    savePlaceNow();
+    cancelRestore();
+    setSpaceHand(false);
+    setAnchorsOpen(false);
+    setPeek(null);
+    clearTimeout(peekLeave.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parked]);
+  useEffect(() => {
+    const hidden = () => { if (document.visibilityState === 'hidden' && !parkedRef.current) savePlaceNow(); };
     document.addEventListener('visibilitychange', hidden);
     return () => {
       document.removeEventListener('visibilitychange', hidden);
       clearTimeout(placeTimer.current);
+      clearTimeout(peekLeave.current);
       savePlaceNow();
       cancelRestore();
     };
@@ -1685,24 +1697,24 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [syncMarks]);
   useEffect(() => {
-    if (!locate) return;
+    if (parked || !locate) return;
     const note = notes.find(item => item.id === locate.id);
     if (note) locateNote(note);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [locate]);
+  }, [locate, parked]);
   useEffect(() => {
-    if (!active) return;
+    if (parked || !active) return;
     const note = notes.find(item => item.id === active);
     if (note) locateNote(note);
     // Only when the selection changes, not on every notes refresh.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active]);
+  }, [active, parked]);
   // A suggestion selected elsewhere (sidebar, library) opens its card here,
   // like the active PDF suggestion card.
   useEffect(() => {
-    if (active && suggestions.some(note => note.id === active)) setSuggestionId(active);
+    if (!parked && active && suggestions.some(note => note.id === active)) setSuggestionId(active);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active]);
+  }, [active, parked]);
   const suggestionIndex = suggestions.findIndex(note => note.id === suggestionId);
   const suggestion = !draft && suggestionIndex >= 0 ? suggestions[suggestionIndex] : undefined;
   const stepSuggestion = useCallback((direction: -1 | 1) => {
@@ -1739,6 +1751,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       stepSuggestion(event.key === 'ArrowLeft' ? -1 : 1);
     };
     const onEvent = (event: Event) => {
+      if (parkedRef.current) return;
       const direction = (event as CustomEvent<{ direction?: number }>).detail?.direction;
       if (direction === -1 || direction === 1) stepSuggestion(direction);
     };
@@ -2274,6 +2287,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     return false;
   };
   const handleKeyUp = (event: KeyboardEvent): boolean => {
+    if (parkedRef.current) return false;
     if (event.key !== ' ' || !spaceHandRef.current) return false;
     setSpaceHand(false);
     spaceEndedRef.current = Date.now();

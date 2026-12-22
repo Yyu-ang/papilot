@@ -285,7 +285,46 @@ export function assetFile(buildDir: string, relpath: string): string | null {
 
 interface BuildMeta { key: string; projectId: string; document: string; builtAt: number }
 interface Job { key: string; wanted?: string; done: Promise<void> }
-interface Failure { key: string; error: string; at: number }
+interface Failure { projectId: string; key: string; error: string; at: number }
+interface FileStamp { size: number; mtimeMs: number; ino: number }
+interface CachedContent {
+  projectId: string;
+  key: string;
+  root: string;
+  htmlStamp: FileStamp;
+  metaStamp?: FileStamp;
+  sourceFiles?: string[];
+  missedPaths?: string[];
+  sourceDigest?: string;
+  result: { html: string; anchored: boolean };
+}
+
+const fileStamp = (file: string): Promise<FileStamp | null> =>
+  fs.promises.stat(file).then(stat => (stat.isFile() ? { size: stat.size, mtimeMs: stat.mtimeMs, ino: stat.ino } : null)).catch(() => null);
+const sameStamp = (a: FileStamp | undefined, b: FileStamp | null): boolean =>
+  Boolean(a && b && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ino === b.ino);
+
+async function digestSources(root: string, files: string[]): Promise<string | null> {
+  const hash = createHash('sha256');
+  for (const rel of files) {
+    let data: Buffer;
+    try { data = await fs.promises.readFile(path.join(root, rel)); }
+    catch { return null; }
+    hash.update(rel);
+    hash.update('\0');
+    hash.update(data);
+    hash.update('\0');
+  }
+  return hash.digest('hex');
+}
+
+async function anyFileExists(root: string, files: string[]): Promise<boolean> {
+  for (const rel of files) {
+    const exists = await fs.promises.stat(path.join(root, rel)).then(stat => stat.isFile()).catch(() => false);
+    if (exists) return true;
+  }
+  return false;
+}
 
 const logTail = (text: string) => text.trim().slice(-2000);
 
@@ -296,9 +335,10 @@ export class HtmlReading {
   private readonly converterOverride?: Converter;
   private readonly jobs = new Map<string, Job>();
   private readonly failures = new Map<string, Failure>();
-  // Sanitized documents by conversion key; the key fingerprints the sources, so one entry stays valid for its build. Kept small: one page's HTML is about a megabyte.
-  private readonly contentCache = new Map<string, { html: string; anchored: boolean }>();
-  private readonly prewarmChecks = new Map<string, number>();
+  // Sanitized documents by (projectId, key, resolved root). Validated against disk build files and source contents on hit; unanchored or failed anchoring results are never cached. Kept small: one page's HTML is about a megabyte.
+  private readonly contentCache = new Map<string, CachedContent>();
+  private readonly prewarmChecks = new Map<string, { projectId: string; at: number }>();
+  private readonly projectEpochs = new Map<string, number>();
   private readonly prewarmIntervalMs: number;
   private readonly prewarmReadyAt: number;
   private readonly prewarmQueue: { slot: string; projectId: string; root: string; document: string }[] = [];
@@ -325,6 +365,28 @@ export class HtmlReading {
    *  decides when prewarming is welcome at all (the manuscript route waits
    *  until the PDF build is not running, so the converter never competes
    *  with it). */
+  /** Clears in-memory caches, failure windows, and queued prewarms for a
+   *  removed or relocated paper, and invalidates any in-flight reads/jobs. */
+  forgetProject(projectId: string): void {
+    this.projectEpochs.set(projectId, (this.projectEpochs.get(projectId) ?? 0) + 1);
+    for (const [cacheKey, entry] of this.contentCache) {
+      if (entry.projectId === projectId) this.contentCache.delete(cacheKey);
+    }
+    for (const [slot, failure] of this.failures) {
+      if (failure.projectId === projectId) this.failures.delete(slot);
+    }
+    for (const [slot, check] of this.prewarmChecks) {
+      if (check.projectId === projectId) this.prewarmChecks.delete(slot);
+    }
+    for (let index = this.prewarmQueue.length - 1; index >= 0; index--) {
+      if (this.prewarmQueue[index].projectId === projectId) this.prewarmQueue.splice(index, 1);
+    }
+  }
+
+  private projectEpoch(projectId: string): number {
+    return this.projectEpochs.get(projectId) ?? 0;
+  }
+
   prewarm(projectId: string, root: string, document: string | undefined): void {
     // Best-effort background work: a surprise here must never break the
     // manuscript response that triggered it.
@@ -333,12 +395,12 @@ export class HtmlReading {
 
   private prewarmChecked(projectId: string, root: string, document: string | undefined): void {
     if (!document || documentFormat(root, document) !== 'latex') return;
-    const slot = `${projectId}\0${document}`;
+    const slot = JSON.stringify([projectId, document]);
     const now = Date.now();
-    if (now - (this.prewarmChecks.get(slot) ?? -Infinity) < this.prewarmIntervalMs) return;
-    this.prewarmChecks.set(slot, now);
+    if (now - (this.prewarmChecks.get(slot)?.at ?? -Infinity) < this.prewarmIntervalMs) return;
+    this.prewarmChecks.set(slot, { projectId, at: now });
     if (this.prewarmChecks.size > 64)
-      for (const [key, at] of this.prewarmChecks) if (now - at >= this.prewarmIntervalMs) this.prewarmChecks.delete(key);
+      for (const [key, check] of this.prewarmChecks) if (now - check.at >= this.prewarmIntervalMs) this.prewarmChecks.delete(key);
     // Resolve before state() so a missing converter skips the source
     // fingerprint too; a converter installed meanwhile is picked up by
     // the next check.
@@ -360,7 +422,9 @@ export class HtmlReading {
       if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait).unref());
       while (this.prewarmQueue.length) {
         const entry = this.prewarmQueue.shift()!;
+        const epoch = this.projectEpoch(entry.projectId);
         try {
+          if (this.projectEpoch(entry.projectId) !== epoch) continue;
           const { job } = await this.stateInternal(entry.projectId, entry.root, entry.document);
           // Hold the lane until this conversion ends, so the next paper's
           // fingerprint and converter start after it, not beside it.
@@ -415,7 +479,7 @@ export class HtmlReading {
     const resolved = this.converterOverride ? { converter: this.converterOverride } : resolveConverter(this.env);
     if ('error' in resolved) return { state: { status: 'unavailable', document, error: resolved.error, ...staleState } };
 
-    const slot = `${projectId}\0${document}`;
+    const slot = JSON.stringify([projectId, document]);
     const running = this.jobs.get(slot);
     if (running) {
       // Sources changed under a running conversion: remember the newer
@@ -433,12 +497,18 @@ export class HtmlReading {
   }
 
   private start(slot: string, projectId: string, root: string, document: string, key: string, converter: Converter) {
+    const epoch = this.projectEpoch(projectId);
     const job: Job = { key, done: Promise.resolve() };
     job.done = this.convert(projectId, root, document, key, converter)
-      .then(() => { if (this.failures.get(slot)?.key === key) this.failures.delete(slot); })
-      .catch((error: Error) => { this.failures.set(slot, { key, error: error.message, at: Date.now() }); })
+      .then(() => {
+        if (this.projectEpoch(projectId) === epoch && this.failures.get(slot)?.key === key) this.failures.delete(slot);
+      })
+      .catch((error: Error) => {
+        if (this.projectEpoch(projectId) === epoch) this.failures.set(slot, { projectId, key, error: error.message, at: Date.now() });
+      })
       .finally(() => {
         if (this.jobs.get(slot) === job) this.jobs.delete(slot);
+        if (this.projectEpoch(projectId) !== epoch) return;
         // The sources moved on while converting; convert what is current
         // now rather than leaving the reader on a stale copy.
         if (job.wanted && job.wanted !== key && !this.builds(projectId, document).some(build => build.key === job.wanted))
@@ -490,8 +560,12 @@ export class HtmlReading {
   }
 
   private prune(projectId: string, document: string) {
-    for (const old of this.builds(projectId, document).slice(KEEP_BUILDS))
+    for (const old of this.builds(projectId, document).slice(KEEP_BUILDS)) {
       fs.rmSync(path.join(this.projectDir(projectId), old.key), { recursive: true, force: true });
+      for (const [cacheKey, entry] of this.contentCache) {
+        if (entry.projectId === projectId && entry.key === old.key) this.contentCache.delete(cacheKey);
+      }
+    }
   }
 
   private buildDir(projectId: string, key: string): string | null {
@@ -509,31 +583,86 @@ export class HtmlReading {
    *  paper's root, block elements carry source anchors matched against the
    *  current sources; anchoring failure never blocks reading. */
   async content(projectId: string, key: string, root?: string): Promise<{ html: string; anchored: boolean } | null> {
-    const cacheKey = projectId + ':' + key + ':' + (root ? 1 : 0);
+    const resolvedRoot = root ? path.resolve(root) : '';
+    const cacheKey = JSON.stringify([projectId, key, resolvedRoot]);
+    const epoch = this.projectEpoch(projectId);
+    const dir = this.buildDir(projectId, key);
+    if (!dir) {
+      this.contentCache.delete(cacheKey);
+      return null;
+    }
+    const htmlPath = path.join(dir, 'index.html');
+    const metaPath = path.join(dir, 'meta.json');
+    const htmlStamp = await fileStamp(htmlPath);
+    if (!htmlStamp) {
+      this.contentCache.delete(cacheKey);
+      return null;
+    }
     const cached = this.contentCache.get(cacheKey);
     if (cached) {
+      let valid = sameStamp(cached.htmlStamp, htmlStamp);
+      if (valid && resolvedRoot) {
+        const metaStamp = await fileStamp(metaPath);
+        valid = sameStamp(cached.metaStamp, metaStamp)
+          && Boolean(cached.sourceFiles?.length && cached.sourceDigest)
+          && !(cached.missedPaths?.length && await anyFileExists(resolvedRoot, cached.missedPaths))
+          && (await digestSources(resolvedRoot, cached.sourceFiles!)) === cached.sourceDigest;
+      }
+      if (valid) {
+        if (this.projectEpoch(projectId) === epoch) {
+          this.contentCache.delete(cacheKey);
+          this.contentCache.set(cacheKey, cached);
+        }
+        return cached.result;
+      }
       this.contentCache.delete(cacheKey);
-      this.contentCache.set(cacheKey, cached);
-      return cached;
     }
-    const dir = this.buildDir(projectId, key);
-    if (!dir) return null;
-    const html = await fs.promises.readFile(path.join(dir, 'index.html'), 'utf8').catch(() => null);
+    const html = await fs.promises.readFile(htmlPath, 'utf8').catch(() => null);
     if (html === null) return null;
     let anchors: HtmlSourceIndex | undefined;
-    if (root) {
+    let metaStamp: FileStamp | null = null;
+    let anchorFailed = false;
+    if (resolvedRoot) {
       try {
-        const meta = JSON.parse(await fs.promises.readFile(path.join(dir, 'meta.json'), 'utf8')) as BuildMeta;
-        if (meta.key === key && meta.projectId === projectId && meta.document)
-          anchors = buildHtmlSourceIndex(root, meta.document);
-      } catch { /* unanchored reading beats no reading, but say so */ }
+        metaStamp = await fileStamp(metaPath);
+        const meta = JSON.parse(await fs.promises.readFile(metaPath, 'utf8')) as BuildMeta;
+        if (meta.key === key && meta.projectId === projectId && meta.document) {
+          anchors = buildHtmlSourceIndex(resolvedRoot, meta.document);
+          if (!anchors.fileLines.size) anchorFailed = true;
+        } else {
+          anchorFailed = true;
+        }
+      } catch {
+        anchorFailed = true;
+        /* unanchored reading beats no reading, but say so and never cache it */
+      }
     }
     const clean = sanitizeHtml(html, this.assetUrl(projectId, key), anchors);
     const result = { html: clean, anchored: clean.includes('data-papilot-file') };
-    this.contentCache.set(cacheKey, result);
-    if (this.contentCache.size > 8) {
-      const oldest = this.contentCache.keys().next().value;
-      if (oldest !== undefined) this.contentCache.delete(oldest);
+    // Never cache failed or unanchored results when a root was requested:
+    // matches Cache-Control: private, no-store so transient failures and
+    // source fixes recover on the next request.
+    const cacheable = !resolvedRoot || (!anchorFailed && result.anchored && Boolean(metaStamp && anchors?.fileLines.size));
+    if (cacheable && this.projectEpoch(projectId) === epoch) {
+      let entry: CachedContent | null = { projectId, key, root: resolvedRoot, htmlStamp, result };
+      if (resolvedRoot && metaStamp && anchors) {
+        const sourceFiles = [...anchors.fileLines.keys()].sort();
+        const sourceDigest = await digestSources(resolvedRoot, sourceFiles);
+        if (!sourceDigest) entry = null;
+        else {
+          entry.metaStamp = metaStamp;
+          entry.sourceFiles = sourceFiles;
+          entry.missedPaths = anchors.missedPaths ? [...anchors.missedPaths] : [];
+          entry.sourceDigest = sourceDigest;
+        }
+      }
+      if (entry && this.projectEpoch(projectId) === epoch) {
+        this.contentCache.set(cacheKey, entry);
+        if (this.contentCache.size > 8) {
+          const oldest = this.contentCache.keys().next().value;
+          if (oldest !== undefined) this.contentCache.delete(oldest);
+        }
+      }
     }
     return result;
   }
