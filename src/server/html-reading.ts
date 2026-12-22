@@ -187,6 +187,25 @@ export function sanitizeHtml(html: string, assetUrl: (relpath: string) => string
     if (!('childNodes' in node)) return;
     node.childNodes = node.childNodes.filter(child => {
       if (!('tagName' in child)) return true;
+      // Vector figures (a PDF/EPS \includegraphics) come out of the
+      // converter as <object type="image/svg+xml" data="fig.svg">, not
+      // <img>. Dropping every object made those figures vanish; as an
+      // <img> the same file displays under the img-src policy and cannot
+      // run script the way an embedded document could.
+      if (child.tagName === 'object' || child.tagName === 'embed') {
+        const type = child.attrs.find(attr => attr.name === 'type')?.value.trim().toLowerCase();
+        const data = child.attrs.find(attr => attr.name === 'data' || attr.name === 'src')?.value;
+        if (type === 'image/svg+xml' && data && !DANGEROUS_URL.test(data)) {
+          child.tagName = 'img';
+          child.nodeName = 'img';
+          child.attrs = child.attrs.filter(attr => !['type', 'data'].includes(attr.name));
+          child.attrs.push({ name: 'src', value: data });
+          if (!child.attrs.some(attr => attr.name === 'alt')) child.attrs.push({ name: 'alt', value: '' });
+          child.childNodes = [];
+          return true;
+        }
+        return false;
+      }
       if (REMOVED_ELEMENTS.has(child.tagName)) return false;
       // Any http-equiv meta can refresh-navigate the frame; charset and
       // viewport metas stay.

@@ -125,6 +125,22 @@ test('converted HTML is sanitized and its assets rewritten', () => {
     'inline style urls are rewritten');
 });
 
+test('vector figures become images instead of vanishing', () => {
+  const assetUrl = (relpath: string) => `/asset?path=${encodeURIComponent(relpath)}`;
+  // A PDF/EPS \includegraphics converts to an SVG <object>, not <img>.
+  const html = sanitizeHtml(
+    '<body><figure class="ltx_figure">' +
+    '<object type="image/svg+xml" data="red.svg" class="ltx_graphics" width="381" height="191"></object>' +
+    '<object type="text/html" data="evil.html"></object>' +
+    '<object data="no-type.svg"></object></figure></body>',
+    assetUrl);
+  assert.ok(html.includes('<img'), 'the SVG figure is an image now');
+  assert.ok(html.includes('src="/asset?path=red.svg"'), 'its file goes through the asset route');
+  assert.ok(html.includes('class="ltx_graphics"') && html.includes('width="381"'), 'layout attributes survive');
+  assert.ok(!html.includes('<object') && !html.includes('evil.html') && !html.includes('no-type'),
+    'other objects are still removed');
+});
+
 test('sanitizer holds against parser-level bypasses', () => {
   const assetUrl = (relpath: string) => `/asset?path=${encodeURIComponent(relpath)}`;
   const html = sanitizeHtml(

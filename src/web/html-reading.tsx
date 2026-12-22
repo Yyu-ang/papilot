@@ -114,8 +114,12 @@ a{color:${accent}}
 .ltx_tocentry a,.ltx_ref{text-decoration:none}
 img,svg,video{max-width:100%;height:auto}
 img{cursor:zoom-in${dark ? ';background:#fff;border-radius:4px' : ''}}
-.papilot-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:1em 0}
-.papilot-scroll>table{margin:0 auto}
+.papilot-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%;margin:1em 0;text-align:center}
+/* inline-table, not margin:auto: a table wider than the column centred
+   with auto margins overflows on both sides and its left half can never
+   be scrolled into view. As an inline box it centres while it fits and
+   scrolls from its left edge when it does not. */
+.papilot-scroll>table{display:inline-table;margin:0;text-align:left}
 table{border-collapse:collapse}
 th,td{border-color:${line}}
 .math.display,.katex-display,mjx-container[display="true"],.ltx_equation,.ltx_eqn_table{

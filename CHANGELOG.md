@@ -2,6 +2,12 @@
 
 Notable changes to Papilot, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.18.0-beta.yu.14] - 2026-12-22
+
+### Fixed
+
+- **HTML reading tables and vector figures**: a table wider than the reading column was centred with auto margins, so it overflowed on both sides and its left half could never be scrolled into view; wide tables now scroll from their left edge and narrow ones still centre. PDF/EPS figures convert to SVG `<object>` elements, which the sanitizer dropped entirely, so those figures never appeared; they now render as images through the asset route.
+
 ## [0.18.0-beta.yu.13] - 2026-12-21
 
 ### Added
