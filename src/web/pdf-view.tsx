@@ -1453,7 +1453,7 @@ export const PdfView = forwardRef<PdfHandle, {
     buildKey={shown.key} prepare={prepareAnchor} resolve={props.anchorApi ? resolveAnchors : undefined}
     capture={captureAnchor} jump={target => { navigate(() => restorePosition(target)); container.current?.focus({ preventScroll: true }); }}/> : null;
 
-  return <div ref={root} className={'pdf-view' + (isCropped(crop) ? ' pdf-cropped' : '') + (props.region ? ' marking' : '') + (markable ? ` tool-${active}` : '')} onKeyDown={event => {
+  return <div ref={root} className={'pdf-view' + (isCropped(crop) ? ' pdf-cropped' : '') + (props.region ? ' marking' : '') + (selection ? ' has-selection-actions' : '') + (markable ? ` tool-${active}` : '')} onKeyDown={event => {
     if (!activeSuggestion || noteLocked || editing || props.region || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     const target = event.target instanceof Element ? event.target : null;

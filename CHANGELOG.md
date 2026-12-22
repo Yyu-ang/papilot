@@ -2,6 +2,12 @@
 
 Notable changes to Papilot, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.18.0-beta.yu.16] - 2026-12-22
+
+### Fixed
+
+- **Selection actions over hyperlinks**: while the floating annotation buttons are up, PDF and document hyperlinks under them no longer take the click aimed at the buttons (the link layer is inert until the actions go away), the note layer sits higher, and the buttons keep a small invisible margin so clicks in the gap beside them cannot fall through to a citation or section link. The same guard covers HTML reading and comparison, and the comparison selection menu floats higher; ordinary link clicks work as before once no selection actions are showing.
+
 ## [0.18.0-beta.yu.15] - 2026-12-22
 
 ### Fixed

@@ -1309,7 +1309,11 @@ progress.pdf-preparing::-moz-progress-bar{background:none}
 /* Only the rendered page follows the theme; notes, links and search marks keep their colours. */
 .pdf-container .pdfViewer .canvasWrapper{filter:var(--pdf-filter)}
 .marking .pdf-container .textLayer{pointer-events:none}
-.note-layer{position:absolute;inset:0;z-index:10;pointer-events:none}
+.note-layer{position:absolute;inset:0;z-index:30;pointer-events:none}
+/* While selection actions float over the page, PDF hyperlinks must not take
+   the click aimed at them — whatever the stacking or redraw timing, the
+   link layer is inert until the actions go away. */
+.has-selection-actions .annotationLayer .linkAnnotation a{pointer-events:none}
 .note-mark{position:absolute;border-radius:2px;background:color-mix(in srgb,var(--accent) 18%,transparent);mix-blend-mode:var(--pdf-mark-blend,multiply)}
 .note-mark.active{background:color-mix(in srgb,var(--accent) 32%,transparent)}
 .note-mark.draft{background:color-mix(in srgb,var(--accent) 24%,transparent)}
@@ -1336,6 +1340,9 @@ progress.pdf-preparing::-moz-progress-bar{background:none}
 @keyframes pdf-action-in{from{opacity:0}}
 .add-note{position:absolute;z-index:2;transform:translate(-100%,8px);display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:8px;background:var(--primary);color:var(--primary-fg);font-size:12px;font-weight:500;white-space:nowrap;box-shadow:var(--float);pointer-events:auto;animation:pdf-action-in .14s var(--ease)}
 .add-note:hover{background:var(--primary-hover)}
+/* A small invisible margin keeps clicks aimed at the pill (or the gap beside
+   its neighbour) from falling through to a hyperlink underneath. */
+.add-note::after,.add-source::after{content:"";position:absolute;inset:-5px -4px}
 /* Touch screens select PDF words with Papilot's handles and menu
    (touch-select.ts), so the system's selection menu never covers them. The
    menu sits below the end handle. */

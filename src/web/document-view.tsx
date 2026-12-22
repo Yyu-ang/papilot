@@ -573,7 +573,7 @@ export const DocumentView = forwardRef<DocumentViewHandle, {
     return () => window.removeEventListener('keydown', onKey);
   }, [passage]);
 
-  return <div ref={rootRef} className={`document-view tool-${tool}`}>
+  return <div ref={rootRef} className={`document-view tool-${tool}` + (selection ? ' has-selection-actions' : '')}>
     <div className="pdf-toolbar manuscript-lead" role="toolbar" aria-label={t('Document controls')}>
       {lead}
       <div className="pdf-toolbar-spacer"/>
