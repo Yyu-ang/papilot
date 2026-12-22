@@ -41,7 +41,7 @@ function fixture({ loggedIn = true, modes = ['default', 'acceptEdits', 'plan', '
 test('WorkBuddy requires its explicitly configured launcher instead of selecting CodeBuddy', async () => {
   let launched = false;
   const agent = new WorkBuddyAgent('', (() => { launched = true; throw new Error('unexpected launch'); }) as any);
-  assert.equal(agent.detect(), false);
+  assert.equal(await agent.detect(), false);
   await assert.rejects(agent.start(), /PAPILOT_WORKBUDDY_BIN/);
   await assert.rejects(agent.request('thread/start', { cwd: os.tmpdir() }), /PAPILOT_WORKBUDDY_BIN/);
   await assert.rejects(agent.request('thread/resume', { cwd: os.tmpdir(), threadId: 'old-session' }), /PAPILOT_WORKBUDDY_BIN/);

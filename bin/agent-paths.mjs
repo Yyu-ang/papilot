@@ -59,7 +59,7 @@ export function agentPath(env = process.env) {
   const inherited = WINDOWS ? Object.keys(env).filter(key => key.toLowerCase() === 'path').map(key => env[key] || '').join(path.delimiter) : env.PATH || '';
   return [...new Set([...inherited.split(path.delimiter).filter(Boolean), ...agentDirs(env)])].join(path.delimiter);
 }
-export function findExecutable(command, env = process.env) {
+function scanExecutable(command, env) {
   // Windows executables carry an extension from PATHEXT; an extensionless file
   // is not runnable there, so it must not shadow a .cmd shim beside it.
   const extensions = WINDOWS ? (env.PATHEXT || '.EXE;.CMD;.BAT;.COM').split(';') : [''];
@@ -73,16 +73,47 @@ export function findExecutable(command, env = process.env) {
     const file = candidate + extension;
     try { if (!fs.statSync(file).isFile()) continue; fs.accessSync(file, WINDOWS ? fs.constants.F_OK : fs.constants.X_OK); return file; } catch { /* try next */ }
   }
-  if (WINDOWS && !explicit && /^dsh(?:\.cmd)?$/i.test(command)) return installedDeepSeek(env);
+  return null;
+}
+const deepSeekLookup = command => WINDOWS && !command.includes('/') && !command.includes('\\') && /^dsh(?:\.cmd)?$/i.test(command);
+export function findExecutable(command, env = process.env) {
+  const found = scanExecutable(command, env);
+  if (found) return found;
+  if (deepSeekLookup(command)) return installedDeepSeek(env);
+  return null;
+}
+// The same lookup without blocking the event loop on the one slow step, the
+// DeepSeek registry query below. Agent detection uses this at startup, where
+// a synchronous PowerShell spawn held up every other agent and request.
+export async function findExecutableAsync(command, env = process.env) {
+  const found = scanExecutable(command, env);
+  if (found) return found;
+  if (deepSeekLookup(command)) return installedDeepSeekAsync(env);
   return null;
 }
 
 // Harness records custom install locations even when its optional dsh command
 // has not been registered. Query only after ordinary lookup fails; explicit
-// paths and other agents never start PowerShell. Read again on Reconnect so an
-// install, move or uninstall does not leave a cached executable behind.
-function installedDeepSeek(env) {
-  const script = String.raw`
+// paths and other agents never start PowerShell. The query costs seconds on a
+// host without Harness, and detection, launch and reconnect each asked again,
+// so the answer (found or not) is kept for the process and read again only
+// when Reconnect clears it: an install, move or uninstall is picked up then,
+// as the setup text promises. A cached path that has since vanished is
+// reported missing rather than handed to a spawn.
+let deepSeekCache; // undefined: not asked yet; otherwise string | null
+let deepSeekProbe = null;
+let deepSeekGeneration = 0;
+export function clearExecutableCache() {
+  deepSeekCache = undefined;
+  deepSeekProbe = null;
+  deepSeekGeneration++;
+}
+function cachedDeepSeek() {
+  if (deepSeekCache === undefined) return undefined;
+  if (deepSeekCache && !fs.existsSync(deepSeekCache)) return null;
+  return deepSeekCache;
+}
+const DEEPSEEK_SCRIPT = String.raw`
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $locations = @(Get-ItemProperty -Path @(
   'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
@@ -92,20 +123,59 @@ $locations = @(Get-ItemProperty -Path @(
 ) -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'DeepSeek Harness' } | ForEach-Object { $_.InstallLocation })
 ConvertTo-Json -InputObject $locations -Compress
 `;
+function deepSeekFromRegistry(stdout, env) {
   try {
-    const result = spawnSync(systemExecutable('WindowsPowerShell/v1.0/powershell.exe'),
-      ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
-      { encoding: 'utf8', windowsHide: true, timeout: 3000, maxBuffer: 64 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
-    if (result.error || result.status !== 0) return null;
-    const locations = JSON.parse(result.stdout);
+    const locations = JSON.parse(stdout);
     if (!Array.isArray(locations)) return null;
     for (const location of locations) {
       if (typeof location !== 'string' || !path.isAbsolute(location)) continue;
-      const cli = findExecutable(path.join(location, 'resources/runtime/cli/bin/dsh.cmd'), env);
+      const cli = scanExecutable(path.join(location, 'resources/runtime/cli/bin/dsh.cmd'), env);
       if (cli) return cli;
     }
   } catch { /* Missing, restricted or incompatible PowerShell leaves the agent unavailable. */ }
   return null;
+}
+function installedDeepSeek(env) {
+  const cached = cachedDeepSeek();
+  if (cached !== undefined) return cached;
+  let found = null;
+  try {
+    const result = spawnSync(systemExecutable('WindowsPowerShell/v1.0/powershell.exe'),
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', DEEPSEEK_SCRIPT],
+      { encoding: 'utf8', windowsHide: true, timeout: 3000, maxBuffer: 64 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+    if (!result.error && result.status === 0) found = deepSeekFromRegistry(result.stdout, env);
+  } catch { /* as above */ }
+  deepSeekCache = found;
+  return found;
+}
+function installedDeepSeekAsync(env) {
+  const cached = cachedDeepSeek();
+  if (cached !== undefined) return Promise.resolve(cached);
+  if (deepSeekProbe) return deepSeekProbe;
+  const generation = deepSeekGeneration;
+  deepSeekProbe = new Promise(resolve => {
+    let stdout = '', settled = false;
+    const finish = found => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (generation === deepSeekGeneration) { deepSeekCache = found; deepSeekProbe = null; }
+      resolve(found);
+    };
+    let child, timer;
+    try {
+      child = spawn(systemExecutable('WindowsPowerShell/v1.0/powershell.exe'),
+        ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', DEEPSEEK_SCRIPT],
+        { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    } catch { finish(null); return; }
+    timer = setTimeout(() => { try { child.kill(); } catch { /* already gone */ } finish(null); }, 3000);
+    timer.unref?.();
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', chunk => { if (stdout.length < 64 * 1024) stdout += chunk; });
+    child.on('error', () => finish(null));
+    child.on('close', code => finish(code === 0 ? deepSeekFromRegistry(stdout, env) : null));
+  });
+  return deepSeekProbe;
 }
 // Every executable PATH offers for a command, in order, each installation once
 // (links to the same file count once). An early one may be broken.

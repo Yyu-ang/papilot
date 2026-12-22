@@ -1,4 +1,4 @@
-import { agentPath, killTree, spawnCommand } from '../../bin/agent-paths.mjs';
+import { agentPath, findExecutableAsync, killTree, spawnCommand } from '../../bin/agent-paths.mjs';
 import { execFile, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
@@ -211,7 +211,9 @@ export class AcpAgent extends Adapter {
     this.name = profile.name;
     this.binary = binary || process.env[profile.binEnv] || profile.bin;
   }
-  detect() { return Boolean(findExecutable(this.binary)); }
+  // Async so DeepSeek's Windows registry lookup never blocks the event loop
+  // (and every other agent connecting beside it) on a PowerShell spawn.
+  async detect() { return Boolean(await findExecutableAsync(this.binary)); }
 
   start(): Promise<void> {
     if (this.ready) return Promise.resolve();

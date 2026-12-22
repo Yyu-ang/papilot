@@ -28,6 +28,11 @@ const FAILURE_RETRY_MS = 60_000;
 // source edit starts converting at most this long after the next poll, and
 // opening HTML reading itself always checks at once through state().
 const PREWARM_INTERVAL_MS = 5_000;
+// Prewarming is background work nobody asked for yet, so it also waits out
+// the startup rush (agents connecting, the first PDF build) and runs one
+// paper at a time across the whole server. Opening HTML reading itself
+// never waits in this queue: state() converts at once.
+const PREWARM_DELAY_MS = 15_000;
 // Finished conversions kept per document, newest first. The reader may
 // still be showing an older one while a newer source converts.
 const KEEP_BUILDS = 4;
@@ -293,13 +298,17 @@ export class HtmlReading {
   private readonly failures = new Map<string, Failure>();
   private readonly prewarmChecks = new Map<string, number>();
   private readonly prewarmIntervalMs: number;
+  private readonly prewarmReadyAt: number;
+  private readonly prewarmQueue: { slot: string; projectId: string; root: string; document: string }[] = [];
+  private prewarmRunning = false;
 
-  constructor(options: { cacheRoot?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; converter?: Converter; prewarmIntervalMs?: number } = {}) {
+  constructor(options: { cacheRoot?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; converter?: Converter; prewarmIntervalMs?: number; prewarmDelayMs?: number } = {}) {
     this.cacheRoot = options.cacheRoot ?? path.join(DATA, 'html-reading');
     this.env = options.env ?? process.env;
     this.timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
     this.converterOverride = options.converter;
     this.prewarmIntervalMs = options.prewarmIntervalMs ?? PREWARM_INTERVAL_MS;
+    this.prewarmReadyAt = Date.now() + (options.prewarmDelayMs ?? PREWARM_DELAY_MS);
   }
 
   /** Starts converting the paper's current sources in the background, so
@@ -332,7 +341,31 @@ export class HtmlReading {
     // fingerprint too; a converter installed meanwhile is picked up by
     // the next check.
     if (!this.converterOverride && 'error' in resolveConverter(this.env)) return;
-    void this.state(projectId, root, document).catch(() => undefined);
+    // One prewarm at a time, server-wide: papers opened together queue
+    // instead of each starting a converter (and a fingerprint) at once.
+    // A paper already queued keeps its place with the newest root.
+    const queued = this.prewarmQueue.find(entry => entry.slot === slot);
+    if (queued) { queued.root = root; return; }
+    this.prewarmQueue.push({ slot, projectId, root, document });
+    void this.drainPrewarm();
+  }
+
+  private async drainPrewarm(): Promise<void> {
+    if (this.prewarmRunning) return;
+    this.prewarmRunning = true;
+    try {
+      const wait = this.prewarmReadyAt - Date.now();
+      if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait).unref());
+      while (this.prewarmQueue.length) {
+        const entry = this.prewarmQueue.shift()!;
+        try {
+          const { job } = await this.stateInternal(entry.projectId, entry.root, entry.document);
+          // Hold the lane until this conversion ends, so the next paper's
+          // fingerprint and converter start after it, not beside it.
+          await job?.done;
+        } catch { /* the reader path reports real problems */ }
+      }
+    } finally { this.prewarmRunning = false; }
   }
 
   private projectDir(projectId: string) {
@@ -357,23 +390,28 @@ export class HtmlReading {
   }
 
   /** The reading state for a paper, starting a conversion when the sources
-   *  have no finished one. Never waits for the conversion itself. */
+   *  have no finished one. Never waits for the conversion itself, and never
+   *  queues behind prewarming: a reader who switches to HTML converts now. */
   async state(projectId: string, root: string, document: string | undefined, retry = false): Promise<HtmlReadingState> {
-    if (!document) return { status: 'unsupported', error: 'This paper has no root document to convert to HTML.' };
+    return (await this.stateInternal(projectId, root, document, retry)).state;
+  }
+
+  private async stateInternal(projectId: string, root: string, document: string | undefined, retry = false): Promise<{ state: HtmlReadingState; job?: Job }> {
+    if (!document) return { state: { status: 'unsupported', error: 'This paper has no root document to convert to HTML.' } };
     if (documentFormat(root, document) !== 'latex')
-      return { status: 'unsupported', document, error: 'HTML reading is only available for LaTeX papers.' };
+      return { state: { status: 'unsupported', document, error: 'HTML reading is only available for LaTeX papers.' } };
     if (!fs.existsSync(path.join(root, document)))
-      return { status: 'failed', document, error: `The root document ${document} was not found in the paper.` };
+      return { state: { status: 'failed', document, error: `The root document ${document} was not found in the paper.` } };
 
     const key = await sourceFingerprint(root, document);
     const builds = this.builds(projectId, document);
     const current = builds.find(build => build.key === key);
-    if (current) return { status: 'ready', key, builtAt: current.builtAt, document };
+    if (current) return { state: { status: 'ready', key, builtAt: current.builtAt, document } };
     const stale = builds[0];
     const staleState = stale ? { key: stale.key, builtAt: stale.builtAt, stale: true } : {};
 
     const resolved = this.converterOverride ? { converter: this.converterOverride } : resolveConverter(this.env);
-    if ('error' in resolved) return { status: 'unavailable', document, error: resolved.error, ...staleState };
+    if ('error' in resolved) return { state: { status: 'unavailable', document, error: resolved.error, ...staleState } };
 
     const slot = `${projectId}\0${document}`;
     const running = this.jobs.get(slot);
@@ -382,14 +420,14 @@ export class HtmlReading {
       // fingerprint so it converts next instead of waiting for a poll
       // after this one finishes.
       if (running.key !== key) running.wanted = key;
-      return { status: 'building', document, ...staleState };
+      return { state: { status: 'building', document, ...staleState }, job: running };
     }
     const failure = this.failures.get(slot);
     if (!retry && failure?.key === key && Date.now() - failure.at < FAILURE_RETRY_MS)
-      return { status: 'failed', document, error: failure.error, ...staleState };
+      return { state: { status: 'failed', document, error: failure.error, ...staleState } };
 
-    this.start(slot, projectId, root, document, key, resolved.converter);
-    return { status: 'building', document, ...staleState };
+    const job = this.start(slot, projectId, root, document, key, resolved.converter);
+    return { state: { status: 'building', document, ...staleState }, job };
   }
 
   private start(slot: string, projectId: string, root: string, document: string, key: string, converter: Converter) {
@@ -405,6 +443,7 @@ export class HtmlReading {
           void this.state(projectId, root, document).catch(() => undefined);
       });
     this.jobs.set(slot, job);
+    return job;
   }
 
   private async convert(projectId: string, root: string, document: string, key: string, converter: Converter) {

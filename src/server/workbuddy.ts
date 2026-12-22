@@ -26,7 +26,7 @@ export class WorkBuddyAgent extends SessionAcpAgent {
     super(WORKBUDDY_PROFILE, selected, launch);
     this.configured = Boolean(selected);
   }
-  detect() { return this.configured && super.detect(); }
+  async detect() { return this.configured && super.detect(); }
   start(): Promise<void> {
     if (!this.configured) return Promise.reject(new Error(WORKBUDDY_PROFILE.setup));
     return super.start();
