@@ -16,7 +16,7 @@
 .select-handle::before{content:"";position:absolute;inset:-16px -15px}
 .select-handle::after{content:"";position:absolute;left:-5px;width:12px;height:12px;border-radius:50%;background:var(--accent)}
 .select-handle[data-end=from]::after{top:-11px}.select-handle[data-end=to]::after{bottom:-11px}
-.review-select-menu{position:fixed;z-index:19;transform:translateX(-50%);font-family:var(--sans);-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
+.review-select-menu{position:fixed;z-index:60;transform:translateX(-50%);font-family:var(--sans);-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
 .review-select-menu button{height:40px;padding:0 16px;border:0;border-radius:12px;background:var(--primary);color:var(--primary-fg);font:500 15px/1 var(--sans);white-space:nowrap;box-shadow:var(--float);cursor:pointer}
 /* The review shares the manuscript's marking tools and keeps their geometry
    anchored to the displayed round and strip. */

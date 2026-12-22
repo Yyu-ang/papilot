@@ -105,7 +105,8 @@ The second page must only open when its link is deliberately clicked.
       const point = aim === 'icon' ? { x: icon.x + icon.width / 2, y: icon.y + icon.height / 2 } : { x: box.x + box.width / 2, y: box.y + 1 };
       assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('button')?.className, point), control);
       await f.overlap(box);
-      assert.ok(await page.evaluate(({ x, y }) => document.elementsFromPoint(x, y).some(element => element.matches('.linkAnnotation a')), point), 'the fixture has a live PDF link beneath the control');
+      assert.ok(await f.link.evaluate((anchor, { x, y }) => { const r = anchor.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; }, point), 'the fixture has a live PDF link beneath the control');
+      assert.equal(await f.link.evaluate(anchor => getComputedStyle(anchor).pointerEvents), 'none', 'links stay inert while selection actions float over them');
       await page.mouse.move(point.x, point.y);
       await button.evaluate(element => element.getAnimations().forEach(animation => animation.finish()));
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
@@ -135,7 +136,7 @@ The second page must only open when its link is deliberately clicked.
     await f.text.dispatchEvent('pointerup', { bubbles: true, pointerType: 'mouse' });
     const box = await button.boundingBox(); await f.overlap(box);
     const icon = await button.locator('svg').boundingBox();
-    assert.ok(await f.page.evaluate(({ x, y, width, height }) => document.elementsFromPoint(x + width / 2, y + height / 2).some(element => element.matches('.linkAnnotation a')), icon), 'the magic pen also covers a live PDF link');
+    assert.ok(await f.link.evaluate((anchor, { x, y, width, height }) => { const r = anchor.getBoundingClientRect(), cx = x + width / 2, cy = y + height / 2; return cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom; }, icon), 'the magic pen also covers a live PDF link');
     await f.page.mouse.click(icon.x + icon.width / 2, icon.y + icon.height / 2);
     await expect.poll(() => f.notes.length).toBe(1);
     await expect(menu).toHaveCount(0);

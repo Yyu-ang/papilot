@@ -111,6 +111,8 @@ body{box-sizing:border-box;max-width:var(--papilot-column,44rem);margin:0 auto;p
   font-size:calc(1.0625rem * var(--papilot-reading-scale,1));line-height:1.65;overflow-wrap:anywhere}
 .ltx_page_main,.ltx_page_content,.ltx_document{max-width:100%!important;width:auto!important;margin-inline:auto}
 a{color:${accent}}
+/* While the selection offer floats over the text, links under it stay inert. */
+html.papilot-selection-actions a{pointer-events:none}
 .ltx_tocentry a,.ltx_ref{text-decoration:none}
 img,svg,video{max-width:100%;height:auto}
 /* !important: a figure inside \\resizebox carries an inline em height, so
@@ -915,6 +917,13 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const [editingNote, setEditingNote] = useState<{ id: string; value: string } | null>(null);
   const [busyNote, setBusyNote] = useState('');
   useEffect(() => { onEditing?.(Boolean(draft || editingNote || busyNote)); return () => onEditing?.(false); }, [draft, editingNote, busyNote, onEditing]);
+  // The floating selection offer sits over the frame; links beneath it must
+  // not take its click (see the readingStyle rule).
+  useEffect(() => {
+    const doc = frame.current?.contentDocument;
+    doc?.documentElement.classList.toggle('papilot-selection-actions', Boolean(offer && !draft));
+    return () => doc?.documentElement.classList.remove('papilot-selection-actions');
+  }, [offer, draft, shownKey]);
   const [suggestionId, setSuggestionId] = useState('');
   const draftSeq = useRef(0);
   const typelessPending = useRef<{ current: boolean } | null>(null);

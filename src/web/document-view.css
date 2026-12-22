@@ -4,6 +4,8 @@
    and .pdf-note-card popovers. The app's root font is 11px for its controls,
    so the reading size is set here in px. */
 .document-view{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--canvas)}
+/* Selection actions float over the text; links under them stay inert. */
+.document-view.has-selection-actions .document-page a{pointer-events:none}
 .document-scroll{position:absolute;inset:0;overflow:auto;overscroll-behavior:contain;background:var(--canvas);padding:20px 16px 64px;outline:none}
 @media (min-width:681px){.document-scroll{scrollbar-gutter:stable}}
 /* Calibrated to ~58 / 72 / 92 characters at the 16–17px reading size plus 112px
