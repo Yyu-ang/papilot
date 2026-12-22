@@ -1468,7 +1468,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         if (cancelled) return;
         setLoadError('');
         setState(next);
-        if (next.key && (next.status === 'ready' || next.status === 'building')) setShownKey(next.key);
+        if (next.key) setShownKey(next.key);
         // Building polls fast; a failed or unavailable conversion with an old
         // copy showing retries slowly instead of hashing sources every 2s;
         // ready rechecks occasionally so external source edits refresh.
@@ -2353,13 +2353,15 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
 
   const status = state?.status;
   const blocked = status === 'failed' || status === 'unsupported' || status === 'unavailable' || Boolean(loadError && !shownKey);
-  const banner = shownKey && status === 'building'
-    ? t('Updating the HTML reading view…')
-    : shownKey && state?.stale
-      ? t('Showing an earlier version while the reading view updates.')
-      : shownKey && status === 'failed'
-        ? (state?.error ? errorText(state.error) : t('The HTML reading view could not be built.'))
-        : '';
+  const staleNotice = shownKey && state?.stale ? t('Showing an earlier version while the reading view updates.') : '';
+  const errorNotice = shownKey && (status === 'failed' || status === 'unavailable')
+    ? (state?.error ? errorText(state.error) : status === 'failed' ? t('The HTML reading view could not be built.') : '')
+    : '';
+  const banner = staleNotice || errorNotice
+    ? [staleNotice, errorNotice].filter(Boolean).join(' ')
+    : shownKey && status === 'building'
+      ? t('Updating the HTML reading view…')
+      : '';
   const blockedTitle = status === 'unsupported'
     ? t('HTML reading is not supported for this document.')
     : status === 'unavailable'
@@ -2514,7 +2516,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       <span>{banner}</span>
       {status === 'failed' && <button type="button" className="note-link" onClick={onBackToPdf}>{t('Back to PDF')}</button>}
     </div>}
-    {shownKey && (!blocked || status === 'failed') ? <div className="pdf-body html-reading-body">
+    {shownKey && (!blocked || status === 'failed' || Boolean(state?.stale)) ? <div className="pdf-body html-reading-body">
         {onAnnotate && <PdfToolRail controller={railRef} tool={spaceHand ? 'hand' : tool} onTool={pickToolKey} group={group} onGroup={onGroupChange}
           disabled={markingDisabled} editing={Boolean(draft)} stamps={stamps} locked={locked} onLock={lockSlot}
           history={history} sourceTool={Boolean(onSource)}
