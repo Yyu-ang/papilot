@@ -164,8 +164,12 @@ function jwtHeader(token) {
 }
 
 test("DCR -> authorize -> wrong code -> device approve -> poll -> token -> refresh -> revoke", async () => {
-  const edge = makeEdge();
+  const links = new MemoryLinkDirectory();
+  const edge = makeEdge({ links });
   const { device } = await pairDevice(edge, { requireEmpty: true });
+  const linkFrames = [];
+  const feed = links.attach(device.workstation_id, { send(data) { linkFrames.push(JSON.parse(data)); }, close() {} });
+  feed(JSON.stringify({ type: "hello", protocol_version: 1, workstation_id: device.workstation_id, tools: [] }));
   const client = await registerClient(edge);
   const { verifier, challenge } = await pkce();
 
@@ -180,6 +184,10 @@ test("DCR -> authorize -> wrong code -> device approve -> poll -> token -> refre
     `/oauth/authorize/poll?request_id=${requestId}&resume_token=${"x".repeat(43)}`,
   );
   assert.equal(badResume.status, 403);
+  for (const headers of [{}, { authorization: "Bearer not-issued" }]) {
+    const denied = await edge.json("/mcp", { jsonrpc: "2.0", id: 9, method: "tools/list" }, headers);
+    assert.equal(denied.status, 401, "unapproved or missing bearer is refused");
+  }
 
   // Wrong approval code is refused (403 invalid_code), right code approves.
   const wrongCode = code === "000000" ? "000001" : "000000";
@@ -295,6 +303,9 @@ test("DCR -> authorize -> wrong code -> device approve -> poll -> token -> refre
   );
   assert.equal(revoke.status, 200);
   assert.equal((await mcpInit(tokens2.access_token)).status, 401);
+  const afterRevokeRefresh = await refresh(tokens2.refresh_token);
+  assert.equal(afterRevokeRefresh.status, 400, 'revoked refresh token cannot refresh');
+  assert.ok(linkFrames.some(frame => frame.type === 'connector_revoked' && frame.connector_id === approvedBody.connector_id), 'revocation notifies enrolled workstation');
 });
 
 test("pairing: first-device bootstrap, second device, one-time consume, lockout", async () => {

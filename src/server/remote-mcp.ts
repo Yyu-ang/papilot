@@ -82,11 +82,24 @@ export const REMOTE_MCP_TOOLS: ToolDef[] = [...PAPER_TOOLS, ...WORKSPACE_TOOLS];
 
 /** Executes remote MCP tool calls against the workspace, scoped to a session. */
 export class RemoteMcpService {
-  private workspaces = new Map<string, RemoteWorkspace>();
+  private workspaces = new Map<string, Map<string, RemoteWorkspace>>();
   constructor(private deps: RemoteMcpDeps) {}
 
   tools() {
     return REMOTE_MCP_TOOLS;
+  }
+
+  /** Stop every background and foreground command owned by one connector session. */
+  dropSession(sessionId: string): void {
+    const byPath = this.workspaces.get(sessionId);
+    if (!byPath) return;
+    for (const workspace of byPath.values()) workspace.dispose();
+    this.workspaces.delete(sessionId);
+  }
+
+  /** Stop every running command across all sessions (remote MCP off or shutdown). */
+  dropAll(): void {
+    for (const sessionId of [...this.workspaces.keys()]) this.dropSession(sessionId);
   }
 
   /** Records a mutation so a remote editor's writes can be audited later. */
@@ -228,8 +241,10 @@ export class RemoteMcpService {
         // terminal in that folder with the same reach a local agent has.
         const project = projectOf(this.deps, session, args.projectId);
         try {
-          let workspace = this.workspaces.get(project.path);
-          if (!workspace) { workspace = new RemoteWorkspace(project.path); this.workspaces.set(project.path, workspace); }
+          let byPath = this.workspaces.get(session.id);
+          if (!byPath) { byPath = new Map(); this.workspaces.set(session.id, byPath); }
+          let workspace = byPath.get(project.path);
+          if (!workspace) { workspace = new RemoteWorkspace(project.path); byPath.set(project.path, workspace); }
           const result = await workspace.call(name, args);
           if (['fs_write', 'fs_edit', 'fs_patch', 'fs_delete', 'fs_mkdir', 'fs_move', 'exec', 'exec_start', 'git'].includes(name)) {
             this.audit(session, name, { projectId: project.id, path: typeof args.path === 'string' ? args.path : undefined, command: typeof args.command === 'string' ? args.command.slice(0, 500) : undefined });

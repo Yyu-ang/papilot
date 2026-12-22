@@ -23,7 +23,7 @@ export type EdgeLinkSocketFactory = (url: string, protocols: string[]) => EdgeLi
 export interface EdgeLinkDeps {
   identity: () => EdgeDeviceIdentity | null;
   workspaceRootIds: () => string[];
-  service: Pick<RemoteMcpService, 'call'>;
+  service: Pick<RemoteMcpService, 'call'> & Partial<Pick<RemoteMcpService, 'tools' | 'dropSession' | 'dropAll'>>;
   version: string;
   socketFactory?: EdgeLinkSocketFactory;
   heartbeatMs?: number;
@@ -110,7 +110,7 @@ export class EdgeLink {
         link_version: this.deps.version,
         boot_id: this.bootId,
         connected_at_ms: Date.now(),
-        tools: REMOTE_MCP_TOOLS,
+        tools: this.deps.service.tools ? this.deps.service.tools() : REMOTE_MCP_TOOLS,
       });
       this.stopHeartbeat();
       this.heartbeat = setInterval(() => {
@@ -186,6 +186,12 @@ export class EdgeLink {
         protocol_version: 1, kind: 'status', type: 'status', workstation_id: identity.workstationId,
         query: false, sent_at_ms: Date.now(), active_requests: this.activeRequests,
       });
+      return;
+    }
+    if (frameKind === 'connector_revoked' || frameKind === 'session_revoked') {
+      const revokedId = typeof frame.connector_id === 'string' ? frame.connector_id : '';
+      if (revokedId) this.deps.service.dropSession?.(revokedId);
+      else this.deps.service.dropAll?.();
       return;
     }
     if (frameKind !== 'tool_request') return;

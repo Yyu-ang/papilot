@@ -407,12 +407,23 @@ interface ExecSession {
 export class RemoteWorkspace {
   private readonly root: string;
   private readonly sessions = new Map<string, ExecSession>();
+  private readonly running = new Set<ChildProcess>();
 
   constructor(root: string) {
     if (typeof root !== 'string' || root.trim() === '') {
       throw new WorkspaceToolError('Workspace root must be a non-empty path');
     }
     this.root = path.resolve(root);
+  }
+
+  /** Terminate every background and foreground shell started through this workspace. */
+  dispose(): void {
+    for (const session of this.sessions.values()) {
+      if (session.running) killTree(session.child, true);
+    }
+    this.sessions.clear();
+    for (const child of this.running) killTree(child, true);
+    this.running.clear();
   }
 
   async call(name: string, args: Record<string, unknown>): Promise<unknown> {
@@ -855,7 +866,10 @@ export class RemoteWorkspace {
     const command = reqString(args, 'command');
     if (command.trim() === '') throw new WorkspaceToolError('"command" must not be empty');
     const timeoutMs = optInt(args, 'timeoutMs', EXEC_DEFAULT_TIMEOUT_MS, 1, EXEC_MAX_TIMEOUT_MS);
-    return runShell(command, this.root, timeoutMs);
+    return runShell(command, this.root, timeoutMs, (child) => {
+      this.running.add(child);
+      child.once('close', () => this.running.delete(child));
+    });
   }
 
   private execStart(args: Record<string, unknown>): unknown {
@@ -946,9 +960,10 @@ export class RemoteWorkspace {
   }
 }
 
-function runShell(command: string, cwd: string, timeoutMs: number): Promise<RunResult> {
+function runShell(command: string, cwd: string, timeoutMs: number, track?: (child: ChildProcess) => void): Promise<RunResult> {
   return new Promise((resolve, reject) => {
     const child = spawnShell(command, cwd);
+    track?.(child);
     const stdout = new OutputBuffer(false);
     const stderr = new OutputBuffer(false);
     child.stdout?.on('data', (chunk: Buffer) => { if (!stdout.full) stdout.push(chunk); });

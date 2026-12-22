@@ -35,8 +35,8 @@ const init = await rpc('initialize', {});
 check(init.status === 200 && result(init).serverInfo?.name === 'papilot-remote', 'initialize reports the server');
 const list = await rpc('tools/list', {});
 const names = (result(list).tools ?? []).map(tool => tool.name).sort();
-const expected = ['annotations_list','compile','git_diff','git_status','paper_search','project_list','source_locate','source_place','source_read','source_replace','source_write'];
-check(JSON.stringify(names) === JSON.stringify(expected), 'tools/list exposes the ten paper tools', names.join(','));
+const expected = ['annotation_resolve','annotation_unresolve','annotations_list','compile','exec','exec_kill','exec_read','exec_start','fs_delete','fs_edit','fs_grep','fs_list','fs_mkdir','fs_move','fs_patch','fs_read','fs_write','git','git_diff','git_status','inspect','paper_search','project_list','source_locate','source_place','source_read','source_replace','source_write'];
+check(JSON.stringify(names) === JSON.stringify(expected), 'tools/list exposes the paper and workspace tools', names.join(','));
 
 const projects = parsedTool(await rpc('tools/call', { name: 'project_list', arguments: {} }));
 const project = projects.find(item => item.path.endsWith('paper')) ?? projects[0];

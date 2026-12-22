@@ -1012,13 +1012,15 @@ export class OAuthService {
     clientId: string,
     actor: string,
     nowMs: number,
-  ): Promise<{ revoked_connectors: number; deleted_tokens: number }> {
+  ): Promise<{ revoked_connectors: number; deleted_tokens: number; revoked_connector_ids: string[] }> {
     const rows = await this.kv.list<ConnectorRecord>(CONNECTOR_PREFIX);
     let revokedConnectors = 0;
+    const revokedConnectorIds: string[] = [];
     for (const connector of rows.values()) {
       if (connector.client_id !== clientId || connector.status === "revoked") continue;
       await this.revokeConnectorLocked(connector.connector_id, actor, nowMs, undefined, "revoke-client");
       revokedConnectors += 1;
+      revokedConnectorIds.push(connector.connector_id);
     }
     // Client-wide tombstone: future authorize for this client_id is denied
     // even if no connector record exists.
@@ -1038,14 +1040,14 @@ export class OAuthService {
       client_id: clientId,
       revoked_at_ms: nowMs,
     });
-    return { revoked_connectors: revokedConnectors, deleted_tokens: deleted };
+    return { revoked_connectors: revokedConnectors, deleted_tokens: deleted, revoked_connector_ids: revokedConnectorIds };
   }
 
   revokeClient(
     clientId: string,
     actor: string,
     nowMs: number,
-  ): Promise<{ ok: true; revoked_connectors: number; deleted_tokens: number }> {
+  ): Promise<{ ok: true; revoked_connectors: number; deleted_tokens: number; revoked_connector_ids: string[] }> {
     return this.mutex.run(async () => ({
       ok: true as const,
       ...(await this.revokeClientLocked(clientId, actor, nowMs)),
@@ -1227,22 +1229,22 @@ export class OAuthService {
     clientId: string,
     actor: string,
     nowMs: number,
-  ): Promise<boolean> {
+  ): Promise<{ ok: boolean; connector_id: string | null }> {
     return this.mutex.run(async () => {
       const key = REFRESH_PREFIX + (await hashOpaqueToken(token));
       const record = await this.kv.get<RefreshRecord>(key);
       if (record) {
-        if (record.client_id !== clientId) return false;
+        if (record.client_id !== clientId) return { ok: false, connector_id: null };
         await this.kv.delete(key);
         await this.revokeConnectorLocked(record.connector_id, actor, nowMs);
-        return true;
+        return { ok: true, connector_id: record.connector_id };
       }
       const claims = await this.verifyJwt(token, nowMs);
       if (claims && claims.client_id === clientId) {
         await this.revokeConnectorLocked(claims.connector_id, actor, nowMs);
-        return true;
+        return { ok: true, connector_id: claims.connector_id };
       }
-      return false;
+      return { ok: false, connector_id: null };
     });
   }
 
@@ -2012,6 +2014,16 @@ export interface LinkDirectory {
     connectorId: string | null,
     timeoutMs: number,
   ): Promise<ToolCallResult>;
+  /** Best-effort push telling linked devices to stop a revoked connector's work. */
+  notifyConnectorRevoked?(connectorId: string | null): Promise<void> | void;
+}
+
+async function notifyConnectorRevoked(deps: EdgeDeps, connectorId: string | null): Promise<void> {
+  try {
+    await deps.links.notifyConnectorRevoked?.(connectorId);
+  } catch {
+    /* A notification failure must not turn a completed revocation into an error. */
+  }
 }
 
 export interface LinkSocket {
@@ -2056,6 +2068,22 @@ export class MemoryLinkDirectory implements LinkDirectory {
       pending.resolve({ ok: false, code: "workstation_offline", message: "link closed" });
     }
     this.links.delete(workstationId);
+  }
+
+  notifyConnectorRevoked(connectorId: string | null): void {
+    for (const [workstationId, entry] of this.links) {
+      try {
+        entry.socket.send(JSON.stringify({
+          type: "connector_revoked",
+          kind: "connector_revoked",
+          protocol_version: 1,
+          workstation_id: workstationId,
+          connector_id: connectorId,
+        }));
+      } catch {
+        /* A closed socket needs no notification. */
+      }
+    }
   }
 
   handleMessage(workstationId: string, data: string): void {
@@ -3196,7 +3224,8 @@ async function poll(){
       if (path === "/oauth/revoke") {
         const token = firstString(body.value.token);
         if (!token) return oauthError("invalid_request", "token is required");
-        await deps.oauth.revokeToken(token, creds.clientId, `oauth:revocation:${creds.clientId}`, nowMs);
+        const revoked = await deps.oauth.revokeToken(token, creds.clientId, `oauth:revocation:${creds.clientId}`, nowMs);
+        if (revoked.ok) await notifyConnectorRevoked(deps, revoked.connector_id);
         return json({});
       }
       const grantType = firstString(body.value.grant_type);
@@ -3338,11 +3367,13 @@ async function poll(){
             return json({ ok: false, code: "invalid_connector_id" }, 400);
           }
           const result = await deps.oauth.revokeConnector(connectorId, fleetAdmin, nowMs);
+          if (result.ok) await notifyConnectorRevoked(deps, connectorId);
           return result.ok
             ? json({ ok: true, action: "connector_revoke", connector_id: connectorId })
             : json({ ok: false, code: "connector_not_found" }, 404);
         }
         const result = await deps.oauth.revokeClient(clientId, fleetAdmin, nowMs);
+        for (const id of result.revoked_connector_ids) await notifyConnectorRevoked(deps, id);
         return json({
           ok: true,
           action: "connector_client_revoke",
