@@ -319,13 +319,15 @@ export class HtmlReading {
    *  yet — the state route still reports those when the reader does. The
    *  conversion itself is state()'s, so it shares the fingerprint cache,
    *  the one-job-per-paper dedup, and the failure window with a reader who
-   *  switches mid-conversion. Checks are throttled per paper; the caller
-   *  decides when prewarming is welcome at all (the manuscript route waits
-   *  until the PDF build is not running, so prewarm does not start beside
-   *  it). Prewarming is serialized server-wide and checked again when its
-   *  turn comes, so a paper whose PDF build started while it waited is
-   *  skipped rather than converted beside the build; after the startup
-   *  delay and while a paper is queued, further polls add no work. */
+   *  switches mid-conversion. Checks are throttled per paper, including
+   *  checks for a missing converter; the caller decides when prewarming is
+   *  welcome at all (the manuscript route waits until the PDF build is not
+   *  running, so prewarm does not start beside it). Prewarming is serialized
+   *  server-wide and checked again when its turn comes, so a paper whose PDF
+   *  build started while it waited is skipped rather than converted beside
+   *  the build. A conversion that already started is not cancelled if a PDF
+   *  build starts afterwards; after the startup delay and while a paper is
+   *  queued, further polls add no work. */
   prewarm(projectId: string, root: string, document: string | undefined, canStart?: () => boolean): void {
     // Best-effort background work: a surprise here must never break the
     // manuscript response that triggered it.
@@ -338,13 +340,13 @@ export class HtmlReading {
     const slot = `${projectId}\0${document}`;
     const now = Date.now();
     if (now - (this.prewarmChecks.get(slot) ?? -Infinity) < this.prewarmIntervalMs) return;
-    // Resolve before state() so a missing converter skips the source
-    // fingerprint too; a converter installed meanwhile is picked up by
-    // the next check.
-    if (!this.converterOverride && 'error' in resolveConverter(this.env)) return;
     this.prewarmChecks.set(slot, now);
     if (this.prewarmChecks.size > 64)
       for (const [key, at] of this.prewarmChecks) if (now - at >= this.prewarmIntervalMs) this.prewarmChecks.delete(key);
+    // Resolve before state() so a missing converter skips the source
+    // fingerprint too, while the throttle above still caps these checks; a
+    // converter installed meanwhile is picked up by the next check.
+    if (!this.converterOverride && 'error' in resolveConverter(this.env)) return;
     // One prewarm at a time, server-wide: papers opened together queue
     // instead of each starting a converter (and a fingerprint) at once.
     // A paper already queued keeps its place with the newest root and

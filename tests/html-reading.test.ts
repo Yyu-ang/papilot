@@ -411,6 +411,23 @@ test('prewarm silently skips non-LaTeX papers and a missing converter', async t 
   assert.equal((await noConverter.state('paper-1', root, 'main.tex')).status, 'unavailable');
 });
 
+test('a missing converter check is throttled like any other prewarm check', async t => {
+  const { root, cacheRoot, env: baseEnv } = fixture(t);
+  const missing = path.join(cacheRoot, 'missing');
+  const env = { ...baseEnv, PAPILOT_LATEXML_OXIDE: '/nonexistent/latexml_oxide' };
+  const reading = new HtmlReading({ cacheRoot: missing, env, prewarmIntervalMs: 500, prewarmDelayMs: 0 });
+  reading.prewarm('paper-1', root, 'main.tex');
+  // A converter appearing inside the interval waits for the next check.
+  env.PAPILOT_LATEXML_OXIDE = process.execPath;
+  reading.prewarm('paper-1', root, 'main.tex');
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.ok(!fs.existsSync(missing), 'a check inside the interval does not resolve the converter or fingerprint');
+  await new Promise(resolve => setTimeout(resolve, 400));
+  reading.prewarm('paper-1', root, 'main.tex');
+  await until('the throttled check to try the converter', () => fs.existsSync(missing));
+  await until('the converter attempt to settle', async () => (await reading.state('paper-1', root, 'main.tex')).status === 'failed');
+});
+
 test('a failing prewarm is not retried in a storm', async t => {
   const { root, cacheRoot, script, env, runs } = fixture(t);
   fs.appendFileSync(path.join(root, 'main.tex'), '% FAILME\n');
