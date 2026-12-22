@@ -124,7 +124,9 @@ async function sourceFiles(root: string): Promise<string[]> {
  *  add/remove/resize/retime of another file, changes it. */
 export async function sourceFingerprint(root: string, document: string): Promise<string> {
   const hash = createHash('sha256');
-  hash.update(`html-reading-v2\0document\0${document}\0`);
+  // Bump when the conversion input or pipeline changes (v3 normalizes xeCJK
+  // trailing font options), so old converted HTML is rebuilt.
+  hash.update(`html-reading-v3\0document\0${document}\0`);
   for (const file of await sourceFiles(root)) {
     const absolute = path.join(root, file);
     let stat: fs.Stats;
@@ -184,6 +186,250 @@ export function repairMojibake(text: string): string {
       return CJK.test(decoded) ? decoded : run;
     } catch { return run; }
   });
+}
+
+// latexml-oxide 0.8.0 binds xeCJK's font commands to the legacy
+// [options]{font} order only. Real xeCJK also accepts the fontspec order
+// {font}[options] by reading the trailing bracket after the font, so a
+// manuscript written that way converts with the unconsumed option list left
+// as body text. Normalize those commands in a staged copy of the sources
+// before conversion; the paper's files and other commands stay untouched.
+const CJK_FONT_COMMAND_ARGS: Record<string, number> = {
+  setCJKmainfont: 1,
+  setCJKsansfont: 1,
+  setCJKmonofont: 1,
+  setCJKmathfont: 1,
+  CJKfontspec: 1,
+  setCJKfamilyfont: 2,
+  setCJKfallbackfamilyfont: 2,
+};
+// Real xeCJK defines this alias to \setCJKmainfont; latexml-oxide 0.8.0
+// leaves it undefined, which injects an error span and raw text into HTML.
+const CJK_FONT_COMMAND_ALIASES: Record<string, string> = { setCJKromanfont: 'setCJKmainfont' };
+const NORMALIZE_SOURCE_EXTENSIONS = new Set(['.tex', '.sty', '.cls', '.ltx']);
+const VERBATIM_ENVIRONMENTS = new Set(['verbatim', 'verbatim*', 'Verbatim', 'BVerbatim', 'LVerbatim', 'lstlisting', 'minted', 'alltt', 'comment']);
+
+function skipSourceGap(source: string, start: number): number {
+  let i = start;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n' || ch === '\f') { i++; continue; }
+    if (ch === '%') {
+      while (i < source.length && source[i] !== '\n' && source[i] !== '\r') i++;
+      continue;
+    }
+    break;
+  }
+  return i;
+}
+
+function readBraceGroup(source: string, start: number): number | null {
+  if (source[start] !== '{') return null;
+  let depth = 0;
+  for (let i = start; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === '\\') { i++; continue; }
+    if (ch === '%') {
+      while (i + 1 < source.length && source[i + 1] !== '\n' && source[i + 1] !== '\r') i++;
+      continue;
+    }
+    if (ch === '{') depth++;
+    else if (ch === '}' && --depth === 0) return i + 1;
+  }
+  return null;
+}
+
+function readBracketOption(source: string, start: number): number | null {
+  if (source[start] !== '[') return null;
+  let braces = 0;
+  for (let i = start + 1; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === '\\') { i++; continue; }
+    if (ch === '%') {
+      while (i + 1 < source.length && source[i + 1] !== '\n' && source[i + 1] !== '\r') i++;
+      continue;
+    }
+    if (ch === '{') braces++;
+    else if (ch === '}' && braces > 0) braces--;
+    else if (ch === ']' && braces === 0) return i + 1;
+  }
+  return null;
+}
+
+function readControlToken(source: string, start: number): number | null {
+  if (source[start] === '{') return readBraceGroup(source, start);
+  if (source[start] !== '\\') return null;
+  const match = /^\\(?:[A-Za-z@]+|[\s\S])/.exec(source.slice(start));
+  return match ? start + match[0].length : null;
+}
+
+function skipInlineListing(source: string, afterName: number, languageArg: boolean): number | null {
+  let p = languageArg ? skipSourceGap(source, afterName) : afterName;
+  if (languageArg && source[p] === '{') {
+    const end = readBraceGroup(source, p);
+    if (end === null) return null;
+    p = end;
+  }
+  p = skipSourceGap(source, p);
+  if (source[p] === '[') {
+    const end = readBracketOption(source, p);
+    if (end === null) return null;
+    p = skipSourceGap(source, end);
+  }
+  if (source[p] === '{') return readBraceGroup(source, p);
+  const delimiter = source[p];
+  if (!delimiter || /\s/.test(delimiter)) return null;
+  for (let i = p + 1; i < source.length; i++) {
+    if (source[i] === delimiter) return i + 1;
+    if (source[i] === '\n' || source[i] === '\r') return null;
+  }
+  return null;
+}
+
+export function normalizeCjkFontOptions(source: string): string {
+  let out = '';
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === '%') {
+      let end = i;
+      while (end < source.length && source[end] !== '\n' && source[end] !== '\r') end++;
+      out += source.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (ch !== '\\') { out += ch; i++; continue; }
+    const command = /^\\([A-Za-z@]+)/.exec(source.slice(i));
+    if (!command) { out += source.slice(i, i + 2); i += 2; continue; }
+    const name = command[1], nameEnd = i + command[0].length;
+    const commandSlice = source.slice(i, nameEnd);
+    const canonicalName = CJK_FONT_COMMAND_ALIASES[name] ?? name;
+    const commandText = canonicalName === name ? commandSlice : `\\${canonicalName}`;
+    if (name === 'verb') {
+      let p = nameEnd;
+      if (source[p] === '*') p++;
+      const delimiter = source[p];
+      if (delimiter && delimiter !== '\r' && delimiter !== '\n') {
+        let end = p + 1;
+        while (end < source.length && source[end] !== delimiter && source[end] !== '\r' && source[end] !== '\n') end++;
+        if (source[end] === delimiter) { out += source.slice(i, end + 1); i = end + 1; continue; }
+      }
+      out += commandSlice; i = nameEnd; continue;
+    }
+    if (name === 'lstinline' || name === 'mintinline') {
+      const end = skipInlineListing(source, nameEnd, name === 'mintinline');
+      if (end !== null) { out += source.slice(i, end); i = end; continue; }
+      out += commandSlice; i = nameEnd; continue;
+    }
+    if (name === 'begin') {
+      const env = /^\s*\{([A-Za-z*]+)\}/.exec(source.slice(nameEnd));
+      if (env && VERBATIM_ENVIRONMENTS.has(env[1])) {
+        const endMarker = `\\end{${env[1]}}`;
+        const end = source.indexOf(endMarker, nameEnd + env[0].length);
+        if (end >= 0) { out += source.slice(i, end + endMarker.length); i = end + endMarker.length; continue; }
+      }
+    }
+    if (name === 'newCJKfontfamily') {
+      let p = skipSourceGap(source, nameEnd);
+      if (source[p] === '[') {
+        const leadingEnd = readBracketOption(source, p);
+        if (leadingEnd === null) { out += commandSlice; i = nameEnd; continue; }
+        p = skipSourceGap(source, leadingEnd);
+      }
+      const tokenEnd = readControlToken(source, p);
+      if (tokenEnd !== null) {
+        const fontStart = skipSourceGap(source, tokenEnd);
+        const fontEnd = readBraceGroup(source, fontStart);
+        if (fontEnd !== null) {
+          const optionStart = skipSourceGap(source, fontEnd);
+          const optionEnd = readBracketOption(source, optionStart);
+          if (optionEnd !== null) {
+            out += commandText + source.slice(nameEnd, tokenEnd) + source.slice(tokenEnd, fontStart) +
+              source.slice(optionStart, optionEnd) + source.slice(fontEnd, optionStart) + source.slice(fontStart, fontEnd);
+            i = optionEnd;
+            continue;
+          }
+        }
+      }
+      out += commandSlice; i = nameEnd; continue;
+    }
+    const argCount = CJK_FONT_COMMAND_ARGS[canonicalName];
+    if (!argCount) { out += commandSlice; i = nameEnd; continue; }
+    const leadingOption = skipSourceGap(source, nameEnd);
+    if (source[leadingOption] === '[') {
+      if (canonicalName !== name) {
+        const optionEnd = readBracketOption(source, leadingOption);
+        if (optionEnd !== null) {
+          const fontEnd = readBraceGroup(source, skipSourceGap(source, optionEnd));
+          if (fontEnd !== null) {
+            out += commandText + source.slice(nameEnd, fontEnd);
+            i = fontEnd;
+            continue;
+          }
+        }
+      }
+      out += commandSlice; i = nameEnd; continue;
+    }
+    const args: { start: number; end: number }[] = [];
+    let cursor = nameEnd;
+    let valid = true;
+    for (let n = 0; n < argCount; n++) {
+      const start = skipSourceGap(source, cursor);
+      const end = readBraceGroup(source, start);
+      if (end === null) { valid = false; break; }
+      args.push({ start, end });
+      cursor = end;
+    }
+    if (!valid) { out += commandSlice; i = nameEnd; continue; }
+    const font = args[args.length - 1];
+    const optionStart = skipSourceGap(source, font.end);
+    const optionEnd = readBracketOption(source, optionStart);
+    if (optionEnd === null) { out += commandSlice; i = nameEnd; continue; }
+    out += commandText + source.slice(nameEnd, font.start) + source.slice(optionStart, optionEnd) +
+      source.slice(font.end, optionStart) + source.slice(font.start, font.end);
+    i = optionEnd;
+  }
+  return out;
+}
+
+function relativeInside(root: string, file: string): string | null {
+  const resolved = path.resolve(root, file.replace(/\\/g, '/'));
+  const relative = path.relative(root, resolved);
+  return relative && !relative.startsWith('..') && !path.isAbsolute(relative) ? relative : null;
+}
+
+/** Writes normalized copies only when a source file actually needs the
+ *  xeCJK order rewrite, and returns the staged root document to convert. */
+async function stageConverterSource(root: string, document: string, stageRoot: string): Promise<string | undefined> {
+  const documentRelative = relativeInside(root, document);
+  if (!documentRelative) return undefined;
+  const candidates = new Set<string>([documentRelative]);
+  for (const file of await sourceFiles(root)) {
+    const relative = relativeInside(root, file);
+    if (relative && NORMALIZE_SOURCE_EXTENSIONS.has(path.extname(relative).toLowerCase())) candidates.add(relative);
+  }
+  const changed = new Map<string, string>();
+  for (const relative of candidates) {
+    let text: string;
+    try { text = await fs.promises.readFile(path.join(root, relative), 'utf8'); } catch { continue; }
+    const normalized = normalizeCjkFontOptions(text);
+    if (normalized !== text) changed.set(relative, normalized);
+  }
+  if (!changed.size) return undefined;
+  if (!changed.has(documentRelative)) {
+    try { changed.set(documentRelative, await fs.promises.readFile(path.join(root, documentRelative), 'utf8')); }
+    catch { return undefined; }
+  }
+  const absoluteStageRoot = path.resolve(stageRoot);
+  for (const [relative, text] of changed) {
+    const target = path.resolve(absoluteStageRoot, relative);
+    const inside = path.relative(absoluteStageRoot, target);
+    if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) continue;
+    await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    await fs.promises.writeFile(target, text);
+  }
+  const stagedDocument = path.resolve(absoluteStageRoot, documentRelative);
+  return fs.existsSync(stagedDocument) ? stagedDocument : undefined;
 }
 
 export function sanitizeHtml(html: string, assetUrl: (relpath: string) => string, anchors?: HtmlSourceIndex): string {
@@ -461,30 +707,54 @@ export class HtmlReading {
     }
     await fs.promises.mkdir(dir, { recursive: true });
     const staging = path.join(dir, `.tmp-${key}-${randomUUID()}`);
+    const stagedSource = path.join(dir, `.src-${key}-${randomUUID()}`);
     await fs.promises.mkdir(staging, { recursive: true });
     try {
-      await execCommand(converter.command, [...(converter.args ?? []), `./${document}`, `--dest=${path.join(staging, 'index.html')}`],
-        { cwd: root, env: this.env, timeout: this.timeoutMs, killSignal: 'SIGTERM' });
-    } catch (error) {
-      const failure = error as Error & { stdout?: string; stderr?: string; timedOut?: boolean };
-      const log = logTail([failure.stderr, failure.stdout].filter(Boolean).join('\n'));
-      await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
-      if (failure.timedOut) throw new Error(`Converting to HTML timed out after ${Math.round(this.timeoutMs / 1000)} seconds.${log ? `\n${log}` : ''}`);
-      throw new Error(`Converting to HTML failed.${log ? `\n${log}` : ` ${failure.message}`}`);
+      let sourceArg = `./${document}`;
+      try {
+        sourceArg = await stageConverterSource(root, document, stagedSource) ?? sourceArg;
+      } catch (error) {
+        await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
+        throw error;
+      }
+      let converterStderr = '';
+      try {
+        await execCommand(converter.command, [...(converter.args ?? []), sourceArg, `--dest=${path.join(staging, 'index.html')}`],
+          { cwd: root, env: this.env, timeout: this.timeoutMs, killSignal: 'SIGTERM',
+            onStderr: (chunk: Buffer | string) => { converterStderr = (converterStderr + chunk.toString()).slice(-64 * 1024); } });
+      } catch (error) {
+        const failure = error as Error & { stdout?: string; stderr?: string; timedOut?: boolean };
+        const log = logTail([failure.stderr, failure.stdout].filter(Boolean).join('\n'));
+        await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
+        if (failure.timedOut) throw new Error(`Converting to HTML timed out after ${Math.round(this.timeoutMs / 1000)} seconds.${log ? `\n${log}` : ''}`);
+        throw new Error(`Converting to HTML failed.${log ? `\n${log}` : ` ${failure.message}`}`);
+      }
+      const indexFile = path.join(staging, 'index.html');
+      if (!fs.existsSync(indexFile)) {
+        await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
+        throw new Error('The converter finished without producing HTML.');
+      }
+      const rawHtml = await fs.promises.readFile(indexFile, 'utf8').catch(() => '');
+      if (/\bltx_ERROR\b/.test(rawHtml)) {
+        const lines = converterStderr.split(/\r?\n/)
+          .filter(line => /^(?:Fatal error|Error):/.test(line) || /^Conversion complete:/.test(line))
+          .filter((line, index, all) => all.indexOf(line) === index);
+        const diagnostic = logTail(lines.join('\n') || converterStderr);
+        await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
+        throw new Error(`Converting to HTML reported LaTeX errors.${diagnostic ? `\n${diagnostic}` : ''}`);
+      }
+      const meta: BuildMeta = { key, projectId, document, builtAt: Date.now() };
+      await fs.promises.writeFile(path.join(staging, 'meta.json'), JSON.stringify(meta));
+      try { await fs.promises.rename(staging, destination); }
+      catch {
+        // Another conversion of the same fingerprint landed first.
+        await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
+        if (!fs.existsSync(path.join(destination, 'index.html'))) throw new Error('Storing the converted HTML failed.');
+      }
+      this.prune(projectId, document);
+    } finally {
+      await fs.promises.rm(stagedSource, { recursive: true, force: true }).catch(() => undefined);
     }
-    if (!fs.existsSync(path.join(staging, 'index.html'))) {
-      await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
-      throw new Error('The converter finished without producing HTML.');
-    }
-    const meta: BuildMeta = { key, projectId, document, builtAt: Date.now() };
-    await fs.promises.writeFile(path.join(staging, 'meta.json'), JSON.stringify(meta));
-    try { await fs.promises.rename(staging, destination); }
-    catch {
-      // Another conversion of the same fingerprint landed first.
-      await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
-      if (!fs.existsSync(path.join(destination, 'index.html'))) throw new Error('Storing the converted HTML failed.');
-    }
-    this.prune(projectId, document);
   }
 
   private prune(projectId: string, document: string) {

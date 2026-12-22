@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { HtmlReading, assetFile, resolveConverter, rewriteCssUrls, sanitizeHtml, sourceFingerprint } from '../src/server/html-reading.ts';
+import { createHash } from 'node:crypto';
+import { HtmlReading, assetFile, normalizeCjkFontOptions, resolveConverter, rewriteCssUrls, sanitizeHtml, sourceFingerprint } from '../src/server/html-reading.ts';
 import { buildHtmlSourceIndex, resolveAnnotationSource } from '../src/server/html-anchors.ts';
 
 // A stand-in for latexml-oxide: writes the same shape of output (HTML plus
@@ -27,14 +28,28 @@ const write = () => {
   fs.mkdirSync(path.join(path.dirname(dest), 'figs'), { recursive: true });
   fs.writeFileSync(path.join(path.dirname(dest), 'figs', 'plot 1.png'), 'PNG');
   fs.writeFileSync(path.join(path.dirname(dest), 'bg.png'), 'PNG');
+  if (source.includes('REPORT_ERROR')) {
+    fs.writeFileSync(dest, '<html><body><p><span class="ltx_ERROR undefined">bad</span></p></body></html>');
+    console.error('Error:undefined:foo The token foo is not defined.');
+    console.error('Conversion complete: 1 error; 1 undefined macro[foo]');
+  }
 };
 const delay = Number(process.env.FAKE_DELAY_MS || (source.includes('SLOWME') ? 400 : 0));
 if (delay) setTimeout(write, delay); else write();
 `;
 
-function fixture(t: { after: (fn: () => void) => void }) {
+function fixture(t: { after: (fn: () => void | Promise<void>) => void }) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-html-'));
-  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  t.after(async () => {
+    for (let attempt = 0; ; attempt++) {
+      try { fs.rmSync(base, { recursive: true, force: true }); return; }
+      catch (error) {
+        // Windows keeps a converter's working directory busy until it exits.
+        if (attempt >= 50 || (error as NodeJS.ErrnoException).code !== 'EBUSY') throw error;
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    }
+  });
   const root = path.join(base, 'paper'), cacheRoot = path.join(base, 'cache');
   fs.mkdirSync(path.join(root, 'figs'), { recursive: true });
   fs.writeFileSync(path.join(root, 'main.tex'), '\\documentclass{article}\\begin{document}Hello\\end{document}');
@@ -313,6 +328,193 @@ test('a failed conversion surfaces the converter log and is not retried at once'
   const again = await reading.state('paper-1', root, 'main.tex');
   assert.equal(again.status, 'failed');
   assert.equal(runs(), 1, 'polling a failure does not reconvert immediately');
+});
+
+test('xeCJK trailing font options are normalized before conversion', () => {
+  for (const command of ['setCJKmainfont', 'setCJKsansfont', 'setCJKmonofont', 'setCJKmathfont', 'CJKfontspec']) {
+    assert.equal(normalizeCjkFontOptions(`\\${command}{Font.otf}[Path=fonts/]`),
+      `\\${command}[Path=fonts/]{Font.otf}`);
+  }
+  assert.equal(normalizeCjkFontOptions('\\setCJKfamilyfont{myfam}{Font.otf}[Path=fonts/]'),
+    '\\setCJKfamilyfont{myfam}[Path=fonts/]{Font.otf}');
+  assert.equal(normalizeCjkFontOptions('\\setCJKfallbackfamilyfont{fallback}{Font.otf}[Path=fonts/]'),
+    '\\setCJKfallbackfamilyfont{fallback}[Path=fonts/]{Font.otf}');
+  assert.equal(normalizeCjkFontOptions('\\newCJKfontfamily\\heiti{Heiti.otf}[Path=fonts/]'),
+    '\\newCJKfontfamily\\heiti[Path=fonts/]{Heiti.otf}');
+  assert.equal(normalizeCjkFontOptions('\\newCJKfontfamily[heiti]\\heiti{Heiti.otf}[Path=fonts/]'),
+    '\\newCJKfontfamily[heiti]\\heiti[Path=fonts/]{Heiti.otf}');
+  assert.equal(normalizeCjkFontOptions('\\setCJKromanfont{Roman.otf}[Path=fonts/, BoldFont=Roman-B.otf]'),
+    '\\setCJKmainfont[Path=fonts/, BoldFont=Roman-B.otf]{Roman.otf}');
+  assert.equal(normalizeCjkFontOptions('\\setCJKromanfont[Path=fonts/]{Roman.otf}'),
+    '\\setCJKmainfont[Path=fonts/]{Roman.otf}');
+  assert.equal(normalizeCjkFontOptions('\\cs_new_eq:NN \\setCJKromanfont \\setCJKmainfont'),
+    '\\cs_new_eq:NN \\setCJKromanfont \\setCJKmainfont');
+  assert.equal(
+    normalizeCjkFontOptions('\\setCJKmainfont{SourceHanSerifCN-Regular.otf}[\n  Path=fonts/,\n  BoldFont=SourceHanSerifCN-Bold.otf,\n  BoldItalicFont=SourceHanSerifCN-BoldItalic.otf\n]'),
+    '\\setCJKmainfont[\n  Path=fonts/,\n  BoldFont=SourceHanSerifCN-Bold.otf,\n  BoldItalicFont=SourceHanSerifCN-BoldItalic.otf\n]{SourceHanSerifCN-Regular.otf}');
+  assert.equal(
+    normalizeCjkFontOptions('a \\setCJKmainfont{A.otf}[Path=x/] b \\setCJKmonofont{B.otf}[Path=y/] c'),
+    'a \\setCJKmainfont[Path=x/]{A.otf} b \\setCJKmonofont[Path=y/]{B.otf} c');
+  // Legacy order is already what latexml-oxide expects.
+  assert.equal(normalizeCjkFontOptions('\\setCJKmainfont[Path=fonts/, BoldFont=Font-B.otf]{Font.otf}'),
+    '\\setCJKmainfont[Path=fonts/, BoldFont=Font-B.otf]{Font.otf}');
+  assert.equal(normalizeCjkFontOptions('\\setCJKfamilyfont{myfam}[Path=fonts/]{Font.otf}'),
+    '\\setCJKfamilyfont{myfam}[Path=fonts/]{Font.otf}');
+  // Prose, comments, verbatim and inline listings can mention the same text.
+  const literal = [
+    'Prose [Path=fonts/, BoldFont=SourceHanSerifCN-Bold.otf] stays visible.',
+    '% \\setCJKmainfont{Fake.otf}[Path=fonts/]',
+    '\\begin{verbatim}',
+    '\\setCJKmainfont{Fake.otf}[Path=fonts/, BoldFont=Fake-B.otf]',
+    '\\end{verbatim}',
+    '\\verb|\\setCJKmainfont{Fake.otf}[Path=fonts/]|',
+    '\\lstinline[language=TeX]|\\setCJKmainfont{Fake.otf}[Path=fonts/]|',
+  ].join('\n');
+  assert.equal(normalizeCjkFontOptions(literal), literal);
+});
+
+test('conversion uses normalized xeCJK options from a staged copy and leaves the paper untouched', async t => {
+  const { root, cacheRoot, script, reading } = fixture(t);
+  const main = path.join(root, 'main.tex');
+  const original = [
+    '\\documentclass{article}',
+    '\\usepackage{xeCJK}',
+    '\\setCJKmainfont{SourceHanSerifCN-Regular.otf}[Path=fonts/, BoldFont=SourceHanSerifCN-Bold.otf]',
+    '\\begin{document}',
+    'Prose [Path=fonts/, BoldFont=SourceHanSerifCN-Bold.otf] stays.',
+    '\\begin{verbatim}',
+    '\\setCJKmainfont{Fake.otf}[Path=fonts/]',
+    '\\end{verbatim}',
+    '\\end{document}',
+  ].join('\n');
+  fs.writeFileSync(main, original);
+  fs.writeFileSync(script, `
+import fs from 'node:fs';
+import path from 'node:path';
+const [main, destArg] = process.argv.slice(2);
+const dest = destArg.replace(/^--dest=/, '');
+if (process.env.FAKE_COUNT) fs.appendFileSync(process.env.FAKE_COUNT, 'run\\n');
+const source = fs.readFileSync(main, 'utf8');
+const bs = String.fromCharCode(92);
+if (!source.includes(bs + 'setCJKmainfont[Path=fonts/, BoldFont=SourceHanSerifCN-Bold.otf]{SourceHanSerifCN-Regular.otf}')) {
+  console.error('converter did not receive normalized font options'); process.exit(3);
+}
+if (source.includes(bs + 'setCJKmainfont{SourceHanSerifCN-Regular.otf}[')) {
+  console.error('modern font order reached the converter'); process.exit(3);
+}
+if (!source.includes('Prose [Path=fonts/, BoldFont=SourceHanSerifCN-Bold.otf] stays.')) {
+  console.error('prose containing font-like text changed'); process.exit(3);
+}
+if (!source.includes(bs + 'setCJKmainfont{Fake.otf}[Path=fonts/]')) {
+  console.error('verbatim content changed'); process.exit(3);
+}
+fs.mkdirSync(path.dirname(dest), { recursive: true });
+fs.writeFileSync(dest, '<html><body><p>Clean reading view.</p></body></html>');
+`);
+  const ready = await untilState(reading, root, 'main.tex', 'ready');
+  assert.ok(ready.key && !ready.stale);
+  const content = await reading.content('paper-1', ready.key!);
+  assert.ok(content?.html.includes('Clean reading view.'));
+  assert.equal(fs.readFileSync(main, 'utf8'), original, 'the paper source is never edited');
+  const names = (dir: string): string[] => fs.existsSync(dir)
+    ? fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? [entry.name, ...names(path.join(dir, entry.name))] : [entry.name])
+    : [];
+  assert.ok(!names(cacheRoot).some(name => name.startsWith('.src-') || name.startsWith('.tmp-')),
+    'staged conversion input is cleaned up');
+});
+
+test('included xeCJK font files are normalized in the staged conversion', async t => {
+  const { root, script, reading } = fixture(t);
+  fs.mkdirSync(path.join(root, 'sections'), { recursive: true });
+  const preamble = path.join(root, 'sections', 'preamble.tex');
+  const originalPreamble = '\\setCJKmainfont{SourceHanSerifCN-Regular.otf}[Path=fonts/, BoldFont=SourceHanSerifCN-Bold.otf]\n';
+  fs.writeFileSync(preamble, originalPreamble);
+  fs.writeFileSync(path.join(root, 'main.tex'),
+    '\\documentclass{article}\n\\input{sections/preamble}\n\\begin{document}Hello\\end{document}\n');
+  fs.writeFileSync(script, `
+import fs from 'node:fs';
+import path from 'node:path';
+const [main, destArg] = process.argv.slice(2);
+const dest = destArg.replace(/^--dest=/, '');
+const included = fs.readFileSync(path.join(path.dirname(main), 'sections', 'preamble.tex'), 'utf8');
+const bs = String.fromCharCode(92);
+if (!included.includes(bs + 'setCJKmainfont[Path=fonts/, BoldFont=SourceHanSerifCN-Bold.otf]{SourceHanSerifCN-Regular.otf}')) {
+  console.error('included font file was not normalized'); process.exit(3);
+}
+fs.mkdirSync(path.dirname(dest), { recursive: true });
+fs.writeFileSync(dest, '<html><body><p>Normalized include.</p></body></html>');
+`);
+  const ready = await untilState(reading, root, 'main.tex', 'ready');
+  const content = await reading.content('paper-1', ready.key!);
+  assert.ok(content?.html.includes('Normalized include.'));
+  assert.equal(fs.readFileSync(preamble, 'utf8'), originalPreamble, 'the included paper file is never edited');
+});
+
+test('a failed rebuild keeps the last conversion, stale marker and converter diagnostics', async t => {
+  const { root, reading, runs } = fixture(t);
+  const main = path.join(root, 'main.tex');
+  const original = '\\documentclass{article}\n\\setCJKmainfont{Font.otf}[Path=fonts/, BoldFont=Font-Bold.otf]\n\\begin{document}First\\end{document}';
+  fs.writeFileSync(main, original);
+  const ready = await untilState(reading, root, 'main.tex', 'ready');
+  assert.ok(ready.key && !ready.stale);
+  fs.appendFileSync(main, '\n% FAILME\n');
+  const rebuilding = await reading.state('paper-1', root, 'main.tex');
+  assert.deepEqual([rebuilding.status, rebuilding.key, rebuilding.stale], ['building', ready.key, true]);
+  const failed = await untilState(reading, root, 'main.tex', 'failed');
+  assert.equal(failed.key, ready.key, 'the last good conversion stays available');
+  assert.equal(failed.stale, true);
+  assert.match(failed.error ?? '', /boom details/);
+  assert.ok(await reading.content('paper-1', ready.key!), 'the stale HTML is still readable after failure');
+  assert.equal(fs.readFileSync(main, 'utf8'), original + '\n% FAILME\n', 'failure leaves the paper untouched');
+  assert.equal(runs(), 2);
+});
+
+test('converter errors reported with exit zero surface diagnostics instead of HTML', async t => {
+  const { root, reading, runs } = fixture(t);
+  const main = path.join(root, 'main.tex');
+  const ready = await untilState(reading, root, 'main.tex', 'ready');
+  assert.ok(ready.key);
+  fs.appendFileSync(main, '% REPORT_ERROR\n');
+  const failed = await untilState(reading, root, 'main.tex', 'failed');
+  assert.match(failed.error ?? '', /reported LaTeX errors/);
+  assert.match(failed.error ?? '', /1 error/);
+  assert.equal(failed.key, ready.key, 'the last good build remains available');
+  assert.equal(failed.stale, true);
+  assert.ok(await reading.content('paper-1', ready.key!), 'the stale build is still readable');
+  assert.equal(runs(), 2);
+});
+
+test('an old-fingerprint cached conversion is rebuilt after the font-option fix', async t => {
+  const { root, cacheRoot, reading } = fixture(t);
+  const main = path.join(root, 'main.tex');
+  fs.writeFileSync(main, '\\documentclass{article}\n\\setCJKmainfont{Old.otf}[Path=fonts/, BoldFont=Old-Bold.otf]\n\\begin{document}Hi\\end{document}');
+  // Compute the key the previous pipeline (html-reading-v2) used for this
+  // non-Git fixture so we can plant a polluted build at that exact key.
+  const hash = createHash('sha256');
+  hash.update('html-reading-v2\0document\0main.tex\0');
+  for (const file of ['figs/plot.png', 'main.tex', 'refs.bib']) {
+    const absolute = path.join(root, file);
+    const stat = fs.statSync(absolute);
+    hash.update(`file\0${file}\0`);
+    if (['.tex', '.bib'].includes(path.extname(file).toLowerCase())) hash.update(fs.readFileSync(absolute));
+    else hash.update(`${stat.size}\0${Math.trunc(stat.mtimeMs)}`);
+    hash.update('\0');
+  }
+  const oldKey = hash.digest('hex').slice(0, 32);
+  const oldDir = path.join(cacheRoot, createHash('sha256').update('paper-1').digest('hex').slice(0, 16), oldKey);
+  fs.mkdirSync(oldDir, { recursive: true });
+  fs.writeFileSync(path.join(oldDir, 'index.html'), '<html><body><p>[ Path=fonts/, BoldFont=Old-Bold.otf ]</p></body></html>');
+  fs.writeFileSync(path.join(oldDir, 'meta.json'),
+    JSON.stringify({ key: oldKey, projectId: 'paper-1', document: 'main.tex', builtAt: Date.now() - 1000 }));
+
+  const state = await reading.state('paper-1', root, 'main.tex');
+  assert.equal(state.status, 'building', 'the old cached conversion is not treated as current');
+  assert.deepEqual([state.key, state.stale], [oldKey, true]);
+  const ready = await untilState(reading, root, 'main.tex', 'ready');
+  assert.ok(ready.key && ready.key !== oldKey, 'a new key replaces the polluted conversion');
+  assert.ok(!ready.stale);
+  const content = await reading.content('paper-1', ready.key!, root);
+  assert.ok(content && !content.html.includes('Path=fonts/') && !content.html.includes('Old-Bold.otf'));
 });
 
 test('a conversion that runs too long times out', async t => {

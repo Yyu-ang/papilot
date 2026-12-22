@@ -309,8 +309,9 @@ export function spawnSyncCommand(command, args, options = {}) {
 }
 // Runs a command and resolves with its stdout. The rejection carries stdout,
 // stderr and timeout metadata, which callers inspect without leaking them.
+/** @param {{ timeout?: number, killSignal?: NodeJS.Signals, env?: NodeJS.ProcessEnv, cwd?: string, onStderr?: (chunk: Buffer) => void }} [options] */
 export function execCommand(command, args, options = {}) {
-  const { timeout, killSignal = 'SIGKILL', env, cwd } = options;
+  const { timeout, killSignal = 'SIGKILL', env, cwd, onStderr } = options;
   return new Promise((resolve, reject) => {
     // Give timed commands their own POSIX process group so killTree stops
     // wrapper descendants too instead of leaving orphans or open stdio pipes.
@@ -336,7 +337,7 @@ export function execCommand(command, args, options = {}) {
     }, timeout) : null;
     timer?.unref?.();
     child.stdout?.on('data', (data) => { stdout += data; });
-    child.stderr?.on('data', (data) => { stderr += data; });
+    child.stderr?.on('data', (data) => { stderr += data; onStderr?.(data); });
     child.on('error', (error) => finish(() => reject(error)));
     child.on('close', (code, signal) => finish(() => {
       if (!timedOut && !signal && code === 0) { resolve(stdout); return; }
