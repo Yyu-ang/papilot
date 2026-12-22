@@ -2,11 +2,12 @@
 
 Notable changes to Papilot, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.18.0-beta.yu.15] - 2026-12-22
 
 ### Fixed
 
 - **Startup no longer fans out all at once**: the server binds and answers before agent SDKs load, agents connect three at a time instead of every installed agent spawning its resident process and account/model/usage queries together, agent detection is asked once per process (Reconnect and Refresh still look again), and DeepSeek's Windows registry lookup runs asynchronously with its answer cached instead of blocking startup on a synchronous PowerShell spawn. Review refreshes after a restart skip finished and archived tasks and run two projects at a time, and HTML prewarming waits out the startup rush and converts one paper at a time server-wide, while opening HTML reading still converts at once.
+- **HTML reading resized tables and figures**: a table or figure wrapped in `\resizebox`, `\scalebox` or `\rotatebox` converts to a box that reserves the size TeX measured and scales the content into it; at reading size the real table is far taller than that reservation, so it rendered on top of the surrounding paragraphs and a scaled figure could land outside the column. Resized tables and figures now take their natural size in the flow — wide tables scroll sideways — and a resized figure keeps its aspect ratio instead of being squashed by its inline height.
 
 ## [0.18.0-beta.yu.14] - 2026-12-22
 
