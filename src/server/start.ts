@@ -206,11 +206,10 @@ try {
     onCliReady: wired => { cliWired = wired; },
   });
 
-  // Agent SDKs and the PDF engine load before the first request, not in the
-  // middle of one. Managed web hosts and single-paper sessions bind immediately
-  // and warm in the background so cold container startup stays fast.
-  const fastStart = Boolean(hostChrome || singlePaperPath || process.env.PAPILOT_FAST_START === '1');
-  if (!process.env.PAPILOT_UPDATE_PROBE && !fastStart) await Promise.race([Promise.all([workspace.preload(), manuscripts.warm()]), new Promise(resolve => setTimeout(resolve, 5000).unref())]);
+  // Bind first: agent SDKs and the PDF engine load in the background below
+  // (see the connect kickoff), so health and the first page do not wait on
+  // SDK evaluation. They still load before agents connect, not in the
+  // middle of a task.
   localUrl = await app.listen({ host: '127.0.0.1', port: PORT }).catch(error => {
     if (!desktop || error.code !== 'EADDRINUSE') throw error;
     return app!.listen({ host: '127.0.0.1', port: 0 });
@@ -250,7 +249,7 @@ try {
   }
 
   store.recover();
-  resumeTasks(store, workspace);
+  void resumeTasks(store, workspace);
 } catch (error) {
   await Promise.allSettled([
     cliRpc ? cliRpc.close() : Promise.resolve(),
@@ -274,8 +273,16 @@ if (headless && !process.env.PAPILOT_UPDATE_PROBE) {
 }
 if (!process.env.PAPILOT_UPDATE_PROBE) {
   const fastStart = Boolean(hostChrome || singlePaperPath || process.env.PAPILOT_FAST_START === '1');
-  if (fastStart) void manuscripts.warm().catch(() => undefined);
-  void workspace.connect();
+  // A short head start for health and the first page: SDK evaluation and
+  // the PDF engine block the event loop in stretches, and answering first
+  // is worth agents reporting connected half a second later.
+  setTimeout(() => {
+    void manuscripts.warm().catch(() => undefined);
+    // Managed web hosts and single-paper sessions skip SDK preload entirely;
+    // everyone else preloads, then connects (connect caps its own fan-out).
+    if (fastStart) void workspace.connect();
+    else void workspace.preload().catch(() => undefined).then(() => workspace.connect());
+  }, 500).unref();
   if (connect) void connect.startOnBoot().catch(() => undefined);
   updates.start();
 }

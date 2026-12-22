@@ -38,6 +38,7 @@ import type { CompiledPaper } from './writer/build-map.ts';
 import { fileEdit } from './writer/edits.ts';
 import { paperOutline } from './writer/paper-map.ts';
 import { AGENT_TURN, reviewClient, reviewConnectionError, taskRoute, confirmedReviewResponse, type ReviewClient } from './review.ts';
+import { clearExecutableCache } from '../../bin/agent-paths.mjs';
 import { pageViewDir, ROOT, VERSION } from './paths.ts';
 import { prepareRepository } from './imports.ts';
 import { moveLegacyStates } from './state.ts';
@@ -62,6 +63,16 @@ import type { Project, HelperChoice, Task, TaskPermissions, Run, TimelineItem, P
 
 const execute = promisify(execFile);
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+/** Runs `work` over `items` with at most `limit` in flight, in order.
+ *  Startup fan-out (agent connects, review refreshes) goes through this so a
+ *  host with many agents or papers does not spawn every child process at
+ *  once; the first rejection rejects the whole call, as Promise.all would,
+ *  while work already started runs to its end. */
+export async function mapLimit<T>(items: readonly T[], limit: number, work: (item: T) => Promise<unknown>): Promise<void> {
+  let next = 0;
+  const worker = async () => { while (next < items.length) await work(items[next++]); };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+}
 // Source saves start a build in the review engine, and so does undoing an
 // accept of an earlier round, which inserts the next round.
 const startsBuild = (route: string, value: unknown) => /\/source(?:\/file)?$/.test(route) || (route.endsWith('/undo') && (value as { republished?: unknown } | null)?.republished === true);
@@ -907,16 +918,39 @@ export class Workspace extends EventEmitter {
       ...(hidden[id] ? { hiddenModels: hidden[id] } : {}),
     }])) as Partial<Record<AgentId, RuntimeStatus>>;
   }
-  /** Loads the SDKs of the agents this host has before the server answers
-   *  requests. Evaluating one blocks for up to a few hundred milliseconds,
-   *  which would otherwise hold up whatever the app asked for while the
-   *  agents connect. SDKs not installed yet are fetched when first used. */
+  // Whether each agent is on this host, asked once per process: detection
+  // scans PATH (and, for DeepSeek on Windows, the registry), and preload,
+  // connect and wake each asked again. Reconnect and a single agent's
+  // Refresh ask again, so installing an agent and reconnecting finds it, as
+  // the setup text promises. Collaboration is not cached: its answer depends
+  // on which worker agents are connected right now.
+  private detected = new Map<AgentId, Promise<boolean>>();
+  private detectAgent(id: AgentId, refresh = false): Promise<boolean> {
+    const agent = this.agents[id];
+    if (!agent.detect) return Promise.resolve(true);
+    if (id === 'collaboration') return Promise.resolve().then(() => agent.detect!());
+    if (refresh) { this.detected.delete(id); if (id === 'deepseek') clearExecutableCache(); }
+    let pending = this.detected.get(id);
+    if (!pending) {
+      pending = Promise.resolve().then(() => agent.detect!()).catch(error => {
+        if (this.detected.get(id) === pending) this.detected.delete(id);
+        throw error;
+      });
+      this.detected.set(id, pending);
+    }
+    return pending;
+  }
+  /** Loads the SDKs of the agents this host has in the background while the
+   *  agents connect. Evaluating one blocks for up to a few hundred
+   *  milliseconds, so only two load at once and none of it holds up the
+   *  server answering requests. SDKs not installed yet are fetched when
+   *  first used. */
   async preload() {
-    await Promise.all((this.allowedAgents ?? AGENTS).map(async id => {
+    await mapLimit(this.allowedAgents ?? AGENTS, 2, async id => {
       const agent = this.agents[id];
       if (this.agentOff(id)) return;
-      try { if (agent.preload && (!agent.detect || await agent.detect()) && !this.closing) await agent.preload(); } catch { /* Connecting reports it. */ }
-    }));
+      try { if (agent.preload && await this.detectAgent(id) && !this.closing) await agent.preload(); } catch { /* Connecting reports it. */ }
+    });
   }
   private hasConnected = false;
   private agentConnects = new Map<AgentId, { promise: Promise<unknown>; refresh: boolean; wake: boolean }>();
@@ -924,8 +958,20 @@ export class Workspace extends EventEmitter {
     this.hasConnected = true;
     if (this.connecting) return this.connecting;
     this.woken.clear();
+    // Reconnect is the "look again" the setup texts promise: forget cached
+    // detection (including DeepSeek's registry answer) before asking.
+    if (refresh) { this.detected.clear(); clearExecutableCache(); }
     const real = (this.allowedAgents ?? AGENTS).filter(id => id !== 'collaboration');
-    this.connecting = Promise.all(real.map(id => this.connectAgent(id, false, refresh)))
+    // Three at a time, in the order agents are offered: connecting starts a
+    // resident child process and reads account, models and usage, and doing
+    // that for every installed agent at once is the startup spike. Agents
+    // later in the list simply report connected a little later.
+    this.connecting = mapLimit(real, 3, async id => {
+      await this.connectAgent(id, false, refresh);
+      // Show each agent as it lands and let its queued tasks start without
+      // waiting for the slowest agent in the list.
+      this.syncCollaborationRuntime(); this.emit('change'); this.schedule();
+    })
       .then(() => this.isAgentAllowed('collaboration') ? this.connectAgent('collaboration', false, refresh) : undefined)
       .then(() => { this.syncCollaborationRuntime(); this.emit('change'); this.schedule(); })
       .finally(() => { this.connecting = null; });
@@ -968,7 +1014,7 @@ export class Workspace extends EventEmitter {
     const agent = this.agents[id], runtime = this.runtimes[id], name = AGENT_NAMES[id];
     // An agent that is not on this host is neither started nor offered;
     // Reconnect looks again. A running agent stays connected.
-    runtime.installed = agent.ready || !agent.detect || await agent.detect();
+    runtime.installed = agent.ready || await this.detectAgent(id, refresh);
     if (this.closing) return;
     if (!runtime.installed) { Object.assign(runtime, blankRuntime(), { installed: false, ...(id === 'collaboration' ? { hidden: !this.collaborationEnabled } : isManualAgent(id) ? { hidden: !this.chatgptProEnabled } : {}) }); return; }
     // Codex reads its sign-in and executable once, when it starts. Refreshing

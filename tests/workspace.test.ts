@@ -3104,13 +3104,41 @@ for (const asynchronous of [false, true]) test(`agents with ${asynchronous ? 'as
     assert.equal(workspace.runtimes.qwen.error, null);
     assert.equal(workspace.runtimes.codex.installed, true);
     qwen.found = true;
+    // Detection is cached for the process; only Reconnect looks again.
     await workspace.connect();
+    assert.equal(qwen.starts, 0);
+    await workspace.connect(true);
     assert.equal(qwen.starts, 1);
     assert.deepEqual([workspace.runtimes.qwen.installed, workspace.runtimes.qwen.connected, workspace.runtimes.qwen.authenticated], [true, true, true]);
     // A connected agent stays offered even if it can no longer be found.
     qwen.found = false;
     await workspace.connect();
     assert.equal(workspace.runtimes.qwen.installed, true);
+  } finally { workspace.close(); store.close(); }
+});
+
+test('connecting many agents at startup runs three at a time, not all at once', async () => {
+  const store = new Store(':memory:');
+  let inFlight = 0, peak = 0;
+  class Slow extends FakeCodex {
+    detect() { return true; }
+    async start() {
+      inFlight++; peak = Math.max(peak, inFlight);
+      await new Promise(resolve => setTimeout(resolve, 30));
+      inFlight--; this.ready = true;
+    }
+    handler = async (method: string): Promise<any> => method === 'account/read' ? { account: { type: 'Local configuration' }, requiresOpenaiAuth: false } : { data: [] };
+  }
+  const ids = ['papilot', 'pi', 'claude', 'cursor', 'copilot', 'grok', 'kimi', 'qwen'] as const;
+  const others = Object.fromEntries(ids.map(id => [id, new Slow()]));
+  const codex = new Slow();
+  const workspace = new Workspace(store, codex as unknown as Codex, async () => { throw new Error('unused'); }, others as any, [...ids, 'codex']);
+  try {
+    await workspace.connect();
+    assert.ok(peak <= 3, `peak concurrent connects was ${peak}`);
+    assert.ok(peak >= 2, 'connects still overlap instead of running one by one');
+    for (const id of [...ids, 'codex'] as const)
+      assert.equal(workspace.runtimes[id].connected, true, `${id} connected`);
   } finally { workspace.close(); store.close(); }
 });
 

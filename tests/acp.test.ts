@@ -969,7 +969,7 @@ test('DeepSeek keeps its sandbox preset and its "other" tools show as commands a
   }
 });
 
-test('ACP agents are detected by their executable', () => {
+test('ACP agents are detected by their executable', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-acp-detect-'));
   try {
     const file = path.join(dir, 'qwen');
@@ -977,20 +977,20 @@ test('ACP agents are detected by their executable', () => {
     // Windows detects the .cmd shim beside the script.
     const runnable = process.platform === 'win32' ? `${file}.cmd` : file;
     if (process.platform === 'win32') fs.writeFileSync(runnable, `@echo off\r\n"${process.execPath}" "${file}" %*\r\n`);
-    assert.equal(new AcpAgent(ACP_PROFILES.qwen, runnable).detect(), true);
-    assert.equal(new AcpAgent(ACP_PROFILES.qwen, path.join(dir, 'missing')).detect(), false);
+    assert.equal(await new AcpAgent(ACP_PROFILES.qwen, runnable).detect(), true);
+    assert.equal(await new AcpAgent(ACP_PROFILES.qwen, path.join(dir, 'missing')).detect(), false);
     const previous = { PATH: process.env.PATH, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
     Object.assign(process.env, { PATH: dir, HOME: dir, USERPROFILE: dir });
     try {
-      assert.equal(new AcpAgent(ACP_PROFILES.qwen).detect(), true);
-      assert.equal(new AcpAgent(ACP_PROFILES.opencode).detect(), Boolean(findExecutable('opencode', process.env)));
+      assert.equal(await new AcpAgent(ACP_PROFILES.qwen).detect(), true);
+      assert.equal(await new AcpAgent(ACP_PROFILES.opencode).detect(), Boolean(findExecutable('opencode', process.env)));
       // A service's PATH may lack the folder a CLI installs itself in.
       fs.mkdirSync(path.join(dir, '.opencode/bin'), { recursive: true });
       const opencode = path.join(dir, '.opencode/bin/opencode');
       if (process.platform === 'win32') fs.copyFileSync(runnable, `${opencode}.cmd`);
       else { fs.copyFileSync(file, opencode); fs.chmodSync(opencode, 0o755); }
       process.env.PATH = '/usr/bin';
-      assert.equal(new AcpAgent(ACP_PROFILES.opencode).detect(), true);
+      assert.equal(await new AcpAgent(ACP_PROFILES.opencode).detect(), true);
     } finally {
       for (const [key, value] of Object.entries(previous)) {
         if (value === undefined) delete process.env[key]; else process.env[key] = value;

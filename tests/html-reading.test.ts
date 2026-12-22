@@ -337,7 +337,7 @@ async function until(what: string, check: () => boolean) {
 test('prewarm converts in the background before HTML reading is opened', async t => {
   const { root, cacheRoot, script, env, runs } = fixture(t);
   const reading = new HtmlReading({
-    cacheRoot, env, prewarmIntervalMs: 0,
+    cacheRoot, env, prewarmIntervalMs: 0, prewarmDelayMs: 0,
     converter: { command: process.execPath, args: [script] },
   });
   reading.prewarm('paper-1', root, 'main.tex');
@@ -356,7 +356,7 @@ test('prewarm converts in the background before HTML reading is opened', async t
 test('prewarm checks are throttled, but opening HTML reading is not', async t => {
   const { root, cacheRoot, script, env, runs } = fixture(t);
   const reading = new HtmlReading({
-    cacheRoot, env, prewarmIntervalMs: 60_000,
+    cacheRoot, env, prewarmIntervalMs: 60_000, prewarmDelayMs: 0,
     converter: { command: process.execPath, args: [script] },
   });
   reading.prewarm('paper-1', root, 'main.tex');
@@ -399,7 +399,7 @@ test('a failing prewarm is not retried in a storm', async t => {
   const { root, cacheRoot, script, env, runs } = fixture(t);
   fs.appendFileSync(path.join(root, 'main.tex'), '% FAILME\n');
   const reading = new HtmlReading({
-    cacheRoot, env, prewarmIntervalMs: 0,
+    cacheRoot, env, prewarmIntervalMs: 0, prewarmDelayMs: 0,
     converter: { command: process.execPath, args: [script] },
   });
   reading.prewarm('paper-1', root, 'main.tex');
@@ -411,6 +411,32 @@ test('a failing prewarm is not retried in a storm', async t => {
   }
   assert.equal(runs(), 1, 'repeated prewarm polls do not reconvert a failure at once');
   assert.equal((await reading.state('paper-1', root, 'main.tex')).status, 'failed');
+});
+
+test('prewarm waits out its startup delay, runs one paper at a time, and never blocks the reader', async t => {
+  const { base, root, cacheRoot, script, env, runs } = fixture(t);
+  const other = path.join(base, 'other-paper'), third = path.join(base, 'third-paper');
+  for (const dir of [other, third]) {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'main.tex'), '\\documentclass{article}\\begin{document}SLOWME\\end{document}');
+  }
+  fs.appendFileSync(path.join(root, 'main.tex'), '% SLOWME\n');
+  const reading = new HtmlReading({
+    cacheRoot, env, prewarmIntervalMs: 0, prewarmDelayMs: 250,
+    converter: { command: process.execPath, args: [script] },
+  });
+  reading.prewarm('paper-1', root, 'main.tex');
+  reading.prewarm('paper-2', other, 'main.tex');
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(runs(), 0, 'nothing prewarms during the startup delay');
+  await until('the first prewarm to start', () => runs() === 1);
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.equal(runs(), 1, 'the second paper queues behind the first conversion');
+  // A reader opening HTML reading converts at once, beside the prewarm lane.
+  const reader = await reading.state('paper-3', third, 'main.tex');
+  assert.equal(reader.status, 'building');
+  await until('the reader conversion to start', () => runs() === 2);
+  await until('the queued prewarm to run', () => runs() === 3);
 });
 
 test('block elements anchor to their source lines in document order', async t => {
