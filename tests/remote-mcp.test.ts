@@ -39,22 +39,38 @@ test('the single static bearer rotates, expires and revokes', () => {
 
 test('the static bearer may come from the environment, with optional expiry', () => {
   const store = new StaticMcpBearerStore(tempData());
+  const secretKeys = ['PAPILOT_STATIC_MCP_BEARER_SECRET', 'STATIC_MCP_BEARER_SECRET'] as const;
+  const expiryKeys = ['PAPILOT_STATIC_MCP_BEARER_EXPIRES_AT_MS', 'STATIC_MCP_BEARER_EXPIRES_AT_MS'] as const;
+  const future = Date.now() + 60_000;
+
   assert.equal(authenticateStaticBearer(store, 'env-secret', { PAPILOT_STATIC_MCP_BEARER_SECRET: 'env-secret' }), true);
   assert.equal(authenticateStaticBearer(store, 'env-secret', { STATIC_MCP_BEARER_SECRET: 'env-secret' }), true);
   assert.equal(authenticateStaticBearer(store, 'wrong', { PAPILOT_STATIC_MCP_BEARER_SECRET: 'env-secret' }), false);
-  assert.equal(authenticateStaticBearer(store, 'env-secret', {
-    PAPILOT_STATIC_MCP_BEARER_SECRET: 'env-secret',
-    PAPILOT_STATIC_MCP_BEARER_EXPIRES_AT_MS: String(Date.now() - 1),
-  }), false, 'an expired environment bearer is refused');
-  assert.equal(authenticateStaticBearer(store, 'env-secret', {
-    PAPILOT_STATIC_MCP_BEARER_SECRET: 'env-secret',
-    PAPILOT_STATIC_MCP_BEARER_EXPIRES_AT_MS: 'not-a-number',
-  }), false, 'an invalid expiry refuses the environment bearer instead of making it permanent');
-  assert.equal(staticBearerStatus(store, {
-    STATIC_MCP_BEARER_SECRET: 'env-secret',
-    STATIC_MCP_BEARER_EXPIRES_AT_MS: 'not-a-number',
-  }).configured, false, 'an invalid expiry is not reported as configured');
-  assert.equal(staticBearerStatus(store, { PAPILOT_STATIC_MCP_BEARER_SECRET: 'x' }).source, 'environment');
+
+  for (const secretKey of secretKeys) {
+    const absent = { [secretKey]: 'env-secret' };
+    assert.equal(authenticateStaticBearer(store, 'env-secret', absent), true, `${secretKey}: absent expiry never expires`);
+    assert.equal(staticBearerStatus(store, absent).expiresAt, null, `${secretKey}: absent expiry is null`);
+    assert.equal(staticBearerStatus(store, absent).source, 'environment');
+    for (const expiryKey of expiryKeys) {
+      const empty = { ...absent, [expiryKey]: '' };
+      assert.equal(authenticateStaticBearer(store, 'env-secret', empty), true, `${secretKey} + ${expiryKey}: empty expiry is unset`);
+      const valid = { ...absent, [expiryKey]: String(future) };
+      assert.equal(authenticateStaticBearer(store, 'env-secret', valid), true, `${secretKey} + ${expiryKey}: future expiry is accepted`);
+      assert.equal(staticBearerStatus(store, valid).expiresAt, future, `${secretKey} + ${expiryKey}: future expiry is reported`);
+      const padded = { ...absent, [expiryKey]: `  ${future}  ` };
+      assert.equal(authenticateStaticBearer(store, 'env-secret', padded), true, `${secretKey} + ${expiryKey}: padded numeric expiry is accepted`);
+      const past = { ...absent, [expiryKey]: String(Date.now() - 1) };
+      assert.equal(authenticateStaticBearer(store, 'env-secret', past), false, `${secretKey} + ${expiryKey}: past expiry is refused`);
+      for (const value of ['   ', 'not-a-number', 'NaN', 'Infinity', '-Infinity']) {
+        const malformed = { ...absent, [expiryKey]: value };
+        assert.equal(authenticateStaticBearer(store, 'env-secret', malformed), false,
+          `${secretKey} + ${expiryKey}: malformed expiry ${JSON.stringify(value)} refuses the bearer`);
+        assert.equal(staticBearerStatus(store, malformed).configured, false,
+          `${secretKey} + ${expiryKey}: malformed expiry ${JSON.stringify(value)} is not configured`);
+      }
+    }
+  }
   assert.equal(staticBearerStatus(store, {}).configured, false);
 });
 

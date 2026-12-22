@@ -453,6 +453,20 @@ test("static bearer is operator (can approve); expired static bearer is disabled
   assert.match(mcp.headers.get("www-authenticate"), /scope="mcp"/);
 });
 
+test("static bearer expiry rejects malformed values and preserves unset/future expiry", async () => {
+  const future = String(Date.UTC(2026, 0, 2));
+  for (const staticMcpBearerExpiresAtMs of [undefined, "", future, `  ${future}  `]) {
+    const edge = makeEdge({ config: { staticMcpBearerExpiresAtMs } });
+    const res = await edge.req("/connectors", { headers: operator });
+    assert.equal(res.status, 200, `expiry ${JSON.stringify(staticMcpBearerExpiresAtMs)} should be accepted`);
+  }
+  for (const staticMcpBearerExpiresAtMs of ["   ", "not-a-number", "NaN", "Infinity", "-Infinity", String(Date.UTC(2025, 0, 1))]) {
+    const edge = makeEdge({ config: { staticMcpBearerExpiresAtMs } });
+    const res = await edge.req("/connectors", { headers: operator });
+    assert.equal(res.status, 401, `expiry ${JSON.stringify(staticMcpBearerExpiresAtMs)} should be disabled`);
+  }
+});
+
 test("mcp tools/list + tools/call through fake link socket; offline error", async () => {
   const links = new MemoryLinkDirectory();
   const edge = makeEdge({ links });

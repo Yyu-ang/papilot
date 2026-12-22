@@ -2323,9 +2323,12 @@ export function createEdgeHandler(deps: EdgeDeps): {
       return "operator:dev_bearer";
     }
     if (config.staticMcpBearerSecret) {
-      const raw = config.staticMcpBearerExpiresAtMs?.trim();
-      // Unset expiry = never expires; invalid/past expiry disables the path.
-      const active = !raw ? true : Number.isSafeInteger(Number(raw)) && Number(raw) > nowMs;
+      const configured = config.staticMcpBearerExpiresAtMs;
+      const raw = configured?.trim();
+      // Absent (unset or empty) expiry = never expires; whitespace-only, invalid or past expiry disables the path.
+      const active = configured === undefined || configured === ''
+        ? true
+        : !!raw && Number.isSafeInteger(Number(raw)) && Number(raw) > nowMs;
       if (active && constantTimeEqual(token, config.staticMcpBearerSecret)) {
         return "operator:static_bearer";
       }
