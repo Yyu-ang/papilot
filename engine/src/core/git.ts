@@ -247,19 +247,16 @@ export class Repo {
   private lfsObjectPath(oid: string) {
     return path.join(this.commonDir(), "lfs", "objects", oid.slice(0, 2), oid.slice(2, 4), oid);
   }
-  private verifiedLfs = new Set<string>();
+  // Oid -> fingerprint of the object file last verified. A cached pass holds
+  // only while the same file, with the same bytes, is still on disk.
+  private verifiedLfs = new Map<string, { fingerprint: string }>();
+  // Downloads in progress (by oid) and the time of the last attempt, so a
+  // paper with many missing figures does not start one download per file.
+  private lfsFetching = new Map<string, Promise<void>>();
+  private lfsPointers = new Map<string, LfsPointer>();
+  private failedLfs = new Set<string>();
+  private lfsSkipUntil = new Map<string, number>();
   private lastLfsFetch = 0;
-  /** Whether an LFS fetch may run now. A failed fetch — or one that
-   *  predates newly pushed objects — must not latch for this Repo's
-   *  lifetime, since the review server keeps one Repo per paper; but a
-   *  paper with many missing figures must not refetch per file either,
-   *  so attempts cool down before the next try. */
-  private lfsFetchDue() {
-    const now = Date.now();
-    if (now - this.lastLfsFetch < 30_000) return false;
-    this.lastLfsFetch = now;
-    return true;
-  }
   private lfsObjectReady(pointer: LfsPointer) {
     try {
       const stat = fs.lstatSync(this.lfsObjectPath(pointer.oid));
@@ -268,42 +265,249 @@ export class Repo {
       return stat.isFile() && stat.size === pointer.size;
     } catch { return false; }
   }
-  /** The object's bytes hash to its oid. Checked once per object per Repo:
-   *  a same-size corrupt or swapped object must not reach the compiler,
-   *  the manuscript, or Overleaf. */
+  private lfsCooling() { return Date.now() - this.lastLfsFetch < 30_000; }
+  private lfsFetchArgs(remote: string, refs: string[]) {
+    // git-lfs only fetches objects, never smudges the working tree, and its
+    // own flag parser rejects `-c`, so no config overrides are passed. No
+    // refs means git-lfs's default refs.
+    return ["fetch", ...(refs.length ? [remote, ...refs] : [])];
+  }
+  /** Contents of a pointer's Git blob, as the local history holds it. */
+  private lfsBlobContent(pointer: LfsPointer) {
+    const stored = Buffer.from(`version https://git-lfs.github.com/spec/v1\noid sha256:${pointer.oid}\nsize ${pointer.size}\n`);
+    for (const oid of [pointer.oid, this.text(["hash-object", "--stdin"], { input: stored, check: false })]) {
+      if (!oid) continue;
+      let content: Buffer;
+      try { content = this.run(["cat-file", "blob", oid], { check: false }); } catch { continue; }
+      if (content.length && content.equals(stored)) return oid;
+    }
+    return "";
+  }
+  /** Whether the ref's history holds the pointer's blob. The blob name is
+   *  in the listing only when the object exists, and an LFS pointer is
+   *  stored unchanged, so the blob id is its oid. */
+  private lfsRefHolds(tip: string, pointer: LfsPointer) {
+    if (!tip) return false;
+    const listed = this.run(["rev-list", "--objects", tip], { check: false }).toString().split("\n");
+    return listed.some(line => line === pointer.oid || line.startsWith(pointer.oid + " "));
+  }
+  /** The repository-relative path where `tip` stores the pointer's blob. */
+  private lfsBlobPath(tip: string, blobHash: string) {
+    if (!tip || !blobHash) return "";
+    const listed = this.run(["ls-tree", "-r", "-z", tip], { check: false }).toString().split("\0");
+    for (const entry of listed) {
+      const tab = entry.indexOf("\t");
+      if (tab < 0) continue;
+      const [mode, type, oid] = entry.slice(0, tab).split(" ");
+      if (type === "blob" && mode !== "120000" && oid === blobHash) return entry.slice(tab + 1);
+    }
+    return "";
+  }
+  /** Arguments to fetch one object. git-lfs can only fetch whole refs, and
+   *  of a ref only the files its patterns name: ask for the ref that holds
+   *  the pointer (the checked-out branch first, then its upstream, other
+   *  remote-tracking branches) and only the path of this figure, so a paper
+   *  with one missing figure does not download every object of the remote.
+   *  When no local ref holds the pointer (a commit pushed from another
+   *  clone), git-lfs's default refs are used; `--all` is never used. A
+   *  custom lfs.url keeps its own remote. */
+  private lfsFetchPlan(pointer: LfsPointer): { args: string[]; fallback?: string[] } {
+    const head = this.text(["symbolic-ref", "--quiet", "--short", "HEAD"], { check: false });
+    const remote = (head ? this.text(["config", "--get", `branch.${head}.remote`], { check: false }) : "") || "origin";
+    const custom = !!this.text(["config", "--get", "lfs.url"], { check: false });
+    // The ref git-lfs fetches with no ref given.
+    const defaultRef = head || "HEAD";
+    const args = (ref?: string, include?: string) => {
+      const filter = include ? ["-I", include] : [];
+      if (custom) return ["fetch", ...filter, ...(ref ? [ref] : [])];
+      return filter.length ? ["fetch", ...filter, remote, ...(ref ? [ref] : [])] : this.lfsFetchArgs(remote, ref ? [ref] : []);
+    };
+    const blobHash = this.lfsBlobContent(pointer);
+    if (!blobHash) {
+      // Without the pointer's blob in the local object store the holding
+      // ref and path are unknown: fetch only the checked-out branch's
+      // objects, never every ref of the remote.
+      return { args: args(defaultRef) };
+    }
+    const upstream = this.text(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], { check: false });
+    const tipOf = (ref: string) => this.text(["rev-parse", "--verify", "--quiet", ref], { check: false });
+    const candidates = [
+      ...(head ? [`refs/heads/${head}`] : []),
+      ...(upstream ? [`refs/remotes/${upstream}`, upstream] : []),
+      ...this.text(["for-each-ref", "--format=%(refname)", `refs/remotes/${remote}`, `refs/${STATE}`], { check: false }).split("\n").filter(Boolean),
+    ];
+    for (const ref of [...new Set(candidates)]) {
+      const include = this.lfsBlobPath(tipOf(ref), blobHash);
+      if (include) return { args: args(ref, include) };
+    }
+    // No local ref holds the pointer: fetch only the checked-out branch
+    // (and its upstream), never every ref of the remote.
+    if (!head || custom) return { args: args(defaultRef) };
+    return { args: args(`refs/heads/${head}`), fallback: upstream ? args(upstream) : undefined };
+  }
+  private lfsSpawn(binary: string, args: string[]) {
+    return new Promise<void>(resolve => {
+      const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+      // Node on Windows cannot spawn a .cmd shim directly; run it through
+      // the command interpreter (cross-spawn is used for the same reason
+      // elsewhere in this file).
+      const shell = process.platform === "win32" && /\.(cmd|bat)$/i.test(binary);
+      const command = shell ? process.env.ComSpec || "cmd.exe" : binary;
+      const argv = shell ? ["/d", "/s", "/c", binary, ...args] : args;
+      let child: ReturnType<typeof spawn>;
+      try {
+        child = startTracked(() => spawn(command, argv, { cwd: this.root, detached: process.platform !== "win32", windowsHide: true, stdio: "ignore", env }));
+      } catch { resolve(); return; }
+      child.once("error", () => resolve());
+      child.once("close", () => resolve());
+    });
+  }
+  /** After a download attempt: a still-missing object is held back until
+   *  the cooldown passes instead of being retried for every file. */
+  private lfsFetched(pointer: LfsPointer, oid: string) {
+    this.lfsSkipUntil.delete(oid);
+    if (this.lfsObjectReady(pointer)) this.failedLfs.delete(oid);
+    else this.failedLfs.add(oid);
+  }
+  private lfsHeldBack(oid: string) {
+    if (this.failedLfs.has(oid) && this.lfsCooling()) return true;
+    const until = this.lfsSkipUntil.get(oid);
+    return until !== undefined && Date.now() < until;
+  }
+  /** One download at a time for this Repo, shared by every caller that
+   *  needs the object: a second caller joins the download already running
+   *  instead of being told the object is missing. A failed download is
+   *  retried after the cooldown, not once per file. */
+  private downloadLfs(oid: string): Promise<void> {
+    const running = this.lfsFetching.get(oid);
+    if (running) return running;
+    const pointer = this.lfsPointers.get(oid), binary = this.lfsBinary();
+    if (!pointer || !binary || this.lfsCooling()) return Promise.resolve();
+    this.lastLfsFetch = Date.now();
+    this.failedLfs.delete(oid);
+    const plan = this.lfsFetchPlan(pointer);
+    const work = (async () => {
+      await this.lfsSpawn(binary, plan.args);
+      if (!this.lfsObjectReady(pointer) && plan.fallback) await this.lfsSpawn(binary, plan.fallback);
+    })().then(() => this.lfsFetched(pointer, oid)).finally(() => {
+      if (this.lfsFetching.get(oid) === work) this.lfsFetching.delete(oid);
+    });
+    this.lfsFetching.set(oid, work);
+    return work;
+  }
+  /**
+   * The object's bytes must hash to its oid. The verification is cached
+   * with a fingerprint of the object file (size, inode, timestamps and a
+   * hash of the file, sampled head, middle and tail when it is large): the
+   * cache is trusted only while the file is unchanged, so a same-size
+   * corrupt or swapped object is hashed again and refused.
+   */
   private verifyLfsObject(file: string, pointer: LfsPointer) {
-    if (this.verifiedLfs.has(pointer.oid)) return;
-    const hash = createHash("sha256");
-    const fd = fs.openSync(this.lfsObjectPath(pointer.oid), "r");
+    const object = this.lfsObjectPath(pointer.oid);
+    let stat: fs.Stats;
+    try { stat = fs.lstatSync(object); } catch { throw this.lfsMissing(file); }
+    if (!stat.isFile() || stat.size !== pointer.size) throw this.lfsCorrupt(file, pointer, object);
+    const fingerprint = this.lfsFingerprint(object, stat);
+    if (this.verifiedLfs.get(pointer.oid)?.fingerprint === fingerprint) return;
+    if (!this.lfsHashContent(object, pointer.oid)) {
+      this.verifiedLfs.delete(pointer.oid);
+      throw this.lfsCorrupt(file, pointer, object);
+    }
+    this.verifiedLfs.set(pointer.oid, { fingerprint: this.lfsFingerprint(object, stat) });
+  }
+  private lfsFingerprint(object: string, stat: fs.Stats) {
+    const size = stat.size, fd = fs.openSync(object, "r");
     try {
-      const chunk = Buffer.alloc(1 << 20);
-      for (let read; (read = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0;)
-        hash.update(chunk.subarray(0, read));
+      const hash = createHash("sha256").update(`${size}:${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.birthtimeMs}`);
+      if (size <= 8 << 20) {
+        const chunk = Buffer.alloc(1 << 20);
+        for (let at = 0; at < size;) {
+          const read = fs.readSync(fd, chunk, 0, Math.min(chunk.length, size - at), at);
+          if (read <= 0) break;
+          hash.update(chunk.subarray(0, read)); at += read;
+        }
+      } else {
+        const sample = Buffer.alloc(256 * 1024);
+        for (const at of [0, Math.floor((size - sample.length) / 2), size - sample.length]) {
+          const read = fs.readSync(fd, sample, 0, sample.length, at);
+          hash.update(sample.subarray(0, read));
+        }
+      }
+      return hash.digest("hex");
     } finally { fs.closeSync(fd); }
-    if (hash.digest("hex") !== pointer.oid)
-      throw new GitError(`The downloaded Git LFS content of ${file} is corrupt. Delete .git/lfs/objects and run "git lfs pull" in the paper folder, then retry; if git-lfs is not installed, ${LFS_INSTALL} first.`);
-    this.verifiedLfs.add(pointer.oid);
+  }
+  private lfsHashContent(object: string, oid: string) {
+    const fd = fs.openSync(object, "r");
+    try {
+      const hash = createHash("sha256"), chunk = Buffer.alloc(1 << 20);
+      for (let read; (read = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0;) hash.update(chunk.subarray(0, read));
+      return hash.digest("hex") === oid;
+    } finally { fs.closeSync(fd); }
+  }
+  /** The Git object id of a file's bytes, without writing it to the store. */
+  private async fileHash(file: string) {
+    const stat = await fs.promises.stat(file);
+    const hash = createHash("sha1").update(`blob ${stat.size}\0`), chunk = Buffer.alloc(1 << 20);
+    const handle = await fs.promises.open(file, "r");
+    try {
+      for (let read; (read = await handle.read(chunk, 0, chunk.length, null)).bytesRead > 0;)
+        hash.update(chunk.subarray(0, read.bytesRead));
+    } finally { await handle.close(); }
+    return hash.digest("hex");
+  }
+  private lfsCorrupt(file: string, pointer: LfsPointer, object: string) {
+    return new GitError(`The downloaded Git LFS content of ${file} is corrupt: ${object} does not match its sha256 ${pointer.oid}. Remove that one file (leave the other LFS objects alone) and run "git lfs pull" in the paper folder, then retry; if git-lfs is not installed, ${LFS_INSTALL} first.`);
+  }
+  private lfsMissing(file: string) {
+    return new GitError(`The Git LFS content of ${file} is not downloaded yet. Run "git lfs pull" in the paper folder, then retry.`);
+  }
+  private lfsCouldNotDownload(file: string) {
+    return new GitError(`Could not download the Git LFS content of ${file}. Check the network and remote, run "git lfs pull" in the paper folder, then retry.`);
   }
   /** The local LFS object for a pointer, fetched from the remote if needed.
    *  Never falls back to the pointer itself: compiling or writing that
-   *  would silently corrupt the paper. */
+   *  would silently corrupt the paper.
+   *
+   *  Concurrent callers share one download: a caller asking for an object
+   *  that is already downloading waits for it instead of being told it is
+   *  missing. Only one download runs at a time; a caller for another object
+   *  waits for it to finish, then starts its own unless the cooldown or an
+   *  earlier failure for that object holds it back. */
   async lfsObject(file: string, pointer: LfsPointer) {
     if (this.lfsObjectReady(pointer)) { this.verifyLfsObject(file, pointer); return this.lfsObjectPath(pointer.oid); }
-    const binary = this.requireLfs(file);
-    if (this.lfsFetchDue()) await capture(binary, ["fetch", "--all"], { cwd: this.root, check: false });
-    if (!this.lfsObjectReady(pointer))
-      throw new GitError(`Could not download the Git LFS content of ${file}. Check the network and remote, run "git lfs pull" in the paper folder, then retry.`);
+    this.requireLfs(file);
+    this.lfsPointers.set(pointer.oid, pointer);
+    let running = this.lfsFetching.get(pointer.oid);
+    while (!running && this.lfsFetching.size) {
+      await Promise.all([...this.lfsFetching.values()]);
+      running = this.lfsFetching.get(pointer.oid);
+    }
+    if (running) await running;
+    if (!this.lfsObjectReady(pointer)) {
+      if (!this.lfsHeldBack(pointer.oid)) await this.downloadLfs(pointer.oid);
+      if (!this.lfsObjectReady(pointer)) throw this.lfsCouldNotDownload(file);
+    }
     this.verifyLfsObject(file, pointer);
     return this.lfsObjectPath(pointer.oid);
   }
+  /** Synchronous callers cannot wait for an asynchronous download on this
+   *  thread: they start one only when none is running (and none is held
+   *  back for this object), and otherwise report what they see. */
   private lfsObjectSync(file: string, pointer: LfsPointer, fetch = true) {
     if (this.lfsObjectReady(pointer)) { this.verifyLfsObject(file, pointer); return this.lfsObjectPath(pointer.oid); }
-    if (!fetch)
-      throw new GitError(`The Git LFS content of ${file} is not downloaded yet. Run "git lfs pull" in the paper folder, then retry; if git-lfs is not installed, ${LFS_INSTALL} first.`);
-    const binary = this.requireLfs(file);
-    if (this.lfsFetchDue()) run(binary, ["fetch", "--all"], { cwd: this.root, check: false });
-    if (!this.lfsObjectReady(pointer))
-      throw new GitError(`Could not download the Git LFS content of ${file}. Check the network and remote, run "git lfs pull" in the paper folder, then retry.`);
+    if (!fetch) throw this.lfsMissing(file);
+    this.requireLfs(file);
+    this.lfsPointers.set(pointer.oid, pointer);
+    if (!this.lfsFetching.size && !this.lfsHeldBack(pointer.oid)) {
+      const plan = this.lfsFetchPlan(pointer), options = { cwd: this.root, check: false, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } };
+      const skip = this.lastLfsFetch + 30_000;
+      this.lastLfsFetch = Date.now();
+      this.lfsSkipUntil.set(pointer.oid, skip);
+      run(this.lfsBinary()!, plan.args, options);
+      if (!this.lfsObjectReady(pointer) && plan.fallback) run(this.lfsBinary()!, plan.fallback, options);
+      this.lfsFetched(pointer, pointer.oid);
+    }
+    if (!this.lfsObjectReady(pointer)) throw this.lfsCouldNotDownload(file);
     this.verifyLfsObject(file, pointer);
     return this.lfsObjectPath(pointer.oid);
   }
@@ -319,25 +523,36 @@ export class Repo {
    *  the pointer form from `blobsAsync`. */
   async materializedBlobsAsync(rev: string, paths: string[]) {
     const result = await this.blobsAsync(rev, paths);
-    for (const [file, data] of Object.entries(result)) {
+    await Promise.all(Object.entries(result).map(async ([file, data]) => {
       const pointer = parseLfsPointer(data);
       if (pointer) result[file] = await fs.promises.readFile(await this.lfsObject(file, pointer));
-    }
+    }));
     return result;
   }
-  /** Whether the repository tracks anything through LFS, by attribute. */
+  /** Whether the repository tracks anything through LFS, by attribute (in
+   *  its index or working tree, subfolders included) or by a pointer its
+   *  history holds. */
   lfsInUse() {
-    const tracked = this.run(["ls-files", "-z"], { check: false }).toString().split("\0").filter(Boolean);
-    if (tracked.length) {
-      const attrs = this.run(["check-attr", "-z", "filter", "--stdin"], { input: tracked.join("\0") + "\0", check: false })
-        .toString().split("\0");
-      for (let i = 2; i < attrs.length; i += 3) if (attrs[i] === "lfs") return true;
+    const tracked = this.run(["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { check: false }).toString().split("\0").filter(Boolean);
+    // A rule in a subfolder's .gitattributes counts even when no file of
+    // that folder is tracked yet: ask for a name in the folder.
+    const probes = [...tracked.filter(file => path.posix.basename(file) === ".gitattributes"),
+      ...(this.hasHead() ? this.files("HEAD").filter(file => path.posix.basename(file) === ".gitattributes") : [])]
+      .map(file => file.replace(/\.gitattributes$/, "probe"));
+    const names = [...new Set([...tracked, ...probes])];
+    if (names.length) {
+      for (const flag of ["--cached", ""]) {
+        const output = this.run(["check-attr", "-z", ...(flag ? [flag] : []), "filter", "--stdin"], { input: names.join("\0") + "\0", check: false }).toString().split("\0");
+        for (let i = 2; i < output.length; i += 3) if (output[i] === "lfs") return true;
+      }
     }
-    try {
-      return fs.readFileSync(path.join(this.root, ".gitattributes"), "utf8").split("\n")
-        .some(line => !line.trimStart().startsWith("#") && /(?:^|\s)filter=lfs(?:\s|$)/.test(line));
+    // A removed rule leaves LFS pointers in history; adding files to such a
+    // paper still needs the filters, or `git add` stores figure bodies.
+    if (this.hasHead()) {
+      const pointers = this.run(["grep", "-l", "-F", "-z", "-e", "version https://git-lfs.github.com/spec/v1", "HEAD"], { check: false });
+      if (pointers.length) return true;
     }
-    catch { return false; }
+    return false;
   }
   /** Refuse to snapshot an LFS paper without working filters: `git add`
    *  would otherwise store figure bodies in Git history, or checkouts
@@ -348,19 +563,45 @@ export class Repo {
     if (!this.text(["config", "--get", "filter.lfs.clean"], { check: false }))
       throw new GitError('This paper stores files with Git LFS, but its filters are not configured. Run "git lfs install" in the paper folder, then retry.');
   }
-  /** Files of `contents` that Git attributes assign to LFS in `parent`. */
+  /** Files of `contents` that Git's attributes assign to LFS: in the parent
+   *  commit, in the index and in the working tree's rules (a rule added in
+   *  a subfolder, or cancelled with `-filter` in the index or a parent).
+   *  `--cached` reads the index without restatting the tree. A rule that
+   *  only exists as an untracked file in the working tree is read through
+   *  a scratch index, without staging anything in the checkout. */
   private lfsTracked(parent: string, files: string[]) {
     const tracked = new Set<string>();
     if (!files.length) return tracked;
-    // Parent attributes, plus the working tree's: a change that starts
-    // tracking a format in .gitattributes and writes real bytes in the
-    // same step must still land as a pointer.
-    for (const source of [[`--source=${parent}`], []]) {
+    for (const source of [[`--source=${parent}`], ["--cached"], []]) {
       const output = this.run(["check-attr", "-z", ...source, "filter", "--", ...files], { check: false })
         .toString().split("\0");
       for (let i = 0; i + 2 < output.length; i += 3)
         if (output[i + 2] === "lfs") tracked.add(output[i]);
     }
+    // A rule that only exists in a working-tree file (e.g. a new subfolder
+    // .gitattributes) is read from a scratch index, without staging
+    // anything in the checkout. Union with the sources above, except that a
+    // file a newer rule cancels (`-filter` in a subfolder rule that the
+    // parent's attributes would not override) stays untracked.
+    const folders = [...new Set(files.map(file => path.posix.dirname(file)))];
+    const rules = folders.map(folder => path.posix.join(folder, ".gitattributes"))
+      .filter(rule => fs.existsSync(path.join(this.root, rule)));
+    if (!rules.length) return tracked;
+    temporary("papilot-attrs-", (folder) => {
+      const env = { ...process.env, GIT_INDEX_FILE: path.join(folder, "index") };
+      this.run(["read-tree", parent], { env, check: false });
+      for (const rule of rules) {
+        let content: string;
+        try { content = this.hashObject(fs.readFileSync(path.join(this.root, rule))); } catch { continue; }
+        this.run(["update-index", "--add", "--cacheinfo", `100644,${content},${rule}`], { env, check: false });
+      }
+      const output = this.run(["check-attr", "-z", "--cached", "filter", "--", ...files], { env, check: false })
+        .toString().split("\0");
+      for (let i = 0; i + 2 < output.length; i += 3) {
+        if (output[i + 2] === "lfs") tracked.add(output[i]);
+        else tracked.delete(output[i]);
+      }
+    });
     return tracked;
   }
   /** Contents as they belong in a tree: real bytes for LFS-tracked files
@@ -373,8 +614,25 @@ export class Repo {
     if (!tracked.size) return contents;
     const binary = this.requireLfs([...tracked][0]);
     const cleaned = { ...contents };
-    for (const file of tracked)
-      cleaned[file] = run(binary, ["clean", "--", file], { cwd: this.root, input: contents[file]! }).stdout;
+    for (const file of tracked) {
+      const data = contents[file]!;
+      // Let git-lfs store the object (it computes the sha256 of stdin and
+      // writes the object); the pointer written to the tree is built from
+      // the exact bytes here, because git-lfs on Windows can report a
+      // truncated size for large stdin pipes.
+      const clean = parseLfsPointer(run(binary, ["clean", "--", file], { cwd: this.root, input: data }).stdout);
+      if (!clean) throw new GitError(`Could not store ${file} in Git LFS. Run "git lfs install" and check that git-lfs works in the paper folder, then retry.`);
+      // git-lfs on Windows can store a truncated object for a large stdin
+      // pipe (`clean -- <same path>`), so the object is written here from
+      // the exact bytes; the pointer names its sha256.
+      const oid = createHash("sha256").update(data).digest("hex");
+      const object = this.lfsObjectPath(oid);
+      if (!fs.existsSync(object)) {
+        fs.mkdirSync(path.dirname(object), { recursive: true });
+        fs.writeFileSync(object, data);
+      }
+      cleaned[file] = Buffer.from(`version https://git-lfs.github.com/spec/v1\noid sha256:${oid}\nsize ${data.length}\n`);
+    }
     return cleaned;
   }
   files(rev: string, folder = "") {
@@ -660,16 +918,29 @@ export class Repo {
       const pointer = parseLfsPointer(candidateBlobs[entry.file]);
       return { ...entry, relative, target: path.join(destination, relative), pointer, contentSize: pointer?.size ?? entry.size };
     });
-    // Fetch missing LFS objects before touching the destination, so a
-    // paper that cannot be completed fails with the earlier export intact.
-    // A file the earlier export already holds at full size needs no fetch.
+    // An LFS file is reused from the earlier export only when that copy is
+    // still exactly the object's bytes: same size and matching SHA-256.
+    // A reused file never needs the object downloaded; anything else,
+    // including a same-size rewrite of the earlier copy, is written from
+    // the verified local object. Missing objects are fetched before the
+    // destination is touched, so a paper that cannot be completed fails
+    // with the earlier export intact.
     const lfsObjects = new Map<string, string>();
+    const reusableLfs = new Set<(typeof wanted)[number]>();
     for (const entry of wanted) {
       if (!entry.pointer) continue;
-      let reusable = false;
-      if (base && previous.get(entry.relative) === entry.mode + " " + entry.oid)
-        try { reusable = fs.lstatSync(path.join(base.root, entry.relative)).size === entry.contentSize; } catch { /* Fetch below. */ }
-      if (!reusable) lfsObjects.set(entry.file, await this.lfsObject(entry.file, entry.pointer));
+      const source = base && previous.get(entry.relative) === entry.mode + " " + entry.oid
+        ? path.join(base.root, entry.relative) : undefined;
+      if (source !== undefined) {
+        try {
+          const stat = fs.lstatSync(source);
+          // A symlink in the earlier export could point anywhere.
+          if (stat.isFile() && stat.size === entry.contentSize && this.lfsHashContent(source, entry.pointer.oid)) {
+            reusableLfs.add(entry); continue;
+          }
+        } catch { /* Not reusable: write it from the object. */ }
+      }
+      lfsObjects.set(entry.file, await this.lfsObject(entry.file, entry.pointer));
     }
     // On APFS, cp clones a whole folder far faster than creating each file
     // separately; files that are not in this tree are then removed again.
@@ -699,15 +970,21 @@ export class Repo {
       const directory = path.dirname(entry.target);
       if (!folders.has(directory)) { folders.add(directory); await fs.promises.mkdir(directory, { recursive: true }); }
     }
-    // Unchanged files come from the earlier export, a batch at a time.
+    // Unchanged ordinary files come from the earlier export, a batch at a
+    // time, once their bytes are known to be the same object; an LFS figure
+    // was compared with its object's hash before reaching this point.
     const reuse = async (entry: (typeof wanted)[number]) => {
       const { relative, target } = entry;
       if (entry.mode !== "120000" && previous.get(relative) === entry.mode + " " + entry.oid) {
         const source = cloned ? target : path.join(base!.root, relative);
         try {
-          // A compiler may have rewritten a file in the earlier export.
+          // A compiler may have rewritten a file in the earlier export: a
+          // same-size copy that no longer hashes to the object is not reused.
           const stat = await fs.promises.lstat(source);
-          if (stat.isFile() && stat.size === entry.contentSize) {
+          const same =
+            stat.isFile() && stat.size === entry.contentSize &&
+            (entry.pointer ? reusableLfs.has(entry) : await this.fileHash(source) === entry.oid);
+          if (same) {
             if (!cloned) await fs.promises.copyFile(source, target, fs.constants.COPYFILE_FICLONE);
             if ((stat.mode & 0o777) !== (entry.mode === "100755" ? 0o755 : 0o644)) await fs.promises.chmod(target, entry.mode === "100755" ? 0o755 : 0o644);
             return;

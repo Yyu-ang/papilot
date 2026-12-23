@@ -175,16 +175,16 @@ test('sanitizer holds against parser-level bypasses', () => {
 });
 
 test('mojibake from raw-loaded ctex stored arguments is repaired', () => {
-  // \abstracttitle{鎽樿} through a raw-loaded ctex/inputenc comes back as
+  // \abstracttitle{摘要} through a raw-loaded ctex/inputenc comes back as
   // UTF-8 bytes decoded as Latin-1; body Chinese converts cleanly.
-  const garbled = Buffer.from('鎽樿', 'utf8').toString('latin1');
+  const garbled = Buffer.from('摘要', 'utf8').toString('latin1');
   const html = sanitizeHtml(
     `<body><h6 class="ltx_title ltx_title_abstract">${garbled}</h6>` +
     '<p>鎽樿姝ｆ枃涓枃姝ｅ父锛孲茫o Paulo and caf茅 stay as written.</p></body>',
     relpath => `/asset?path=${relpath}`);
-  assert.ok(html.includes('>鎽樿</h6>'), 'abstract heading is readable Chinese again');
-  assert.ok(html.includes('鎽樿姝ｆ枃涓枃姝ｅ父'), 'clean Chinese is untouched');
-  assert.ok(html.includes('S茫o Paulo and caf茅'), 'real Latin-1 prose is untouched');
+  assert.ok(html.includes('>摘要</h6>'), 'abstract heading is readable Chinese again');
+  assert.ok(html.includes('摘要正文中文正常'), 'clean Chinese is untouched');
+  assert.ok(html.includes('São Paulo and café'), 'real Latin-1 prose is untouched');
 });
 
 test('stylesheet urls are rewritten, absolute ones left alone', () => {
