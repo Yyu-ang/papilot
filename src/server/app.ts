@@ -426,7 +426,11 @@ export async function buildApp(options: AppOptions) {
   app.addHook('onError', async request => { projectRequests.get(request)?.(); });
   await app.register(compress);
   app.setErrorHandler((error, _request, reply) => {
-    const { message, statusCode, code, errorValues } = error as Error & { statusCode?: number; code?: string; errorValues?: Record<string, string | number> };
+    const { message, statusCode, code, errorValues, headers } = error as Error & { statusCode?: number; code?: string; errorValues?: Record<string, string | number>; headers?: Record<string, string> };
+    // @fastify/send attaches Content-Range to its 416 response; keep it when
+    // the global error handler serializes the error.
+    const contentRange = headers?.['Content-Range'];
+    if (typeof contentRange === 'string') reply.header('Content-Range', contentRange);
     reply.code(statusCode || 400).send({ error: message, ...(typeof code === 'string' && code ? { code } : {}), ...(errorValues && { errorValues }) });
   });
   const skillLibrary = new SkillLibrary();
