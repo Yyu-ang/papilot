@@ -382,7 +382,7 @@ export class Repo {
     const running = this.lfsFetching.get(oid);
     if (running) return running;
     const pointer = this.lfsPointers.get(oid), binary = this.lfsBinary();
-    if (!pointer || !binary || this.lfsCooling()) return Promise.resolve();
+    if (!pointer || !binary || this.lfsHeldBack(oid)) return Promise.resolve();
     this.lastLfsFetch = Date.now();
     this.failedLfs.delete(oid);
     const plan = this.lfsFetchPlan(pointer);

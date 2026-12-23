@@ -40,6 +40,17 @@ const delay = Number(process.env.FAKE_DELAY_MS || (source.includes('SLOWME') ? 4
 if (delay) setTimeout(write, delay); else write();
 `;
 
+function removeTemp(dir: string) {
+  // The fake converter runs with its paper as cwd; on Windows a directory
+  // still held by a finishing child cannot be removed at once.
+  for (let i = 0; i < 40; i++) {
+    try { fs.rmSync(dir, { recursive: true, force: true }); return; } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EBUSY' || i === 39) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+}
+
 function fixture(t: { after: (fn: () => void | Promise<void>) => void }) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-html-'));
   t.after(async () => {
@@ -180,7 +191,7 @@ test('mojibake from raw-loaded ctex stored arguments is repaired', () => {
   const garbled = Buffer.from('摘要', 'utf8').toString('latin1');
   const html = sanitizeHtml(
     `<body><h6 class="ltx_title ltx_title_abstract">${garbled}</h6>` +
-    '<p>鎽樿姝ｆ枃涓枃姝ｅ父锛孲茫o Paulo and caf茅 stay as written.</p></body>',
+    '<p>摘要正文中文正常，São Paulo and café stay as written.</p></body>',
     relpath => `/asset?path=${relpath}`);
   assert.ok(html.includes('>摘要</h6>'), 'abstract heading is readable Chinese again');
   assert.ok(html.includes('摘要正文中文正常'), 'clean Chinese is untouched');

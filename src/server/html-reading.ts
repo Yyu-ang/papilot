@@ -599,14 +599,6 @@ export class HtmlReading {
     this.prewarmReadyAt = Date.now() + (options.prewarmDelayMs ?? PREWARM_DELAY_MS);
   }
 
-  /** Starts converting the paper's current sources in the background, so
-   *  HTML reading may be ready when the reader switches to it instead of
-   *  starting the converter then. Fire-and-forget and silent: a paper that
-   *  is not LaTeX, a missing converter, and a recent failure (state()'s
-   *  retry window) all skip without a word, because nobody asked for HTML
-   *  yet — the state route still reports those when the reader does. The
-   *  conversion itself is state()'s, so it shares the fingerprint cache,
-   *  the one-job-per-paper dedup, and the failure window with a reader who
   /** Clears in-memory caches, failure windows, and queued prewarms for a
    *  removed or relocated paper, and invalidates any in-flight reads/jobs. */
   forgetProject(projectId: string): void {
@@ -629,6 +621,15 @@ export class HtmlReading {
     return this.projectEpochs.get(projectId) ?? 0;
   }
 
+
+  /** Starts converting the paper's current sources in the background, so
+   *  HTML reading may be ready when the reader switches to it instead of
+   *  starting the converter then. Fire-and-forget and silent: a paper that
+   *  is not LaTeX, a missing converter, and a recent failure (state()'s
+   *  retry window) all skip without a word, because nobody asked for HTML
+   *  yet — the state route still reports those when the reader does. The
+   *  conversion itself is state()'s, so it shares the fingerprint cache,
+   *  the one-job-per-paper dedup, and the failure window with a reader who
    *  switches mid-conversion. Checks are throttled per paper, including
    *  checks for a missing converter; the caller decides when prewarming is
    *  welcome at all (the manuscript route waits until the PDF build is not
