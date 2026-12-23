@@ -1551,7 +1551,8 @@ export class Builder {
           await fs.promises.rm(workSource, { recursive: true, force: true });
         }
         if (signal?.aborted) return await abandon();
-        await this.syncPhitex(work.folder, source, tree);
+        const synced = await this.syncPhitex(work.folder, source, tree),
+          reuseOutputs = !clean && !synced && fs.existsSync(workPdf);
         await this.tracePhitex(work.folder, path.join(workCwd, main), path.join(cwd, main));
         // TeX cannot create folders: those of included files' .aux and of
         // TikZ's external pictures must exist, as in latexmk's builds.
@@ -1560,39 +1561,47 @@ export class Builder {
           ...[...tikzDirectories].flatMap((directory) => [prepareBuildDirectory(workSource, path.join(workCwd, directory)), prepareBuildDirectory(workSource, path.join(workOut, directory))]),
         ]);
         if (progress) progressReader(progress, writtenPages(path.join(workOut, job + ".log")));
-        // PhiTeX leaves an output whose bytes did not change as it is. The
-        // PDF and log are removed, so that only this build's can be read.
-        await Promise.all([workPdf, path.join(workOut, job + ".log")].map((name) => fs.promises.rm(name, { force: true })));
-        const log = await fs.promises.open(transcript, "w");
-        let writing = Promise.resolve();
-        ran = now();
-        try {
-          await runAsync("phitex", ["build", "--engine", p.engine, "--synctex", "-o", "build", file], {
-            cwd: workCwd,
-            env,
-            timeout: 1800000,
-            signal,
-            started: (child) => {
-              lease.attach(child);
-              if (!scheduled) return;
-              scheduled.child = child;
-              schedule();
-            },
-            output: (chunk) => {
-              writing = writing.then(() => log.write(chunk)).then(() => undefined, () => undefined);
-            },
-          });
-        } catch (error) {
-          failure = error as Error;
-        } finally {
-          if (scheduled) { scheduled.child = undefined; scheduled.paused = false; scheduled.lease = undefined; schedule(); }
-          lease.detach();
-          await lease.release();
-          await writing;
-          await log.close();
+        // When the source tree is unchanged, PhiTeX's persistent working
+        // folder already holds this build's outputs: skip the (expensive)
+        // `phitex build` invocation and reuse them, mirroring latexmk's
+        // `reused` handling. Only a changed tree (or a clean build) runs.
+        if (!reuseOutputs) {
+          // PhiTeX leaves an output whose bytes did not change as it is. The
+          // PDF and log are removed, so that only this build's can be read.
+          await Promise.all([workPdf, path.join(workOut, job + ".log")].map((name) => fs.promises.rm(name, { force: true })));
+          const log = await fs.promises.open(transcript, "w");
+          let writing = Promise.resolve();
+          ran = now();
+          try {
+            await runAsync("phitex", ["build", "--engine", p.engine, "--synctex", "-o", "build", file], {
+              cwd: workCwd,
+              env,
+              timeout: 1800000,
+              signal,
+              started: (child) => {
+                lease.attach(child);
+                if (!scheduled) return;
+                scheduled.child = child;
+                schedule();
+              },
+              output: (chunk) => {
+                writing = writing.then(() => log.write(chunk)).then(() => undefined, () => undefined);
+              },
+            });
+          } catch (error) {
+            failure = error as Error;
+          } finally {
+            if (scheduled) { scheduled.child = undefined; scheduled.paused = false; scheduled.lease = undefined; schedule(); }
+            lease.detach();
+            await lease.release();
+            await writing;
+            await log.close();
+          }
+          if (failure instanceof Cancelled) return await abandon();
+        } else {
+          ran = now();
         }
-        if (failure instanceof Cancelled) return await abandon();
-        fresh = fs.existsSync(workPdf);
+        fresh = reuseOutputs ? true : fs.existsSync(workPdf);
         for (const output of await filesIn(workOut)) await clone(output, path.join(out, path.relative(workOut, output)));
         await fs.promises.writeFile(path.join(folder, "papilot-trace.tex"), OUTLINE_TRACE + "\n");
         await Promise.all([path.join(out, job + ".synctex.gz"), path.join(out, job + ".papilot"), texLog].map((name) => relocate(name, work.folder, folder)));
@@ -1683,11 +1692,11 @@ export class Builder {
   /** Makes the working folder's copy of the sources that of `tree`, which
    *  `source` holds, replacing only the files that differ, so that PhiTeX
    *  reads only those again. What TeX wrote there stays. */
-  private async syncPhitex(work: string, source: string, tree: string) {
+  private async syncPhitex(work: string, source: string, tree: string): Promise<boolean> {
     const state = path.join(work, "papilot.json"),
       copy = path.join(work, "src"),
       previous = readJson<{ tree?: unknown } | null>(state, null)?.tree;
-    if (previous === tree && fs.existsSync(copy)) return;
+    if (previous === tree && fs.existsSync(copy)) return false;
     await fs.promises.mkdir(work, { recursive: true });
     await writeJsonAsync(state, { tree: null });
     let synced = false;
@@ -1712,6 +1721,7 @@ export class Builder {
       if (!cloned) await fs.promises.cp(source, copy, { recursive: true, verbatimSymlinks: true, force: true });
     }
     await writeJsonAsync(state, { tree });
+    return true;
   }
   // Removes builds unused for `maxAge` seconds, except those in `keep` and the
   // two newest of each set of targets, which the next build continues from.
