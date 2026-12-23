@@ -1,0 +1,703 @@
+{
+  "schema": 1,
+  "task": "REQ-1948639b / Yyu-ang/papilot#34 P0 (beta.yu.17 end-to-end latency baseline)",
+  "recordedAt": "2026-12-23T14:29:05.332Z",
+  "environment": {
+    "platform": "win32",
+    "arch": "x64",
+    "node": "v22.23.3",
+    "cpus": 16,
+    "totalMemMB": 32706,
+    "paper": "examples/papilot-paper",
+    "runs": 5,
+    "compiler": {
+      "kind": "stub",
+      "detail": "no latexmk on PATH; stand-in copies the example paper's preview PDF. TeX process spans are stand-in time, not real TeX."
+    },
+    "git": "9f88d335",
+    "instrumented": [
+      "builder.build",
+      "builder.buildSeed",
+      "builder.cached",
+      "builder.compileOnce",
+      "builder.completed",
+      "builder.resolve",
+      "manuscripts.snapshotPdf",
+      "manuscripts.state",
+      "publisher.compile",
+      "publisher.insertNow",
+      "publisher.join",
+      "publisher.pruneCache",
+      "publisher.publish",
+      "publisher.renderCached",
+      "publisher.renderComparison",
+      "publisher.renderRound",
+      "publisher.submit",
+      "publisher.work"
+    ],
+    "branch": "perf/e2e-tracing"
+  },
+  "baseline": {
+    "main": {
+      "commit": "9f88d335",
+      "edit": {
+        "cold": {
+          "wallMs": {
+            "n": 5,
+            "min": 4624.69,
+            "median": 4672.85,
+            "p95": 4890.5,
+            "max": 4890.5,
+            "mean": 4712.74
+          },
+          "cpuMs": {
+            "n": 5,
+            "min": 954,
+            "median": 985,
+            "p95": 1109,
+            "max": 1109,
+            "mean": 1025.2
+          },
+          "rssPeakMB": {
+            "n": 5,
+            "min": 90.2,
+            "median": 98.2,
+            "p95": 119.7,
+            "max": 119.7,
+            "mean": 102.08
+          },
+          "phaseTotals": {
+            "snapshotInsertMs": {
+              "n": 5,
+              "min": 1541.69,
+              "median": 1563.39,
+              "p95": 1627.22,
+              "max": 1627.22,
+              "mean": 1569.49
+            },
+            "compileMs": {
+              "n": 5,
+              "min": 684.15,
+              "median": 696.03,
+              "p95": 727.54,
+              "max": 727.54,
+              "mean": 698.75
+            },
+            "compileOnceMs": {
+              "n": 5,
+              "min": 547.16,
+              "median": 556.52,
+              "p95": 582.92,
+              "max": 582.92,
+              "mean": 559.27
+            },
+            "texProcessMs": {
+              "n": 5,
+              "min": 199.25,
+              "median": 202.62,
+              "p95": 208.68,
+              "max": 208.68,
+              "mean": 203.21
+            },
+            "renderCachedMs": {
+              "n": 5,
+              "min": 2539.95,
+              "median": 2561.92,
+              "p95": 2594.08,
+              "max": 2594.08,
+              "mean": 2568.66
+            },
+            "renderWorkerMs": {
+              "n": 5,
+              "min": 2525.08,
+              "median": 2546.71,
+              "p95": 2578.75,
+              "max": 2578.75,
+              "mean": 2553.4
+            },
+            "gitProcessMs": {
+              "n": 5,
+              "min": 2401.72,
+              "median": 2427.89,
+              "p95": 2429.32,
+              "max": 2429.32,
+              "mean": 2418.99
+            },
+            "queueWaitMs": {
+              "n": 5,
+              "min": 2.04,
+              "median": 2.22,
+              "p95": 2.84,
+              "max": 2.84,
+              "mean": 2.32
+            }
+          }
+        },
+        "warm": {
+          "wallMs": {
+            "n": 5,
+            "min": 5126.67,
+            "median": 5134.82,
+            "p95": 5156.31,
+            "max": 5156.31,
+            "mean": 5138.96
+          },
+          "cpuMs": {
+            "n": 5,
+            "min": 1015,
+            "median": 1094,
+            "p95": 1172,
+            "max": 1172,
+            "mean": 1103
+          },
+          "rssPeakMB": {
+            "n": 5,
+            "min": 94.2,
+            "median": 103.6,
+            "p95": 116.2,
+            "max": 116.2,
+            "mean": 104.44
+          },
+          "phaseTotals": {
+            "snapshotInsertMs": {
+              "n": 5,
+              "min": 2030.34,
+              "median": 2033.77,
+              "p95": 2044,
+              "max": 2044,
+              "mean": 2036.56
+            },
+            "compileMs": {
+              "n": 5,
+              "min": 528.5,
+              "median": 531.39,
+              "p95": 538.61,
+              "max": 538.61,
+              "mean": 532.18
+            },
+            "compileOnceMs": {
+              "n": 5,
+              "min": 395.67,
+              "median": 399.8,
+              "p95": 401.55,
+              "max": 401.55,
+              "mean": 399.15
+            },
+            "texProcessMs": {
+              "n": 5,
+              "min": 91.66,
+              "median": 94.25,
+              "p95": 97.25,
+              "max": 97.25,
+              "mean": 94.35
+            },
+            "renderCachedMs": {
+              "n": 5,
+              "min": 2550.83,
+              "median": 2552.48,
+              "p95": 2587.84,
+              "max": 2587.84,
+              "mean": 2560.13
+            },
+            "renderWorkerMs": {
+              "n": 5,
+              "min": 2534.58,
+              "median": 2537.63,
+              "p95": 2573.35,
+              "max": 2573.35,
+              "mean": 2544.68
+            },
+            "gitProcessMs": {
+              "n": 5,
+              "min": 2874.44,
+              "median": 2883.46,
+              "p95": 2907.25,
+              "max": 2907.25,
+              "mean": 2890.57
+            },
+            "queueWaitMs": {
+              "n": 5,
+              "min": 1.81,
+              "median": 1.86,
+              "p95": 1.91,
+              "max": 1.91,
+              "mean": 1.86
+            }
+          }
+        },
+        "repeat": {
+          "wallMs": {
+            "n": 5,
+            "min": 1055.68,
+            "median": 1058.17,
+            "p95": 1069.02,
+            "max": 1069.02,
+            "mean": 1061.09
+          },
+          "cpuMs": {
+            "n": 5,
+            "min": 313,
+            "median": 359,
+            "p95": 407,
+            "max": 407,
+            "mean": 353.2
+          },
+          "rssPeakMB": {
+            "n": 5,
+            "min": 87.2,
+            "median": 99.2,
+            "p95": 109.6,
+            "max": 109.6,
+            "mean": 99.22
+          },
+          "phaseTotals": {
+            "snapshotInsertMs": {
+              "n": 5,
+              "min": 1050.14,
+              "median": 1052.78,
+              "p95": 1063.52,
+              "max": 1063.52,
+              "mean": 1055.66
+            },
+            "compileMs": {
+              "n": 5,
+              "min": 0,
+              "median": 0,
+              "p95": 0,
+              "max": 0,
+              "mean": 0
+            },
+            "compileOnceMs": {
+              "n": 5,
+              "min": 0,
+              "median": 0,
+              "p95": 0,
+              "max": 0,
+              "mean": 0
+            },
+            "texProcessMs": {
+              "n": 5,
+              "min": 0,
+              "median": 0,
+              "p95": 0,
+              "max": 0,
+              "mean": 0
+            },
+            "renderCachedMs": {
+              "n": 5,
+              "min": 0,
+              "median": 0,
+              "p95": 0,
+              "max": 0,
+              "mean": 0
+            },
+            "renderWorkerMs": {
+              "n": 5,
+              "min": 0,
+              "median": 0,
+              "p95": 0,
+              "max": 0,
+              "mean": 0
+            },
+            "gitProcessMs": {
+              "n": 5,
+              "min": 1023.43,
+              "median": 1027.02,
+              "p95": 1036.71,
+              "max": 1036.71,
+              "mean": 1029.41
+            },
+            "queueWaitMs": {
+              "n": 5,
+              "min": 1.45,
+              "median": 1.52,
+              "p95": 1.76,
+              "max": 1.76,
+              "mean": 1.55
+            }
+          }
+        }
+      },
+      "http": {
+        "/api/info": {
+          "ttfbMs": {
+            "n": 5,
+            "min": 1,
+            "median": 1.55,
+            "p95": 10.73,
+            "max": 10.73,
+            "mean": 3.23
+          },
+          "totalMs": {
+            "n": 5,
+            "min": 1.05,
+            "median": 1.63,
+            "p95": 11.1,
+            "max": 11.1,
+            "mean": 3.37
+          },
+          "bytes": {
+            "n": 5,
+            "min": 262,
+            "median": 262,
+            "p95": 262,
+            "max": 262,
+            "mean": 262
+          }
+        },
+        "/api/tasks/:name/state": {
+          "ttfbMs": {
+            "n": 5,
+            "min": 1.3,
+            "median": 1.58,
+            "p95": 6.53,
+            "max": 6.53,
+            "mean": 2.48
+          },
+          "totalMs": {
+            "n": 5,
+            "min": 1.35,
+            "median": 1.65,
+            "p95": 6.62,
+            "max": 6.62,
+            "mean": 2.55
+          },
+          "bytes": {
+            "n": 5,
+            "min": 579,
+            "median": 579,
+            "p95": 579,
+            "max": 579,
+            "mean": 579
+          }
+        },
+        "/api/tasks/:name/rounds/1": {
+          "ttfbMs": {
+            "n": 5,
+            "min": 55.33,
+            "median": 55.54,
+            "p95": 57.82,
+            "max": 57.82,
+            "mean": 56.26
+          },
+          "totalMs": {
+            "n": 5,
+            "min": 55.39,
+            "median": 55.61,
+            "p95": 57.9,
+            "max": 57.9,
+            "mean": 56.33
+          },
+          "bytes": {
+            "n": 5,
+            "min": 3153,
+            "median": 3153,
+            "p95": 3153,
+            "max": 3153,
+            "mean": 3153
+          }
+        },
+        "/": {
+          "ttfbMs": {
+            "n": 5,
+            "min": 1.01,
+            "median": 1.13,
+            "p95": 4.63,
+            "max": 4.63,
+            "mean": 1.84
+          },
+          "totalMs": {
+            "n": 5,
+            "min": 1.06,
+            "median": 1.19,
+            "p95": 4.7,
+            "max": 4.7,
+            "mean": 1.9
+          },
+          "bytes": {
+            "n": 5,
+            "min": 726,
+            "median": 726,
+            "p95": 726,
+            "max": 726,
+            "mean": 726
+          }
+        }
+      },
+      "browser": {
+        "summary": {
+          "reviewReadyMs": {
+            "n": 5,
+            "min": 219,
+            "median": 219,
+            "p95": 269,
+            "max": 269,
+            "mean": 236.4
+          },
+          "visualReadyMs": {
+            "n": 5,
+            "min": 220,
+            "median": 220,
+            "p95": 270,
+            "max": 270,
+            "mean": 237.6
+          },
+          "interactiveMs": {
+            "n": 5,
+            "min": 237,
+            "median": 239,
+            "p95": 271,
+            "max": 271,
+            "mean": 250.4
+          },
+          "requests": {
+            "n": 5,
+            "min": 7,
+            "median": 7,
+            "p95": 7,
+            "max": 7,
+            "mean": 7
+          },
+          "jsHeapMB": {
+            "n": 5,
+            "min": 4.79,
+            "median": 4.81,
+            "p95": 4.82,
+            "max": 4.82,
+            "mean": 4.8
+          },
+          "taskDurationS": {
+            "n": 5,
+            "min": 0.12,
+            "median": 0.12,
+            "p95": 0.12,
+            "max": 0.12,
+            "mean": 0.12
+          },
+          "scriptDurationS": {
+            "n": 5,
+            "min": 0.06,
+            "median": 0.06,
+            "p95": 0.06,
+            "max": 0.06,
+            "mean": 0.06
+          },
+          "layoutDurationS": {
+            "n": 5,
+            "min": 0.01,
+            "median": 0.01,
+            "p95": 0.02,
+            "max": 0.02,
+            "mean": 0.02
+          },
+          "recalcStyleDurationS": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          }
+        },
+        "pdfjs": {
+          "parseMs": {
+            "n": 5,
+            "min": 77.1,
+            "median": 77.4,
+            "p95": 80,
+            "max": 80,
+            "mean": 78.06
+          },
+          "drawMs": {
+            "n": 5,
+            "min": 48.1,
+            "median": 53.6,
+            "p95": 55.4,
+            "max": 55.4,
+            "mean": 52.72
+          },
+          "textMs": {
+            "n": 5,
+            "min": 15.7,
+            "median": 15.9,
+            "p95": 16.4,
+            "max": 16.4,
+            "mean": 15.92
+          },
+          "readyMs": {
+            "n": 5,
+            "min": 169.8,
+            "median": 171.7,
+            "p95": 174.1,
+            "max": 174.1,
+            "mean": 171.72
+          }
+        }
+      },
+      "mcp": {
+        "local": {
+          "totalMs": {
+            "n": 10,
+            "min": 5,
+            "median": 5.69,
+            "p95": 102.45,
+            "max": 102.45,
+            "mean": 15.34
+          },
+          "firstCallMs": 102.45,
+          "steadyTotalMs": {
+            "n": 9,
+            "min": 5,
+            "median": 5.69,
+            "p95": 6.7,
+            "max": 6.7,
+            "mean": 5.66
+          },
+          "serverToolMs": {
+            "n": 10,
+            "min": 3.24,
+            "median": 3.4,
+            "p95": 66.6,
+            "max": 66.6,
+            "mean": 9.74
+          },
+          "steadyServerToolMs": {
+            "n": 9,
+            "min": 3.24,
+            "median": 3.4,
+            "p95": 3.71,
+            "max": 3.71,
+            "mean": 3.42
+          },
+          "mcpOverheadMs": {
+            "n": 10,
+            "min": 1.74,
+            "median": 2.15,
+            "p95": 35.85,
+            "max": 35.85,
+            "mean": 5.6
+          },
+          "steadyOverheadMs": {
+            "n": 9,
+            "min": 1.74,
+            "median": 2.15,
+            "p95": 2.99,
+            "max": 2.99,
+            "mean": 2.24
+          }
+        },
+        "remote": {
+          "available": false,
+          "reason": "remote MCP service (src/server/remote-mcp.ts) is not present on this base (beta.yu.17 feature)"
+        }
+      }
+    },
+    "betaYu17": {
+      "commit": "3ff84cdb",
+      "branch": "perf/mcp-asset-transport",
+      "mcp": {
+        "local": {
+          "totalMs": {
+            "n": 10,
+            "min": 4.76,
+            "median": 5.6,
+            "p95": 194.72,
+            "max": 194.72,
+            "mean": 24.7
+          },
+          "firstCallMs": 194.72,
+          "steadyTotalMs": {
+            "n": 9,
+            "min": 4.76,
+            "median": 5.6,
+            "p95": 7.55,
+            "max": 7.55,
+            "mean": 5.8
+          },
+          "serverToolMs": {
+            "n": 10,
+            "min": 2.99,
+            "median": 3.51,
+            "p95": 156.08,
+            "max": 156.08,
+            "mean": 18.7
+          },
+          "steadyServerToolMs": {
+            "n": 9,
+            "min": 2.99,
+            "median": 3.51,
+            "p95": 4.02,
+            "max": 4.02,
+            "mean": 3.43
+          },
+          "mcpOverheadMs": {
+            "n": 10,
+            "min": 1.77,
+            "median": 2.24,
+            "p95": 38.64,
+            "max": 38.64,
+            "mean": 6
+          },
+          "steadyOverheadMs": {
+            "n": 9,
+            "min": 1.77,
+            "median": 2.24,
+            "p95": 3.53,
+            "max": 3.53,
+            "mean": 2.37
+          }
+        },
+        "remote": {
+          "available": true,
+          "transport": "loopback HTTP POST /mcp JSON-RPC -> RemoteMcpService.handle (per-call handler time reported separately)",
+          "tool": "annotations_list",
+          "toolsCount": 28,
+          "iterations": 10,
+          "summary": {
+            "httpMs": {
+              "n": 10,
+              "min": 0.97,
+              "median": 1.39,
+              "p95": 17.4,
+              "max": 17.4,
+              "mean": 3.19
+            },
+            "firstCallMs": 17.4,
+            "steadyHttpMs": {
+              "n": 9,
+              "min": 0.97,
+              "median": 1.39,
+              "p95": 3.03,
+              "max": 3.03,
+              "mean": 1.61
+            },
+            "handlerMs": {
+              "n": 10,
+              "min": 0.09,
+              "median": 0.09,
+              "p95": 0.64,
+              "max": 0.64,
+              "mean": 0.16
+            },
+            "steadyHandlerMs": {
+              "n": 9,
+              "min": 0.09,
+              "median": 0.09,
+              "p95": 0.24,
+              "max": 0.24,
+              "mean": 0.11
+            }
+          }
+        }
+      }
+    }
+  },
+  "notes": [
+    "Each scenario ran 5 times on the same real paper (examples/papilot-paper); MCP called annotations_list 10 times.",
+    "Spans use node:perf_hooks performance.now() and browser Performance API/CDP; nested spans overlap and are not summed across parallel phases.",
+    "Model thinking time is excluded: edits are applied directly to the task worktree and MCP spans cover transport plus tool execution.",
+    "No TeX distribution was installed on the measuring host, so builds used the stand-in compiler that copies the example paper preview PDF; TeX process spans are stand-in time, not real TeX typesetting time.",
+    "Remote MCP exists on beta.yu.17 but not on main (9f88d335); remote numbers were recorded on the beta code base over loopback HTTP.",
+    "No paper text, tokens or private paths are recorded."
+  ]
+}
