@@ -6,6 +6,8 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { HtmlReading, assetFile, normalizeCjkFontOptions, resolveConverter, rewriteCssUrls, sanitizeHtml, sourceFingerprint } from '../src/server/html-reading.ts';
+import Fastify from 'fastify';
+import { guard } from '../src/server/access.ts';
 import { buildHtmlSourceIndex, resolveAnnotationSource } from '../src/server/html-anchors.ts';
 
 // A stand-in for latexml-oxide: writes the same shape of output (HTML plus
@@ -885,4 +887,263 @@ test('a prewarm that is queued skips itself when its PDF build starts before its
   await until('the skipped prewarm to run once its build settles', () => runs() === 2);
   await until('the second conversion to finish', async () =>
     (await reading.state('paper-2', other, 'main.tex')).status === 'ready');
+});
+
+test('content cache invalidates on source edit, new include, different root, and deletion', async t => {
+  const { base, root, cacheRoot, script, reading } = fixture(t);
+  const altRoot = path.join(base, 'alt-paper');
+  fs.mkdirSync(altRoot, { recursive: true });
+  const initialTex = [
+    '\\documentclass{article}',
+    '\\begin{document}',
+    '\\section{Introduction}',
+    '\\input{sections/missing_note}',
+    'Alpha paragraph long enough to anchor reliably against the source.',
+    '\\end{document}',
+  ].join('\n');
+  fs.writeFileSync(path.join(root, 'main.tex'), initialTex);
+  fs.writeFileSync(path.join(altRoot, 'main.tex'), [
+    '\\documentclass{article}',
+    '\\begin{document}',
+    '\\section{Other}',
+    'Completely unrelated sentence so alt root anchors differ.',
+    '\\end{document}',
+  ].join('\n'));
+  fs.writeFileSync(script, `
+import fs from 'node:fs';
+import path from 'node:path';
+const dest = process.argv[3].replace(/^--dest=/, '');
+fs.mkdirSync(path.dirname(dest), { recursive: true });
+fs.writeFileSync(dest, '<html><body><h2><span class="ltx_tag">1 </span>Introduction</h2>' +
+  '<p class="ltx_p">Alpha paragraph long enough to anchor reliably against the source.</p>' +
+  '<p class="ltx_p">Beta included sentence long enough to anchor after creation.</p></body></html>');
+`);
+  const ready = await untilState(reading, root, 'main.tex', 'ready');
+  const first = await reading.content('paper-1', ready.key!, root);
+  assert.equal(first?.anchored, true);
+  assert.ok(first!.html.includes('data-papilot-file="main.tex" data-papilot-lines="5-5"'));
+
+  // Same projectId + key + root is served from cache.
+  const cached = await reading.content('paper-1', ready.key!, root);
+  assert.equal(cached, first, 'unchanged call returns the cached object');
+
+  // Different root for the same projectId + key must NOT reuse anchors from root.
+  const alt = await reading.content('paper-1', ready.key!, altRoot);
+  assert.equal(alt?.anchored, false, 'different root does not reuse cached anchors from the first root');
+
+  // Editing main.tex under the same build key invalidates cached anchors immediately.
+  fs.writeFileSync(path.join(root, 'main.tex'), [
+    '\\documentclass{article}',
+    '\\begin{document}',
+    '\\section{Introduction}',
+    '\\input{sections/missing_note}',
+    '% shifted line 1',
+    '% shifted line 2',
+    'Alpha paragraph long enough to anchor reliably against the source.',
+    '\\end{document}',
+  ].join('\n'));
+  const afterEdit = await reading.content('paper-1', ready.key!, root);
+  assert.equal(afterEdit?.anchored, true);
+  assert.ok(afterEdit!.html.includes('data-papilot-file="main.tex" data-papilot-lines="7-7"'),
+    'source edit invalidates cached anchors even under the same key');
+
+  // Creating a previously missing \\input file invalidates cached anchors immediately.
+  fs.mkdirSync(path.join(root, 'sections'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'sections', 'missing_note.tex'),
+    'Beta included sentence long enough to anchor after creation.\n');
+  const afterInclude = await reading.content('paper-1', ready.key!, root);
+  assert.equal(afterInclude?.anchored, true);
+  assert.ok(afterInclude!.html.includes('data-papilot-file="sections/missing_note.tex"'),
+    'newly created include file invalidates cached anchors');
+
+  // Deleting the conversion directory on disk must return null instead of a stale cache hit.
+  for (const name of fs.readdirSync(cacheRoot)) {
+    fs.rmSync(path.join(cacheRoot, name), { recursive: true, force: true });
+  }
+  assert.equal(await reading.content('paper-1', ready.key!, root), null,
+    'deleted build returns null even if previously cached');
+});
+
+test('transient anchoring failures never poison the content cache', async t => {
+  const { root, cacheRoot, script, reading } = fixture(t);
+  fs.writeFileSync(path.join(root, 'main.tex'), [
+    '\\documentclass{article}',
+    '\\begin{document}',
+    '\\section{Overview}',
+    'A paragraph long enough to anchor reliably once the error clears.',
+    '\\end{document}',
+  ].join('\n'));
+  fs.writeFileSync(script, `
+import fs from 'node:fs';
+import path from 'node:path';
+const dest = process.argv[3].replace(/^--dest=/, '');
+fs.mkdirSync(path.dirname(dest), { recursive: true });
+fs.writeFileSync(dest, '<html><body><h2>Overview</h2>' +
+  '<p class="ltx_p">A paragraph long enough to anchor reliably once the error clears.</p></body></html>');
+`);
+  const ready = await untilState(reading, root, 'main.tex', 'ready');
+  const projectFolder = path.join(cacheRoot, fs.readdirSync(cacheRoot)[0]);
+  const metaPath = path.join(projectFolder, ready.key!, 'meta.json');
+  const originalMeta = fs.readFileSync(metaPath, 'utf8');
+
+  // Simulate a transient meta.json corruption/read failure.
+  fs.writeFileSync(metaPath, '{not json');
+  const failed = await reading.content('paper-1', ready.key!, root);
+  assert.equal(failed?.anchored, false, 'failed anchoring still serves readable HTML');
+  assert.ok(failed?.html.includes('Overview'));
+
+  // Once meta.json recovers, the next call must retry anchoring and succeed.
+  fs.writeFileSync(metaPath, originalMeta);
+  const recovered = await reading.content('paper-1', ready.key!, root);
+  assert.equal(recovered?.anchored, true, 'transient anchoring failure was not cached');
+  assert.ok(recovered!.html.includes('data-papilot-file="main.tex"'));
+
+  // Unanchored content returned with a root (e.g. temporarily missing root tex) must not stick either.
+  const texPath = path.join(root, 'main.tex');
+  const originalTex = fs.readFileSync(texPath, 'utf8');
+  const key2 = 'a'.repeat(32);
+  const dir2 = path.join(projectFolder, key2);
+  fs.mkdirSync(dir2, { recursive: true });
+  fs.writeFileSync(path.join(dir2, 'index.html'), '<html><body><p class="ltx_p">A paragraph long enough to anchor reliably once the error clears.</p></body></html>');
+  fs.writeFileSync(path.join(dir2, 'meta.json'), JSON.stringify({ key: key2, projectId: 'paper-1', document: 'main.tex', builtAt: Date.now() }));
+  fs.unlinkSync(texPath);
+  const missingSource = await reading.content('paper-1', key2, root);
+  assert.equal(missingSource?.anchored, false);
+  fs.writeFileSync(texPath, originalTex);
+  const restored = await reading.content('paper-1', key2, root);
+  assert.equal(restored?.anchored, true, 'missing source did not poison the cache');
+});
+
+test('content cache isolates projects without delimiter collisions and forgetProject clears state', async t => {
+  const { root, script, reading } = fixture(t);
+  fs.writeFileSync(path.join(root, 'main.tex'), [
+    '\\documentclass{article}',
+    '\\begin{document}',
+    'Isolation paragraph long enough to anchor for project isolation.',
+    '\\end{document}',
+  ].join('\n'));
+  fs.writeFileSync(script, `
+import fs from 'node:fs';
+import path from 'node:path';
+const dest = process.argv[3].replace(/^--dest=/, '');
+fs.mkdirSync(path.dirname(dest), { recursive: true });
+fs.writeFileSync(dest, '<html><body><p class="ltx_p">Isolation paragraph long enough to anchor for project isolation.</p></body></html>');
+`);
+  const idA = 'a:b';
+  const idB = 'a';
+  const deadline = Date.now() + 10_000;
+  let stateA;
+  for (;;) {
+    stateA = await reading.state(idA, root, 'main.tex');
+    if (stateA.status === 'ready') break;
+    assert.ok(Date.now() < deadline);
+    await new Promise(resolve => setTimeout(resolve, 40));
+  }
+  const servedA = await reading.content(idA, stateA.key!, root);
+  assert.equal(servedA?.anchored, true);
+  assert.equal(await reading.content(idB, stateA.key!, root), null,
+    'project with colliding colon prefix cannot read another project cache entry');
+  assert.equal(await reading.content('a:b:' + stateA.key!, '0'.repeat(32), root), null);
+
+  // Calling forgetProject evicts in-memory cache so the next read recomputes (returns a new object).
+  reading.forgetProject(idA);
+  const afterForget = await reading.content(idA, stateA.key!, root);
+  assert.equal(afterForget?.anchored, true);
+  assert.notEqual(afterForget, servedA, 'forgetProject evicted the cached entry');
+
+  // Calling forgetProject while a slow conversion is in flight prevents resurrecting failures/cache.
+  const slowEnv = { ...process.env, FAKE_DELAY_MS: '150' };
+  const slow = new HtmlReading({
+    cacheRoot: path.join(path.dirname(root), 'slow-cache'),
+    env: slowEnv,
+    converter: { command: process.execPath, args: [script] },
+    prewarmDelayMs: 0,
+    prewarmIntervalMs: 60_000,
+  });
+  const s1 = await slow.state('drop-me', root, 'main.tex');
+  assert.equal(s1.status, 'building');
+  slow.prewarm('drop-me', root, 'main.tex');
+  slow.forgetProject('drop-me');
+  await new Promise(resolve => setTimeout(resolve, 250));
+  assert.equal((slow as unknown as { contentCache: Map<string, unknown> }).contentCache.size, 0);
+  assert.equal((slow as unknown as { failures: Map<string, unknown> }).failures.size, 0);
+  assert.equal((slow as unknown as { prewarmChecks: Map<string, unknown> }).prewarmChecks.size, 0);
+  assert.equal((slow as unknown as { prewarmQueue: unknown[] }).prewarmQueue.length, 0);
+});
+
+test('HTML content route enforces authorization and project isolation on warm cache hits', async t => {
+  const { root, script, reading } = fixture(t);
+  fs.writeFileSync(path.join(root, 'main.tex'), [
+    '\\documentclass{article}',
+    '\\begin{document}',
+    'Authorized paragraph long enough to anchor on warm cache hit.',
+    '\\end{document}',
+  ].join('\n'));
+  fs.writeFileSync(script, `
+import fs from 'node:fs';
+import path from 'node:path';
+const dest = process.argv[3].replace(/^--dest=/, '');
+fs.mkdirSync(path.dirname(dest), { recursive: true });
+fs.writeFileSync(dest, '<html><body><p class="ltx_p">Authorized paragraph long enough to anchor on warm cache hit.</p></body></html>');
+`);
+  const ready = await untilState(reading, root, 'main.tex', 'ready');
+  // Warm the in-memory cache first.
+  const warm = await reading.content('paper-1', ready.key!, root);
+  assert.equal(warm?.anchored, true);
+
+  let authenticated = true;
+  const projects = new Map([['paper-1', { id: 'paper-1', path: root }], ['paper-2', { id: 'paper-2', path: root }]]);
+  const app = Fastify();
+  t.after(() => app.close());
+  guard(app, {
+    listener: { kind: 'local', port: 7274, publicOrigin: '', owner: '' },
+    csrf: 'test-csrf',
+    connect: {
+      tunnelHostname: () => 'connect.example.test',
+      identity: { environmentId: 'env-local' },
+      authenticateRequest: () => authenticated ? { kind: 'cookie', id: 'sess-1' } : null,
+    } as never,
+  });
+  app.get<{ Params: { id: string }; Querystring: { key?: string } }>('/api/projects/:id/manuscript/html/content', async (request, reply) => {
+    const current = projects.get(request.params.id);
+    if (!current) return reply.code(404).send({ error: 'Not found' });
+    const served = await reading.content(current.id, String(request.query.key || ''), current.path);
+    if (!served) return reply.code(404).send({ error: 'Unavailable' });
+    return reply.type('text/html; charset=utf-8')
+      .header('X-Papilot-Anchors', served.anchored ? '1' : '0')
+      .header('Cache-Control', served.anchored ? 'private, max-age=31536000, immutable' : 'private, no-store')
+      .send(served.html);
+  });
+
+  const tunnelHeaders = {
+    host: 'connect.example.test',
+    'x-forwarded-host': 'connect.example.test',
+    'x-forwarded-proto': 'https',
+    'cf-connecting-ip': '203.0.113.1',
+  };
+  const okRes = await app.inject({
+    method: 'GET',
+    url: `/api/projects/paper-1/manuscript/html/content?key=${ready.key}`,
+    headers: tunnelHeaders,
+  });
+  assert.equal(okRes.statusCode, 200);
+  assert.equal(okRes.headers['x-papilot-anchors'], '1');
+  assert.equal(okRes.headers['cache-control'], 'private, max-age=31536000, immutable');
+
+  // Wrong project cannot read paper-1's warm cached key.
+  const wrongProject = await app.inject({
+    method: 'GET',
+    url: `/api/projects/paper-2/manuscript/html/content?key=${ready.key}`,
+    headers: tunnelHeaders,
+  });
+  assert.equal(wrongProject.statusCode, 404);
+
+  // Revoked session is rejected even when the entry is hot in contentCache.
+  authenticated = false;
+  const revoked = await app.inject({
+    method: 'GET',
+    url: `/api/projects/paper-1/manuscript/html/content?key=${ready.key}`,
+    headers: tunnelHeaders,
+  });
+  assert.equal(revoked.statusCode, 401);
 });

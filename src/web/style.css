@@ -1204,6 +1204,8 @@ button.collab-note-pill.is-linked:focus-visible{outline:2px solid var(--accent);
 
 /* Manuscript preview, new tasks, notes and Git status */
 .manuscript-pages{position:relative;min-width:0;min-height:0;overflow:hidden;background:var(--canvas);display:flex;flex-direction:column}
+.manuscript-view{position:absolute;inset:0;display:flex;flex-direction:column;min-width:0;min-height:0}
+.manuscript-view[data-active="false"]{visibility:hidden;pointer-events:none}
 .manuscript-note{position:sticky;top:0;z-index:1;margin:0;padding:8px 12px;background:var(--bg);border-bottom:1px solid var(--line);font-size:12px;color:var(--text-2)}
 .manuscript-note.error{color:var(--text);background:var(--bg);border-bottom-color:var(--line)}
 .manuscript-note.error strong{color:var(--red)}
@@ -1266,6 +1268,7 @@ button.collab-note-pill.is-linked:focus-visible{outline:2px solid var(--accent);
 .pdf-compilation-problems>pre{max-height:min(160px,25vh);overflow:auto;margin:0;padding:0 14px 10px;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 var(--mono);color:var(--text)}
 .pdf-compilation-problems>pre:focus-visible{outline-offset:-3px}
 .pdf-toolbar{display:flex;align-items:center;gap:4px;height:var(--toolbar-height);padding:0 8px;border-bottom:1px solid var(--line);background:var(--bg);flex-shrink:0}
+.pdf-toolbar-stub{height:var(--toolbar-height);min-height:var(--toolbar-height);border-bottom:1px solid var(--line);background:var(--bg);flex-shrink:0}
 .pdf-toolbar:not(.review-host-bar):has(.pdf-contents-trigger){height:auto;min-height:var(--toolbar-height);flex-wrap:wrap;padding-block:4px}
 .pdf-toolbar-spacer{flex:1;min-width:0}
 .pdf-pager,.pdf-zoom{display:flex;align-items:center;gap:2px;flex-shrink:0}
@@ -1716,6 +1719,7 @@ progress.pdf-preparing::-moz-progress-bar{background:none}
   .pdf-contents-menu>button{min-height:46px;font-size:15px}
   .manuscript-pages{flex:1;display:flex;flex-direction:column}
   .pdf-toolbar{height:42px;min-height:42px;gap:3px;padding:0 6px;background:var(--bg);border-bottom:.5px solid color-mix(in srgb,var(--line-strong) 72%,transparent)}
+  .pdf-toolbar-stub{height:42px;min-height:42px;border-bottom:.5px solid color-mix(in srgb,var(--line-strong) 72%,transparent)}
   .review-host-bar.pdf-toolbar{height:auto;min-height:42px;gap:0;padding:0;background:transparent;border-bottom:0;pointer-events:none}
   .review-host-bar.pdf-toolbar .review-lead{min-height:42px;padding-left:6px}
   .review-host-bar.pdf-toolbar .review-tools{min-height:42px;padding-left:8px}

@@ -1633,6 +1633,7 @@ export async function buildApp(options: AppOptions) {
     if (previousPath) cancelProjectSpeculations(app, previousPath);
     manuscripts.forgetProject(id);
     changes.forgetProject(id);
+    htmlReading.forgetProject(id);
     documentSync.unwatch(id);
   };
   app.post<{ Params: { id: string } }>('/api/projects/:id/path', async request => {

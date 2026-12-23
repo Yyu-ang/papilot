@@ -995,6 +995,7 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
   const [readingNotes, setReadingNotes] = useState(false);
   const [htmlLocate, setHtmlLocate] = useState<{ id: string; at: number } | null>(null);
   const htmlView = useRef<HtmlReadingHandle>(null);
+  const seenViews = useRef<{ pdf?: boolean; html?: boolean; changes?: boolean }>({});
   useEffect(() => { if (notesRequest) { showMode('pdf'); setReadingNotes(true); } }, [notesRequest]);
   const returnedHandled = useRef('');
   useEffect(() => {
@@ -1111,9 +1112,17 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
     showPanel('task', true);
   }
   const readingNotesPanel = readingNotes && <><div aria-hidden="true" className="pdf-reading-notes-scrim" onClick={() => void closeReadingNotes()}/><aside className="pdf-reading-notes" style={libraryPlace()} aria-label={t('PDF note library')}><NotesPanel key={project.id + ':' + (manuscriptDocument(data) || '')} controller={notesPanel} notes={notes} sections={data?.noteSections} pageLayouts={data?.notePageLayouts} currentKey={build?.key} active={active} actions={actions} importNotes={!markdownDoc && build?.key ? importNotes : undefined} onShow={show} showable={note => note.key === build?.key || Boolean(latexDoc && note.source)} onAdded={() => void reviewAddedNotes()} onClose={() => void closeReadingNotes()}/></aside></>;
+  const htmlAvailable = (mode === 'html' || mode === 'html-changes') && latexDoc;
+  const activeView = htmlAvailable ? 'html' : mode === 'changes' ? 'changes' : 'pdf';
+  seenViews.current[activeView] = true;
+  const htmlViewActive = activeView === 'html', changesActive = activeView === 'changes', pdfActive = activeView === 'pdf';
+  const viewLabel = htmlViewActive ? (mode === 'html-changes' ? t('HTML comparison') : t('HTML reading view')) : changesActive ? t('Uncommitted changes in the PDF') : markdownDoc ? t('Document') : t('PDF preview');
   return <>
-    {(mode === 'html' || mode === 'html-changes') && latexDoc ? <section ref={pages} className="manuscript-pages" aria-label={mode === 'html-changes' ? t('HTML comparison') : t('HTML reading view')}>
-      <HtmlReading ref={htmlView} compare={mode === 'html-changes'} projectId={project.id} place={place} buildKey={build?.key} lead={switcher} tools={pdfTools} onBackToPdf={() => setMode('pdf')}
+    <section ref={pages} className="manuscript-pages" aria-label={viewLabel}
+      data-undo-scope={pdfActive ? 'manuscript' : undefined} data-undo-project={pdfActive ? project.id : undefined}
+      aria-busy={pdfActive ? !build || build.status === 'building' : undefined}>
+      {latexDoc && seenViews.current.html && <div className="manuscript-view" data-active={htmlViewActive ? 'true' : 'false'} aria-hidden={!htmlViewActive || undefined} inert={!htmlViewActive}>
+        <HtmlReading ref={htmlView} compare={mode === 'html-changes'} projectId={project.id} place={place} buildKey={build?.key} lead={htmlViewActive ? switcher : null} tools={htmlViewActive ? pdfTools : null} parked={!htmlViewActive} onBackToPdf={() => setMode('pdf')}
         notes={notes} active={active} locate={htmlLocate}
         onSelectNote={note => { void closeReadingNotes().then(ok => { if (ok) setActive(note.id); }); }}
         onDeselect={() => setActive('')}
@@ -1147,39 +1156,42 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
         onOpenChanges={() => setMode('changes')}
         onEditing={actions.onEditing}
         load={retry => api<HtmlReadingState>(`/projects/${project.id}/manuscript/html?${new URLSearchParams({ ...(rootDocument ? { document: rootDocument } : {}), ...(retry ? { retry: '1' } : {}) })}`)}/>
-      {readingNotesPanel}
-    </section> : mode === 'changes' ? <section className="manuscript-pages" aria-label={t('Uncommitted changes in the PDF')}>
-      <ReviewFrame key={'changes:' + project.id} changesOf={project.id} lead={switcher} tools={<>{commitButton(false)}{pageTools}</>} completion={commitButton(true)} onDecided={reloadGit}
+      </div>}
+      {seenViews.current.changes && <div className="manuscript-view" data-active={changesActive ? 'true' : 'false'} aria-hidden={!changesActive || undefined} inert={!changesActive}>
+        <ReviewFrame key={'changes:' + project.id} changesOf={project.id} suspended={!changesActive} lead={changesActive ? switcher : null} tools={changesActive ? <>{commitButton(false)}{pageTools}</> : null} completion={commitButton(true)} onDecided={reloadGit}
         sources={review} onOpenSource={request => { source.reveal(request.file, request.lines, request.marks); showPanel('source'); return true; }}
         onCurrentChange={change => { if (!phone()) void source.follow(change, () => showPanel('source')); }}/>
-    </section> : <section ref={pages} className="manuscript-pages" data-undo-scope="manuscript" data-undo-project={project.id} aria-label={markdownDoc ? t('Document') : t('PDF preview')} aria-busy={!build || build.status === 'building'}>
-      {!build?.key && <div className="pdf-toolbar manuscript-lead" role="toolbar" aria-label={markdownDoc ? t('Document controls') : t('PDF controls')}>{switcher}<div className="pdf-toolbar-spacer"/>{pdfTools}</div>}
-      {error && <div className="manuscript-note error" role="alert">{error}</div>}
-      {build?.status === 'failed' && (markdownDoc
-        ? <div className="manuscript-note error" role="alert"><pre>{build.error}</pre></div>
-        : build.key
-          // The previous PDF stays readable; the details wait in the problem list.
-          ? <div className="manuscript-note error brief" role="alert"><span>{t('The latest changes did not compile. This is the last PDF that did.')}</span><button type="button" className="note-link" onClick={() => problems.current?.open()}>{t('Show problems')}</button></div>
-          : <div className="manuscript-note error" role="alert"><strong>{t('The document did not compile.')}</strong><pre>{build.error}</pre></div>)}
-      {build?.key && build.document && isMarkdown(build.document) ? <DocumentView key={place} ref={docView} projectId={project.id} buildKey={build.key} liveText={source.draft?.file === build.document ? source.draft.text : null} sourceOpen={source.editing} lead={navigation} tools={<>{tools}{notesButton}{share}{panelControls}</>}
-          load={key => api<{ text: string }>(`/projects/${project.id}/manuscript/markdown?key=${encodeURIComponent(key)}`)}
-          notes={numbered} inFlightMarks={data?.inFlightMarks} active={active} group={actions.group} onGroupChange={actions.setGroup} revealNote={returnedPlace} onNoteShown={onPlaceShown}
-          onSelect={async note => { if (await closeReadingNotes()) setActive(note.id); }}
-          onDeselect={() => setActive('')}
-          onCreate={draft => actions.add(0, [0, 0, 1, 0.001], [], draft.quote, draft.comment, draft.group, { key: draft.buildKey, lines: draft.lines, kind: draft.kind, stamp: draft.stamp, quote: draft.quoteInTask, reveal: draft.reveal })}
-          noteActions={pdfNoteActions(actions)}
-          history={actions.history} onOpenTask={onOpenTask}
-          onSource={isPhone ? undefined : lines => { showPanel('source'); source.reveal(build.document!, lines, []); }}/>
-        : build?.key ? <ErrorBoundary compact><Suspense fallback={<div className="review-loading"><p role="status">{t('Opening the PDF…')}</p></div>}><PdfView key={place} ref={pdf} place={place} pdfKey={build.key} url={typstLiveUrl ?? pdfAsset(`/api/projects/${project.id}/manuscript.pdf?key=${build.key}`)} words={typstLiveUrl ? undefined : wordAsset(`/api/projects/${project.id}/manuscript/words?key=${build.key}`)} keyedNotes revealNote={returnedPlace} onNoteShown={onPlaceShown} notes={numbered} active={active} region={region} setRegion={setRegion} group={actions.group} onGroupChange={actions.setGroup} markingDisabled={actions.sending}
-          inFlightMarks={data?.inFlightMarks} onOpenTask={onOpenTask} margin={evidence.length && evidenceActions ? page => <PaperEvidence marks={evidence.filter(mark => mark.page === page)} actions={evidenceActions} focus={shownEvidence}/> : undefined}
-          anchorApi={(action, body) => api(`/projects/${project.id}/manuscript/anchors${action === 'resolve' ? '/resolve' : ''}`, body)}
-          history={actions.history} noteActions={pdfNoteActions(actions)} onDeselect={() => setActive('')}
-          onCreate={actions.add} onSelect={async note => { if (await closeReadingNotes()) setActive(note.id); }} outline={outline} section={section} onOutline={setOutline} onSection={setSection} lead={switcher} tools={pdfTools}
-          onSource={async (target, key) => { if (!await closeReadingNotes()) return; setActive(''); showPanel('source'); void source.open(target, key); }} passage={source.passage}/></Suspense></ErrorBoundary>
-        : !error && build?.status !== 'failed' && <div className="review-placeholder"><div className="placeholder-icon"><span className="spinner large"/></div><h2>{markdownDoc ? t('Loading…') : t('Compiling the PDF…')}</h2></div>}
-      {returnedPlace && active === returnedPlace && notes.some(note => note.id === returnedPlace && note.key !== build?.key) && <div className="manuscript-note" role="status"><NotePlacementWarning/></div>}
-      {readingNotesPanel}
-    </section>}
+      </div>}
+      {seenViews.current.pdf && <div className="manuscript-view" data-active={pdfActive ? 'true' : 'false'} aria-hidden={!pdfActive || undefined} inert={!pdfActive}>
+        
+              {pdfActive && !build?.key && <div className="pdf-toolbar manuscript-lead" role="toolbar" aria-label={markdownDoc ? t('Document controls') : t('PDF controls')}>{switcher}<div className="pdf-toolbar-spacer"/>{pdfTools}</div>}
+              {error && <div className="manuscript-note error" role="alert">{error}</div>}
+              {build?.status === 'failed' && (markdownDoc
+                ? <div className="manuscript-note error" role="alert"><pre>{build.error}</pre></div>
+                : build.key
+                  // The previous PDF stays readable; the details wait in the problem list.
+                  ? <div className="manuscript-note error brief" role="alert"><span>{t('The latest changes did not compile. This is the last PDF that did.')}</span><button type="button" className="note-link" onClick={() => problems.current?.open()}>{t('Show problems')}</button></div>
+                  : <div className="manuscript-note error" role="alert"><strong>{t('The document did not compile.')}</strong><pre>{build.error}</pre></div>)}
+              {build?.key && build.document && isMarkdown(build.document) ? <DocumentView key={place} ref={docView} projectId={project.id} buildKey={build.key} liveText={source.draft?.file === build.document ? source.draft.text : null} sourceOpen={source.editing} parked={!pdfActive} lead={pdfActive ? navigation : null} tools={pdfActive ? <>{tools}{notesButton}{share}{panelControls}</> : null}
+                  load={key => api<{ text: string }>(`/projects/${project.id}/manuscript/markdown?key=${encodeURIComponent(key)}`)}
+                  notes={numbered} inFlightMarks={data?.inFlightMarks} active={active} group={actions.group} onGroupChange={actions.setGroup} revealNote={returnedPlace} onNoteShown={onPlaceShown}
+                  onSelect={async note => { if (await closeReadingNotes()) setActive(note.id); }}
+                  onDeselect={() => setActive('')}
+                  onCreate={draft => actions.add(0, [0, 0, 1, 0.001], [], draft.quote, draft.comment, draft.group, { key: draft.buildKey, lines: draft.lines, kind: draft.kind, stamp: draft.stamp, quote: draft.quoteInTask, reveal: draft.reveal })}
+                  noteActions={pdfNoteActions(actions)}
+                  history={actions.history} onOpenTask={onOpenTask}
+                  onSource={isPhone ? undefined : lines => { showPanel('source'); source.reveal(build.document!, lines, []); }}/>
+                : build?.key ? <ErrorBoundary compact><Suspense fallback={<div className="review-loading"><p role="status">{t('Opening the PDF…')}</p></div>}><PdfView key={place} ref={pdf} place={place} pdfKey={build.key} url={typstLiveUrl ?? pdfAsset(`/api/projects/${project.id}/manuscript.pdf?key=${build.key}`)} words={typstLiveUrl ? undefined : wordAsset(`/api/projects/${project.id}/manuscript/words?key=${build.key}`)} keyedNotes revealNote={returnedPlace} onNoteShown={onPlaceShown} notes={numbered} active={active} region={region} setRegion={setRegion} group={actions.group} onGroupChange={actions.setGroup} markingDisabled={actions.sending}
+                  inFlightMarks={data?.inFlightMarks} onOpenTask={onOpenTask} margin={evidence.length && evidenceActions ? page => <PaperEvidence marks={evidence.filter(mark => mark.page === page)} actions={evidenceActions} focus={shownEvidence}/> : undefined}
+                  anchorApi={(action, body) => api(`/projects/${project.id}/manuscript/anchors${action === 'resolve' ? '/resolve' : ''}`, body)}
+                  history={actions.history} noteActions={pdfNoteActions(actions)} onDeselect={() => setActive('')}
+                  onCreate={actions.add} onSelect={async note => { if (await closeReadingNotes()) setActive(note.id); }} outline={outline} section={section} onOutline={setOutline} onSection={setSection} parked={!pdfActive} suspended={!pdfActive} lead={pdfActive ? switcher : null} tools={pdfActive ? pdfTools : null}
+                  onSource={async (target, key) => { if (!await closeReadingNotes()) return; setActive(''); showPanel('source'); void source.open(target, key); }} passage={source.passage}/></Suspense></ErrorBoundary>
+                : !error && build?.status !== 'failed' && <div className="review-placeholder"><div className="placeholder-icon"><span className="spinner large"/></div><h2>{markdownDoc ? t('Loading…') : t('Compiling the PDF…')}</h2></div>}
+              {returnedPlace && active === returnedPlace && notes.some(note => note.id === returnedPlace && note.key !== build?.key) && <div className="manuscript-note" role="status"><NotePlacementWarning/></div>}
+      </div>}
+      {activeView !== 'changes' && readingNotesPanel}
+    </section>
     {committing && <CommitDialog branch={git?.branch ?? null} files={staged} staged remote={Boolean(git?.remote)} agent={writer && agentLabel(writer.agent)} onClose={() => setCommitting(false)}
       generate={writer && (fresh => api<{ message: string }>(`/projects/${project.id}/git/message`, { paths: staged, staged: true, ...writer, language: commitMessageLanguage(), fresh }).then(result => result.message))}
       commit={async (message, push) => {

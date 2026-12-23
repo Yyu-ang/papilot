@@ -158,6 +158,8 @@ export const DocumentView = forwardRef<DocumentViewHandle, {
   projectId?: string;
   load: (key: string) => Promise<{ text: string }>;
   buildKey: string;
+  /** Another manuscript mode is in front; keep the document loaded but hide its toolbar. */
+  parked?: boolean;
   /** Unsaved live text from the open source editor, rendered directly as the author types. */
   liveText?: string | null;
   /** True while the manuscript source editor is open; closing it clears the passage highlight. */
@@ -179,7 +181,7 @@ export const DocumentView = forwardRef<DocumentViewHandle, {
   history?: DocumentHistoryActions;
   onOpenTask?: (id: string) => void;
 }>(function DocumentView({
-  projectId, load, buildKey, liveText = null, sourceOpen = false, lead, tools, onSource,
+  projectId, load, buildKey, liveText = null, sourceOpen = false, parked = false, lead, tools, onSource,
   notes = [], inFlightMarks = [], active = '', group = null, onGroupChange,
   revealNote, onNoteShown, onSelect, onDeselect, onCreate, noteActions, history, onOpenTask,
 }, ref) {
@@ -207,6 +209,8 @@ export const DocumentView = forwardRef<DocumentViewHandle, {
   const dismissedAt = useRef(0);
   const revealedRef = useRef('');
   const undoTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const parkedRef = useRef(parked); parkedRef.current = parked;
+  useEffect(() => { if (parked) setSelection(null); }, [parked]);
 
   const railTools = useMemo<readonly PdfTool[]>(() => ['magic', 'note', 'delete', ...(onSource ? ['source' as const] : []), 'select'], [onSource]);
   const railHistory = useMemo(() => history ? {
@@ -438,7 +442,7 @@ export const DocumentView = forwardRef<DocumentViewHandle, {
   // Single-key tool shortcuts matching PdfView (V T Q D E, 1-9 for Magic pen, Esc to unlock/return to Select).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (parkedRef.current || event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
       if (isTyping(event.target) || editing || wheel) return;
       const activeEl = document.activeElement;
       if (activeEl && activeEl !== document.body && !rootRef.current?.contains(activeEl)) return;
@@ -468,7 +472,7 @@ export const DocumentView = forwardRef<DocumentViewHandle, {
   useEffect(() => {
     let frame = 0;
     const onSelectionChange = () => {
-      if (editing) return;
+      if (parkedRef.current || editing) return;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const next = readCurrentSelection();
@@ -567,6 +571,7 @@ export const DocumentView = forwardRef<DocumentViewHandle, {
     // Allow Escape to clear a passage highlight even when focus is outside rootRef (e.g. page body).
     if (!passage) return;
     const onKey = (event: KeyboardEvent) => {
+      if (parkedRef.current) return;
       if (event.key === 'Escape' && !event.defaultPrevented && !isTyping(event.target)) setPassage(null);
     };
     window.addEventListener('keydown', onKey);
@@ -574,13 +579,13 @@ export const DocumentView = forwardRef<DocumentViewHandle, {
   }, [passage]);
 
   return <div ref={rootRef} className={`document-view tool-${tool}` + (selection ? ' has-selection-actions' : '')}>
-    <div className="pdf-toolbar manuscript-lead" role="toolbar" aria-label={t('Document controls')}>
+    {parked ? <div className="pdf-toolbar-stub" aria-hidden="true"/> : <div className="pdf-toolbar manuscript-lead" role="toolbar" aria-label={t('Document controls')}>
       {lead}
       <div className="pdf-toolbar-spacer"/>
       {counts && <span className="document-counts" title={t('Conference rebuttal style')}>{t('{words} words · {chars} chars', { words: counts.words, chars: counts.chars })}</span>}
       {styleMenu}
       {tools}
-    </div>
+    </div>}
     <div className="pdf-body">
       {onCreate && <PdfToolRail tool={tool} onTool={pickTool} tools={railTools} group={group} onGroup={onGroupChange} disabled={noteLocked} editing={Boolean(editing)} stamps={stamps} locked={locked} onLock={lockSlot} history={railHistory} sourceTool={Boolean(onSource)}/>}
       <div className="pdf-scroll-host">

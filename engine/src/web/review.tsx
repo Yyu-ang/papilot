@@ -817,12 +817,14 @@ export function ReviewApp({
       left = Math.max(0, startLeft + artBox.left - rootBox.left - paddingLeft);
     }
     const maxScrollLeft = Math.max(0, root.scrollWidth - root.clientWidth),
-      clampedLeft = Math.min(left, maxScrollLeft);
+      clampedLeft = Math.min(left, maxScrollLeft),
+      targetTop = root.scrollTop - past(article) + offset,
+      far = Math.abs(targetTop - root.scrollTop) > root.clientHeight * 1.5 || Math.abs(clampedLeft - startLeft) > root.clientWidth * 1.5;
     scrollTargetX.current = {
       min: Math.min(startLeft, clampedLeft),
       max: Math.max(startLeft, clampedLeft),
     };
-    root.scrollTo({ top: root.scrollTop - past(article) + offset, left: clampedLeft, behavior });
+    root.scrollTo({ top: targetTop, left: clampedLeft, behavior: behavior === "smooth" && far ? "instant" : behavior });
   }
   useEffect(() => {
     const root = paper.current;
@@ -1002,7 +1004,9 @@ export function ReviewApp({
       timer: ReturnType<typeof setTimeout>;
     // While decisions wait for confirmation, a poll could show them undone.
     const waiting = () => snapshot.current.busy || queue.current!.pending.length > 0;
+    const parked = () => document.documentElement.hasAttribute("data-papilot-inactive");
     async function poll() {
+      if (parked()) return;
       if (polling) { again = true; return; }
       polling = true;
       clearTimeout(timer);
@@ -1015,6 +1019,7 @@ export function ReviewApp({
           );
         if (
           cancelled ||
+          parked() ||
           epoch.current !== requestedEpoch ||
           waiting()
         )
@@ -1117,6 +1122,7 @@ export function ReviewApp({
       } finally {
         polling = false;
         if (cancelled) { /* Stopped. */ }
+        else if (parked()) { again = false; }
         else if (again) { again = false; void poll(); }
         else timer = setTimeout(poll, document.hidden ? 10000 : 1500);
       }
@@ -1129,6 +1135,18 @@ export function ReviewApp({
       pollNow.current = () => {};
     };
   }, [task, pinned, transport]);
+  const lookNow = useRef<() => void>(() => {});
+  useEffect(() => {
+    const root = document.documentElement;
+    let parked = root.hasAttribute("data-papilot-inactive");
+    const watcher = new MutationObserver(() => {
+      const next = root.hasAttribute("data-papilot-inactive");
+      if (parked && !next) { pollNow.current(); lookNow.current(); }
+      parked = next;
+    });
+    watcher.observe(root, { attributes: true, attributeFilter: ["data-papilot-inactive"] });
+    return () => watcher.disconnect();
+  }, []);
   useEffect(() => {
     if (paperView) return;
     if (detail && current >= 0)
@@ -1830,7 +1848,7 @@ export function ReviewApp({
       setOpenEditsStop(null);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || confirm || help || composer) return;
+      if (document.documentElement.hasAttribute("data-papilot-inactive") || event.key !== "Escape" || confirm || help || composer) return;
       if (document.querySelector('dialog[open], [role="alertdialog"], [role="dialog"]')) return;
       event.preventDefault();
       event.stopPropagation();
@@ -1891,7 +1909,7 @@ export function ReviewApp({
   }
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing) return;
+      if (document.documentElement.hasAttribute("data-papilot-inactive") || event.defaultPrevented || event.isComposing) return;
       const target = event.target as HTMLElement,
         typing =
           target.matches("input,textarea,select") || target.isContentEditable;
@@ -2952,11 +2970,12 @@ export function ReviewApp({
     if (changes || !live || !task) return;
     const mode = paperView ? "pdf" : "changes";
     // Only with the page's token, which the first state brings.
-    const look = () => { if (!document.hidden && snapshot.current.state?.csrf) void api("/look", { mode }).catch(() => undefined); };
+    const look = () => { if (!document.hidden && !document.documentElement.hasAttribute("data-papilot-inactive") && snapshot.current.state?.csrf) void api("/look", { mode }).catch(() => undefined); };
+    lookNow.current = look;
     look();
     const timer = setInterval(look, 5000);
     document.addEventListener("visibilitychange", look);
-    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", look); };
+    return () => { lookNow.current = () => {}; clearInterval(timer); document.removeEventListener("visibilitychange", look); };
   }, [task, paperView, changes, live, Boolean(state?.csrf)]);
   // A host shows its PDF navigation controls while the whole paper is shown,
   // and keeps their place while the round's comparison renders again.
