@@ -28,10 +28,11 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
   });
   app.get('/api/pdf-range', async (request, reply) => {
     const body = Buffer.from('%PDF-1.4-payload');
+    reply.header('Accept-Ranges', 'bytes').header('ETag', '"pdf-range-fixture-v1"');
     if (request.headers.range === 'bytes=0-3') {
-      return reply.code(206).type('application/pdf').header('Accept-Ranges', 'bytes').header('Content-Range', 'bytes 0-3/16').send(body.subarray(0, 4));
+      return reply.code(206).type('application/pdf').header('Content-Range', 'bytes 0-3/16').send(body.subarray(0, 4));
     }
-    return reply.type('application/pdf').header('Accept-Ranges', 'bytes').send(body);
+    return reply.type('application/pdf').send(body);
   });
   const lan = new LanAccess(dataDir, () => listener.port);
   registerLanRoutes(app, lan, () => listener.port);
@@ -229,11 +230,20 @@ test('a ranged PDF keeps its 206/Content-Range/ETag through the LAN proxy', asyn
   const base = `http://127.0.0.1:${status.port}`;
   const paired = await fetch(`${base}/api/lan/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: status.pairingCode }) });
   const session = (paired.headers.get('set-cookie') || '').split(';')[0];
-  // HTTP Range reaches the server and the 206 slice survives the way back.
+  // Capture the ETag from a full response first, then verify the same version
+  // reaches the client on a 206 slice through the LAN proxy.
+  const full = await fetch(`${base}/api/pdf-range`, { headers: { Cookie: session } });
+  assert.equal(full.status, 200);
+  assert.equal(full.headers.get('accept-ranges'), 'bytes');
+  const etag = full.headers.get('etag');
+  assert.ok(etag, 'the full PDF response carries an ETag');
+  assert.equal(await full.text(), '%PDF-1.4-payload');
+  // HTTP Range reaches the server and the 206 slice with its ETag survives the way back.
   const ranged = await fetch(`${base}/api/pdf-range`, { headers: { Cookie: session, Range: 'bytes=0-3' } });
   assert.equal(ranged.status, 206);
   assert.equal(ranged.headers.get('content-range'), 'bytes 0-3/16');
   assert.equal(ranged.headers.get('accept-ranges'), 'bytes');
+  assert.equal(ranged.headers.get('etag'), etag, 'the same ETag survives the ranged response through the LAN proxy');
   assert.equal(await ranged.text(), '%PDF');
 });
 

@@ -907,11 +907,47 @@ test('the manuscript.pdf route serves a seeded build with Range/ETag and stays b
     const revalidated = await app.inject({ method: 'GET', url, headers: { ...headers, 'if-none-match': String(full.headers.etag) } });
     assert.equal(revalidated.statusCode, 304);
     assert.equal(revalidated.rawPayload.byteLength, 0);
+    // Range edge cases: suffix, unsatisfiable/out-of-bounds, malformed and If-Range.
+    const suffix = await app.inject({ method: 'GET', url, headers: { ...headers, range: 'bytes=-8' } });
+    assert.equal(suffix.statusCode, 206);
+    assert.equal(suffix.headers['content-range'], `bytes ${bytes.length - 8}-${bytes.length - 1}/${bytes.length}`);
+    assert.equal(suffix.headers.etag, full.headers.etag);
+    assert.ok(suffix.rawPayload.equals(bytes.subarray(-8)));
+    const outOfBounds = await app.inject({ method: 'GET', url, headers: { ...headers, range: `bytes=${bytes.length}-${bytes.length + 10}` } });
+    assert.equal(outOfBounds.statusCode, 416);
+    assert.equal(outOfBounds.headers['content-range'], `bytes */${bytes.length}`);
+    assert.ok(!outOfBounds.rawPayload.includes(Buffer.from('%PDF-')), '416 sends no PDF bytes');
+    const malformedBytes = await app.inject({ method: 'GET', url, headers: { ...headers, range: 'bytes=abc' } });
+    assert.equal(malformedBytes.statusCode, 416);
+    assert.equal(malformedBytes.headers['content-range'], `bytes */${bytes.length}`);
+    const unsupportedUnit = await app.inject({ method: 'GET', url, headers: { ...headers, range: 'items=0-3' } });
+    assert.equal(unsupportedUnit.statusCode, 200);
+    assert.equal(unsupportedUnit.headers['content-range'], undefined);
+    assert.ok(unsupportedUnit.rawPayload.equals(bytes));
+    const ifRange = await app.inject({ method: 'GET', url, headers: { ...headers, range: 'bytes=0-7', 'if-range': String(full.headers.etag) } });
+    assert.equal(ifRange.statusCode, 206);
+    assert.equal(ifRange.headers['content-range'], `bytes 0-7/${bytes.length}`);
+    assert.equal(ifRange.headers.etag, full.headers.etag);
+    assert.equal(ifRange.rawPayload.toString(), bytes.subarray(0, 8).toString());
+    const staleIfRange = await app.inject({ method: 'GET', url, headers: { ...headers, range: 'bytes=0-7', 'if-range': 'W/"stale"' } });
+    assert.equal(staleIfRange.statusCode, 200);
+    assert.equal(staleIfRange.headers['content-range'], undefined);
+    assert.ok(staleIfRange.rawPayload.equals(bytes));
     // Same authorization as any workspace route: forwarded/forged callers cannot range-read it.
     assert.equal((await app.inject({ method: 'GET', url, headers: { ...headers, 'x-forwarded-for': '203.0.113.9', range: 'bytes=0-7' } })).statusCode, 403);
     assert.equal((await app.inject({ method: 'GET', url, headers: { ...headers, host: 'evil.example', range: 'bytes=0-7' } })).statusCode, 403);
+    // Authorization runs before Range negotiation for every edge request.
+    for (const denied of [
+      { ...headers, 'x-forwarded-for': '203.0.113.9' },
+      { ...headers, host: 'evil.example' },
+    ]) {
+      for (const range of ['bytes=-8', `bytes=${bytes.length}-${bytes.length + 10}`, 'bytes=abc', 'items=0-3']) {
+        assert.equal((await app.inject({ method: 'GET', url, headers: { ...denied, range } })).statusCode, 403);
+      }
+    }
     // An unknown build key is refused, with or without a Range header.
     assert.equal((await app.inject({ method: 'GET', url: '/api/projects/paper/manuscript.pdf?key=nope', headers: { ...headers, range: 'bytes=0-7' } })).statusCode, 404);
+    assert.equal((await app.inject({ method: 'GET', url: '/api/projects/paper/manuscript.pdf?key=nope', headers: { ...headers, range: 'bytes=abc' } })).statusCode, 404);
   } finally {
     await app.close(); workspace.close(); store.close(); manuscripts.forgetProject('paper');
     fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -980,9 +1016,35 @@ test('the library routes add, serve and take away the PDFs of the paper\'s own e
     const rangeResponse = await app.inject({ method: 'GET', url: `/api/projects/paper/library/pdfs/${hash}`, headers: { ...headers, range: 'bytes=0-15' } });
     assert.equal(rangeResponse.statusCode, 206);
     assert.equal(rangeResponse.headers['content-range'], `bytes 0-15/${size}`);
-    assert.ok(rangeResponse.headers['etag']);
+    assert.equal(rangeResponse.headers['etag'], served.headers['etag'], '206 keeps the full response ETag');
     assert.equal((await rangeResponse.rawPayload).byteLength, 16);
     assert.ok(rangeResponse.rawPayload.subarray(0, 5).equals(Buffer.from('%PDF-')));
+    // Range edge cases: suffix, unsatisfiable/out-of-bounds, malformed and If-Range.
+    const suffixRange = await app.inject({ method: 'GET', url: `/api/projects/paper/library/pdfs/${hash}`, headers: { ...headers, range: 'bytes=-8' } });
+    assert.equal(suffixRange.statusCode, 206);
+    assert.equal(suffixRange.headers['content-range'], `bytes ${size - 8}-${size - 1}/${size}`);
+    assert.equal(suffixRange.headers['etag'], served.headers['etag']);
+    assert.equal((await suffixRange.rawPayload).byteLength, 8);
+    const outOfBounds = await app.inject({ method: 'GET', url: `/api/projects/paper/library/pdfs/${hash}`, headers: { ...headers, range: `bytes=${size}-${size + 10}` } });
+    assert.equal(outOfBounds.statusCode, 416);
+    assert.equal(outOfBounds.headers['content-range'], `bytes */${size}`);
+    assert.ok(!outOfBounds.rawPayload.includes(Buffer.from('%PDF-')), '416 sends no PDF bytes');
+    const malformedBytes = await app.inject({ method: 'GET', url: `/api/projects/paper/library/pdfs/${hash}`, headers: { ...headers, range: 'bytes=abc' } });
+    assert.equal(malformedBytes.statusCode, 416);
+    assert.equal(malformedBytes.headers['content-range'], `bytes */${size}`);
+    const unsupportedUnit = await app.inject({ method: 'GET', url: `/api/projects/paper/library/pdfs/${hash}`, headers: { ...headers, range: 'items=0-3' } });
+    assert.equal(unsupportedUnit.statusCode, 200);
+    assert.equal(unsupportedUnit.headers['content-range'], undefined);
+    assert.equal((await unsupportedUnit.rawPayload).byteLength, size);
+    const ifRange = await app.inject({ method: 'GET', url: `/api/projects/paper/library/pdfs/${hash}`, headers: { ...headers, range: 'bytes=0-15', 'if-range': String(served.headers['etag']) } });
+    assert.equal(ifRange.statusCode, 206);
+    assert.equal(ifRange.headers['content-range'], `bytes 0-15/${size}`);
+    assert.equal(ifRange.headers['etag'], served.headers['etag']);
+    assert.equal((await ifRange.rawPayload).byteLength, 16);
+    const staleIfRange = await app.inject({ method: 'GET', url: `/api/projects/paper/library/pdfs/${hash}`, headers: { ...headers, range: 'bytes=0-15', 'if-range': 'W/"stale"' } });
+    assert.equal(staleIfRange.statusCode, 200);
+    assert.equal(staleIfRange.headers['content-range'], undefined);
+    assert.equal((await staleIfRange.rawPayload).byteLength, size);
     // The version ETag revalidates to 304 without sending the PDF again.
     const etag = String(served.headers['etag']);
     const revalidated = await app.inject({ method: 'GET', url: `/api/projects/paper/library/pdfs/${hash}`, headers: { ...headers, 'if-none-match': etag } });
@@ -997,6 +1059,16 @@ test('the library routes add, serve and take away the PDFs of the paper\'s own e
     ]) {
       assert.equal((await app.inject({ method: 'GET', url: `/api/projects/paper/library/pdfs/${hash}`, headers: denied })).statusCode, 403);
     }
+    // Authorization runs before Range negotiation for every edge request.
+    for (const denied of [
+      { ...headers, host: 'evil.example' },
+      { ...headers, origin: 'http://evil.example' },
+      { ...headers, 'x-forwarded-for': '203.0.113.9' },
+    ]) {
+      for (const range of ['bytes=-8', `bytes=${size}-${size + 10}`, 'bytes=abc', 'items=0-3']) {
+        assert.equal((await app.inject({ method: 'GET', url: `/api/projects/paper/library/pdfs/${hash}`, headers: { ...denied, range } })).statusCode, 403);
+      }
+    }
     // Another paper cannot reach this paper's library PDF, even with a Range header.
     const otherPaper = await app.inject({ method: 'GET', url: `/api/projects/other/library/pdfs/${hash}`, headers: { ...headers, range: 'bytes=0-15' } });
     assert.equal(otherPaper.statusCode, 404, otherPaper.body);
@@ -1008,6 +1080,7 @@ test('the library routes add, serve and take away the PDFs of the paper\'s own e
     // from a cached ETag or a stale Range request.
     assert.equal((await app.inject({ method: 'GET', url: `/api/projects/paper/library/pdfs/${hash}`, headers: { ...headers, range: 'bytes=0-15' } })).statusCode, 404);
     assert.equal((await app.inject({ method: 'GET', url: `/api/projects/paper/library/pdfs/${hash}`, headers: { ...headers, 'if-none-match': etag } })).statusCode, 404);
+    assert.equal((await app.inject({ method: 'GET', url: `/api/projects/paper/library/pdfs/${hash}`, headers: { ...headers, range: `bytes=${size}-${size + 10}` } })).statusCode, 404, 'removal is checked before Range negotiation');
     assert.equal((await app.inject({ method: 'GET', url: '/api/projects/paper/library?online=0', headers })).json().library.entries['refs.bib#wadler'].pdf, null);
   } finally {
     await app.close(); workspace.close(); store.close(); library.stop();

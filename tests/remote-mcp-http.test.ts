@@ -170,11 +170,52 @@ test('PDF Range/ETag responses stay behind the access guard and stop when a LAN 
   assert.equal(range.headers['content-range'], `bytes 0-7/${bytes.length}`);
   assert.equal(range.headers.etag, full.headers.etag, '206 keeps the same version ETag');
   assert.equal(range.rawPayload.toString(), '%PDF-1.4');
+  // Range edge cases: suffix, unsatisfiable/out-of-bounds, malformed and If-Range.
+  const suffix = await app.inject({ url: '/paper.pdf', headers: { host: '127.0.0.1:7274', range: 'bytes=-8' } });
+  assert.equal(suffix.statusCode, 206);
+  assert.equal(suffix.headers['content-range'], `bytes ${bytes.length - 8}-${bytes.length - 1}/${bytes.length}`);
+  assert.equal(suffix.headers.etag, full.headers.etag);
+  assert.ok(suffix.rawPayload.equals(bytes.subarray(-8)));
+  const outOfBounds = await app.inject({ url: '/paper.pdf', headers: { host: '127.0.0.1:7274', range: `bytes=${bytes.length}-${bytes.length + 10}` } });
+  assert.equal(outOfBounds.statusCode, 416);
+  assert.equal(outOfBounds.headers['content-range'], `bytes */${bytes.length}`);
+  assert.ok(!outOfBounds.rawPayload.includes(Buffer.from('%PDF-')), '416 sends no PDF bytes');
+  // @fastify/send treats a malformed bytes range as unsatisfiable, while an
+  // unsupported range unit is ignored and returns the full PDF.
+  const malformedBytes = await app.inject({ url: '/paper.pdf', headers: { host: '127.0.0.1:7274', range: 'bytes=abc' } });
+  assert.equal(malformedBytes.statusCode, 416);
+  assert.equal(malformedBytes.headers['content-range'], `bytes */${bytes.length}`);
+  const unsupportedUnit = await app.inject({ url: '/paper.pdf', headers: { host: '127.0.0.1:7274', range: 'items=0-3' } });
+  assert.equal(unsupportedUnit.statusCode, 200);
+  assert.equal(unsupportedUnit.headers['content-range'], undefined);
+  assert.ok(unsupportedUnit.rawPayload.equals(bytes));
+  // If-Range keeps the 206 slice for the matching ETag and falls back to the
+  // whole PDF for a stale validator.
+  const ifRange = await app.inject({ url: '/paper.pdf', headers: { host: '127.0.0.1:7274', range: 'bytes=0-7', 'if-range': String(full.headers.etag) } });
+  assert.equal(ifRange.statusCode, 206);
+  assert.equal(ifRange.headers['content-range'], `bytes 0-7/${bytes.length}`);
+  assert.equal(ifRange.headers.etag, full.headers.etag);
+  assert.equal(ifRange.rawPayload.toString(), '%PDF-1.4');
+  const staleIfRange = await app.inject({ url: '/paper.pdf', headers: { host: '127.0.0.1:7274', range: 'bytes=0-7', 'if-range': 'W/"stale"' } });
+  assert.equal(staleIfRange.statusCode, 200);
+  assert.equal(staleIfRange.headers['content-range'], undefined);
+  assert.ok(staleIfRange.rawPayload.equals(bytes));
   // Same guard as every workspace route: a forwarded request is refused, so
   // the Range path cannot be used to reach a PDF that the normal route denies.
   assert.equal((await app.inject({ url: '/paper.pdf', headers: { host: '127.0.0.1:7274', 'x-forwarded-for': '203.0.113.9', range: 'bytes=0-7' } })).statusCode, 403);
   assert.equal((await app.inject({ url: '/paper.pdf', headers: { host: '127.0.0.1:7274', 'cf-connecting-ip': '203.0.113.9', range: 'bytes=0-7' } })).statusCode, 403);
   assert.equal((await app.inject({ url: '/paper.pdf', headers: { host: 'evil.example', range: 'bytes=0-7' } })).statusCode, 403);
+  // Authorization runs before Range negotiation: denied callers get 403 even
+  // for suffix, unsatisfiable, malformed and If-Range edge requests.
+  for (const headers of [
+    { host: '127.0.0.1:7274', 'x-forwarded-for': '203.0.113.9' },
+    { host: '127.0.0.1:7274', 'cf-connecting-ip': '203.0.113.9' },
+    { host: 'evil.example' },
+  ]) {
+    for (const range of ['bytes=-8', `bytes=${bytes.length}-${bytes.length + 10}`, 'bytes=abc', 'items=0-3']) {
+      assert.equal((await app.inject({ url: '/paper.pdf', headers: { ...headers, range } })).statusCode, 403);
+    }
+  }
 
   // The static bearer still authenticates and stops authenticating when revoked.
   const { app: mcpApp, post } = await fixture();
@@ -213,13 +254,22 @@ test('PDF Range/ETag responses stay behind the access guard and stop when a LAN 
   const pairedRange = await fetch(`${base}/paper.pdf`, { headers: { cookie: session, range: 'bytes=0-7' } });
   assert.equal(pairedRange.status, 206);
   assert.equal(pairedRange.headers.get('content-range'), `bytes 0-7/${bytes.length}`);
+  assert.equal(pairedRange.headers.get('etag'), String(full.headers.etag), 'the LAN proxy preserves the ETag');
+  const pairedSuffix = await fetch(`${base}/paper.pdf`, { headers: { cookie: session, range: 'bytes=-8' } });
+  assert.equal(pairedSuffix.status, 206);
+  assert.equal(pairedSuffix.headers.get('content-range'), `bytes ${bytes.length - 8}-${bytes.length - 1}/${bytes.length}`);
+  assert.equal(pairedSuffix.headers.get('etag'), String(full.headers.etag));
   const devices = (await (await lanJson('/api/lan')).json() as any).devices;
   assert.equal(devices.length, 1);
   await lanJson('/api/lan/devices/revoke', { id: devices[0].id });
   // After revocation the same cookie can no longer range-read the PDF: the
-  // LAN proxy answers with the pairing page instead of the 206 slice.
+  // LAN proxy answers with the pairing page instead of the 206 slice or a 416.
   const afterRevoke = await fetch(`${base}/paper.pdf`, { headers: { cookie: session, range: 'bytes=0-7' } });
   assert.equal(afterRevoke.status, 200);
   assert.equal(afterRevoke.headers.get('content-range'), null);
   assert.match(await afterRevoke.text(), /Pair this device/, 'revoking the device ends PDF Range access too');
+  const afterRevokeOutOfBounds = await fetch(`${base}/paper.pdf`, { headers: { cookie: session, range: `bytes=${bytes.length}-${bytes.length + 10}` } });
+  assert.equal(afterRevokeOutOfBounds.status, 200, 'revocation is checked before range negotiation');
+  assert.equal(afterRevokeOutOfBounds.headers.get('content-range'), null);
+  assert.match(await afterRevokeOutOfBounds.text(), /Pair this device/);
 });
