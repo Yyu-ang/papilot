@@ -24,6 +24,11 @@ import { execFileSync } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  safeText,
+  sanitizeTraceForOutput,
+  spawnSpanMetadata,
+} from "./e2e-tracing-privacy.mjs";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(SCRIPT_DIR, "..");
@@ -112,20 +117,12 @@ function outcomeAttrs(label, value) {
   if (Array.isArray(value.builds)) out.builds = value.builds.length;
   return out;
 }
-function safeText(value) {
-  return String(value)
-    .replace(/[A-Za-z]:\\[^\s'"]+/g, "<path>")
-    .replace(/\/(?:Users|home|tmp|var|private)\/[^\s'"]+/g, "<path>")
-    .slice(0, 240);
-}
-
 // Record every child process (latexmk, git, render worker) before the engine
 // modules bind spawn: syncBuiltinESMExports updates the builtin's named export.
 const rawSpawn = childProcess.spawn;
 childProcess.spawn = function tracedSpawn(command, commandArgs = [], options = {}) {
-  const base = path.basename(String(command));
-  const flags = Array.isArray(commandArgs) ? commandArgs.filter(a => typeof a === "string" && a.startsWith("-")).slice(0, 4) : [];
-  const span = begin(`spawn:${base}`, { flags });
+  const metadata = spawnSpanMetadata(command, commandArgs);
+  const span = begin(metadata.name, metadata.attrs);
   let child;
   try { child = rawSpawn.call(this, command, commandArgs, options); }
   catch (error) { end(span, error); throw error; }
@@ -338,7 +335,7 @@ async function runEditScenario(compilerInfo) {
         const result = jobRow.result ?? {};
         const list = relativeSpans(runStart);
         const flagsOf = s => Array.isArray(s.attrs?.flags) ? s.attrs.flags : [];
-        const isLatexmk = s => s.name.startsWith("spawn:") && flagsOf(s).some(f => f.startsWith("-outdir=") || f.startsWith("-jobname="));
+        const isLatexmk = s => s.name.startsWith("spawn:") && flagsOf(s).some(f => f === "-outdir" || f === "-jobname");
         const isRenderWorker = s => s.name.startsWith("spawn:") && flagsOf(s).includes("--import");
         const isGit = s => s.name.startsWith("spawn:git");
         const sumOf = predicate => +(list.filter(predicate).reduce((a, s) => a + s.dur, 0)).toFixed(2);
@@ -1022,8 +1019,9 @@ if (WANT("browser")) result.scenarios.browser = await runBrowserScenario();
 if (WANT("mcp")) result.scenarios.mcp = await runMcpScenario();
 
 result.elapsedMs = +performance.now().toFixed(0);
+const safeResult = sanitizeTraceForOutput(result);
 fs.mkdirSync(path.dirname(OUT), { recursive: true });
-fs.writeFileSync(OUT, JSON.stringify(result, null, 2));
+fs.writeFileSync(OUT, JSON.stringify(safeResult, null, 2));
 
 const line = (label, s) => `${label}: median ${s?.median ?? "-"} ms, p95 ${s?.p95 ?? "-"}, range ${s?.min ?? "-"}-${s?.max ?? "-"} (n=${s?.n ?? 0})`;
 console.log(`E2E tracing baseline written to ${path.relative(REPO, OUT)}`);
