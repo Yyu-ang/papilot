@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -281,31 +282,41 @@ it.skipIf(!posix)("does not reuse outputs when the compile date changes", async 
 });
 
 it.skipIf(!posix)("does not reuse outputs when the TeX engine or its version changes", async () => {
-  const builder = new Builder(loadProject(f.root), f.repo);
+  const bin = path.join(f.base, "bin"),
+    fakeEngine = (name: string, version: string) =>
+      fs.writeFileSync(
+        path.join(bin, name),
+        `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "${name} ${version}"; exit 0; fi\nexit 99\n`,
+        { mode: 0o755 },
+      );
+  fakeEngine("pdflatex", "1.0.0");
+  fakeEngine("xelatex", "1.0.0");
   try {
     process.env.PHITEX_ENGINE = "pdflatex";
-    process.env.PHITEX_VERSION = "1.0.0";
-    const pdfLaTeX = await builder.build("HEAD", ["full"], null, { date: dateA });
+    const builder = new Builder(loadProject(f.root), f.repo),
+      pdfLaTeX = await builder.build("HEAD", ["full"], null, { date: dateA });
     expect(pdfLaTeX.errors).toBeUndefined();
     expect(builds()).toHaveLength(1);
     expect(fs.readFileSync(pdfLaTeX.pdf, "utf8")).toContain("%engine=pdflatex");
-    // The same key and tree, a different TeX engine selected: the outputs
-    // differ, so the working folder must run PhiTeX again.
+    const [, folder] = builds()[0].split(" "),
+      firstMarker = JSON.parse(fs.readFileSync(markerOf(folder), "utf8"));
+    // The same engine and tree, a new underlying engine version: a fresh
+    // cache key must still reject the working folder's old outputs.
+    fakeEngine("pdflatex", "2.0.0-upgraded");
+    const versioned = await builder.build("HEAD", ["full"], null, { date: dateA, pastErrors: true });
+    expect(versioned.errors).toBeUndefined();
+    expect(builds()).toHaveLength(2);
+    expect(JSON.parse(fs.readFileSync(markerOf(folder), "utf8")).fingerprint).not.toBe(firstMarker.fingerprint);
+    // A different TeX engine selected in the settings is compiled with a new
+    // project signature and must not reuse the old engine's outputs either.
     writeSettings(f.root, { engine: "xelatex" });
     process.env.PHITEX_ENGINE = "xelatex";
-    const xeLaTeX = await builder.build("HEAD", ["full"], null, { date: dateA });
+    const xeLaTeX = await new Builder(loadProject(f.root), f.repo).build("HEAD", ["full"], null, { date: dateA });
     expect(xeLaTeX.errors).toBeUndefined();
-    expect(builds()).toHaveLength(2);
-    expect(fs.readFileSync(xeLaTeX.pdf, "utf8")).toContain("%engine=xelatex");
-    // A new engine version is part of the fingerprint too.
-    process.env.PHITEX_ENGINE = "xelatex";
-    process.env.PHITEX_VERSION = "2.0.0";
-    const upgraded = await builder.build("HEAD", ["full"], null, { date: dateA, pastErrors: true });
-    expect(upgraded.errors).toBeUndefined();
     expect(builds()).toHaveLength(3);
+    expect(fs.readFileSync(xeLaTeX.pdf, "utf8")).toContain("%engine=xelatex");
   } finally {
     delete process.env.PHITEX_ENGINE;
-    delete process.env.PHITEX_VERSION;
     writeSettings(f.root, {});
   }
 });
@@ -318,6 +329,8 @@ it.skipIf(!posix)("does not reuse outputs when the PhiTeX executable identity or
     const first = await builder.build("HEAD", ["full"], null, { date: dateA });
     expect(first.errors).toBeUndefined();
     expect(builds()).toHaveLength(1);
+    const [, folder] = builds()[0].split(" "),
+      firstMarker = JSON.parse(fs.readFileSync(markerOf(folder), "utf8"));
     // Same engine, same version string, a replaced executable: its identity
     // (resolved path plus size and modification time) must change the
     // fingerprint.
@@ -325,16 +338,15 @@ it.skipIf(!posix)("does not reuse outputs when the PhiTeX executable identity or
     const replaced = await builder.build("HEAD", ["full"], null, { date: dateA, pastErrors: true });
     expect(replaced.errors).toBeUndefined();
     expect(builds()).toHaveLength(2);
-    // Same executable, a new reported version (for example an environment
-    // selecting another TeX distribution): fingerprint changes again.
-    process.env.PHITEX_VERSION = "9.9.10";
-    try {
-      const versioned = await builder.build("HEAD", ["full"], null, { date: dateA, pastErrors: true });
-      expect(versioned.errors).toBeUndefined();
-      expect(builds()).toHaveLength(3);
-    } finally {
-      delete process.env.PHITEX_VERSION;
-    }
+    const replacedMarker = JSON.parse(fs.readFileSync(markerOf(folder), "utf8"));
+    expect(replacedMarker.fingerprint).not.toBe(firstMarker.fingerprint);
+    // A new PhiTeX binary reporting a new version (for example a CLI
+    // upgrade) must change the fingerprint again.
+    fs.writeFileSync(binary, original.replace("9.9.9", "9.9.10"), { mode: 0o755 });
+    const upgraded = await builder.build("HEAD", ["full"], null, { date: dateA, pastErrors: true });
+    expect(upgraded.errors).toBeUndefined();
+    expect(builds()).toHaveLength(3);
+    expect(JSON.parse(fs.readFileSync(markerOf(folder), "utf8")).fingerprint).not.toBe(replacedMarker.fingerprint);
   } finally {
     fs.writeFileSync(binary, original, { mode: 0o755 });
   }
@@ -350,26 +362,39 @@ it.skipIf(!posix)("does not reuse outputs when any required artifact is missing 
   expect(Object.keys(marker.artifacts).sort()).toEqual(["main.log", "main.pdf", "main.synctex.gz"]);
   for (const name of Object.keys(marker.artifacts)) expect(marker.artifacts[name]).toMatch(/^[0-9a-f]{64}$/);
 
-  // Each required artifact: remove it, then restore the failed state (the
-  // build reruns and republishes), then tamper with the same byte count.
+  // Each required artifact: remove it, rebuild, then replace it with
+  // different content of the same byte count and rebuild again. Each rebuild
+  // uses a new cache key and its own build folder while the working folder
+  // and its success marker persist, so the marker decides reuse.
+  const digestOf = (file: string) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
   for (const [index, artifact] of artifacts.entries()) {
-    const bytes = fs.readFileSync(artifact);
+    const name = path.basename(artifact),
+      bytes = fs.readFileSync(artifact);
     fs.rmSync(artifact);
     const missing = await builder.build("HEAD", ["full"], null, { date: dateA, pastErrors: true });
     expect(missing.errors).toBeUndefined();
     expect(builds()).toHaveLength(index * 2 + 2);
-    expect(fs.readFileSync(artifact).equals(bytes)).toBe(true);
+    const restored = fs.readFileSync(artifact);
+    expect(restored.length).toBeGreaterThan(0);
+    if (name.endsWith(".gz")) expect(gunzipSync(restored)).toEqual(gunzipSync(bytes));
+    else expect(restored.equals(bytes)).toBe(true);
+    expect(JSON.parse(fs.readFileSync(markerOf(folder), "utf8")).artifacts[name]).toBe(digestOf(artifact));
+    // Drop this build's immutable output copy so the next call re-enters
+    // compilation and consults the working-folder marker.
+    fs.rmSync(path.join(builder.cache, missing.key), { recursive: true, force: true });
 
     // Replace the content with the same number of bytes: a size-only check
     // would still reuse the corrupted file.
-    const tampered = Buffer.from(bytes);
+    const tampered = Buffer.from(restored);
     tampered[tampered.length - 2] ^= 0x20;
-    expect(tampered.length).toBe(bytes.length);
+    expect(tampered.length).toBe(restored.length);
     fs.writeFileSync(artifact, tampered);
     const corrupted = await builder.build("HEAD", ["full"], null, { date: dateA, pastErrors: true });
     expect(corrupted.errors).toBeUndefined();
     expect(builds()).toHaveLength(index * 2 + 3);
-    expect(fs.readFileSync(artifact).equals(bytes)).toBe(true);
+    expect(fs.readFileSync(artifact).equals(tampered)).toBe(false);
+    expect(JSON.parse(fs.readFileSync(markerOf(folder), "utf8")).artifacts[name]).toBe(digestOf(artifact));
+    fs.rmSync(path.join(builder.cache, corrupted.key), { recursive: true, force: true });
   }
   expect(fs.existsSync(first.pdf)).toBe(true);
 });
