@@ -70,6 +70,7 @@ import { PaperCreations } from './create-paper.ts';
 import { Universe } from './universe.ts';
 import { DATA, pageViewDir } from './paths.ts';
 import { registerAiReviewRoutes } from './ai-review-routes.ts';
+import { PDF_SEND_OPTIONS } from './pdf-send.ts';
 import { resolveReviewPdf } from './ai-review.ts';
 import { detectLatex, detectPhitex, detectTypst } from './latex-installation.ts';
 import { readCompiler, writeCompiler } from '../../engine/src/core/config.ts';
@@ -1983,7 +1984,7 @@ export async function buildApp(options: AppOptions) {
       ? await retainedPaperPdf(connectReview, project.path, task.name, round)
       : await fullPaperPdf(connectReview, project.path, task.name, round, side);
     const filename = `papilot-${task.name}-r${round}-${side}.pdf`;
-    return reply.type('application/pdf').header('Content-Disposition', `${request.query.download === '1' ? 'attachment' : 'inline'}; filename="${filename}"`).sendFile(path.basename(pdf), path.dirname(pdf), { cacheControl: false });
+    return reply.type('application/pdf').header('Content-Disposition', `${request.query.download === '1' ? 'attachment' : 'inline'}; filename="${filename}"`).sendFile(path.basename(pdf), path.dirname(pdf), PDF_SEND_OPTIONS);
   });
   app.post<{ Params: { id: string } }>('/api/tasks/:id/messages', { ...task, bodyLimit: 64 * 1024 * 1024 }, async request => {
     const b = request.body as any, task = store.task(request.params.id), feedback = b.feedback === true, name = skillName(b.skill);
@@ -2509,7 +2510,7 @@ export async function buildApp(options: AppOptions) {
     const { entries } = await libraryInputs(store.project(request.params.id).path, false), shelf = papers();
     const file = entries.some(input => shelf.pdfOf(input)?.hash === request.params.hash) ? shelf.file(request.params.hash) : null;
     if (!file) throw Object.assign(new Error('This PDF is not in the paper\'s library.'), { statusCode: 404 });
-    return reply.type('application/pdf').header('Content-Disposition', 'inline').header('Cache-Control', 'private, max-age=31536000, immutable').send(fs.createReadStream(file));
+    return reply.type('application/pdf').header('Content-Disposition', 'inline').header('Cache-Control', 'private, max-age=31536000, immutable').sendFile(path.basename(file), path.dirname(file), PDF_SEND_OPTIONS);
   });
   app.get<{ Params: { id: string } }>('/api/projects/:id/git/overview', project(), request => gitOverview(store.project(request.params.id).path, store.tasks().filter(task => task.projectId === request.params.id)));
   app.get<{ Params: { id: string }; Querystring: { before?: string } }>('/api/projects/:id/git/history', project(), request => gitHistory(store.project(request.params.id).path, request.query.before));
@@ -2527,7 +2528,7 @@ export async function buildApp(options: AppOptions) {
   });
   app.get<{ Params: { id: string; hash: string }; Querystring: { key?: string } }>('/api/projects/:id/git/history/:hash/manuscript.pdf', project(), (request, reply) => {
     const paper = store.project(request.params.id), pdf = manuscripts.versionPdf(paper.id, paper.path, request.params.hash, String(request.query.key || ''));
-    return reply.type('application/pdf').header('Cache-Control', 'private, max-age=31536000, immutable').sendFile(path.basename(pdf), path.dirname(pdf), { cacheControl: false });
+    return reply.type('application/pdf').header('Cache-Control', 'private, max-age=31536000, immutable').sendFile(path.basename(pdf), path.dirname(pdf), PDF_SEND_OPTIONS);
   });
   app.post<{ Params: { id: string } }>('/api/projects/:id/git/restore', project(), request => {
     const project = store.project(request.params.id), b = request.body as any;
@@ -3031,7 +3032,7 @@ export async function buildApp(options: AppOptions) {
     const project = store.project(request.params.id), pdf = manuscripts.pdf(project.id, String(request.query.key || ''));
     if (MARKDOWN_FILE.test(pdf)) throw Object.assign(new Error('This file is not a PDF.'), { statusCode: 404 });
     // Each key names one immutable build, so the viewer can cache and range-read it.
-    return reply.type('application/pdf').header('Content-Disposition', `${request.query.download === '1' ? 'attachment' : 'inline'}; filename="${pdfName(project.name)}"`).header('Cache-Control', 'private, max-age=31536000, immutable').sendFile(path.basename(pdf), path.dirname(pdf), { cacheControl: false });
+    return reply.type('application/pdf').header('Content-Disposition', `${request.query.download === '1' ? 'attachment' : 'inline'}; filename="${pdfName(project.name)}"`).header('Cache-Control', 'private, max-age=31536000, immutable').sendFile(path.basename(pdf), path.dirname(pdf), PDF_SEND_OPTIONS);
   });
   // A Markdown document's build is its source as built, which the page renders.
   app.get<{ Params: { id: string }; Querystring: { key?: string } }>('/api/projects/:id/manuscript/markdown', project(), async (request, reply) => {
@@ -3581,7 +3582,7 @@ export async function buildApp(options: AppOptions) {
   });
   app.get<{ Params: { projectId: string; number: string } }>('/review/:projectId/changes/pdf/:number', changesAccess, async (request, reply) => {
     const pdf = (await requestedChanges(request)).pdf(store.project(request.params.projectId).id, Number(request.params.number));
-    return reply.type('application/pdf').sendFile(path.basename(pdf), path.dirname(pdf), { cacheControl: false });
+    return reply.type('application/pdf').sendFile(path.basename(pdf), path.dirname(pdf), PDF_SEND_OPTIONS);
   });
   app.get<{ Params: { projectId: string; number: string; file: string } }>('/review/:projectId/changes/files/:number/:file', changesAccess, async (request, reply) => {
     const file = (await requestedChanges(request)).file(store.project(request.params.projectId).id, Number(request.params.number), request.params.file);
@@ -3657,7 +3658,7 @@ export async function buildApp(options: AppOptions) {
     const pdf = before ? await fullPaperPdf(connectReview, project.path, name, round, 'before')
       : request.query.build !== undefined ? await paperBuildPdf(connectReview, project.path, name, round, request.query.build)
       : pass === null ? await fullPaperPdf(connectReview, project.path, name, round, 'after') : await paperPassPdf(connectReview, project.path, name, round, pass);
-    return reply.type('application/pdf').sendFile(path.basename(pdf), path.dirname(pdf), { cacheControl: false });
+    return reply.type('application/pdf').sendFile(path.basename(pdf), path.dirname(pdf), PDF_SEND_OPTIONS);
   });
   app.get<{ Params: { projectId: string; name: string; round: string; page: string }; Querystring: { pass?: string; build?: string; version?: string } }>('/review/:projectId/pdf/:name/:round/page/:page', { config: { resource: { project: 'projectId' } } }, async (request, reply) => {
     const project = store.project(request.params.projectId), name = request.params.name, round = Number(request.params.round);

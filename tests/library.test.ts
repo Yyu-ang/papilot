@@ -919,6 +919,17 @@ test('the library routes add, serve and take away the PDFs of the paper\'s own e
     assert.equal(served.statusCode, 200);
     assert.equal(served.headers['content-type'], 'application/pdf');
     assert.ok(served.rawPayload.subarray(0, 5).equals(Buffer.from('%PDF-')));
+    // HTTP Range/ETag: the PDF can be fetched as a slice instead of whole.
+    const size = Number(served.headers['content-length']);
+    assert.ok(Number.isFinite(size) && size > 15, 'the served PDF declares its byte size');
+    assert.ok(served.headers['etag'], 'the PDF response carries an ETag');
+    assert.equal(served.headers['accept-ranges'], 'bytes');
+    const rangeResponse = await app.inject({ method: 'GET', url: `/api/projects/paper/library/pdfs/${hash}`, headers: { ...headers, range: 'bytes=0-15' } });
+    assert.equal(rangeResponse.statusCode, 206);
+    assert.equal(rangeResponse.headers['content-range'], `bytes 0-15/${size}`);
+    assert.ok(rangeResponse.headers['etag']);
+    assert.equal((await rangeResponse.rawPayload).byteLength, 16);
+    assert.ok(rangeResponse.rawPayload.subarray(0, 5).equals(Buffer.from('%PDF-')));
     assert.equal((await app.inject({ method: 'GET', url: `/api/projects/paper/library/pdfs/${'0'.repeat(64)}`, headers })).statusCode, 404);
     const removed = await app.inject({ method: 'POST', url: '/api/projects/paper/library/remove', headers, payload: { entry: 'refs.bib#wadler' } });
     assert.equal(removed.statusCode, 200, removed.body);
