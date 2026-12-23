@@ -173,16 +173,16 @@ test('sanitizer holds against parser-level bypasses', () => {
 });
 
 test('mojibake from raw-loaded ctex stored arguments is repaired', () => {
-  // \abstracttitle{摘要} through a raw-loaded ctex/inputenc comes back as
+  // \abstracttitle{鎽樿} through a raw-loaded ctex/inputenc comes back as
   // UTF-8 bytes decoded as Latin-1; body Chinese converts cleanly.
-  const garbled = Buffer.from('摘要', 'utf8').toString('latin1');
+  const garbled = Buffer.from('鎽樿', 'utf8').toString('latin1');
   const html = sanitizeHtml(
     `<body><h6 class="ltx_title ltx_title_abstract">${garbled}</h6>` +
-    '<p>摘要正文中文正常，São Paulo and café stay as written.</p></body>',
+    '<p>鎽樿姝ｆ枃涓枃姝ｅ父锛孲茫o Paulo and caf茅 stay as written.</p></body>',
     relpath => `/asset?path=${relpath}`);
-  assert.ok(html.includes('>摘要</h6>'), 'abstract heading is readable Chinese again');
-  assert.ok(html.includes('摘要正文中文正常'), 'clean Chinese is untouched');
-  assert.ok(html.includes('São Paulo and café'), 'real Latin-1 prose is untouched');
+  assert.ok(html.includes('>鎽樿</h6>'), 'abstract heading is readable Chinese again');
+  assert.ok(html.includes('鎽樿姝ｆ枃涓枃姝ｅ父'), 'clean Chinese is untouched');
+  assert.ok(html.includes('S茫o Paulo and caf茅'), 'real Latin-1 prose is untouched');
 });
 
 test('stylesheet urls are rewritten, absolute ones left alone', () => {
@@ -228,7 +228,7 @@ test('a missing converter reports unavailable with setup guidance', async t => {
 
 test('converter resolution prefers the configured path, then the desktop bundle, then PATH', async t => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-converter-'));
-  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  t.after(() => removeTemp(base));
   const bin = path.join(base, 'bin'), bundledDir = path.join(base, 'bundled');
   fs.mkdirSync(bin); fs.mkdirSync(bundledDir);
   const name = process.platform === 'win32' ? 'latexml_oxide.exe' : 'latexml_oxide';
@@ -528,9 +528,9 @@ test('a conversion that runs too long times out', async t => {
 });
 
 
-async function until(what: string, check: () => boolean) {
+async function until(what: string, check: () => boolean | Promise<boolean>) {
   const deadline = Date.now() + 10_000;
-  while (!check()) {
+  while (!(await check())) {
     if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
     await new Promise(resolve => setTimeout(resolve, 25));
   }
@@ -546,7 +546,12 @@ test('prewarm converts in the background before HTML reading is opened', async t
   // Nobody polls state(): the conversion still runs to completion, so the
   // first state request a reader makes is already ready.
   await until('the prewarmed conversion to run', () => runs() === 1);
-  const ready = await untilState(reading, root, 'main.tex', 'ready');
+  const cacheDir = path.join(cacheRoot, (await import('node:crypto')).createHash('sha256').update('paper-1').digest('hex').slice(0, 16));
+  await until('the prewarmed conversion to finish', () => {
+    try { return fs.readdirSync(cacheDir).some(name => fs.existsSync(path.join(cacheDir, name, 'index.html'))); } catch { return false; }
+  });
+  const ready = await reading.state('paper-1', root, 'main.tex');
+  assert.equal(ready.status, 'ready');
   assert.ok(ready.key && !ready.stale);
   assert.equal(runs(), 1, 'prewarm and the reader share one conversion');
 
@@ -597,6 +602,20 @@ test('prewarm silently skips non-LaTeX papers and a missing converter', async t 
   assert.equal((await noConverter.state('paper-1', root, 'main.tex')).status, 'unavailable');
 });
 
+test('a missing converter check is throttled like any other prewarm check', t => {
+  const { root, cacheRoot, env: baseEnv } = fixture(t);
+  let lookups = 0;
+  const env = { ...baseEnv } as NodeJS.ProcessEnv;
+  Object.defineProperty(env, 'PAPILOT_LATEXML_OXIDE', {
+    get() { lookups++; return '/nonexistent/latexml_oxide'; },
+  });
+  const reading = new HtmlReading({ cacheRoot: path.join(cacheRoot, 'missing'), env, prewarmIntervalMs: 60_000, prewarmDelayMs: 0 });
+  reading.prewarm('paper-1', root, 'main.tex');
+  assert.equal(lookups, 1);
+  reading.prewarm('paper-1', root, 'main.tex');
+  assert.equal(lookups, 1, 'a check inside the interval does not resolve the converter again');
+});
+
 test('a failing prewarm is not retried in a storm', async t => {
   const { root, cacheRoot, script, env, runs } = fixture(t);
   fs.appendFileSync(path.join(root, 'main.tex'), '% FAILME\n');
@@ -639,6 +658,11 @@ test('prewarm waits out its startup delay, runs one paper at a time, and never b
   assert.equal(reader.status, 'building');
   await until('the reader conversion to start', () => runs() === 2);
   await until('the queued prewarm to run', () => runs() === 3);
+  // Let the conversions and their children settle before the temp dirs go.
+  await until('every queued conversion to finish', async () =>
+    (await reading.state('paper-1', root, 'main.tex')).status === 'ready'
+    && (await reading.state('paper-2', other, 'main.tex')).status === 'ready'
+    && (await reading.state('paper-3', third, 'main.tex')).status === 'ready');
 });
 
 test('block elements anchor to their source lines in document order', async t => {
@@ -834,4 +858,31 @@ test('an HTML note source is validated against the paper on disk', async t => {
     assert.throws(() => resolveAnnotationSource(root, { file: 'link.tex', lines: [1, 1] }),
       /not part of the paper/, 'a symlink out of the paper is refused');
   }
+});
+
+test('a prewarm that is queued skips itself when its PDF build starts before its turn', async t => {
+  const { base, root, cacheRoot, script, env, runs } = fixture(t);
+  const other = path.join(base, 'other-paper');
+  fs.mkdirSync(other, { recursive: true });
+  fs.writeFileSync(path.join(other, 'main.tex'), '\\\\documentclass{article}\\\\begin{document}SLOWME\\\\end{document}');
+  fs.appendFileSync(path.join(root, 'main.tex'), '% SLOWME\n');
+  const reading = new HtmlReading({
+    cacheRoot, env, prewarmIntervalMs: 0, prewarmDelayMs: 0,
+    converter: { command: process.execPath, args: [script] },
+  });
+  // Paper 1 is converting; paper 2 queues behind it, and its PDF build
+  // starts while it waits.
+  reading.prewarm('paper-1', root, 'main.tex');
+  let building = false;
+  reading.prewarm('paper-2', other, 'main.tex', () => !building);
+  await until('the first prewarm to start', () => runs() === 1);
+  building = true;
+  await until('the first prewarm to finish', async () => (await reading.state('paper-1', root, 'main.tex')).status === 'ready');
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.equal(runs(), 1, 'a queued prewarm does not convert beside a PDF build that started while it waited');
+  building = false;
+  reading.prewarm('paper-2', other, 'main.tex', () => !building);
+  await until('the skipped prewarm to run once its build settles', () => runs() === 2);
+  await until('the second conversion to finish', async () =>
+    (await reading.state('paper-2', other, 'main.tex')).status === 'ready');
 });

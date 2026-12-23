@@ -244,6 +244,8 @@ export interface AppOptions {
   diagnostics?: Diagnostics;
   /** Geometry reports from the PDF reader; defaults to PAPILOT_CLIENT_DIAGNOSTICS=1. */
   clientDiagnostics?: boolean;
+  /** HTML reading service; injectable so tests can observe prewarm calls. */
+  htmlReading?: HtmlReading;
   latexInstallation?: typeof detectLatex;
   typstInstallation?: typeof detectTypst;
   phitexVersion?: typeof detectPhitex;
@@ -273,7 +275,7 @@ export async function buildApp(options: AppOptions) {
   applyWorkspaceDefault(store);
   // HTML reading conversions, shared by the html routes and the manuscript
   // route's background prewarm.
-  const htmlReading = new HtmlReading();
+  const htmlReading = options.htmlReading ?? new HtmlReading();
   const changes = options.changes || new Changes(fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-changes-')));
   let inputHistory = inputHistoryByStore.get(store);
   if (!inputHistory) { inputHistory = new ServerInputHistory(store.file); inputHistoryByStore.set(store, inputHistory); }
@@ -943,9 +945,14 @@ export async function buildApp(options: AppOptions) {
     // the next poll after its PDF settles; prewarm throttles its checks,
     // skips non-LaTeX papers and a missing converter silently, and never
     // holds up this response. Task sessions read their own copies and do
-    // not prewarm the paper.
-    if (session === id && state.build.status !== 'building')
-      htmlReading.prewarm(id, root, scopeDocument.document);
+    // not prewarm the paper. A paper opened on an explicit document is still
+    // the paper's manuscript, so it prewarms that document too. When the
+    // paper's build starts while a prewarm waits in line, prewarm checks
+    // again before it converts; a conversion already running is not
+    // cancelled if a build starts after it began.
+    const busy = () => manuscripts.busyForProject(id);
+    if (state.build.status !== 'building')
+      htmlReading.prewarm(id, root, scopeDocument.document, () => !busy());
     const paperNote = (note: Annotation) => !note.taskId && includes(note);
     const notes = store.annotations(id).filter(paperNote);
     const placed = await manuscripts.reanchor(session, root, notes).catch(() => notes);

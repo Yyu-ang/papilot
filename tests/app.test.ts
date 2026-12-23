@@ -12,6 +12,7 @@ import { Store } from '../src/server/store.ts';
 import { Workspace } from '../src/server/workspace.ts';
 import { Manuscripts } from '../src/server/manuscript.ts';
 import { buildApp, gitQueue, type AppOptions } from '../src/server/app.ts';
+import { HtmlReading } from '../src/server/html-reading.ts';
 import { Updates } from '../src/server/updates.ts';
 import { Diagnostics } from '../src/server/diagnostics.ts';
 import { OverleafService } from '../src/server/overleaf/service.ts';
@@ -1547,6 +1548,37 @@ test('manuscript polls repair an older bibliography note on a borrowed anchor', 
     assert.equal(repaired.page, 11, 'the mark moves off the appendix table to the References page');
     assert.deepEqual(repaired.rect, [0.1, 0.42, 0.9, 0.58]);
     assert.equal(repaired.anchorPrecision, 'bib');
+  } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
+});
+
+test('the manuscript route prewarms the explicit document it was asked for', async () => {
+  const pending: { projectId: string; root: string; document?: string; canStart?: () => boolean }[] = [];
+  const html = new HtmlReading();
+  html.prewarm = (projectId, root, document, canStart) => { pending.push({ projectId, root, document, canStart }); };
+  const f = await fixture(undefined, {}, { htmlReading: html });
+  const paper = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-explicit-html-'));
+  try {
+    fs.writeFileSync(path.join(paper, 'main.tex'), '\\documentclass{article}\n\\begin{document}\nMain.\n\\end{document}\n');
+    fs.writeFileSync(path.join(paper, 'alt.tex'), '\\documentclass{article}\n\\begin{document}\nAlt.\n\\end{document}\n');
+    execFileSync('git', ['init', '-q'], { cwd: paper });
+    execFileSync('git', ['add', 'main.tex', 'alt.tex'], { cwd: paper });
+    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@localhost', 'commit', '-qm', 'Paper'], { cwd: paper });
+    f.store.saveProject({ id: 'thesis', name: 'Thesis', path: paper, createdAt: 1 });
+    f.manuscripts.document = async (sessionOrId: string) => sessionOrId === 'thesis' ? 'main.tex' : 'alt.tex';
+    f.manuscripts.state = async () => ({ git: { branch: 'main', upstream: null, ahead: 0, behind: 0, files: [], head: null }, build: { key: 'pdf', status: 'ready', current: true } });
+    f.manuscripts.reanchor = async (_id, _root, notes) => notes;
+    f.manuscripts.noteSections = async () => ({ sections: [], contexts: {}, unplaced: 0 });
+    f.manuscripts.busyForProject = () => false;
+    const response = await f.local.inject({ url: '/api/projects/thesis/manuscript?document=alt.tex', headers: LOCAL });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(response.json().document, 'alt.tex');
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].projectId, 'thesis');
+    assert.equal(pending[0].root, paper);
+    assert.equal(pending[0].document, 'alt.tex');
+    assert.equal(pending[0].canStart?.(), true);
+    f.manuscripts.busyForProject = () => true;
+    assert.equal(pending[0].canStart?.(), false);
   } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
 });
 
