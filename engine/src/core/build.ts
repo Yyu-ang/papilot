@@ -1542,9 +1542,19 @@ export class Builder {
       // `context` covers the compiler choice, engine version, SELF and
       // selected environment; the working folder itself is already keyed by
       // the project signature. Include the effective date, entry, engine
-      // binary, halt setting and included/tikz inputs. Everything that can
-      // change the PDF or companion files must match the published marker.
-      const engineVersion = which(p.engine) ? await commandVersion(p.engine).catch(() => "") : "",
+      // binary, the `phitex` executable itself (an upgrade changes what it
+      // writes, even for the same TeX engine) and its version, halt setting
+      // and included/tikz inputs. Everything that can change the PDF or
+      // companion files must match the published marker.
+      const executableIdentity = async (command: string) => {
+          const found = which(command);
+          if (!found) return "";
+          const stat = await fs.promises.stat(found).catch(() => null);
+          return stat ? `${found}:${stat.size}:${Math.round(stat.mtimeMs)}` : found;
+        },
+        engineVersion = which(p.engine) ? await commandVersion(p.engine).catch(() => "") : "",
+        phitexExecutable = await executableIdentity("phitex"),
+        phitexVersion = await commandVersion("phitex").catch(() => ""),
         env = { ...process.env, ...date },
         fingerprint = hash(JSON.stringify([
           context,
@@ -1553,6 +1563,8 @@ export class Builder {
           date.FORCE_SOURCE_DATE ?? null,
           p.engine,
           engineVersion,
+          phitexExecutable,
+          phitexVersion,
           p.main,
           main,
           file,
@@ -1573,20 +1585,22 @@ export class Builder {
         outputs = [workPdf, workLog, workSynctex],
         outputNames = outputs.map((output) => path.basename(output));
       // A successful build's outputs are only reusable while all of its
-      // required artifacts are present with the sizes recorded in its marker.
-      const artifactSizes = async () => {
-        const sizes: Record<string, number> = {};
+      // required artifacts are present and their contents still match the
+      // SHA-256 digests recorded in its marker. A digest, not a size: a file
+      // replaced or corrupted at the same size must not be accepted.
+      const artifactDigests = async () => {
+        const digests: Record<string, string> = {};
         for (const output of outputs) {
           const stat = await fs.promises.stat(output).catch(() => null);
           if (!stat?.isFile() || stat.size <= 0) return null;
-          sizes[path.basename(output)] = stat.size;
+          digests[path.basename(output)] = createHash("sha256").update(await fs.promises.readFile(output)).digest("hex");
         }
-        return sizes;
+        return digests;
       };
-      const artifactsMatch = (recorded: unknown, sizes: Record<string, number> | null) => {
-        if (!sizes || !recorded || typeof recorded !== "object") return false;
+      const artifactsMatch = (recorded: unknown, digests: Record<string, string> | null) => {
+        if (!digests || !recorded || typeof recorded !== "object") return false;
         const map = recorded as Record<string, unknown>;
-        return Object.keys(map).length === outputNames.length && outputNames.every((name) => map[name] === sizes[name]);
+        return Object.keys(map).length === outputNames.length && outputNames.every((name) => typeof map[name] === "string" && map[name] === digests[name]);
       };
       try {
         const markerData = readJson<{ fingerprint?: unknown; artifacts?: unknown } | null>(marker, null),
@@ -1603,7 +1617,7 @@ export class Builder {
         }
         if (signal?.aborted) return await abandon();
         const synced = await this.syncPhitex(work.folder, source, tree),
-          reuseOutputs = !clean && !synced && marked && artifactsMatch(markerData?.artifacts, await artifactSizes());
+          reuseOutputs = !clean && !synced && marked && artifactsMatch(markerData?.artifacts, await artifactDigests());
         await this.tracePhitex(work.folder, path.join(workCwd, main), path.join(cwd, main));
         // TeX cannot create folders: those of included files' .aux and of
         // TikZ's external pictures must exist, as in latexmk's builds.
@@ -1690,8 +1704,8 @@ export class Builder {
         // required output is complete: errored, failed or cancelled attempts
         // (and older caches without this marker) are never reused.
         if (!failure && fresh) {
-          const sizes = await artifactSizes();
-          if (sizes) await writeJsonAsync(marker, { fingerprint, artifacts: sizes });
+          const digests = await artifactDigests();
+          if (digests) await writeJsonAsync(marker, { fingerprint, artifacts: digests });
         }
         const result: BuildInfo = {
           key,

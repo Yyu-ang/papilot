@@ -17,7 +17,7 @@ const posix = process.platform !== "win32";
 // an earlier build left.
 const PHITEX = (runs: string) => `#!/bin/sh
 case "$1" in
-  --version) echo "phitex 9.9.9"; exit 0 ;;
+  --version) echo "phitex \${PHITEX_VERSION:-9.9.9}"; exit 0 ;;
   clean) echo "clean $PWD" >> "${runs}"; rm -rf build; exit 0 ;;
 esac
 echo "build $PWD" >> "${runs}"
@@ -27,7 +27,7 @@ if grep -q SLOW main.tex && [ ! -e "${runs}.slow" ]; then touch "${runs}.slow"; 
 printf 'SyncTeX Version:1\\nInput:1:%s/./main.tex\\n' "$PWD" | gzip > build/main.synctex.gz
 if grep -q FATAL main.tex; then echo '!  ==> Fatal error occurred, no output PDF file produced!' > build/main.log; exit 1; fi
 if grep -q NOPDF main.tex; then echo "error: can't write build/main.pdf" >&2; exit 1; fi
-{ echo '%PDF-1.5'; cat main.tex sections/*.tex; } > build/next.pdf
+{ echo '%PDF-1.5'; echo "%engine=\${PHITEX_ENGINE:-}" ; cat main.tex sections/*.tex; } > build/next.pdf
 if cmp -s build/next.pdf build/main.pdf; then rm build/next.pdf; else mv build/next.pdf build/main.pdf; fi
 if grep -q 'include{chapters/one}' main.tex; then printf '%s\\n' '\\relax' > build/chapters/one.aux || exit 1; fi
 if grep -q CORRUPT build/main.toc 2>/dev/null; then printf 'build/main.toc:1: Undefined control sequence.\\n' > build/main.log; exit 1; fi
@@ -262,13 +262,12 @@ it.skipIf(!posix)("does not reuse outputs after a failed build and retries succe
   expect(builds()).toHaveLength(4);
 });
 
-it.skipIf(!posix)("does not reuse outputs when the compile date, engine or a required artifact changes", async () => {
+it.skipIf(!posix)("does not reuse outputs when the compile date changes", async () => {
   const builder = new Builder(loadProject(f.root), f.repo);
-  await builder.build("HEAD", ["full"], null, { date: dateA });
+  const first = await builder.build("HEAD", ["full"], null, { date: dateA });
   expect(builds()).toHaveLength(1);
   // A different compile date is part of the build context: the working
-  // folder must not reuse the previous date's outputs. Build the same tree
-  // twice with the two dates and compare the compiler invocations.
+  // folder must not reuse the previous date's outputs.
   const later = await builder.build("HEAD", ["full"], null, { date: dateB });
   expect(later.errors).toBeUndefined();
   expect(builds()).toHaveLength(2);
@@ -277,7 +276,102 @@ it.skipIf(!posix)("does not reuse outputs when the compile date, engine or a req
   // again returns that build without invoking PhiTeX.
   const back = await builder.build("HEAD", ["full"], null, { date: dateA });
   expect(back.errors).toBeUndefined();
+  expect(back.key).toBe(first.key);
   expect(builds()).toHaveLength(2);
+});
+
+it.skipIf(!posix)("does not reuse outputs when the TeX engine or its version changes", async () => {
+  const builder = new Builder(loadProject(f.root), f.repo);
+  try {
+    process.env.PHITEX_ENGINE = "pdflatex";
+    process.env.PHITEX_VERSION = "1.0.0";
+    const pdfLaTeX = await builder.build("HEAD", ["full"], null, { date: dateA });
+    expect(pdfLaTeX.errors).toBeUndefined();
+    expect(builds()).toHaveLength(1);
+    expect(fs.readFileSync(pdfLaTeX.pdf, "utf8")).toContain("%engine=pdflatex");
+    // The same key and tree, a different TeX engine selected: the outputs
+    // differ, so the working folder must run PhiTeX again.
+    writeSettings(f.root, { engine: "xelatex" });
+    process.env.PHITEX_ENGINE = "xelatex";
+    const xeLaTeX = await builder.build("HEAD", ["full"], null, { date: dateA });
+    expect(xeLaTeX.errors).toBeUndefined();
+    expect(builds()).toHaveLength(2);
+    expect(fs.readFileSync(xeLaTeX.pdf, "utf8")).toContain("%engine=xelatex");
+    // A new engine version is part of the fingerprint too.
+    process.env.PHITEX_ENGINE = "xelatex";
+    process.env.PHITEX_VERSION = "2.0.0";
+    const upgraded = await builder.build("HEAD", ["full"], null, { date: dateA, pastErrors: true });
+    expect(upgraded.errors).toBeUndefined();
+    expect(builds()).toHaveLength(3);
+  } finally {
+    delete process.env.PHITEX_ENGINE;
+    delete process.env.PHITEX_VERSION;
+    writeSettings(f.root, {});
+  }
+});
+
+it.skipIf(!posix)("does not reuse outputs when the PhiTeX executable identity or version changes", async () => {
+  const builder = new Builder(loadProject(f.root), f.repo),
+    binary = path.join(f.base, "bin", "phitex"),
+    original = fs.readFileSync(binary, "utf8");
+  try {
+    const first = await builder.build("HEAD", ["full"], null, { date: dateA });
+    expect(first.errors).toBeUndefined();
+    expect(builds()).toHaveLength(1);
+    // Same engine, same version string, a replaced executable: its identity
+    // (resolved path plus size and modification time) must change the
+    // fingerprint.
+    fs.writeFileSync(binary, original + "# upgrade\n", { mode: 0o755 });
+    const replaced = await builder.build("HEAD", ["full"], null, { date: dateA, pastErrors: true });
+    expect(replaced.errors).toBeUndefined();
+    expect(builds()).toHaveLength(2);
+    // Same executable, a new reported version (for example an environment
+    // selecting another TeX distribution): fingerprint changes again.
+    process.env.PHITEX_VERSION = "9.9.10";
+    try {
+      const versioned = await builder.build("HEAD", ["full"], null, { date: dateA, pastErrors: true });
+      expect(versioned.errors).toBeUndefined();
+      expect(builds()).toHaveLength(3);
+    } finally {
+      delete process.env.PHITEX_VERSION;
+    }
+  } finally {
+    fs.writeFileSync(binary, original, { mode: 0o755 });
+  }
+});
+
+it.skipIf(!posix)("does not reuse outputs when any required artifact is missing or has different same-size content", async () => {
+  const builder = new Builder(loadProject(f.root), f.repo),
+    first = await builder.build("HEAD", ["full"], null, { date: dateA });
+  const [, folder] = builds()[0].split(" "),
+    artifacts = ["main.pdf", "main.log", "main.synctex.gz"].map((name) => path.join(folder, "build", name));
+  expect(builds()).toHaveLength(1);
+  const marker = JSON.parse(fs.readFileSync(markerOf(folder), "utf8"));
+  expect(Object.keys(marker.artifacts).sort()).toEqual(["main.log", "main.pdf", "main.synctex.gz"]);
+  for (const name of Object.keys(marker.artifacts)) expect(marker.artifacts[name]).toMatch(/^[0-9a-f]{64}$/);
+
+  // Each required artifact: remove it, then restore the failed state (the
+  // build reruns and republishes), then tamper with the same byte count.
+  for (const [index, artifact] of artifacts.entries()) {
+    const bytes = fs.readFileSync(artifact);
+    fs.rmSync(artifact);
+    const missing = await builder.build("HEAD", ["full"], null, { date: dateA, pastErrors: true });
+    expect(missing.errors).toBeUndefined();
+    expect(builds()).toHaveLength(index * 2 + 2);
+    expect(fs.readFileSync(artifact).equals(bytes)).toBe(true);
+
+    // Replace the content with the same number of bytes: a size-only check
+    // would still reuse the corrupted file.
+    const tampered = Buffer.from(bytes);
+    tampered[tampered.length - 2] ^= 0x20;
+    expect(tampered.length).toBe(bytes.length);
+    fs.writeFileSync(artifact, tampered);
+    const corrupted = await builder.build("HEAD", ["full"], null, { date: dateA, pastErrors: true });
+    expect(corrupted.errors).toBeUndefined();
+    expect(builds()).toHaveLength(index * 2 + 3);
+    expect(fs.readFileSync(artifact).equals(bytes)).toBe(true);
+  }
+  expect(fs.existsSync(first.pdf)).toBe(true);
 });
 
 it.skipIf(!posix)("does not reuse outputs when a rebuild is forced", async () => {
