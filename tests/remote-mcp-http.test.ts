@@ -8,7 +8,7 @@ import type { LightMyRequestResponse } from 'fastify';
 import type { Codex } from '../src/server/codex.ts';
 import type { ReviewClient } from '../src/server/review.ts';
 import { StaticMcpBearerStore } from '../src/server/remote-session-store.ts';
-import { isPublicTunnelRoute } from '../src/server/access.ts';
+import { guard, isPublicTunnelRoute } from '../src/server/access.ts';
 
 // OAuth lives at the Cloudflare Edge (herdr-mcp pattern). The local /mcp
 // endpoint recognizes only true-loopback loopback_open and the one static
@@ -143,4 +143,83 @@ test('all papers are reachable by default; an explicit subset restricts the sess
   // Reading a paper outside the subset is refused; inside it works.
   const inside = (await call(null, 'fs_list', { projectId: 'grant', path: '.' })).json().result;
   assert.equal(inside.isError, false);
+});
+
+test('PDF Range/ETag responses stay behind the access guard and stop when a LAN session or static bearer is revoked', async t => {
+  const Fastify = (await import('fastify')).default;
+  const fastifyStatic = (await import('@fastify/static')).default;
+  const { PDF_SEND_OPTIONS } = await import('../src/server/pdf-send.ts');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-pdf-range-'));
+  const file = path.join(dir, 'paper.pdf');
+  const bytes = Buffer.from('%PDF-1.4\n' + '0123456789abcdef'.repeat(40) + '\n%%EOF\n');
+  fs.writeFileSync(file, bytes);
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const listener = { kind: 'local' as const, port: 7274, publicOrigin: '', owner: '' };
+  const app = Fastify({ logger: false });
+  await app.register(fastifyStatic, { root: dir, serve: false });
+  guard(app, { listener, csrf: 'local-csrf' });
+  app.get('/paper.pdf', async (_request, reply) => reply.type('application/pdf').header('Cache-Control', 'private, max-age=31536000, immutable').sendFile('paper.pdf', dir, PDF_SEND_OPTIONS));
+  t.after(() => app.close());
+  // Local owner: the PDF answers with Range/ETag headers.
+  const full = await app.inject({ url: '/paper.pdf', headers: { host: '127.0.0.1:7274' } });
+  assert.equal(full.statusCode, 200);
+  assert.ok(full.headers.etag, 'full PDF carries an ETag');
+  assert.equal(full.headers['accept-ranges'], 'bytes');
+  const range = await app.inject({ url: '/paper.pdf', headers: { host: '127.0.0.1:7274', range: 'bytes=0-7' } });
+  assert.equal(range.statusCode, 206);
+  assert.equal(range.headers['content-range'], `bytes 0-7/${bytes.length}`);
+  assert.equal(range.headers.etag, full.headers.etag, '206 keeps the same version ETag');
+  assert.equal(range.rawPayload.toString(), '%PDF-1.4');
+  // Same guard as every workspace route: a forwarded request is refused, so
+  // the Range path cannot be used to reach a PDF that the normal route denies.
+  assert.equal((await app.inject({ url: '/paper.pdf', headers: { host: '127.0.0.1:7274', 'x-forwarded-for': '203.0.113.9', range: 'bytes=0-7' } })).statusCode, 403);
+  assert.equal((await app.inject({ url: '/paper.pdf', headers: { host: '127.0.0.1:7274', 'cf-connecting-ip': '203.0.113.9', range: 'bytes=0-7' } })).statusCode, 403);
+  assert.equal((await app.inject({ url: '/paper.pdf', headers: { host: 'evil.example', range: 'bytes=0-7' } })).statusCode, 403);
+
+  // The static bearer still authenticates and stops authenticating when revoked.
+  const { app: mcpApp, post } = await fixture();
+  t.after(() => mcpApp.close());
+  const bearer = new StaticMcpBearerStore(DATA);
+  const secret = bearer.rotate();
+  const ping = { jsonrpc: '2.0', id: 1, method: 'ping' };
+  assert.equal((await post(secret, ping)).statusCode, 200);
+  assert.equal(new StaticMcpBearerStore(DATA).revoke(), true);
+  assert.equal((await post(secret, ping)).statusCode, 401);
+
+  // A LAN-paired device keeps its PDF access until the device is revoked.
+  const lanDir = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-pdf-lan-'));
+  const lanApp = Fastify({ logger: false });
+  await lanApp.register(fastifyStatic, { root: dir, serve: false });
+  const lanListener = { kind: 'local' as const, port: 0, publicOrigin: '', owner: '' };
+  guard(lanApp, { listener: lanListener, csrf: 'lan-csrf' });
+  lanApp.get('/paper.pdf', async (_request, reply) => reply.type('application/pdf').header('Cache-Control', 'private, max-age=31536000, immutable').sendFile('paper.pdf', dir, PDF_SEND_OPTIONS));
+  const { LanAccess, registerLanRoutes } = await import('../src/server/lan.ts');
+  const lan = new LanAccess(lanDir, () => lanListener.port);
+  registerLanRoutes(lanApp, lan, () => lanListener.port);
+  await lanApp.listen({ host: '127.0.0.1', port: 0 });
+  lanListener.port = (lanApp.server.address() as { port: number }).port;
+  t.after(async () => { await lan.close(); await lanApp.close(); fs.rmSync(lanDir, { recursive: true, force: true }); });
+  const lanJson = (route: string, body?: unknown) => fetch(`http://127.0.0.1:${lanListener.port}${route}`, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { 'content-type': 'application/json', 'x-papilot-token': 'lan-csrf' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const status = await (await lanJson('/api/lan', { enabled: true })).json() as any;
+  const base = `http://127.0.0.1:${status.port}`;
+  const paired = await fetch(`${base}/api/lan/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: status.pairingCode }) });
+  const setCookie = paired.headers.get('set-cookie') || '';
+  assert.match(setCookie, /papilot_lan_session=plan_/, 'the paired device received its cookie');
+  const session = setCookie.split(';')[0];
+  const pairedRange = await fetch(`${base}/paper.pdf`, { headers: { cookie: session, range: 'bytes=0-7' } });
+  assert.equal(pairedRange.status, 206);
+  assert.equal(pairedRange.headers.get('content-range'), `bytes 0-7/${bytes.length}`);
+  const devices = (await (await lanJson('/api/lan')).json() as any).devices;
+  assert.equal(devices.length, 1);
+  await lanJson('/api/lan/devices/revoke', { id: devices[0].id });
+  // After revocation the same cookie can no longer range-read the PDF: the
+  // LAN proxy answers with the pairing page instead of the 206 slice.
+  const afterRevoke = await fetch(`${base}/paper.pdf`, { headers: { cookie: session, range: 'bytes=0-7' } });
+  assert.equal(afterRevoke.status, 200);
+  assert.equal(afterRevoke.headers.get('content-range'), null);
+  assert.match(await afterRevoke.text(), /Pair this device/, 'revoking the device ends PDF Range access too');
 });

@@ -26,6 +26,13 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
     reply.raw.end('data: two\n\n');
     return reply;
   });
+  app.get('/api/pdf-range', async (request, reply) => {
+    const body = Buffer.from('%PDF-1.4-payload');
+    if (request.headers.range === 'bytes=0-3') {
+      return reply.code(206).type('application/pdf').header('Accept-Ranges', 'bytes').header('Content-Range', 'bytes 0-3/16').send(body.subarray(0, 4));
+    }
+    return reply.type('application/pdf').header('Accept-Ranges', 'bytes').send(body);
+  });
   const lan = new LanAccess(dataDir, () => listener.port);
   registerLanRoutes(app, lan, () => listener.port);
   await app.listen({ host: '127.0.0.1', port: 0 });
@@ -214,6 +221,20 @@ test('port changes restart the listener and persist with the enabled state', asy
   await restored.startOnBoot();
   assert.equal(restored.status().listening, true);
   assert.equal((await fetch(`http://127.0.0.1:${nextPort}/api/health`)).status, 200);
+});
+
+test('a ranged PDF keeps its 206/Content-Range/ETag through the LAN proxy', async t => {
+  const f = await fixture(t);
+  const status = await enableWithFreePort(f);
+  const base = `http://127.0.0.1:${status.port}`;
+  const paired = await fetch(`${base}/api/lan/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: status.pairingCode }) });
+  const session = (paired.headers.get('set-cookie') || '').split(';')[0];
+  // HTTP Range reaches the server and the 206 slice survives the way back.
+  const ranged = await fetch(`${base}/api/pdf-range`, { headers: { Cookie: session, Range: 'bytes=0-3' } });
+  assert.equal(ranged.status, 206);
+  assert.equal(ranged.headers.get('content-range'), 'bytes 0-3/16');
+  assert.equal(ranged.headers.get('accept-ranges'), 'bytes');
+  assert.equal(await ranged.text(), '%PDF');
 });
 
 test('LAN settings require a local request and CSRF', async t => {

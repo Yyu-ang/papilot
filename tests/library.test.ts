@@ -880,6 +880,10 @@ test('the library routes add, serve and take away the PDFs of the paper\'s own e
   const workspace = new Workspace(store, new Agent() as any, async () => review, { claude: new Agent() as any, antigravity: new Agent() as any });
   store.saveProject({ id: 'paper', path: root, name: 'Paper', createdAt: 1 });
   store.saveProject({ id: 'other', path: path.join(dir, 'other'), name: 'Other', createdAt: 1 });
+  fs.mkdirSync(path.join(dir, 'other'), { recursive: true });
+  execFileSync('git', ['init', '-q'], { cwd: path.join(dir, 'other') });
+  fs.writeFileSync(path.join(dir, 'other', 'main.tex'), '\\documentclass{article}\\begin{document}\\cite{other}\\bibliography{refs}\\end{document}\n');
+  fs.writeFileSync(path.join(dir, 'other', 'refs.bib'), '@article{other, title = {Another Work}, year = 1991}\n');
   const library = new Library(path.join(dir, 'library'), { snapshots, findZotero: () => null });
   const app = await buildApp({ listener: { kind: 'local', port: 7274, publicOrigin: '', owner: '' }, store, workspace, manuscripts: new Manuscripts(), csrf: 'csrf', serialGit: gitQueue(), dist: null, version: 'test', connectReview: async () => review, library });
   const headers = { host: '127.0.0.1:7274', origin: 'http://127.0.0.1:7274', 'x-papilot-token': 'csrf' };
@@ -930,10 +934,31 @@ test('the library routes add, serve and take away the PDFs of the paper\'s own e
     assert.ok(rangeResponse.headers['etag']);
     assert.equal((await rangeResponse.rawPayload).byteLength, 16);
     assert.ok(rangeResponse.rawPayload.subarray(0, 5).equals(Buffer.from('%PDF-')));
+    // The version ETag revalidates to 304 without sending the PDF again.
+    const etag = String(served.headers['etag']);
+    const revalidated = await app.inject({ method: 'GET', url: `/api/projects/paper/library/pdfs/${hash}`, headers: { ...headers, 'if-none-match': etag } });
+    assert.equal(revalidated.statusCode, 304);
+    assert.equal(revalidated.rawPayload.byteLength, 0);
+    // Range/conditional requests stay behind the same authorization: wrong
+    // Host/Origin or a forwarded caller cannot read the PDF's bytes.
+    for (const denied of [
+      { ...headers, host: 'evil.example', range: 'bytes=0-15' },
+      { ...headers, origin: 'http://evil.example', range: 'bytes=0-15' },
+      { ...headers, 'x-forwarded-for': '203.0.113.9', range: 'bytes=0-15' },
+    ]) {
+      assert.equal((await app.inject({ method: 'GET', url: `/api/projects/paper/library/pdfs/${hash}`, headers: denied })).statusCode, 403);
+    }
+    // Another paper cannot reach this paper's library PDF, even with a Range header.
+    const otherPaper = await app.inject({ method: 'GET', url: `/api/projects/other/library/pdfs/${hash}`, headers: { ...headers, range: 'bytes=0-15' } });
+    assert.equal(otherPaper.statusCode, 404, otherPaper.body);
     assert.equal((await app.inject({ method: 'GET', url: `/api/projects/paper/library/pdfs/${'0'.repeat(64)}`, headers })).statusCode, 404);
     const removed = await app.inject({ method: 'POST', url: '/api/projects/paper/library/remove', headers, payload: { entry: 'refs.bib#wadler' } });
     assert.equal(removed.statusCode, 200, removed.body);
     assert.equal((await app.inject({ method: 'GET', url: `/api/projects/paper/library/pdfs/${hash}`, headers })).statusCode, 404);
+    // Removing the entry revokes Range/conditional reads too: no bytes leak
+    // from a cached ETag or a stale Range request.
+    assert.equal((await app.inject({ method: 'GET', url: `/api/projects/paper/library/pdfs/${hash}`, headers: { ...headers, range: 'bytes=0-15' } })).statusCode, 404);
+    assert.equal((await app.inject({ method: 'GET', url: `/api/projects/paper/library/pdfs/${hash}`, headers: { ...headers, 'if-none-match': etag } })).statusCode, 404);
     assert.equal((await app.inject({ method: 'GET', url: '/api/projects/paper/library?online=0', headers })).json().library.entries['refs.bib#wadler'].pdf, null);
   } finally {
     await app.close(); workspace.close(); store.close(); library.stop();
