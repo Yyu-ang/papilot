@@ -120,7 +120,10 @@ test('the static bearer is generated once, rotated and revoked from Settings', a
   const created = (await post('/api/mcp-settings/static-bearer/rotate', {})).json();
   assert.ok(created.staticBearerSecret, 'secret shown once at generation');
   assert.equal(created.staticBearer.configured, true);
-  assert.equal(created.staticBearer.expiresAt, null, 'no expiry means it never expires');
+  assert.ok(Number.isFinite(created.staticBearer.expiresAt) && created.staticBearer.expiresAt > Date.now(), 'finite default expiry');
+  assert.equal((await post('/api/mcp-settings/static-bearer/rotate', { expiresAt: null })).statusCode, 400);
+  assert.equal((await post('/api/mcp-settings/static-bearer/rotate', { expiresAt: Date.now() - 1 })).statusCode, 400);
+  assert.equal((await post('/api/mcp-settings/static-bearer/rotate', { expiresAt: 'soon' })).statusCode, 400);
   const ping = { jsonrpc: '2.0', id: 1, method: 'ping' };
   assert.equal((await mcp(created.staticBearerSecret, ping)).statusCode, 200);
   const state = (await app.inject({ url: '/api/mcp-settings', headers: LOCAL })).json();
@@ -203,4 +206,30 @@ test('MCP settings are refused away from this computer', async t => {
   assert.equal((await post('/api/mcp-settings/connectors/cancel', { requestId: 'req_abc' }, remote)).statusCode, 403);
   const lan = { ...OWNER, 'x-papilot-lan-proxy': '1' };
   assert.equal((await app.inject({ url: '/api/mcp-settings', headers: lan })).statusCode, 403, 'LAN-forwarded settings refused');
+});
+
+test('default all-papers scope, explicit subset and existing sessions across the remote switch', async t => {
+  const { app, store, post, mcp } = await fixture();
+  t.after(() => app.close());
+  store.saveProject({ id: 'paper2', name: 'Paper Two', path: fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-paper2-')), createdAt: 1 });
+  const initial = (await app.inject({ url: '/api/mcp-settings', headers: LOCAL })).json();
+  assert.equal(initial.workspaceAllPapers, true, 'all valid papers are reachable by default');
+  assert.deepEqual(initial.workspaceRootIds, ['thesis', 'paper2'], 'HOME paper excluded from default scope');
+  await post('/api/mcp-settings', { remoteEnabled: true });
+  const created = (await post('/api/mcp-settings/static-bearer/rotate', {})).json();
+  const ping = { jsonrpc: '2.0', id: 1, method: 'ping' };
+  const listedIds = async (token: string | null) => {
+    const listed = (await mcp(token, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'project_list', arguments: {} } })).json().result;
+    assert.equal(listed.isError, false);
+    return JSON.parse(listed.content[0].text).map((paper: { id: string }) => paper.id);
+  };
+  assert.equal((await mcp(null, ping)).statusCode, 200, 'trusted local loopback works');
+  assert.deepEqual(await listedIds(created.staticBearerSecret), ['thesis', 'paper2'], 'default all reachable');
+  await post('/api/mcp-settings', { workspaceRootIds: ['thesis'] });
+  assert.deepEqual(await listedIds(created.staticBearerSecret), ['thesis'], 'explicit subset restricts');  await post('/api/mcp-settings', { remoteEnabled: false });
+  assert.equal((await mcp(created.staticBearerSecret, ping)).statusCode, 403, 'existing static bearer is refused while off');
+  assert.equal((await mcp(null, ping)).statusCode, 403, 'existing loopback access is refused while off');
+  await post('/api/mcp-settings', { remoteEnabled: true });
+  assert.equal((await mcp(created.staticBearerSecret, ping)).statusCode, 200, 'existing static bearer works once remote is back on');
+  assert.equal((await mcp(null, ping)).statusCode, 200, 'loopback works once remote is back on');
 });

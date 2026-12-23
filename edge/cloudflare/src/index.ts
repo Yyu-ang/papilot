@@ -252,6 +252,25 @@ export class WorkstationDO {
         headers: { "content-type": "application/json" },
       });
     }
+    if (url.pathname === "/internal/connector-revoked" && request.method === "POST") {
+      const body = (await request.json()) as { connector_id?: unknown };
+      const connectorId = typeof body.connector_id === "string" ? body.connector_id : null;
+      const active = this.activeSocket();
+      if (active) {
+        active.ws.send(
+          JSON.stringify({
+            type: "connector_revoked",
+            kind: "connector_revoked",
+            protocol_version: 1,
+            workstation_id: active.attachment.workstation_id,
+            connector_id: connectorId,
+          }),
+        );
+      }
+      return new Response(JSON.stringify({ ok: true, delivered: Boolean(active) }), {
+        headers: { "content-type": "application/json" },
+      });
+    }
     // WebSocket upgrade forwarded by the Worker after authentication.
     if (request.headers.get("upgrade")?.toLowerCase() === "websocket") {
       const workstationId = request.headers.get("x-papilot-workstation-id") ?? "";
@@ -397,6 +416,24 @@ function linkDirectory(env: Env, devices: DeviceServiceLike): LinkDirectory {
         }),
       );
       return (await response.json()) as ToolCallResult;
+    },
+    async notifyConnectorRevoked(connectorId: string | null): Promise<void> {
+      const all = await devices.listDevices();
+      await Promise.all(
+        all.slice(0, 64).map(async (device) => {
+          try {
+            await stubFor(device.workstation_id).fetch(
+              new Request("https://ws.internal/internal/connector-revoked", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ connector_id: connectorId }),
+              }),
+            );
+          } catch {
+            /* An offline workstation has no running command to stop. */
+          }
+        }),
+      );
     },
   };
 }

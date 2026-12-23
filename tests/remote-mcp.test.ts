@@ -27,26 +27,41 @@ test('the single static bearer rotates, expires and revokes', () => {
   const rotated = new StaticMcpBearerStore(dir).rotate();
   assert.equal(store.authenticate(secret), false);
   assert.equal(store.authenticate(rotated), true);
-  // An expiry in the past refuses; no expiry never expires.
-  const expired = store.rotate(Date.now() - 1);
-  assert.equal(store.authenticate(expired), false);
+  // Rotating without an expiry uses the finite 30-day default; invalid or
+  // past expiry values are refused instead of creating a permanent secret.
   const live = store.rotate();
-  assert.equal(store.status().expiresAt, null);
+  const expiresAt = store.status().expiresAt;
+  assert.ok(expiresAt !== null && Number.isFinite(expiresAt) && expiresAt > Date.now());
+  assert.ok(expiresAt <= Date.now() + 30 * 24 * 60 * 60 * 1000 + 5000);
+  assert.throws(() => store.rotate(Date.now() - 1), /finite future/);
+  assert.throws(() => store.rotate(Number.NaN), /finite future/);
+  assert.throws(() => store.rotate(Number.POSITIVE_INFINITY), /finite future/);
   assert.equal(store.revoke(), true);
   assert.equal(store.authenticate(live), false);
   assert.equal(store.revoke(), false);
 });
 
-test('the static bearer may come from the environment, with optional expiry', () => {
+test('a stored static bearer with a missing or non-finite expiry is rejected', () => {
+  const dir = tempData(), store = new StaticMcpBearerStore(dir);
+  fs.writeFileSync(path.join(dir, 'static-mcp-bearer.json'), JSON.stringify({ version: 1, digest: 'a'.repeat(64), createdAt: 1, expiresAt: null }));
+  assert.equal(store.status().configured, false);
+  assert.equal(store.authenticate('anything'), false);
+  fs.writeFileSync(path.join(dir, 'static-mcp-bearer.json'), JSON.stringify({ version: 1, digest: 'a'.repeat(64), createdAt: 1, expiresAt: 1 }));
+  assert.equal(store.status().configured, false);
+});
+test('the static bearer may come from the environment only with a finite expiry', () => {
   const store = new StaticMcpBearerStore(tempData());
-  assert.equal(authenticateStaticBearer(store, 'env-secret', { PAPILOT_STATIC_MCP_BEARER_SECRET: 'env-secret' }), true);
-  assert.equal(authenticateStaticBearer(store, 'env-secret', { STATIC_MCP_BEARER_SECRET: 'env-secret' }), true);
-  assert.equal(authenticateStaticBearer(store, 'wrong', { PAPILOT_STATIC_MCP_BEARER_SECRET: 'env-secret' }), false);
-  assert.equal(authenticateStaticBearer(store, 'env-secret', {
-    PAPILOT_STATIC_MCP_BEARER_SECRET: 'env-secret',
-    PAPILOT_STATIC_MCP_BEARER_EXPIRES_AT_MS: String(Date.now() - 1),
-  }), false, 'an expired environment bearer is refused');
-  assert.equal(staticBearerStatus(store, { PAPILOT_STATIC_MCP_BEARER_SECRET: 'x' }).source, 'environment');
+  const future = String(Date.now() + 60_000);
+  const env = { PAPILOT_STATIC_MCP_BEARER_SECRET: 'env-secret', PAPILOT_STATIC_MCP_BEARER_EXPIRES_AT_MS: future };
+  assert.equal(authenticateStaticBearer(store, 'env-secret', { PAPILOT_STATIC_MCP_BEARER_SECRET: 'env-secret' }), false, 'expiry is required');
+  assert.equal(authenticateStaticBearer(store, 'env-secret', env), true);
+  assert.equal(authenticateStaticBearer(store, 'env-secret', { STATIC_MCP_BEARER_SECRET: 'env-secret', STATIC_MCP_BEARER_EXPIRES_AT_MS: future }), true);
+  assert.equal(authenticateStaticBearer(store, 'wrong', env), false);
+  assert.equal(authenticateStaticBearer(store, 'env-secret', { ...env, PAPILOT_STATIC_MCP_BEARER_EXPIRES_AT_MS: String(Date.now() - 1) }), false, 'an expired environment bearer is refused');
+  assert.equal(authenticateStaticBearer(store, 'env-secret', { ...env, PAPILOT_STATIC_MCP_BEARER_EXPIRES_AT_MS: 'not-a-number' }), false, 'non-numeric expiry is rejected');
+  assert.equal(authenticateStaticBearer(store, 'env-secret', { ...env, PAPILOT_STATIC_MCP_BEARER_EXPIRES_AT_MS: 'Infinity' }), false, 'non-finite expiry is rejected');
+  assert.equal(staticBearerStatus(store, env).source, 'environment');
+  assert.equal(staticBearerStatus(store, { PAPILOT_STATIC_MCP_BEARER_SECRET: 'x' }).configured, false);
   assert.equal(staticBearerStatus(store, {}).configured, false);
 });
 

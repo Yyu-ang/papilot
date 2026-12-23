@@ -470,10 +470,15 @@ export async function buildApp(options: AppOptions) {
     const key = remoteMcpEnabled() && identity && edgeOrigin()
       ? `${edgeOrigin()}|${identity.workstationId}|${identity.deviceId}` : '';
     if (key === edgeLinkKey) return;
+    const wasConnected = Boolean(edgeLinkKey);
     edgeLinkKey = key;
-    if (key) edgeLink.restart(); else edgeLink.stop();
+    if (key) edgeLink.restart();
+    else {
+      edgeLink.stop();
+      if (wasConnected) remoteMcp.dropAll();
+    }
   };
-  app.addHook('onClose', async () => edgeLink.stop());
+  app.addHook('onClose', async () => { edgeLink.stop(); remoteMcp.dropAll(); });
   syncEdgeLink();
   const mcpSessions = new WeakMap<object, RemoteSession>();
   app.post('/mcp', {
@@ -584,22 +589,28 @@ export async function buildApp(options: AppOptions) {
         store.savePreference('mcp-workspace-roots', { all: false, ids: resolved.ids });
       }
     }
+    if (body.remoteEnabled === false) remoteMcp.dropAll();
     syncEdgeLink();
     return mcpSettingsState();
   });
   app.post('/api/mcp-settings/static-bearer/rotate', (request, reply) => {
     requireLocalMcpSettings(request);
     const body = (request.body || {}) as Record<string, unknown>;
-    const expiresAt = body.expiresAt === undefined || body.expiresAt === null ? null : Number(body.expiresAt);
-    if (expiresAt !== null && (!Number.isFinite(expiresAt) || expiresAt <= Date.now())) {
-      return reply.code(400).send({ error: 'Send expiresAt as a future epoch-millisecond time, or omit it for no expiry.' });
+    let expiresAt: number | undefined;
+    if (body.expiresAt !== undefined) {
+      if (typeof body.expiresAt !== 'number' || !Number.isFinite(body.expiresAt) || body.expiresAt <= Date.now()) {
+        return reply.code(400).send({ error: 'Send expiresAt as a finite future epoch-millisecond time, or omit it for the default 30-day expiry.' });
+      }
+      expiresAt = body.expiresAt;
     }
     const secret = staticBearer.rotate(expiresAt);
+    remoteMcp.dropSession('static-bearer');
     return { ...mcpSettingsState(), staticBearerSecret: secret };
   });
   app.post('/api/mcp-settings/static-bearer/revoke', request => {
     requireLocalMcpSettings(request);
     staticBearer.revoke();
+    remoteMcp.dropSession('static-bearer');
     return mcpSettingsState();
   });
   app.post('/api/mcp-settings/device/enroll', async (request, reply) => {

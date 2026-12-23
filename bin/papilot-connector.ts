@@ -224,7 +224,7 @@ async function main(argv: string[]) {
     if (command === 'status') console.log(JSON.stringify(staticBearerStatus(store), null, 2));
     else if (command === 'rotate') {
       console.log(store.rotate());
-      console.error('Copy this static bearer now. It is shown once, works only from this computer, and never expires unless rotated with an expiry in Settings.');
+      console.error('Copy this static bearer now. It is shown once, works only from this computer, and expires after 30 days by default (or the expiry set in Settings).');
     } else if (command === 'revoke') console.log(store.revoke() ? 'Static bearer revoked.' : 'No static bearer was configured.');
     else usage();
     return;

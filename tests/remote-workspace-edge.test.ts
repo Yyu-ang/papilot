@@ -102,6 +102,19 @@ test('workspace tools serve the workspace-root paper and stay inside its folder'
   assert.equal((await fx.call('fs_read', { path: 'link/secret.txt' })).json().result.isError, true);
 });
 
+test('turning Remote MCP off stops running commands and refuses existing local access', async t => {
+  const fx = await fixture();
+  t.after(() => fx.app.close());
+  await fx.post('/api/mcp-settings', { remoteEnabled: true });
+  const command = `${JSON.stringify(process.execPath)} -e "setTimeout(()=>require('fs').writeFileSync('late-off.txt','x'),1500)"`;
+  fx.result(await fx.call('exec_start', { command }));
+  await new Promise(resolve => setTimeout(resolve, 150));
+  await fx.post('/api/mcp-settings', { remoteEnabled: false });
+  assert.equal((await fx.call('inspect', {})).statusCode, 403, 'existing loopback access is refused');
+  await new Promise(resolve => setTimeout(resolve, 1800));
+  assert.ok(!fs.existsSync(path.join(fx.paper, 'late-off.txt')), 'turning remote off kills running commands');
+});
+
 test('workspace exec background lifecycle', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-ws-exec-'));
   const workspace = new RemoteWorkspace(root);
@@ -114,6 +127,18 @@ test('workspace exec background lifecycle', async () => {
   }
   assert.equal(read.running, false);
   assert.match(fs.readFileSync(path.join(root, 'bg.txt'), 'utf8'), /bg/);
+});
+
+test('workspace dispose stops a background command before it can run later', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-ws-dispose-'));
+  const workspace = new RemoteWorkspace(root);
+  const command = `${JSON.stringify(process.execPath)} -e "setTimeout(()=>require('fs').writeFileSync('late.txt','x'),1500)"`;
+  const started = await workspace.call('exec_start', { projectId: 'x', command }) as { id: string };
+  assert.ok(started.id);
+  await new Promise(resolve => setTimeout(resolve, 150));
+  workspace.dispose();
+  await new Promise(resolve => setTimeout(resolve, 1800));
+  assert.ok(!fs.existsSync(path.join(root, 'late.txt')), 'dispose kills the running command tree');
 });
 
 test('workspace root validation follows the herdr-mcp rules and fails closed', () => {
@@ -237,10 +262,15 @@ test('the Edge link says hello, answers tool_request and reports status', async 
     privateKeyPem: '', publicKeyBound: true, name: 'office', enrolledAt: 1,
   };
   const calls: { session: any; tool: string; args: unknown }[] = [];
+  const dropped: string[] = [];
   const link = new EdgeLink({
     identity: () => identity,
     workspaceRootIds: () => ['thesis'],
-    service: { call: async (session, tool, args) => { calls.push({ session, tool, args }); if (tool === 'boom') throw new Error('nope'); return { ok: true }; } },
+    service: {
+      call: async (session, tool, args) => { calls.push({ session, tool, args }); if (tool === 'boom') throw new Error('nope'); return { ok: true }; },
+      tools: () => [{ name: 'project_list', description: 'List papers', inputSchema: {} }],
+      dropSession: (id: string) => { dropped.push(id); },
+    },
     version: '9.9.9',
     socketFactory: (url, protocols) => { socketUrl = url; socketProtocols = protocols; return socket; },
     heartbeatMs: 10,
@@ -268,6 +298,9 @@ test('the Edge link says hello, answers tool_request and reports status', async 
   assert.equal(toolError.request_id, 'r2');
   assert.match(toolError.error.message, /nope/);
   assert.ok(sent.some(frame => frame.kind === 'heartbeat'), 'heartbeat frames flow');
+  listeners.get('message')?.({ data: JSON.stringify({ protocol_version: 1, kind: 'connector_revoked', connector_id: 'conn_9' }) } as never);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(dropped, ['conn_9'], 'revocation frame stops that connector session');
   link.stop();
   assert.equal(link.status().connected, false);
 });

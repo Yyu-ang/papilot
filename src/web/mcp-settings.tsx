@@ -46,6 +46,9 @@ export function McpSettings({ api }: { api: ConnectApi }) {
   const [newPairing, setNewPairing] = useState<PairingCreated | null>(null);
   const [newSecret, setNewSecret] = useState('');
   const [pending, setPending] = useState<PendingConnector[]>([]);
+  const [pendingStatus, setPendingStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [pendingLoadedAt, setPendingLoadedAt] = useState<number | null>(null);
+  const [pendingError, setPendingError] = useState('');
   const [approveCodes, setApproveCodes] = useState<Record<string, string>>({});
   const [approveNotice, setApproveNotice] = useState('');
 
@@ -63,10 +66,19 @@ export function McpSettings({ api }: { api: ConnectApi }) {
   useEffect(() => { void load(); }, [load]);
 
   const loadPending = useCallback(async () => {
+    setPendingStatus(current => current === 'idle' ? 'loading' : current);
     try {
       const next = await api<{ pending: PendingConnector[] }>('/mcp-settings/connectors');
       setPending(next.pending);
-    } catch { /* Edge unreachable: keep the last list; approval errors surface on action. */ }
+      setPendingLoadedAt(Date.now());
+      setPendingError('');
+      setPendingStatus('ready');
+    } catch (failure) {
+      // Keep the last list if one was loaded, but distinguish a failed refresh
+      // from a genuinely empty queue on first load.
+      setPendingError(errorText(failure instanceof Error ? failure.message : String(failure)));
+      setPendingStatus('error');
+    }
   }, [api]);
 
   useEffect(() => {
@@ -279,9 +291,13 @@ export function McpSettings({ api }: { api: ConnectApi }) {
             {approveNotice && <p role="status">{approveNotice}</p>}
             {!state.edge.enrolled
               ? <p>{t('Enroll this computer first; only an enrolled device can approve connectors.')}</p>
-              : pending.length === 0
-                ? <p>{t('No connector is waiting for approval.')}</p>
-                : pending.map(request => <div key={request.requestId} className="mcp-endpoint-row">
+              : <>
+                  {!pendingLoadedAt && pendingStatus !== 'error' && <p role="status">{t('Loading pending connector requests…')}</p>}
+                  {pendingStatus === 'error' && <p className="settings-warning" role="alert">{t('Could not refresh pending connector requests: {error}', { error: pendingError || t('Check your connection and try again.') })}</p>}
+                  {pendingLoadedAt && <p role="status">{t('Last checked {time}', { time: formatDateTime(pendingLoadedAt) })}</p>}
+                  {pending.length === 0
+                    ? pendingLoadedAt && <p>{t('No connector is waiting for approval.')}</p>
+                    : pending.map(request => <div key={request.requestId} className="mcp-endpoint-row">
                     <span className="settings-name">{request.clientName || t('Connector')}</span>
                     <span>{formatDateTime(request.createdAt)}</span>
                     <input className="mcp-label-input" type="text" inputMode="numeric" maxLength={6}
@@ -298,6 +314,7 @@ export function McpSettings({ api }: { api: ConnectApi }) {
                       {t('Reject')}
                     </button>
                   </div>)}
+                </>}
             <p>{t('The operator CLI still works as an alternative:')} <code>npm run connector -- approve &lt;request-id&gt;</code></p>
           </div>
         </div>
