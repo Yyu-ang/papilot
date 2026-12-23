@@ -9,6 +9,7 @@ import { cleanPath, Repo } from "./git.ts";
 import { acquireLock, readJson, realPath, writeJsonAsync, withLock, now } from "./files.ts";
 import { stripComments } from "./outline.ts";
 import { signature, type Project } from "./config.ts";
+import { applyDraftToSource, isPreviewMode, type PreviewMode } from "./preview-mode.ts";
 import { Cancelled, ProcessError, capture, commandVersion, runAsync, which } from "./process.ts";
 import { Lease } from "./pool.ts";
 import { progressReader, writtenPages } from "./progress.ts";
@@ -695,7 +696,9 @@ export class Builder {
   }
   /** What identifies the build of `rev`: its cache key, and the tree and
    *  date that it compiles. */
-  async resolve(rev: string, targets: string[], seed: BuildInfo | null, options: { date?: ReturnType<typeof buildDate>; pastErrors?: boolean } = {}) {
+  async resolve(rev: string, targets: string[], seed: BuildInfo | null, options: { date?: ReturnType<typeof buildDate>; pastErrors?: boolean; mode?: PreviewMode } = {}) {
+    if (options.mode !== undefined && !isPreviewMode(options.mode))
+      throw new BuildError("The preview mode must be standard, fast, or adaptive.");
     const partial = JSON.stringify(targets) !== '["full"]',
       // Saved reviews retain their chapter scope when the host switches
       // compilers. PhiTeX cannot render those explicit partial requests.
@@ -739,6 +742,8 @@ export class Builder {
           dated ? date : null,
           SELF,
           ...perlContext,
+          // A fast or adaptive build compiles a draft copy, so it is cached apart from the standard build.
+          ...(options.mode && options.mode !== "standard" ? [["preview mode", options.mode]] : []),
           // Existing keys stay valid: only a build past errors adds this.
           ...(options.pastErrors ? ["past errors"] : []),
         ]),
@@ -775,8 +780,32 @@ export class Builder {
        *  For a version shown only for comparison, such
        *  as the text a task fixing a compilation error starts from. */
       pastErrors?: boolean;
+      /** The preview mode: standard (default), fast (draft) or adaptive
+       *  (fast preview, then the full-quality build). */
+      mode?: PreviewMode;
+      /** In adaptive mode, the full-quality build that follows the preview,
+       *  and the preview it follows. */
+      afterPreview?: (preview: BuildInfo, final: Promise<BuildInfo>) => void;
     } = {},
   ): Promise<BuildInfo> {
+    // Adaptive: the draft preview first, then the full-quality build for the
+    // same revision, generated automatically after the preview completes (and
+    // promoted to the caller's priority, so a later foreground preview is not
+    // queued behind the full build). A caller that cancels its build cancels
+    // the full build too; `afterPreview` lets the server notice it.
+    if (options.mode === "adaptive") {
+      const preview = await this.build(rev, targets, seed, { ...options, mode: "fast" });
+      // The full-quality build is the standard build of the same revision: its
+      // key, cache and result.json are those of a Standard build. It does not
+      // inherit the preview's force flag (that would bypass the final cache
+      // and make a manual recompile inside Adaptive drop the preview cache
+      // entry) nor its afterPreview hook.
+      const { force: _force, afterPreview: _afterPreview, ...rest } = options;
+      const finalBuild = this.build(rev, targets, seed, { ...rest, mode: "standard", priority: options.priority ?? "normal" });
+      finalBuild.catch(() => undefined);
+      options.afterPreview?.(preview, finalBuild);
+      return preview;
+    }
     const p = this.project,
       priority = options.priority ?? "normal",
       { partial, tree, date, dated, context, cacheKey, perlEnv } = await this.resolve(rev, targets, seed, options),
@@ -907,7 +936,7 @@ export class Builder {
     date: ReturnType<typeof buildDate>,
     dated: boolean,
     partial: boolean,
-    options: { force?: boolean; progress?: (progress: BuildProgress) => void; pastErrors?: boolean; perlEnv?: NodeJS.ProcessEnv },
+    options: { force?: boolean; progress?: (progress: BuildProgress) => void; pastErrors?: boolean; perlEnv?: NodeJS.ProcessEnv; mode?: PreviewMode },
     requestKey = this.scopeKey(key),
     signal?: AbortSignal,
   ) {
@@ -942,7 +971,7 @@ export class Builder {
     try {
       for (;;) {
         try {
-          result = await this.compile(rev, tree, key, targets, seed, date, dated, continuation, tikzDirectories, progress, run, signal, pastErrors, options.perlEnv);
+          result = await this.compile(rev, tree, key, targets, seed, date, dated, continuation, tikzDirectories, progress, run, signal, pastErrors, options.perlEnv, options.mode ?? "standard");
           break;
         } catch (error) {
           if (error instanceof Cancelled || signal?.aborted) throw error;
@@ -1071,6 +1100,7 @@ export class Builder {
     signal?: AbortSignal,
     pastErrors = false,
     perlEnv?: NodeJS.ProcessEnv,
+    mode: PreviewMode = "standard",
   ): Promise<BuildInfo> {
     const p = this.project,
       haltOnError = p.halt_on_error && !pastErrors,
@@ -1086,6 +1116,7 @@ export class Builder {
     const source = path.join(folder, "src");
     const base = start && start !== "author" ? start.info : null;
     await this.repo.export(rev, p.source_dir, source, base ? { root: base.root, tree: base.tree } : undefined);
+    if (mode !== "standard") await applyDraftToSource(source);
     if (signal?.aborted) return abandon();
     const cwd = path.join(
         source,
@@ -1376,6 +1407,7 @@ export class Builder {
       warnings: warnings(logText),
       ...(tikzDirectories.size ? { tikzDirectories: [...tikzDirectories] } : {}),
       ...(errors ? { errors } : {}),
+      ...(mode !== "standard" ? { mode } : {}),
     };
     await writeJsonAsync(path.join(folder, "result.json"), result);
     return result;

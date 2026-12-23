@@ -1216,6 +1216,14 @@ button.collab-note-pill.is-linked:focus-visible{outline:2px solid var(--accent);
 .manuscript-note.error{color:var(--text);background:var(--bg);border-bottom-color:var(--line)}
 .manuscript-note.error strong{color:var(--red)}
 .manuscript-note pre{margin:6px 0 0;max-height:200px;overflow:auto;white-space:pre-wrap;color:var(--text);font:12px/1.5 var(--mono)}
+/* Fast Preview draft status (issue #34): a draft is never mistaken for the final PDF. */
+.manuscript-note.preview-status{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;background:var(--amber-soft);color:var(--amber-text);border-bottom-color:var(--line)}
+.manuscript-note.preview-status.failed{background:var(--red-soft);color:var(--red)}
+.manuscript-note.preview-status .note-link{color:inherit;text-decoration:underline}
+.preview-mode-selector{flex-shrink:0}
+.preview-quality-pill{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:var(--r-pill);font-size:11px;font-weight:500;line-height:1;white-space:nowrap;background:var(--amber-soft);color:var(--amber-text)}
+.preview-quality-pill[data-preview-quality="final"]{background:var(--green-soft);color:var(--green)}
+.preview-quality-pill[data-preview-quality="failed"]{background:var(--red-soft);color:var(--red)}
 .new-task-panel{flex:1;min-height:0;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
 .new-task-start{display:flex;flex-direction:column;gap:8px;flex-shrink:0;margin:auto 0;padding:20px 0 60px}
 .new-task-welcome{display:flex;flex-direction:column;align-items:center;gap:10px;margin-bottom:14px;text-align:center}

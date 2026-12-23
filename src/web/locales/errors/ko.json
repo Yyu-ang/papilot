@@ -47,6 +47,7 @@
   "Check the task status before pausing this turn.": "이번 차례를 일시 중지하기 전에 작업 상태를 확인하세요.",
   "Check the task status before sending more instructions.": "추가 지침을 보내기 전에 작업 상태를 확인하세요.",
   "Choose Remember, Dismiss or Undo.": "기억하기, 무시 또는 실행 취소를 선택하세요.",
+  "Choose Standard, Fast Preview or Adaptive.": "표준, Fast Preview 또는 적응형 중 하나를 선택하세요.",
   "Choose Zotero's data directory, the folder with zotero.sqlite and storage.": "zotero.sqlite와 storage가 포함된 Zotero 데이터 디렉터리를 선택하세요.",
   "Choose a Markdown file.": "Markdown 파일을 선택하세요.",
   "Choose a Pi provider and model.": "Pi 공급자와 모델을 선택하세요.",

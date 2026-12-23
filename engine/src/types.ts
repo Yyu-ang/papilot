@@ -1,3 +1,4 @@
+import type { PreviewMode } from "./core/preview-mode.ts";
 export type Span = [number, number];
 export type Rect = [number, number, number, number];
 export type SourceBox = [
@@ -225,6 +226,8 @@ export interface BuildInfo {
   tikzDirectories?: string[];
   /** The errors TeX typeset past, in a build that went on after them. */
   errors?: string[];
+  /** The preview mode this build was compiled with. */
+  mode?: PreviewMode;
   /** Persistent auxiliary errors remained after refreshing this build's seed. */
   seedRetried?: boolean;
 }

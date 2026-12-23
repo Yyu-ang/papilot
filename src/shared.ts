@@ -686,7 +686,7 @@ export interface ConnectState {
   activeRemote?: { environmentId: string; label: string } | null;
 }
 
-export interface Snapshot { projects: Project[]; manuscriptNoteCounts?: Record<string, number>; tasks: Task[]; pinnedTaskIds?: string[]; requests: PendingRequest[]; runtime: RuntimeStatus; runtimes?: Partial<Record<AgentId, RuntimeStatus>>; favoriteModels?: FavoriteModel[]; allowedAgents?: AgentId[]; singlePaper?: true; host?: HostChrome; connect?: ConnectState; version: string; gitAvailable?: boolean; browserBridge?: boolean; overleaf?: OverleafState; inputHistory?: string[] }
+export interface Snapshot { projects: Project[]; manuscriptNoteCounts?: Record<string, number>; tasks: Task[]; pinnedTaskIds?: string[]; requests: PendingRequest[]; runtime: RuntimeStatus; runtimes?: Partial<Record<AgentId, RuntimeStatus>>; favoriteModels?: FavoriteModel[]; allowedAgents?: AgentId[]; singlePaper?: true; host?: HostChrome; connect?: ConnectState; version: string; gitAvailable?: boolean; browserBridge?: boolean; overleaf?: OverleafState; previewMode?: PreviewMode; inputHistory?: string[] }
 // Live synchronization of a paper folder with an Overleaf project. A conflict
 // is a passage (or whole file) both sides changed while Papilot was away:
 // Overleaf's version stayed, and the author's can be put back.
@@ -746,13 +746,34 @@ export interface GitOverview { worktrees: GitWorktree[]; commits: GitGraphCommit
 // A running compilation, from latexmk's output: its step, the TeX pass, and
 // the pages typeset in that pass against the last known page count.
 export interface BuildProgress { step: 'tex' | 'bibliography' | 'pdf'; pass: number; pages: number; total: number | null; startedAt: number }
+/** How a paper is previewed while editing (issue #34): Standard compiles the
+ *  full PDF; Fast Preview compiles a temporary graphicx-draft PDF; Adaptive
+ *  shows the Fast Preview and then compiles the full-quality PDF. */
+export type PreviewMode = 'standard' | 'fast' | 'adaptive';
+/** Whether a PDF is the final full-quality build or a temporary draft preview.
+ *  A draft preview is for quick reading only: it is not the basis for precise
+ *  review, annotations, or export. */
+export type PreviewQuality = 'final' | 'draft';
+export interface PreviewModeState { mode: PreviewMode }
 export interface ManuscriptBuild { status: 'building' | 'ready' | 'failed'; key?: string; pages?: [number, number][]; builtAt?: number; failedAt?: number; error?: string; failureId?: string; current: boolean;
   /** In the demo, Git can change the working tree without starting a build. */
   workingTree?: string;
   /** The working tree this build compiles or compiled, failed or not. */
   tree?: string; problems?: BuildProblemCounts; progress?: BuildProgress;
   /** The root document whose PDF `key` is. */
-  document?: string }
+  document?: string;
+  /** The preview mode this build was compiled with: 'fast' for a draft
+   *  preview, 'standard' or adaptive's full build otherwise. */
+  mode?: PreviewMode;
+  /** Whether the PDF named `key` is final or a draft preview. */
+  quality?: PreviewQuality;
+  /** In adaptive mode, the full-quality build compiling now, or failed after
+   *  the draft preview was shown. The draft PDF stays readable meanwhile. */
+  finalStatus?: 'building' | 'failed';
+  /** The failure of the adaptive mode's full-quality build, when it failed. */
+  finalFailureId?: string;
+  /** That failure's message. */
+  finalError?: string }
 // What the last finished build reported. Errors can accompany a usable PDF; warnings are
 // mistakes in the PDF (?? and missing citations); minor problems are
 // typesetting (overfull lines) and package remarks, listed but never counted.
@@ -773,7 +794,7 @@ export function countProblems(problems: Pick<BuildProblem, 'severity' | 'kind' |
   return counts;
 }
 // `key` names the PDF whose pages the locations refer to.
-export interface ManuscriptProblems { status: ManuscriptBuild['status']; key?: string; failureId?: string; problems: BuildProblem[]; log: boolean }
+export interface ManuscriptProblems { status: ManuscriptBuild['status']; key?: string; failureId?: string; finalFailureId?: string; problems: BuildProblem[]; log: boolean }
 export interface BuildRepairResult { kind: 'settings' | 'source' | 'advice'; summary: string }
 // A delete mark asks for the marked text to go, or to be replaced by its
 // comment; a point marks a place rather than a passage. A stamp is the short

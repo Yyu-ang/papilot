@@ -47,6 +47,7 @@
   "Check the task status before pausing this turn.": "暫停此回合前，請先檢查任務狀態。",
   "Check the task status before sending more instructions.": "傳送更多指示前，請先檢查任務狀態。",
   "Choose Remember, Dismiss or Undo.": "請選擇「記住」、「略過」或「復原」。",
+  "Choose Standard, Fast Preview or Adaptive.": "請選擇標準、Fast Preview 或自適應。",
   "Choose Zotero's data directory, the folder with zotero.sqlite and storage.": "請選擇 Zotero 的資料目錄，即包含 zotero.sqlite 與 storage 的資料夾。",
   "Choose a Markdown file.": "請選擇 Markdown 檔案。",
   "Choose a Pi provider and model.": "請選擇 Pi 的模型供應商和模型。",
