@@ -869,6 +869,55 @@ test('what a cited work says of a sentence is recorded with its own lines as evi
   } finally { library.stop(); fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('the manuscript.pdf route serves a seeded build with Range/ETag and stays behind the same authorization', async () => {
+  const root = temporary('manuscript-range-paper'), dir = temporary('manuscript-range');
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  fs.writeFileSync(path.join(root, 'main.tex'), '\\documentclass{article}\\begin{document}Hello.\\end{document}\n');
+  const pdfFile = path.join(dir, 'built.pdf');
+  // A real one-page PDF (PDFium opens it for the page sizes).
+  const { PDFDocument } = await import('pdf-lib');
+  const doc = await PDFDocument.create();
+  doc.addPage([200, 300]);
+  const bytes = Buffer.from(await doc.save());
+  fs.writeFileSync(pdfFile, bytes);
+  const store = new Store(path.join(dir, 'state.sqlite'));
+  class Agent extends EventEmitter { ready = false; async request() { return {}; } start = async () => {}; respond() {} reject() {} close() {} }
+  const review = { url: 'http://unused', token: '', get: async () => ({ cursor: 0, feedback: [] }) as any, post: async () => ({ worktree: root }) as any };
+  const workspace = new Workspace(store, new Agent() as any, async () => review, { claude: new Agent() as any, antigravity: new Agent() as any });
+  store.saveProject({ id: 'paper', path: root, name: 'Paper', createdAt: 1 });
+  const manuscripts = new Manuscripts();
+  await manuscripts.seedPreview('paper', root, 'tree-1', pdfFile);
+  const key = manuscripts.paperBuild('paper')!.key!;
+  const app = await buildApp({ listener: { kind: 'local', port: 7274, publicOrigin: '', owner: '' }, store, workspace, manuscripts, csrf: 'csrf', serialGit: gitQueue(), dist: null, version: 'test', connectReview: async () => review });
+  const headers = { host: '127.0.0.1:7274', origin: 'http://127.0.0.1:7274', 'x-papilot-token': 'csrf' };
+  try {
+    const url = `/api/projects/paper/manuscript.pdf?key=${key}`;
+    const full = await app.inject({ method: 'GET', url, headers });
+    assert.equal(full.statusCode, 200, full.body);
+    assert.equal(full.headers['content-type'], 'application/pdf');
+    assert.equal(full.headers['cache-control'], 'private, max-age=31536000, immutable');
+    assert.ok(full.headers.etag, 'manuscript PDF carries an ETag');
+    assert.equal(full.headers['accept-ranges'], 'bytes');
+    const range = await app.inject({ method: 'GET', url, headers: { ...headers, range: 'bytes=0-7' } });
+    assert.equal(range.statusCode, 206);
+    assert.equal(range.headers['content-range'], `bytes 0-7/${bytes.length}`);
+    assert.equal(range.headers.etag, full.headers.etag);
+    assert.equal(range.rawPayload.toString(), bytes.subarray(0, 8).toString());
+    // Revalidation with the version ETag sends no body.
+    const revalidated = await app.inject({ method: 'GET', url, headers: { ...headers, 'if-none-match': String(full.headers.etag) } });
+    assert.equal(revalidated.statusCode, 304);
+    assert.equal(revalidated.rawPayload.byteLength, 0);
+    // Same authorization as any workspace route: forwarded/forged callers cannot range-read it.
+    assert.equal((await app.inject({ method: 'GET', url, headers: { ...headers, 'x-forwarded-for': '203.0.113.9', range: 'bytes=0-7' } })).statusCode, 403);
+    assert.equal((await app.inject({ method: 'GET', url, headers: { ...headers, host: 'evil.example', range: 'bytes=0-7' } })).statusCode, 403);
+    // An unknown build key is refused, with or without a Range header.
+    assert.equal((await app.inject({ method: 'GET', url: '/api/projects/paper/manuscript.pdf?key=nope', headers: { ...headers, range: 'bytes=0-7' } })).statusCode, 404);
+  } finally {
+    await app.close(); workspace.close(); store.close(); manuscripts.forgetProject('paper');
+    fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
 test('the library routes add, serve and take away the PDFs of the paper\'s own entries', async () => {
   const root = temporary('library-paper'), dir = temporary('library-routes');
   execFileSync('git', ['init', '-q'], { cwd: root });
