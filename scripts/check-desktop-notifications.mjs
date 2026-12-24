@@ -19,7 +19,6 @@ export async function checkDesktopNotifications(application, page, snapshot) {
   const calls = () => application.evaluate(() => globalThis.notificationCalls.map(n => ({ title: n.title, body: n.body, silent: n.silent })));
   const openSettings = async () => {
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByRole('button', { name: 'Notifications', exact: true }).click();
   };
   const fixture = structuredClone(snapshot);
   const task = { id: 'notification-fixture', projectId: fixture.projects[0].id, name: 'notification-fixture', title: 'Notification fixture', instructions: '', worktree: '/tmp/notification-fixture', threadId: null, turnId: null, model: null, status: 'running', createdAt: 1, updatedAt: 1, feedbackCursor: 0, error: null, review: null };

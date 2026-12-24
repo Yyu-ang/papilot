@@ -37,10 +37,12 @@ export function nextPending(
   decisions: Record<string, Decision>,
   current = -1,
   focused?: readonly string[],
+  hidden?: ReadonlySet<number>,
 ) {
   let waiting = -1;
   for (let step = 1; step <= stops.length; step++) {
     const index = ((current < 0 ? -1 : current) + step) % stops.length;
+    if (hidden?.has(index)) continue;
     if (pendingUnits(stops[index], decisions).some(id => !focused || focused.includes(id))) {
       if (!stops[index].waiting) return index;
       if (waiting < 0) waiting = index;
@@ -304,4 +306,108 @@ export function copyReference(
   selected: string,
 ) {
   return `${title} · Round ${round} · Change ${change}\n${location}${selected ? "\n\n" + selected : ""}`;
+}
+
+export type WaitingDiffPart = { type: "equal" | "del" | "ins"; text: string };
+
+const capChars = (chars: readonly string[], limit: number, clipped = false) => {
+  if (limit <= 0) return "";
+  if (chars.length > limit || (clipped && chars.length >= limit)) {
+    if (limit === 1) return "…";
+    return `${chars.slice(0, limit - 1).join("")}…`;
+  }
+  return clipped ? `${chars.join("")}…` : chars.join("");
+};
+
+const trimLeadingEqual = (chars: readonly string[], max: number, hadPrefix: boolean) => {
+  if (chars.length <= max) return `${hadPrefix ? "…" : ""}${chars.join("")}`;
+  const from = chars.length - (max - 4);
+  const space = chars.indexOf(" ", from);
+  const cut = space >= 0 && space < chars.length - 4 ? space + 1 : from;
+  return `…${chars.slice(cut).join("")}`;
+};
+
+const trimMiddleEqual = (chars: readonly string[], max: number) =>
+  chars.length > max
+    ? `${chars.slice(0, 18).join("")} … ${chars.slice(-18).join("")}`
+    : chars.join("");
+
+/** Builds a bounded, Unicode-safe inline diff preview for a pending change card.
+ *  Replacements reserve budget for both deleted and inserted sides. */
+export function waitingDiffPreview(
+  units: Pick<Unit, "kind" | "old_text" | "new_text">[],
+): WaitingDiffPart[] {
+  const clean = (text: string) => text.replace(/\s+/g, " ").trim();
+  const textUnits = units.filter((unit) => unit.kind !== "binary");
+  const rawOld = clean(textUnits.map((unit) => unit.old_text).filter(Boolean).join(" "));
+  const rawNew = clean(textUnits.map((unit) => unit.new_text).filter(Boolean).join(" "));
+  if (!rawOld && !rawNew) return [];
+  const oldChars = Array.from(rawOld);
+  const newChars = Array.from(rawNew);
+  if (!oldChars.length) return [{ type: "ins", text: capChars(newChars, 140) }];
+  if (!newChars.length) return [{ type: "del", text: capChars(oldChars, 140) }];
+  let prefix = 0;
+  const maxPrefix = Math.min(oldChars.length, newChars.length);
+  while (prefix < maxPrefix && oldChars[prefix] === newChars[prefix]) prefix++;
+  let leadStart = 0;
+  if (prefix > 24) {
+    const target = prefix - 16;
+    const space = oldChars.lastIndexOf(" ", target);
+    leadStart = space >= target - 12 ? space + 1 : target;
+  }
+  const WINDOW = 260;
+  const oldClipped = leadStart + WINDOW < oldChars.length;
+  const newClipped = leadStart + WINDOW < newChars.length;
+  const slicedOld = oldChars.slice(leadStart, leadStart + WINDOW).join("");
+  const slicedNew = newChars.slice(leadStart, leadStart + WINDOW).join("");
+  const parts = wordDiff(slicedOld, slicedNew);
+  const out: WaitingDiffPart[] = [];
+  let total = 0;
+  const LIMIT = 180;
+  for (let i = 0; i < parts.length && total < LIMIT; i++) {
+    const part = parts[i];
+    const next = parts[i + 1];
+    const atEnd = i === parts.length - 1;
+    // Reserve budget for both sides of a replacement pair so a long deletion
+    // never crowds out its replacement and masquerades as a pure deletion.
+    if (part.type === "del" && next?.type === "ins") {
+      const remaining = LIMIT - total;
+      if (out.some((entry) => entry.type !== "equal") && remaining < 24) break;
+      if (remaining < 2) break;
+      const delChars = Array.from(part.text);
+      const insChars = Array.from(next.text);
+      const pairAtEnd = i + 1 === parts.length - 1;
+      const minIns = Math.min(insChars.length, Math.max(1, Math.floor(remaining * 0.45)));
+      const delBudget = Math.max(1, Math.min(56, remaining - minIns));
+      const delText = capChars(delChars, delBudget, pairAtEnd && oldClipped);
+      const delLen = Array.from(delText).length;
+      const insBudget = Math.max(0, Math.min(84, remaining - delLen));
+      if (insBudget <= 0) break;
+      const insText = capChars(insChars, insBudget, pairAtEnd && newClipped);
+      out.push({ type: "del", text: delText }, { type: "ins", text: insText });
+      total += delLen + Array.from(insText).length;
+      i++;
+      continue;
+    }
+    let chars = Array.from(part.text);
+    if (part.type === "equal") {
+      if (i === 0 && (chars.length > 26 || leadStart > 0) && parts.length > 1) {
+        chars = Array.from(trimLeadingEqual(chars, 26, leadStart > 0));
+      } else if (chars.length > 48 && i > 0 && !atEnd) {
+        chars = Array.from(trimMiddleEqual(chars, 48));
+      }
+    }
+    const remaining = LIMIT - total;
+    const cap = part.type === "equal" ? remaining : Math.min(120, remaining);
+    const clipped = atEnd && (
+      part.type === "del" ? oldClipped
+        : part.type === "ins" ? newClipped
+          : oldClipped || newClipped
+    );
+    const text = capChars(chars, cap, clipped);
+    if (!text) break;
+    out.push({ type: part.type, text });
+    total += Array.from(text).length;
+  }
+  return out;
 }

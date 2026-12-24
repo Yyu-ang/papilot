@@ -102,8 +102,6 @@ export interface Round {
     date?: { SOURCE_DATE_EPOCH: string; FORCE_SOURCE_DATE?: string };
     renderer?: string;
     buildSettings?: string;
-    /** Local generated figures frozen together for both sides of this round. */
-    buildInputs?: string;
     /** Whether the round lists indirect changes; absent in older rounds,
      * which did. */
     indirect?: boolean;
@@ -275,7 +273,14 @@ export interface TextGlyph {
 }
 export interface TextLine {
   text: string;
-  chars: TextGlyph[];
+  /** Legacy per-character objects; omitted when compact `delta` encoding is used. */
+  chars?: TextGlyph[];
+  /** Union bounding box of the line's glyphs in strip coordinates. */
+  rect?: Rect;
+  /** Flat fixed-point (1/1024 pt) delta-encoded [dx0, dy0, dx1, dy1, ...] per glyph. */
+  delta?: number[];
+  /** UTF-16 code unit length per glyph when any glyph spans != 1 code unit. */
+  lengths?: number[];
 }
 export interface Strip {
   src: string;
@@ -286,9 +291,13 @@ export interface Strip {
   top?: number;
   /** Where the strip starts across its page, when it shows one column. */
   left?: number;
+  /** Full PDF page width in points when the strip is narrower than its page. */
+  pageWidth?: number;
   page: number;
   label: string;
   text?: TextLine[];
+  /** Merged highlights in strip coordinates, independent of unit selection. */
+  overlay?: Mark[];
   /** Native PDF coordinates relative to this strip, attributed to source edits. */
   marks?: (Mark & { unit: string })[];
 }
@@ -337,10 +346,23 @@ export interface PlaceView {
   after: Strip[];
   with?: string[];
 }
+export interface PageColumnLayout {
+  /** 1-based physical page number in the rendered build. */
+  page: number;
+  /** Page label in the rendered build, for matching partial-chapter builds. */
+  label: string;
+  /** Horizontal split point in PDF points between left and right columns. */
+  split: number;
+  /** Vertical [top, bottom] bands where content spans across the column gutter. */
+  spanning: Span[];
+}
 export interface RenderedRound {
   units: Record<string, VisualUnit>;
   sections: { node: string; number: string; title: string; blocks: Block[] }[];
   loose: ChangeBlock[];
+  /** Two-column page geometry for revised PDF pages that have two columns,
+   *  in document order. */
+  pageColumns?: PageColumnLayout[];
   references?: References;
   /** Changes shown with an earlier round's comparison while the round
    * renders: the round and change that rendered it. */
@@ -540,13 +562,15 @@ export interface RoundDetail extends Omit<RenderedRound, "units"> {
   /** The old version's complete PDF, when the host serves one, so the review
    * can show both versions page by page, side by side. */
   pdfBefore?: string;
+  /** Per-page vector SVG template (`{page}` = 0-based page index) for the new version's full PDF. */
+  pdfSvg?: string;
+  /** Per-page vector SVG template (`{page}` = 0-based page index) for the old version's full PDF. */
+  pdfBeforeSvg?: string;
   /** The build whose PDF the strips come from, and the chapters it compiled
    * (["full"] when it is the whole paper). */
   build?: { key: string; targets: string[] };
   /** Seed (when present), baseline and revised build keys. */
   builds?: string[];
-  /** Frozen compiler inputs used for this round's cached builds and variants. */
-  buildInputs?: string;
   /** While that PDF compiles, a host may show each TeX pass of it: this URL
    * answers `?after=N` with `{ pass }`, a later pass whose PDF is `pdf?pass=`
    * that number, `{ pass: null }` once `pdf` is complete, or `{}` to ask
@@ -663,6 +687,8 @@ export interface SourceFileRead {
   reverted: string[];
   /** Changes accepted in a note option's wording: the text the file has. */
   worded?: Record<string, string>;
+  /** True for immutable snapshots (such as earlier review rounds). */
+  readOnly?: boolean;
 }
 /** Replaces a whole file of a task, which must still be at `revision`, and
  *  reviews the result in a new round. `round` is the one the file was read in. */

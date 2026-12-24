@@ -10,13 +10,14 @@ type Tab = 'blank' | 'import' | 'templates';
 type Props = Omit<ComponentProps<typeof ImportPanel>, 'onBusyChange'> & {
   initialTab?: Tab;
   preset?: { id: string; version: string };
+  example?: boolean;
 };
-export function NewPaperDialog({ initialTab = 'blank', preset, onClose, ...props }: Props) {
+export function NewPaperDialog({ initialTab = 'blank', preset, example, onClose, ...props }: Props) {
   const dialog = useRef<HTMLDialogElement>(null), id = useId();
   const content = useRef<HTMLElement>(null), backdropPointer = useRef<number | null>(null), dismissOnClick = useRef(false);
-  const [tab, setTab] = useState<Tab>(preset ? 'templates' : initialTab);
+  const [tab, setTab] = useState<Tab>(preset || example ? 'templates' : initialTab);
   const [importVisited, setImportVisited] = useState(initialTab === 'import');
-  const [createVisited, setCreateVisited] = useState(Boolean(preset) || initialTab !== 'import');
+  const [createVisited, setCreateVisited] = useState(Boolean(preset || example) || initialTab !== 'import');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     const element = dialog.current!;
@@ -83,7 +84,7 @@ export function NewPaperDialog({ initialTab = 'blank', preset, onClose, ...props
         {tabs.map(item => <button key={item.value} type="button" role="tab" id={id + '-' + item.value} aria-selected={tab === item.value} tabIndex={tab === item.value ? 0 : -1} disabled={busy} onClick={() => select(item.value)}><Icon name={item.icon} size={15}/>{item.label}</button>)}
       </div>
       <div role="tabpanel" aria-labelledby={id + '-' + (tab === 'templates' ? 'templates' : 'blank')} hidden={tab === 'import'}>
-        {createVisited && <CreatePaperPanel api={props.api} onDone={props.onDone} preset={preset} tab={tab === 'templates' ? 'templates' : 'blank'} active={tab !== 'import'} onBusyChange={setBusy}/>}
+        {createVisited && <CreatePaperPanel api={props.api} onDone={props.onDone} preset={preset} example={example} tab={tab === 'templates' ? 'templates' : 'blank'} active={tab !== 'import'} onBusyChange={setBusy}/>}
       </div>
       <div role="tabpanel" aria-labelledby={id + '-import'} hidden={tab !== 'import'}>
         {importVisited && <ImportPanel {...props} onClose={close} onBusyChange={setBusy}/>}

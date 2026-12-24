@@ -16,11 +16,34 @@ const contains = (rect: Rect, glyph: Rect) => {
 };
 const union = (rects: Rect[]): Rect => [Math.min(...rects.map(r => r[0])), Math.min(...rects.map(r => r[1])), Math.max(...rects.map(r => r[2])), Math.max(...rects.map(r => r[3]))];
 
+function readText(page: Page) {
+  const glyphs: { rect: Rect; line: number }[] = [];
+  let text = '';
+  page.lines.forEach((line, number) => line.chars.forEach(char => {
+    const value = normalize(char.text);
+    text += value;
+    // String.indexOf uses UTF-16 offsets, including for supplementary glyphs.
+    for (let unit = 0; unit < value.length; unit++) glyphs.push({ rect: char.rect, line: number });
+  }));
+  return { text, glyphs, bounds: page.bounds };
+}
+
+// A quote can cross printed lines. Return one box for the whole occurrence.
+export function passageRects(page: Page, quote: string) {
+  const needle = normalize(quote), hits: Rect[] = [];
+  if (!needle) return hits;
+  const { text, glyphs } = readText(page);
+  for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
+    hits.push(union(glyphs.slice(at, at + needle.length).map(glyph => glyph.rect)));
+  }
+  return hits;
+}
+
 // Cache page evidence for the lifetime of one reconciliation batch. Pixel
 // fingerprints ignore PDF timestamps and IDs but include figures and colors.
 export class AnnotationPages {
   private hashes = new Map<number, string>();
-  private texts = new Map<number, ReturnType<AnnotationPages['readText']>>();
+  private texts = new Map<number, ReturnType<typeof readText>>();
   constructor(readonly document: Document) {}
   hash(index: number) {
     let hash = this.hashes.get(index);
@@ -31,19 +54,8 @@ export class AnnotationPages {
     }
     return hash;
   }
-  private readText(index: number) {
-    const page = this.document.page(index), glyphs: { rect: Rect; line: number }[] = [];
-    let text = '';
-    page.lines.forEach((line, number) => line.chars.forEach(char => {
-      const value = normalize(char.text);
-      text += value;
-      // String.indexOf uses UTF-16 offsets, including for supplementary glyphs.
-      for (let unit = 0; unit < value.length; unit++) glyphs.push({ rect: char.rect, line: number });
-    }));
-    return { text, glyphs, bounds: page.bounds };
-  }
   text(index: number) {
-    if (!this.texts.has(index)) this.texts.set(index, this.readText(index));
+    if (!this.texts.has(index)) this.texts.set(index, readText(this.document.page(index)));
     return this.texts.get(index)!;
   }
 }

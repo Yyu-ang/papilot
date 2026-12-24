@@ -1,8 +1,48 @@
 import type { GroupInstructions, NoteGroup } from './note-groups.ts';
 import { isSkillIcon, type SkillIcon } from './skill-icons.ts';
 export type TaskStatus = 'preparing' | 'idle' | 'queued' | 'running' | 'waiting_input' | 'building' | 'reviewing' | 'interrupted' | 'failed' | 'uncertain' | 'deleting';
-export interface Project { id: string; name: string; path: string; createdAt: number; /** For a Markdown document, the author's file that Papilot's copy follows. */ origin?: string }
+export interface Project { id: string; name: string; path: string; createdAt: number; /** For a Markdown document, the author's file that Papilot's copy follows. */ origin?: string; /** Automatically seeded bundled desktop demo paper. */ demo?: true }
 export interface Attachment { id: string; projectId: string; name: string; size: number; mime: string }
+export type BrowserResourceKind = 'figure' | 'element' | 'region' | 'paper' | 'reviews';
+export interface BrowserResourceMeta {
+  authors?: string[];
+  venue?: string;
+  publisher?: string;
+  year?: string;
+  doi?: string;
+  arxiv?: string;
+  pdfUrl?: string;
+  decision?: string;
+  reviewCount?: number;
+  tagName?: string;
+  role?: string;
+  selector?: string;
+  caption?: string;
+  alt?: string;
+  imgSrc?: string;
+  dimensions?: { width: number; height: number };
+}
+export interface BrowserResource {
+  id: string;
+  kind: BrowserResourceKind;
+  title: string;
+  url: string;
+  host: string;
+  site?: string;
+  favicon?: string;
+  tabId?: string;
+  /** Captured visual PNG stored in Papilot's project attachments store (native multimodal input + thumbnail). */
+  image?: Attachment;
+  subtitle?: string;
+  badge?: string;
+  excerpt?: string;
+  /** Structured reference body (element text with LaTeX, BibTeX/abstract, or peer reviews). */
+  content?: string;
+  meta?: BrowserResourceMeta;
+  capturedAt: number;
+}
+/** Wire representation sent by the client when submitting a message or new task. */
+export type BrowserResourceInput = Omit<BrowserResource, 'image'> & { imageAttachmentId?: string };
 export type UpdateChannel = 'stable' | 'dev';
 export interface UpdateProgress {
   downloaded: number;
@@ -71,14 +111,25 @@ export interface ManualGithubRemote { name: string; repository: string; url: str
 export interface ManualGithubSynced { remote: string; repository: string; branch: string; commit: string; url: string; reusedRemote: boolean }
 export interface ManualGithubContext { remotes: ManualGithubRemote[]; synced: ManualGithubSynced | null; syncing: boolean; autoSync: boolean; syncError?: string | null }
 export interface ChatgptProSettings { enabled: boolean; executor: HelperChoice | null; autoSyncGithub: boolean }
+export type FollowUpBehavior = 'queue' | 'steer';
+export interface QueuedRunSummary {
+  id: string;
+  text: string;
+  createdAt: number;
+  skill?: MessageMeta['skill'];
+  attachments?: Attachment[];
+  notesCount?: number;
+  sendsFeedback?: boolean;
+  editable: boolean;
+}
 export interface Task {
   /** Active manual relay turn for ChatGPT Pro (web). */
   manualTurn?: ManualTurn | null;
   /** The local agent that last ran an implementation turn on this manual task's thread. */
   manualExecutor?: { agent: AgentId; model: string | null; effort?: string | null } | null;
   // Papilot 0.13 and earlier switched agents by replaying a task's original
-  // request in a new task; such a task links to the one it replaced.
-  restart?: { taskId: string; draftAttachments?: Attachment[] };
+  // request in a new task; forked tasks also link to the task they branched from.
+  restart?: { taskId: string; kind?: 'restart' | 'fork'; forkPoint?: { itemId?: string; beforeItemId?: string }; draftAttachments?: Attachment[] };
   // The agent's session has not seen the task's earlier conversation, as
   // after switching agents; its next turn is given it.
   handoff?: boolean;
@@ -112,7 +163,8 @@ export interface Task {
   status: TaskStatus; createdAt: number; updatedAt: number; feedbackCursor: number;
   archivedAt?: number | null;
   error: string | null; review: ReviewSummary | null;
-  pauseVersion?: number; pendingRunId?: string | null;
+  pauseVersion?: number; holdVersion?: number; pendingRunId?: string | null;
+  pendingSteer?: { targetAttempt: string; steerRunId: string } | null;
   pendingReview?: PendingReview | null;
   // Persist before submission so reconnects resume the same build and run links.
   pendingBuild?: PendingBuild | null;
@@ -124,6 +176,8 @@ export interface Task {
   retryAgent?: AgentId;
   /** The run ID that produced the current failed status, or null when another operation failed. */
   failedRunId?: string | null;
+  /** Follow-up runs queued behind an active turn, in execution order. */
+  queuedRuns?: QueuedRunSummary[];
 }
 // A task the author is through with, so the saved result can offer archiving:
 // every change of its last result is decided, no comment or rejection
@@ -141,7 +195,7 @@ export function taskFinished(task: Task) {
 // or the published round. Older runs omit it. model is the one the turn started
 // with; usage records keep it when the task's model changes during the turn.
 // startedAt: when Papilot sent the run to its agent; a run cancelled while queued has none.
-export interface Run { workflowAudit?: { fingerprint: string; report: string; files: string[] }; id: string; attemptId?: string; taskId: string; requestKey: string; prompt: string; reviewRequestOnly?: true; model?: string | null; attachments?: Attachment[]; feedbackCursor?: number; status: 'queued' | 'running' | 'completed' | 'failed' | 'interrupted' | 'uncertain'; createdAt: number; startedAt?: number; finishedAt: number | null; reviewRound?: number | null; noteRounds?: Record<number, number>; noteOptionsRequested?: boolean; noteOptions?: PreparedNoteOptions[] }
+export interface Run { workflowAudit?: { fingerprint: string; report: string; files: string[] }; id: string; attemptId?: string; turnId?: string; taskId: string; requestKey: string; prompt: string; displayText?: string; meta?: MessageMeta; queueOrder?: number; queuedOnly?: boolean; manualPreparing?: boolean; reviewRequestOnly?: true; model?: string | null; attachments?: Attachment[]; feedbackCursor?: number; feedbackAfter?: number; feedbackBasePrompt?: string; status: 'queued' | 'running' | 'completed' | 'failed' | 'interrupted' | 'uncertain'; createdAt: number; startedAt?: number; finishedAt: number | null; reviewRound?: number | null; noteRounds?: Record<number, number>; noteOptionsRequested?: boolean; noteOptions?: PreparedNoteOptions[]; noteLinksRequested?: boolean; noteLinks?: DeclaredNoteLink[] }
 /** One part of what fills the context window; ids are named in the web app. */
 export interface ContextPart { id: string; tokens: number }
 /** breakdown: the parts, when the agent can tell them apart, adding up to the window. */
@@ -177,10 +231,12 @@ export interface PageView { index: number; label: string | null; file: string }
 // those as what they are rather than as the prompt the agent receives.
 // Papilot itself sends the agent a build its own edits broke.
 export interface NoteAnchor { sources: { file: string; lines: [number, number] }[]; round?: number }
+export interface ChatPlace { itemId: string; speaker: string; createdAt: number; startOffset?: number; endOffset?: number }
 // paper: where a note made in the task's PDF reader was, so its page can be
-// shown to the agent; context: what the agent is told beyond its location.
-export interface NoteSummary { group?: NoteGroup; kind?: MarkKind; stamp?: string; where: string; quote: string; comment: string; id?: string; anchor?: NoteAnchor; context?: string[]; paper?: { page: number; rects: [number, number, number, number][]; round?: number; key?: string; build?: string } }
-export interface NoteChange { round: number; stop: number; units: string[]; state: 'pending' | 'accepted' | 'rejected' | 'commented' | 'mixed'; match: 'source' | 'quote' }
+// shown to the agent; chat: where a note made on a chat message was;
+// context: what the agent is told beyond its location.
+export interface NoteSummary { group?: NoteGroup; kind?: MarkKind; stamp?: string; where: string; quote: string; comment: string; id?: string; anchor?: NoteAnchor; context?: string[]; paper?: { page: number; rects: [number, number, number, number][]; round?: number; side?: 'before' | 'after'; key?: string; build?: string; noImage?: boolean }; chat?: ChatPlace }
+export interface NoteChange { round: number; stop: number; units: string[]; state: 'pending' | 'accepted' | 'rejected' | 'commented' | 'mixed'; match: 'source' | 'quote' | 'agent' }
 export interface NoteReturnState { returned: boolean; undoReturnAt?: number }
 export interface RemovedNoteReturn { id: string; projectId: string; createdAt: number; originalId: string }
 export interface NoteReturnReceipt extends NoteReturnState { key: string; annotation?: Annotation; removed?: RemovedNoteReturn; moved?: boolean }
@@ -202,6 +258,9 @@ export const noteAlternativeRange = (value: unknown): NoteAlternativeRange => ty
 export const MAX_NOTE_ALTERNATIVES = 6;
 // Prepared by the editing agent or collaboration race in the same turn, before review-unit IDs exist.
 export interface PreparedNoteOptions { note: number; current: { label: string; reason: string; meta?: NoteOptionMeta }; options: { label: string; reason: string; meta?: NoteOptionMeta; edits: { file: string; find: string; replace: string }[] }[] }
+// Declared by the editing agent (or collaboration worker) in the same turn to link edits to numbered notes.
+export interface DeclaredNoteLinkEdit { file: string; text?: string; removed?: string; textSpan?: [number, number]; removedSpan?: [number, number]; oldRange?: [number, number]; baseHash?: string }
+export interface DeclaredNoteLink { note: number; edits: DeclaredNoteLinkEdit[] }
 export interface NoteOptions { noteReturn?: NoteReturnState & { annotation?: Annotation; moved?: boolean }; before?: Record<string, string>; round: number; key: string; options: NoteOption[]; selected?: string; locked?: string; comparisonKey?: string }
 export interface CollaborationDispatchWorker {
   itemId: string;
@@ -231,8 +290,9 @@ export interface CollaborationRaceResultMeta {
   winnerItemIds: string[];
   synthesized?: boolean;
 }
+export type UserMessageIntent = 'steer' | 'promoted_queued_to_steer';
 // request: the author's own overall request sent with notes, which the prompt otherwise only embeds.
-export interface MessageMeta { attachments?: Attachment[]; skill?: { id: string; name: string; icon?: SkillIcon }; notes?: NoteSummary[]; request?: string; groupInstructions?: GroupInstructions; feedback?: FeedbackSummary; sendsFeedback?: boolean; build?: BuildFailure; author?: Author; advisor?: string; dispatch?: CollaborationDispatchMeta; raceResult?: CollaborationRaceResultMeta }
+export interface MessageMeta { attachments?: Attachment[]; browserResources?: BrowserResource[]; skill?: { id: string; name: string; icon?: SkillIcon }; notes?: NoteSummary[]; request?: string; groupInstructions?: GroupInstructions; feedback?: FeedbackSummary; sendsFeedback?: boolean; build?: BuildFailure; author?: Author; advisor?: string; dispatch?: CollaborationDispatchMeta; raceResult?: CollaborationRaceResultMeta; intent?: UserMessageIntent }
 // Historical attribution on messages and notes from older shared workspaces.
 export interface Author { id: string; name: string }
 // A failed review build as the engine reports it; log is the compiler log's path.
@@ -475,17 +535,76 @@ export interface Usage { plan: string | null; windows: UsageWindow[]; credits: {
 // hidden: collaboration mode is not enabled, or the author turned the agent
 // off in Settings → Agents. hiddenModels: models left out of the pickers.
 export interface RuntimeStatus { hidden?: boolean; hiddenModels?: string[]; permissionOptions?: TaskPermissionOption[]; supportsReadOnlyTasks?: false; canRefresh?: boolean; connected: boolean; authenticated: boolean; authenticationUnchecked?: true; account: string | null; error: string | null; models: AgentModel[]; usage?: Usage | null; installed?: boolean }
+// A starred agent/model entry shown in the Favorites rail and bound to Cmd/Ctrl+1..9.
+export interface FavoriteModel {
+  agent: AgentId;
+  /** Reserved for future multi-instance providers (defaults to agent). */
+  providerId?: string;
+  model: string;
+}
+export const MAX_FAVORITE_MODELS = 32;
+export function normalizeFavoriteModels(value: unknown, limit: number | null = MAX_FAVORITE_MODELS): FavoriteModel[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const out: FavoriteModel[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Record<string, unknown>;
+    if (!isAgentId(item.agent)) continue;
+    if (typeof item.model !== 'string' || !item.model.trim() || item.model.length > 300 || item.model.includes('\0')) continue;
+    const providerId = typeof item.providerId === 'string' && item.providerId.trim() && item.providerId.length <= 120 && !item.providerId.includes('\0')
+      ? item.providerId.trim() : undefined;
+    const key = `${providerId || item.agent}\0${item.model}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ agent: item.agent, ...(providerId && providerId !== item.agent ? { providerId } : {}), model: item.model });
+    if (limit !== null && out.length >= limit) break;
+  }
+  return out;
+}
 // A change in Settings → Agents: turn an agent on or off, choose which of its
-// models the pickers offer, or turn every agent on and show every model.
-export type AgentSettingsChange = { agent: AgentId; enabled?: boolean; hiddenModels?: string[] } | { reset: true };
+// models the pickers offer, update starred favorites, or turn every agent on
+// and show every model.
+export type AgentSettingsChange =
+  | { agent: AgentId; enabled?: boolean; hiddenModels?: string[] }
+  | { favoriteModels: FavoriteModel[] }
+  | { reset: true };
 export interface DiagnosticCheck { id: string; ok: boolean; severity: 'error' | 'warn' | 'info'; detail: string; fix: string | null }
 // A compact summary of the host tools required to work on papers.
+export interface GitInstallProgress {
+  phase: 'downloading' | 'extracting' | 'verifying';
+  downloaded: number;
+  total: number;
+}
+export interface GitInstallStatus {
+  supported: boolean;
+  installing: boolean;
+  version?: string;
+  progress?: GitInstallProgress | null;
+}
 export interface SystemRequirements {
   platform: string;
   checks: { id: 'git' | 'latexmk' | 'synctex' | 'tex-engine'; ok: boolean; failureReason?: 'timeout' | 'failed' }[];
+  gitInstall?: {
+    supported: boolean;
+    installing?: boolean;
+    source?: 'system' | 'managed';
+    version?: string;
+    activeVersion?: string;
+    activePath?: string;
+    systemAvailable?: boolean;
+    systemVersion?: string;
+    systemPath?: string;
+    managedInstalled?: boolean;
+    progress?: GitInstallProgress | null;
+  };
 }
 export interface LatexInstallation {
   distribution: 'MacTeX' | 'BasicTeX' | 'TeX Live' | 'MiKTeX' | null;
+  version: string | null;
+  path: string;
+}
+export interface TypstInstallation {
   version: string | null;
   path: string;
 }
@@ -522,6 +641,7 @@ export interface ConnectTunnelInfo {
   tunnelName: string | null;
   error: string | null;
   cloudflared:
+    | { available: null; supported?: never }
     | { available: true; executablePath: string; source: 'override' | 'managed' | 'bundled' | 'path'; version: string | null }
     | { available: false; supported: boolean; reason: string };
 }
@@ -566,7 +686,7 @@ export interface ConnectState {
   activeRemote?: { environmentId: string; label: string } | null;
 }
 
-export interface Snapshot { projects: Project[]; manuscriptNoteCounts?: Record<string, number>; tasks: Task[]; pinnedTaskIds?: string[]; requests: PendingRequest[]; runtime: RuntimeStatus; runtimes?: Partial<Record<AgentId, RuntimeStatus>>; allowedAgents?: AgentId[]; singlePaper?: true; host?: HostChrome; connect?: ConnectState; version: string; gitAvailable?: boolean; overleaf?: OverleafState }
+export interface Snapshot { projects: Project[]; manuscriptNoteCounts?: Record<string, number>; tasks: Task[]; pinnedTaskIds?: string[]; requests: PendingRequest[]; runtime: RuntimeStatus; runtimes?: Partial<Record<AgentId, RuntimeStatus>>; favoriteModels?: FavoriteModel[]; allowedAgents?: AgentId[]; singlePaper?: true; host?: HostChrome; connect?: ConnectState; version: string; gitAvailable?: boolean; browserBridge?: boolean; overleaf?: OverleafState; inputHistory?: string[] }
 // Live synchronization of a paper folder with an Overleaf project. A conflict
 // is a passage (or whole file) both sides changed while Papilot was away:
 // Overleaf's version stayed, and the author's can be put back.
@@ -626,10 +746,9 @@ export interface GitOverview { worktrees: GitWorktree[]; commits: GitGraphCommit
 // A running compilation, from latexmk's output: its step, the TeX pass, and
 // the pages typeset in that pass against the last known page count.
 export interface BuildProgress { step: 'tex' | 'bibliography' | 'pdf'; pass: number; pages: number; total: number | null; startedAt: number }
-export interface ManuscriptBuild { status: 'building' | 'ready' | 'failed' | 'stopped'; key?: string; pages?: [number, number][]; builtAt?: number; failedAt?: number; error?: string; failureId?: string; current: boolean;
-  /** The running build the Stop button refers to. A later build has a different ID. */
-  buildId?: string;
-  stoppedAt?: number;
+export interface ManuscriptBuild { status: 'building' | 'ready' | 'failed'; key?: string; pages?: [number, number][]; builtAt?: number; failedAt?: number; error?: string; failureId?: string; current: boolean;
+  /** In the demo, Git can change the working tree without starting a build. */
+  workingTree?: string;
   /** The working tree this build compiles or compiled, failed or not. */
   tree?: string; problems?: BuildProblemCounts; progress?: BuildProgress;
   /** The root document whose PDF `key` is. */
@@ -693,15 +812,17 @@ export function validateQuickNotes(value: unknown): QuickNote[] | null {
   }
   return out;
 }
-export interface Annotation { returnAction?: { taskId: string; id: string; key: string; originalId: string; undone?: boolean }; returnDecisions?: string[]; returnReplay?: string; returnReplays?: string[]; agentAnnotation?: { taskId: string; request: string }; context?: string[]; groupInstruction?: string; /** The root document whose PDF it is on; absent on notes from before a paper could compile several. */ document?: string; aiReview?: { taskId: string; agent: AgentId; sourceId?: string; copiedTo?: string }; group?: NoteGroup; kind?: MarkKind; stamp?: string; id: string; projectId: string; key: string; page: number; rect: [number, number, number, number]; rects?: [number, number, number, number][]; comment: string; quote: string; source: { file: string; lines: [number, number]; excerpt?: string } | null; createdAt: number; taskId?: string; author?: Author; deletedAt?: number; deletedBatch?: string }
+export interface AnnotationResolution { actor: string; at: number; buildKey: string | null; commit?: string; note?: string }
+export interface Annotation { returnAction?: { taskId: string; id: string; key: string; originalId: string; undone?: boolean }; returnDecisions?: string[]; returnReplay?: string; returnReplays?: string[]; agentAnnotation?: { taskId?: string; source?: 'cli'; request: string }; resolution?: AnnotationResolution; context?: string[]; groupInstruction?: string; /** The root document whose PDF it is on; absent on notes from before a paper could compile several. */ document?: string; aiReview?: { taskId: string; agent: AgentId; sourceId?: string; copiedTo?: string }; pdfImport?: { id?: string; subtype?: string; replyTo?: string }; group?: NoteGroup; kind?: MarkKind; stamp?: string; id: string; projectId: string; key: string; page: number; rect: [number, number, number, number]; rects?: [number, number, number, number][]; comment: string; quote: string; source: { file: string; lines: [number, number]; excerpt?: string } | null; createdAt: number; taskId?: string; author?: Author; deletedAt?: number; deletedBatch?: string }
 // Review findings stay with their task; only explicit copies belong to the manuscript.
 export const isTaskReviewNote = (note: Annotation) => Boolean(note.aiReview && !note.aiReview.sourceId);
 export interface NoteSection { id: string; title: string; level: number; notes: string[] }
 /** Normalized gutter and full-width bands on a page with two columns. */
 export interface PageReadingLayout { gutter: number; spanning: [number, number][] }
-// The repository's files, as Git sees them, with the TeX files that are root
-// documents, and the one the paper compiles (null when none is chosen yet).
-export interface RepositoryFile { path: string; root?: true }
+// The repository's files, as Git sees them, with recognized root documents,
+// other compilable TeX/Typst files, and the one the paper compiles (null when
+// none is chosen yet).
+export interface RepositoryFile { path: string; root?: true; compilable?: true }
 export interface RepositoryFiles { document: string | null; files: RepositoryFile[]; folders?: string[] }
 /** A display-only position; the task's original annotation stays unchanged. */
 export interface InFlightMark { note: Annotation; taskId: string; title: string; status: TaskStatus; ready?: true }
@@ -709,6 +830,7 @@ export interface AnnotationGroupState { id: string; createdAt: number; group: No
 export interface AnnotationGroupEdit extends AnnotationGroupState { from: Pick<AnnotationGroupState, 'group' | 'groupInstruction'> }
 export interface AnnotationBatch { document: string | null; batch: string; ids: string[] }
 export interface AnnotationBatchResult { changed: string[]; restoredIds?: string[]; failed: { id: string; error: string }[]; annotations: Annotation[] }
+export interface PdfAnnotationImportResult { imported: Annotation[]; updated: Annotation[]; skippedDuplicates: number; skippedOutOfRange: number; totalFound: number }
 export interface Manuscript { git: GitStatus; build: ManuscriptBuild; document?: string; annotations: Annotation[]; inFlightMarks?: InFlightMark[]; noteSections?: NoteSection[]; unplacedSectionNotes?: number; notePageLayouts?: Record<number, PageReadingLayout> }
 // A source file for manual editing, as it is on disk: `revision` names its
 // bytes, so a save refuses when the file changed meanwhile, and `base` is the
@@ -720,7 +842,19 @@ export interface Manuscript { git: GitStatus; build: ManuscriptBuild; document?:
 // review round that shows it, which a save continues; `reviewed` says that
 // round shows this very text, but for the rejected changes in `reverted`
 // whose text came back; its changes replaced parts of `before`.
-export interface SourceFile { file: string; revision: string; text: string; base: string | null; passage: [number, number]; focus: [number, number]; drifted: boolean; round?: number; before?: string | null; reviewed?: boolean; reverted?: string[]; worded?: Record<string, string>; authors?: SourceAuthor[] }
+export interface SourceFile { file: string; revision: string; text: string; base: string | null; passage: [number, number]; focus: [number, number]; drifted: boolean; round?: number; before?: string | null; reviewed?: boolean; reverted?: string[]; worded?: Record<string, string>; readOnly?: boolean; authors?: SourceAuthor[] }
+// Project-scoped completion metadata for the LaTeX/Typst source editor.
+export interface SourceCompletionBibEntry { key: string; title?: string; author?: string; year?: string }
+export interface SourceCompletionLabel { label: string; file: string; line?: number }
+export interface SourceCompletionMacro { name: string; args?: number; file?: string; line?: number }
+export interface SourceCompletionContext {
+  bibliography: SourceCompletionBibEntry[];
+  labels: SourceCompletionLabel[];
+  macros: SourceCompletionMacro[];
+  figures: string[];
+  texFiles: string[];
+  baseDir?: string;
+}
 // A task's saved file, and the review after the save.
 export interface TaskSourceSave { source: SourceFile; state: unknown }
 // A saved file, the lines that changed, the working tree whose build shows
@@ -903,7 +1037,7 @@ export interface CitationCheckState { phase?: 'citations' | 'sources'; output?: 
 /** A sentence of the paper that cites works, with what was found for each. */
 export interface CitingSentence { id: string; keys: string[]; file: string; line: number; section: string | null; sentence: string; findings: Record<string, CitationFinding> }
 export interface LibraryReport extends BibliographyReport {
-  library: { entries: Record<string, LibraryEntry>; pending: number };
+  library: { entries: Record<string, LibraryEntry>; pending: number; zoteroCloud?: boolean };
   citations: CitingSentence[];
   // Sentences citing nothing that a library work supports, and how many cite nothing.
   suggestions: CitationSuggestion[]; uncited: number;
@@ -917,3 +1051,7 @@ export interface LibraryReport extends BibliographyReport {
 export type ZoteroLocal = ({ state: 'missing' } | { state: 'unreadable'; dataDir: string } | { state: 'ready'; dataDir: string; items: number; withPdf: number; citationKeys: number }) & { chosen: string | null };
 export interface ZoteroAccountStatus { username: string; libraries: { name: string | null; items: number; withPdf: number; citationKeys: number }[]; syncing: boolean; synced: number | null; problem: 'revoked' | 'unreachable' | null }
 export interface ZoteroStatus { local: ZoteroLocal; account: ZoteroAccountStatus | null; use: boolean }
+// OpenAlex API key and daily usage budget, kept on the server for higher
+// search limits and OpenAlex Content API cached PDFs.
+export interface OpenAlexBudget { dailyBudgetUsd: number; dailyUsedUsd: number; dailyRemainingUsd: number; prepaidRemainingUsd: number; resetsAt: string | null }
+export interface OpenAlexStatus { configured: boolean; savedAt: number | null; budget: OpenAlexBudget | null; problem: 'revoked' | 'unreachable' | null }

@@ -424,13 +424,13 @@ try {
     if (agent === 'conversation') { await page.getByRole('switch', { name: 'Follow current conversation', exact: true }).check(); return; }
     await picker.click();
     const menu = page.getByRole('dialog', { name: 'Agent settings', exact: true });
-    await menu.getByRole('option', { name: `${model} · ${agent === 'codex' ? 'Codex' : 'Claude'}`, exact: true }).first().click();
-    await menu.getByRole('slider', { name: 'Reasoning effort' }).fill(effort === 'high' ? '1' : '0');
+    const agentName = agent === 'codex' ? 'Codex' : 'Claude';
+    await menu.getByRole('tab', { name: new RegExp(`^${agentName}`) }).click();
+    await menu.getByRole('option', { name: `${model} · ${agentName}`, exact: true }).first().click();
+    const effortLabel = effort === 'high' ? 'High' : 'Low';
+    await menu.getByRole('radiogroup', { name: 'Reasoning effort' }).getByRole('radio', { name: new RegExp(`^${effortLabel}`) }).click();
     if (agent === 'codex' && model === 'Model') {
-      const toggle = menu.getByRole('switch', { name: 'Fast mode' });
-      const box = await toggle.boundingBox();
-      assert.deepEqual([box.width, box.height], [28, 16], 'Settings must not stretch the Fast mode switch');
-      await toggle.setChecked(fast);
+      await menu.getByRole('radiogroup', { name: 'Speed' }).getByRole('radio', { name: fast ? 'Fast' : 'Standard', exact: true }).click();
     }
     await page.keyboard.press('Escape');
   };
@@ -454,8 +454,8 @@ try {
   const commitPicker = await settings();
   await commitPicker.click();
   const commitMenu = page.getByRole('dialog', { name: 'Agent settings', exact: true });
-  await expect(commitMenu.getByRole('group', { name: 'Codex', exact: true })).toBeVisible();
-  await expect(commitMenu.getByRole('group', { name: 'ZCode', exact: true })).toHaveCount(0);
+  await expect(commitMenu.getByRole('tab', { name: 'Codex', exact: true })).toBeVisible();
+  await expect(commitMenu.getByRole('tab', { name: 'ZCode', exact: true })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await closeSettings();
   const requestsBefore = messageRequests.length;
@@ -630,9 +630,10 @@ try {
   const resolver = page.getByRole('button', { name: 'Conflict-resolution agent', exact: true });
   await resolver.click();
   const resolverMenu = page.getByRole('dialog', { name: 'Conflict-resolution agent', exact: true });
+  await resolverMenu.getByRole('tab', { name: 'Codex', exact: true }).click();
   await resolverMenu.getByRole('option', { name: 'Model · Codex', exact: true }).first().click();
-  await resolverMenu.getByRole('slider', { name: 'Reasoning effort' }).fill('1');
-  await resolverMenu.getByRole('switch', { name: 'Fast mode' }).setChecked(true);
+  await resolverMenu.getByRole('radiogroup', { name: 'Reasoning effort' }).getByRole('radio', { name: /^High/ }).click();
+  await resolverMenu.getByRole('radiogroup', { name: 'Speed' }).getByRole('radio', { name: 'Fast', exact: true }).click();
   await page.keyboard.press('Escape');
   await expect(followResolver).not.toBeChecked();
   await page.screenshot({ path: 'test-results/git-conflict-agent-settings.png', animations: 'disabled' });
@@ -687,7 +688,7 @@ try {
   await page.reload();
   picker = await settings();
   await picker.click();
-  await page.getByRole('dialog', { name: 'Agent settings', exact: true }).getByRole('slider', { name: 'Reasoning effort' }).fill('0');
+  await page.getByRole('dialog', { name: 'Agent settings', exact: true }).getByRole('radiogroup', { name: 'Reasoning effort' }).getByRole('radio', { name: /^Low/ }).click();
   await page.keyboard.press('Escape');
   await closeSettings();
   await expectAgent('codex');

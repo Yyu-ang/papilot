@@ -7,11 +7,12 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { arxivOf, bibAuthors, compact, doiOf, plain, titleScore, type CheckInput } from '../../engine/src/core/verify.ts';
+import { arxivOf, bibAuthors, compact, doiOf, keyOf, plain, titleScore, type CheckInput } from '../../engine/src/core/verify.ts';
 import type { ReviewSnapshot } from './ai-review.ts';
 import { findZotero, readZotero, type RemoteFile, type ZoteroItem } from './zotero.ts';
 import { AccountStore, API, API_HOST, checkKey, syncAccount, webCounts, webItems, type Account, type Get, type SyncProblem, type WebCache } from './zotero-web.ts';
-import type { LibraryEntry, LibraryPdf, LibrarySource, ReferenceCheck, ZoteroStatus } from '../shared.ts';
+import { checkOpenAlexKey, fetchOpenAlexBudget, OPENALEX_API, OPENALEX_API_HOST, OPENALEX_CONTENT, OPENALEX_CONTENT_HOST, OpenAlexStore, openalexWorkId, type OpenAlexAccount, type OpenAlexGet, type OpenAlexProblem } from './openalex.ts';
+import type { LibraryEntry, LibraryPdf, LibrarySource, OpenAlexBudget, OpenAlexStatus, ReferenceCheck, ZoteroStatus } from '../shared.ts';
 
 // The author's literature library: a PDF for each work the paper cites, kept
 // once for every paper. A work is known by its DOI, its arXiv identifier or
@@ -34,9 +35,10 @@ export interface LibraryInput extends CheckInput { key: string; check?: Referenc
 interface Stored { file?: string; remote?: string; md5?: string; source: LibrarySource; url?: string; pages: number | null; text: LibraryPdf['text']; added: number }
 /** A look that found no PDF: none is open, or a source could not be reached. */
 interface Miss { at: number; landing: string | null; failed?: boolean; removed?: boolean }
-interface Candidate { url: string; source: LibrarySource; trusted: boolean; page?: boolean }
+interface Candidate { url: string; source: LibrarySource; trusted: boolean; page?: boolean; openalexContent?: boolean; displayUrl?: string }
 interface Location { pdf_url?: string | null; landing_page_url?: string | null; source?: { type?: string } | null }
-interface Work { title?: string | null; publication_year?: number | null; doi?: string | null; open_access?: { is_oa?: boolean; oa_url?: string | null } | null; best_oa_location?: Location | null; locations?: Location[] }
+interface Work { id?: string | null; title?: string | null; publication_year?: number | null; doi?: string | null; open_access?: { is_oa?: boolean; oa_url?: string | null } | null; best_oa_location?: Location | null; locations?: Location[]; has_content?: { pdf?: boolean | null } | null }
+interface RequestAuth { origins: string[]; headers: Record<string, string>; bucket: string }
 /** What a request gave: a value, nothing (an answer that this address has
  * none), or 'unavailable' when the source could not be reached. */
 type Outcome<T> = T | null | 'unavailable';
@@ -45,7 +47,7 @@ type Known = ReturnType<typeof identify>;
 const AGENT = 'Papilot (https://papilot.ai)';
 // Milliseconds between two requests to a host; arXiv asks for one request
 // every three seconds.
-const PACE: Record<string, number> = { 'export.arxiv.org': 3000, 'api.openalex.org': 200, [API_HOST]: 200 };
+const PACE: Record<string, number> = { 'export.arxiv.org': 3000, [OPENALEX_API_HOST]: 200, [OPENALEX_CONTENT_HOST]: 200, [API_HOST]: 200 };
 // A request that receives nothing for this long has stalled.
 const STALL = 30000;
 // A work with no open copy is looked for again after a week; one whose
@@ -136,9 +138,9 @@ const sha256 = async (file: string) => {
   return hash.digest('hex');
 };
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-type ZoteroIndex = { stamp: string; byKey: Map<string, ZoteroItem>; byDoi: Map<string, ZoteroItem>; byArxiv: Map<string, ZoteroItem>; byTitle: Map<string, ZoteroItem[]> };
+type ZoteroIndex = { stamp: string; byKey: Map<string, ZoteroItem[]>; byDoi: Map<string, ZoteroItem[]>; byArxiv: Map<string, ZoteroItem[]>; byTitle: Map<string, ZoteroItem[]> };
 type LocalZotero = { stamp: string; dataDir: string; items: ZoteroItem[]; counts: { items: number; withPdf: number; citationKeys: number } };
-type Job = { id: string; run: () => Promise<void>; fail: () => void };
+type Job = { id: string; run: () => Promise<void>; fail: () => void; settle: () => void };
 type Lane = 'local' | 'online' | 'account';
 
 export class Library {
@@ -147,6 +149,7 @@ export class Library {
   // behind downloads, nor the Zotero account behind lookups elsewhere.
   private lanes: Record<Lane, { queue: Job[]; active: string | null }> = { local: { queue: [], active: null }, online: { queue: [], active: null }, account: { queue: [], active: null } };
   private queued = new Set<string>();
+  private jobDone = new Map<string, Promise<void>>();
   private last = new Map<string, number>();
   private zotero?: ZoteroIndex;
   private local?: LocalZotero;
@@ -162,7 +165,18 @@ export class Library {
   private syncProblem: SyncProblem | null = null;
   // Each connection syncs on its own; a sync for an earlier one keeps nothing.
   private generation = 0;
-  // Hosts that asked Papilot to back off, until when.
+  // OpenAlex API key and cached daily budget, kept on the server only.
+  private openalexAccounts: OpenAlexStore;
+  private openalexAccountValue?: OpenAlexAccount | null;
+  private openalexBudget: OpenAlexBudget | null = null;
+  private openalexProblem: OpenAlexProblem | null = null;
+  private openalexGeneration = 0;
+  // Active POST-initiated continuations (waiting on ReferenceChecker, Zotero
+  // first sync, or Zotero match fallback), keyed by project scope + entry fingerprint.
+  private continuations = new Set<string>();
+  private continuationTasks = new Set<Promise<void>>();
+  private syncTask: Promise<void> | null = null;
+  // Hosts (or host+credential buckets for 429s) that asked Papilot to back off.
   private backoff = new Map<string, number>();
   private stopped = false;
 
@@ -178,6 +192,7 @@ export class Library {
       CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime REAL NOT NULL, hash TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);`);
     this.accounts = new AccountStore(dir);
+    this.openalexAccounts = new OpenAlexStore(dir);
   }
   private get now() { return (this.options.now ?? Date.now)(); }
 
@@ -258,13 +273,19 @@ export class Library {
 
   // --- Work in the background ----------------------------------------------
 
-  /** Queue a job once. One that fails records why, so that the next look
-   * does not start it again. */
-  private enqueue(lane: Lane, id: string, run: () => Promise<void>, fail: () => void) {
-    if (this.stopped || this.queued.has(id)) return;
+  /** Queue a job once and return a promise that settles when it finishes.
+   * Deduplicated callers share the in-flight job's completion promise. */
+  private enqueue(lane: Lane, id: string, run: () => Promise<void>, fail: () => void): Promise<void> {
+    const existing = this.jobDone.get(id);
+    if (existing) return existing;
+    if (this.stopped) return Promise.resolve();
+    let settle!: () => void;
+    const done = new Promise<void>(resolve => { settle = resolve; });
     this.queued.add(id);
-    this.lanes[lane].queue.push({ id, run, fail });
+    this.jobDone.set(id, done);
+    this.lanes[lane].queue.push({ id, run, fail, settle });
     if (!this.lanes[lane].active) void this.pump(lane);
+    return done;
   }
   private async pump(lane: Lane) {
     const { queue } = this.lanes[lane];
@@ -272,16 +293,44 @@ export class Library {
       const job = queue.shift()!;
       this.lanes[lane].active = job.id;
       try { await job.run(); } catch { if (!this.stopped) job.fail(); }
-      finally { this.queued.delete(job.id); this.lanes[lane].active = null; }
+      finally {
+        this.queued.delete(job.id);
+        this.jobDone.delete(job.id);
+        this.lanes[lane].active = null;
+        job.settle();
+      }
     }
   }
-  /** Settle once every queued job has run, for tests and shutdown. */
-  async idle() { while (Object.values(this.lanes).some(lane => lane.active || lane.queue.length)) await delay(10); }
-  stop() { this.stopped = true; for (const lane of Object.values(this.lanes)) lane.queue = []; this.db.close(); }
+  /** Settle once every queued job and continuation has run, for tests and shutdown. */
+  async idle() {
+    while (Object.values(this.lanes).some(lane => lane.active || lane.queue.length) || this.continuationTasks.size) {
+      if (this.continuationTasks.size) await Promise.all([...this.continuationTasks]);
+      else await delay(10);
+    }
+  }
+  stop() {
+    this.stopped = true;
+    for (const lane of Object.values(this.lanes)) {
+      for (const job of lane.queue) {
+        this.queued.delete(job.id);
+        this.jobDone.delete(job.id);
+        job.settle();
+      }
+      lane.queue = [];
+    }
+    this.continuations.clear();
+    this.db.close();
+  }
 
-  /** Whether the host of an address asked Papilot to back off, for now. */
-  private backingOff(url: string) {
-    try { return (this.backoff.get(new URL(url).hostname) ?? 0) > this.now; } catch { return false; }
+  private backoffKey(host: string, origin: string, auth?: RequestAuth) {
+    return `${host}|${auth && auth.origins.includes(origin) ? auth.bucket : 'anon'}`;
+  }
+  /** Whether the host (for 5xx) or credential bucket (for 429) asked Papilot to back off. */
+  private backingOff(url: string, auth?: RequestAuth) {
+    try {
+      const { hostname: host, origin } = new URL(url);
+      return (this.backoff.get(host) ?? 0) > this.now || (this.backoff.get(this.backoffKey(host, origin, auth)) ?? 0) > this.now;
+    } catch { return false; }
   }
   private async pace(host: string) {
     const wait = (this.last.get(host) ?? 0) + (PACE[host] ?? 1000) - this.now;
@@ -290,13 +339,13 @@ export class Library {
   }
 
   /** Fetch a public address, following redirects only to public addresses,
-   * and read its body with read. A Zotero API key goes to Zotero's web API
-   * only, over https, never to where it redirects. Names are checked
+   * and read its body with read. API keys go only to their own HTTPS origins,
+   * never to where a request redirects. Names are checked
    * against what they resolve to; a name resolved again between that check
    * and the connection is not. A request that stalls,
    * or a source that is down or busy, is 'unavailable'; so is one to a host
    * that asked Papilot to back off, until the time it gave. */
-  private async request<T>(address: string, accept: string, read: (chunks: AsyncIterable<Uint8Array>, response: Response, url: string) => Promise<T | null>, zoteroKey?: string): Promise<Outcome<T>> {
+  private async request<T>(address: string, accept: string, read: (chunks: AsyncIterable<Uint8Array>, response: Response, url: string) => Promise<T | null>, auth?: RequestAuth): Promise<Outcome<T>> {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined, url = address;
     const watch = () => { clearTimeout(timer); timer = setTimeout(() => controller.abort(), STALL); };
@@ -304,7 +353,7 @@ export class Library {
       for (let hop = 0; hop <= REDIRECTS; hop++) {
         if (!publicUrl(url)) return null;
         const { hostname: host, origin } = new URL(url);
-        if (this.backingOff(url)) return 'unavailable';
+        if (this.backingOff(url, auth)) return 'unavailable';
         // A name that resolves to this computer or its network, such as
         // localtest.me, is no public address either.
         if (!net.isIP(host.replace(/^\[|\]$/g, ''))) {
@@ -314,12 +363,18 @@ export class Library {
         }
         await this.pace(host);
         watch();
-        const headers: Record<string, string> = { 'User-Agent': AGENT, Accept: accept, ...(zoteroKey && origin === API ? { 'Zotero-API-Key': zoteroKey, 'Zotero-API-Version': '3' } : {}) };
+        const headers: Record<string, string> = { 'User-Agent': AGENT, Accept: accept, ...(auth && auth.origins.includes(origin) ? auth.headers : {}) };
         let response: Response;
         try { response = await (this.options.fetch ?? fetch)(url, { headers, redirect: 'manual', signal: controller.signal }); }
         catch { return 'unavailable'; }
         const backoff = Number(response.headers.get('backoff') ?? response.headers.get('retry-after'));
-        if (backoff > 0) this.backoff.set(host, this.now + backoff * 1000);
+        if (backoff > 0) {
+          // 429 limits are scoped to the credential bucket (so anonymous rate
+          // limits never block validating or using a newly added API key);
+          // 5xx or non-429 backoff applies to the host.
+          const key = response.status === 429 ? this.backoffKey(host, origin, auth) : host;
+          this.backoff.set(key, this.now + backoff * 1000);
+        }
         const location = response.status >= 300 && response.status < 400 ? response.headers.get('location') : null;
         if (location) { await response.body?.cancel().catch(() => {}); url = new URL(location, url).href; continue; }
         if (response.status === 429 || response.status >= 500) return 'unavailable';
@@ -336,9 +391,17 @@ export class Library {
     }
   }
 
+  private zoteroAuth(key: string): RequestAuth {
+    return { origins: [API], headers: { 'Zotero-API-Key': key, 'Zotero-API-Version': '3' }, bucket: `zotero:${createHash('sha256').update(key).digest('hex').slice(0, 12)}` };
+  }
+  private openalexAuth(key?: string): RequestAuth | undefined {
+    const token = key ?? this.openalexAccount()?.key;
+    return token ? { origins: [OPENALEX_API, OPENALEX_CONTENT], headers: { Authorization: `Bearer ${token}` }, bucket: `openalex:${createHash('sha256').update(token).digest('hex').slice(0, 12)}` } : undefined;
+  }
+
   /** A PDF downloaded into the library, or null when the address does not
    * give one, such as a publisher asking a browser to prove it is human. */
-  private async download(url: string, zoteroKey?: string): Promise<Outcome<{ hash: string; url: string }>> {
+  private async download(url: string, auth?: RequestAuth): Promise<Outcome<{ hash: string; url: string }>> {
     const temporary = path.join(this.dir, 'files', `.${randomUUID()}.tmp`);
     try {
       return await this.request(url, 'application/pdf', async (chunks, _response, final) => {
@@ -362,7 +425,7 @@ export class Library {
         const digest = hash.digest('hex');
         await fs.promises.rename(temporary, this.own(digest));
         return { hash: digest, url: final };
-      }, zoteroKey);
+      }, auth);
     } finally { await fs.promises.rm(temporary, { force: true }); }
   }
 
@@ -440,34 +503,45 @@ export class Library {
     const stamp = `${local?.stamp ?? ''}|${web?.stamp ?? ''}`;
     if (this.zotero?.stamp === stamp) return this.zotero;
     const index: ZoteroIndex = { stamp, byKey: new Map(), byDoi: new Map(), byArxiv: new Map(), byTitle: new Map() };
-    const add = <K>(map: Map<K, ZoteroItem>, key: K, item: ZoteroItem) => { if (!map.has(key)) map.set(key, item); };
+    const add = (map: Map<string, ZoteroItem[]>, key: string, item: ZoteroItem) => {
+      const list = map.get(key);
+      if (list) list.push(item); else map.set(key, [item]);
+    };
     for (const item of [...local?.items ?? [], ...web?.items ?? []]) {
       for (const key of item.citationKeys) add(index.byKey, key, item);
       if (item.doi) add(index.byDoi, item.doi, item);
       if (item.arxiv) add(index.byArxiv, item.arxiv, item);
       const title = compact(item.title);
-      if (title.length >= 12) index.byTitle.set(title, [...index.byTitle.get(title) ?? [], item]);
+      if (title.length >= 12) add(index.byTitle, title, item);
     }
     return this.zotero = index;
   }
   private isDeclined(file: string, id: string) { return (this.declined.get(`${file}|${id}`) ?? 0) > this.now; }
   /** The Zotero item that is this entry's work, and the PDF of it to use:
-   * one not declined, a main text before a supplement. */
+   * one not declined, a main text before a supplement, preferring local copies
+   * and falling through to subsequent matches when an item's files are declined. */
   private zoteroItem(index: ZoteroIndex, input: LibraryInput, known: Known) {
     // Two libraries can give unrelated works the same key, such as
     // smith2020, and two works the same title; identifiers that differ say
     // they are different works.
     const agrees = (item: ZoteroItem) => (!known.doi || !item.doi || item.doi === known.doi) && (!known.arxiv || !item.arxiv || item.arxiv === known.arxiv);
-    const keyed = index.byKey.get(input.key);
-    const item = (keyed && agrees(keyed) && titleScore(keyed.title, input.fields.title ?? '') >= 0.8 ? keyed : undefined)
-      ?? (known.doi && index.byDoi.get(known.doi)) ?? (known.arxiv && index.byArxiv.get(known.arxiv))
-      ?? (index.byTitle.get(known.title) ?? []).find(candidate => agrees(candidate) && (!known.year || !candidate.year || candidate.year === known.year));
-    if (!item) return null;
     const main = <T>(list: T[], name: (value: T) => string) => list.find(value => !/supp|appendix|slides|poster/i.test(name(value))) ?? list[0];
-    const files = item.pdfs.filter(file => !this.isDeclined(file, known.ids[0]));
-    if (files.length) return { item, file: main(files, file => path.basename(file)) };
-    const remote = (item.remote ?? []).filter(file => !this.isDeclined(file.url, known.ids[0]));
-    return remote.length ? { item, remote: main(remote, file => file.name) } : null;
+    const seen = new Set<ZoteroItem>();
+    const candidates = [
+      ...(index.byKey.get(input.key) ?? []).filter(item => agrees(item) && titleScore(item.title, input.fields.title ?? '') >= 0.8),
+      ...(known.doi ? index.byDoi.get(known.doi) ?? [] : []),
+      ...(known.arxiv ? index.byArxiv.get(known.arxiv) ?? [] : []),
+      ...(index.byTitle.get(known.title) ?? []).filter(candidate => agrees(candidate) && (!known.year || !candidate.year || candidate.year === known.year)),
+    ];
+    for (const item of candidates) {
+      if (seen.has(item)) continue;
+      seen.add(item);
+      const files = item.pdfs.filter(file => !this.isDeclined(file, known.ids[0]));
+      if (files.length) return { item, file: main(files, file => path.basename(file)) };
+      const remote = (item.remote ?? []).filter(file => !this.isDeclined(file.url, known.ids[0]));
+      if (remote.length) return { item, remote: main(remote, file => file.name) };
+    }
+    return null;
   }
   /** Zotero's own identifiers for a work, which serve other papers too. */
   private zoteroIds(item: ZoteroItem) {
@@ -481,7 +555,7 @@ export class Library {
     // Zotero turned off or disconnected meanwhile gives nothing.
     if (!account || !this.useZotero()) return;
     const decline = (until: number) => { this.declined.set(`${remote.url}|${known.ids[0]}`, until); };
-    const got = await this.download(remote.url, account.key);
+    const got = await this.download(remote.url, this.zoteroAuth(account.key));
     if (got === 'unavailable') return decline(this.now + RETRY_FAILED);
     if (got && (this.generation !== generation || !this.useZotero())) return this.dropIfUnlinked(got.hash);
     if (!got) return decline(Infinity);
@@ -492,9 +566,15 @@ export class Library {
     if (!this.claim(known, hash)) return;
     await this.text(hash);
   }
-  /** Register a file Zotero keeps, hashing it only when it changed. */
+  /** Register a file Zotero keeps, validating its PDF header and hashing it only when it changed. */
   private async fromZotero(file: string) {
     const stat = await fs.promises.stat(file);
+    const fh = await fs.promises.open(file, 'r');
+    try {
+      const head = Buffer.alloc(5);
+      const { bytesRead } = await fh.read(head, 0, 5, 0);
+      if (bytesRead < 5 || !isPdf(head)) throw new Error('This file is not a PDF.');
+    } finally { await fh.close(); }
     const row = this.db.prepare('SELECT size, mtime, hash FROM files WHERE path = ?').get(file) as { size: number; mtime: number; hash: string } | undefined;
     const hash = row && row.size === stat.size && row.mtime === stat.mtimeMs ? row.hash : await sha256(file);
     this.db.prepare('INSERT OR REPLACE INTO files(path, size, mtime, hash) VALUES (?, ?, ?, ?)').run(file, stat.size, stat.mtimeMs, hash);
@@ -506,16 +586,16 @@ export class Library {
   // --- Finding PDFs --------------------------------------------------------
 
   private openalex<T>(route: string) {
-    return this.request<T>(`https://api.openalex.org/${route}`, 'application/json', async chunks => {
+    return this.request<T>(`${OPENALEX_API}/${route}`, 'application/json', async chunks => {
       const parts: Buffer[] = [];
       for await (const chunk of chunks) parts.push(Buffer.from(chunk));
       return JSON.parse(Buffer.concat(parts).toString('utf8')) as T;
-    });
+    }, this.openalexAuth());
   }
   /** The work as OpenAlex knows it: by DOI, or else by a title that is
    * the same work's, published within a year of the entry's. */
   private async work(input: LibraryInput, known: Known): Promise<Outcome<Work>> {
-    const fields = 'select=title,publication_year,doi,open_access,best_oa_location,locations';
+    const fields = 'select=id,title,publication_year,doi,open_access,best_oa_location,locations,has_content';
     if (known.doi) return known.doi.startsWith('10.48550/') ? null : this.openalex<Work>(`works/doi:${encodeURIComponent(known.doi)}?${fields}`);
     if (known.arxiv || !known.title) return null;
     const found = await this.openalex<{ results?: Work[] }>(`works?search=${encodeURIComponent(plain(input.fields.title ?? ''))}&per_page=5&${fields}`);
@@ -526,6 +606,8 @@ export class Library {
     const found: Candidate[] = [];
     if (known.arxiv) found.push({ url: `https://export.arxiv.org/pdf/${known.arxiv}`, source: 'arxiv', trusted: true });
     const looked = await this.work(input, known), work = looked === 'unavailable' ? null : looked;
+    const doi = known.doi ?? work?.doi?.replace(/^https?:\/\/doi\.org\//i, '').toLowerCase() ?? null;
+    const landing = doi ? `https://doi.org/${doi}` : known.arxiv ? `https://arxiv.org/abs/${known.arxiv}` : null;
     if (work) {
       // Repositories such as arXiv hand PDFs to programs; publishers often
       // ask for a browser instead.
@@ -543,9 +625,14 @@ export class Library {
           if (url && !found.some(item => item.url === url)) found.push({ url, source: 'open-access', trusted: false, page: true });
         }
       }
+      // When the author configured an OpenAlex API key and OpenAlex caches
+      // a PDF for this work, keep it as a fallback after free direct copies.
+      const workId = this.openalexAccount()?.key && work.has_content?.pdf ? openalexWorkId(work.id) : null;
+      if (workId) {
+        found.push({ url: `${OPENALEX_CONTENT}/works/${workId}.pdf`, source: 'open-access', trusted: false, openalexContent: true, displayUrl: landing ?? `https://openalex.org/${workId}` });
+      }
     }
-    const doi = known.doi ?? work?.doi?.replace(/^https?:\/\/doi\.org\//i, '').toLowerCase() ?? null;
-    return { found, unavailable: looked === 'unavailable', landing: doi ? `https://doi.org/${doi}` : known.arxiv ? `https://arxiv.org/abs/${known.arxiv}` : null };
+    return { found, unavailable: looked === 'unavailable', landing };
   }
   /** The PDF a landing page names in its citation_pdf_url tag, read from
    * the page's head. */
@@ -601,13 +688,14 @@ export class Library {
       // later, leaves the question open.
       const url = candidate.page ? await this.pdfOnPage(candidate.url) : candidate.url;
       if (url === 'unavailable') { if (this.backingOff(candidate.url)) failed = true; continue; }
-      const got = url && await this.download(url);
-      if (got === 'unavailable') { if (candidate.source === 'arxiv' || (url && this.backingOff(url))) failed = true; continue; }
+      const auth = candidate.openalexContent ? this.openalexAuth() : undefined;
+      const got = url && await this.download(url, auth);
+      if (got === 'unavailable') { if (candidate.source === 'arxiv' || candidate.openalexContent || (url && this.backingOff(url, auth))) failed = true; continue; }
       if (!got) continue;
       const { hash } = got;
       if (this.rejected(known.ids, hash)) { this.dropIfUnlinked(hash); continue; }
       // A copy found by DOI or title is kept only when it is visibly this work.
-      const { kept } = await this.adopt(hash, candidate.source, got.url, snapshot => candidate.trusted || Boolean(snapshot && looksLike(snapshot, input.fields.title ?? '', known.doi)));
+      const { kept } = await this.adopt(hash, candidate.source, candidate.displayUrl ?? got.url, snapshot => candidate.trusted || Boolean(snapshot && looksLike(snapshot, input.fields.title ?? '', known.doi)));
       if (!kept || !this.file(hash)) continue;
       this.claim(known, hash);
       return;
@@ -615,19 +703,98 @@ export class Library {
     this.missed(known.ids, { at: this.now, landing, ...(failed ? { failed: true } : {}) });
   }
 
-  /** Each entry's PDF, or why it has none, starting the work that finds
-   * the missing ones: matching Zotero items, then looking online. With
-   * Zotero turned off, its files are no longer linked to any work. */
-  status(inputs: LibraryInput[], options: { online: boolean; zotero: boolean; retry?: boolean; poll?: boolean }) {
+  /** Stable continuation key derived strictly from the project scope, entry ID,
+   * and raw BibTeX fields (via verify.ts's keyOf) so a newly verified DOI never
+   * changes the key mid-lookup while editing any identifier field creates a new one. */
+  private continuationKey(scope: string, input: LibraryInput) {
+    return `${scope}|${input.id}|${keyOf(input)}`;
+  }
+  private trackContinuation(key: string, work: () => Promise<void>) {
+    if (this.stopped || this.continuations.has(key)) return;
+    this.continuations.add(key);
+    let task!: Promise<void>;
+    task = (async () => {
+      try { await work(); }
+      finally {
+        this.continuations.delete(key);
+        this.continuationTasks.delete(task);
+      }
+    })();
+    this.continuationTasks.add(task);
+  }
+  private scheduleOnline(input: LibraryInput, known: Known, retry: boolean, poll = false) {
+    if (this.stopped || this.linked(known) || !known.ids.length) return false;
+    const queue = `find:${known.ids[0] ?? input.id}`;
+    if (this.queued.has(queue)) return true;
+    const landing = known.doi ? `https://doi.org/${known.doi}` : known.arxiv ? `https://arxiv.org/abs/${known.arxiv}` : null;
+    const missed = retry ? null : this.miss(known.ids);
+    if (missed && (missed.failed ? poll || this.now - missed.at < RETRY_FAILED : this.now - missed.at < RETRY)) return false;
+    this.enqueue('online', queue, () => this.find(input, known), () => this.missed(known.ids, { at: this.now, landing, failed: true }));
+    return true;
+  }
+  private enqueueZoteroMatch(match: NonNullable<ReturnType<Library['zoteroItem']>>, known: Known): Promise<void> {
+    const { item, file, remote } = match;
+    if (remote) {
+      return this.enqueue('account', `zotero:${known.ids[0]}`, () => this.fromAccount(remote, item, known), () => {
+        this.declined.set(`${remote.url}|${known.ids[0]}`, this.now + RETRY_FAILED);
+      });
+    }
+    const decline = () => { this.declined.set(`${file}|${known.ids[0]}`, Infinity); };
+    return this.enqueue('local', `zotero:${known.ids[0]}`, async () => {
+      if (!this.useZotero()) return;
+      const hash = await this.fromZotero(file!);
+      if (this.rejected(known.ids, hash)) { decline(); return; }
+      this.link([...new Set([...known.ids, ...this.zoteroIds(item)])], hash, false);
+      await this.text(hash);
+    }, decline);
+  }
+  private async continueOnlineLookup(input: LibraryInput, options: { zotero: boolean; retry: boolean; poll: boolean; waitForCheck?: () => Promise<Record<string, ReferenceCheck>>; syncWait?: Promise<void> | null }) {
+    let current = input;
+    let known = identify(current);
+    let updated = false;
+    if (!this.stopped && !this.linked(known) && !known.doi && !known.arxiv && !current.check && options.waitForCheck) {
+      const checks = await options.waitForCheck().catch(() => ({} as Record<string, ReferenceCheck>));
+      if (checks[current.id]) {
+        current = { ...current, check: checks[current.id] };
+        known = identify(current);
+        updated = true;
+      }
+    }
+    if (this.stopped || this.linked(known)) return;
+    // Newly verified identifiers (DOI/arXiv) may match a Zotero item that a
+    // short or differing title could not match earlier.
+    if (updated && options.zotero && this.useZotero() && known.ids.length) {
+      if (options.syncWait) await options.syncWait;
+      if (this.stopped || this.linked(known)) return;
+      const refreshed = this.zoteroIndex();
+      const syncedMatch = refreshed ? this.zoteroItem(refreshed, current, known) : null;
+      if (syncedMatch) {
+        await this.enqueueZoteroMatch(syncedMatch, known);
+        if (this.stopped || this.linked(known)) return;
+      }
+    }
+    this.scheduleOnline(current, known, options.retry, options.poll);
+  }
+
+  /** Each entry's PDF, or why it has none, starting online or remote Zotero
+   * work only when allowed (start !== false). When start is false (GET / polls),
+   * this method strictly reads local state/Zotero files and observes in-flight
+   * jobs without starting any network requests. */
+  status(inputs: LibraryInput[], options: { online: boolean; zotero: boolean; start?: boolean; entry?: string; retry?: boolean; poll?: boolean; scope?: string; waitForCheck?: () => Promise<Record<string, ReferenceCheck>> }) {
     const entries: Record<string, LibraryEntry> = {};
-    // A fresh look syncs the Zotero account; until its first sync, works
-    // Zotero may have wait for it rather than being looked for elsewhere.
-    if (options.zotero && !options.poll) this.syncZotero();
+    const allowNetwork = options.start !== false;
+    // Sync Zotero cloud only when network work is allowed (not on read-only GET).
+    if (options.zotero && !options.poll && allowNetwork) this.syncZotero();
     const index = options.zotero ? this.zoteroIndex() : null;
-    const firstSync = options.zotero && this.queued.has(this.syncId()) && !this.cache();
+    const syncingZotero = options.zotero && this.queued.has(this.syncId());
+    const firstSync = syncingZotero && !this.cache();
+    const start = options.start ?? options.online;
+    const explicitStart = options.start === true;
+    const scope = options.scope ?? '';
     let pending = 0;
     for (const input of inputs) {
       const known = identify(input), queue = `find:${known.ids[0] ?? input.id}`;
+      const cKey = this.continuationKey(scope, input);
       if (!options.zotero) {
         for (const hash of this.linkedHashes(known.ids)) {
           const pdf = this.stored(hash);
@@ -648,42 +815,120 @@ export class Library {
         entries[input.id] = { pdf: { hash: found.hash, source: pdf.source, pages: pdf.pages, text: pdf.text, ...(pdf.url ? { url: pdf.url } : {}) }, find: null, landing: null };
         continue;
       }
+      const entrySelected = !options.entry || options.entry === input.id;
+      const targeted = options.online && start && entrySelected;
+      const explicitSelected = explicitStart && entrySelected;
+      const zoteroQueueId = known.ids.length ? `zotero:${known.ids[0]}` : null;
       const match = index && known.ids.length ? this.zoteroItem(index, input, known) : null;
-      if (match) {
-        const { item, file, remote } = match;
-        pending++;
-        entries[input.id] = { pdf: null, find: 'waiting', landing: null };
-        if (remote) {
-          this.enqueue('account', `zotero:${known.ids[0]}`, () => this.fromAccount(remote, item, known), () => { this.declined.set(`${remote.url}|${known.ids[0]}`, this.now + RETRY_FAILED); });
+      // When an incremental or first Zotero sync is running for an explicit Find,
+      // wait for sync to finish before downloading a potentially stale cached remote attachment.
+      if (match && !(match.remote && syncingZotero && explicitSelected)) {
+        if (match.remote && (!allowNetwork || !entrySelected)) {
+          if (zoteroQueueId && this.queued.has(zoteroQueueId)) {
+            pending++;
+            entries[input.id] = { pdf: null, find: 'waiting', landing: null };
+            continue;
+          }
+          // Read-only GET or unrelated single-entry POST must not start remote Zotero downloads.
+        } else {
+          pending++;
+          entries[input.id] = { pdf: null, find: 'waiting', landing: null };
+          const job = this.enqueueZoteroMatch(match, known);
+          if (explicitSelected) {
+            const syncWait = syncingZotero ? this.syncTask : null;
+            this.trackContinuation(cKey, async () => {
+              await job;
+              if (this.stopped || this.linked(known)) return;
+              if (syncWait) {
+                await syncWait;
+                if (this.stopped || this.linked(known)) return;
+                const refreshed = this.useZotero() ? this.zoteroIndex() : null;
+                const syncedMatch = refreshed ? this.zoteroItem(refreshed, input, known) : null;
+                if (syncedMatch) {
+                  await this.enqueueZoteroMatch(syncedMatch, known);
+                  if (this.stopped || this.linked(known)) return;
+                }
+              }
+              if (options.online) {
+                await this.continueOnlineLookup(input, { zotero: options.zotero, retry: Boolean(options.retry), poll: Boolean(options.poll), waitForCheck: options.waitForCheck, syncWait });
+              }
+            });
+          }
           continue;
         }
-        const decline = () => { this.declined.set(`${file}|${known.ids[0]}`, Infinity); };
-        this.enqueue('local', `zotero:${known.ids[0]}`, async () => {
-          if (!this.useZotero()) return;
-          const hash = await this.fromZotero(file!);
-          if (this.rejected(known.ids, hash)) { decline(); return; }
-          this.link([...new Set([...known.ids, ...this.zoteroIds(item)])], hash, false);
-          await this.text(hash);
-        }, decline);
+      }
+      if (syncingZotero && known.ids.length && (firstSync || explicitSelected)) {
+        pending++;
+        entries[input.id] = { pdf: null, find: 'waiting', landing: null };
+        if (explicitSelected) {
+          const syncWait = this.syncTask;
+          this.trackContinuation(cKey, async () => {
+            if (syncWait) await syncWait;
+            if (this.stopped || this.linked(known)) return;
+            const refreshed = this.useZotero() ? this.zoteroIndex() : null;
+            const syncedMatch = refreshed ? this.zoteroItem(refreshed, input, known) : null;
+            if (syncedMatch) {
+              await this.enqueueZoteroMatch(syncedMatch, known);
+              if (this.stopped || this.linked(known)) return;
+            }
+            if (options.online) {
+              await this.continueOnlineLookup(input, { zotero: options.zotero, retry: Boolean(options.retry), poll: Boolean(options.poll), waitForCheck: options.waitForCheck });
+            }
+          });
+        }
         continue;
       }
-      if (firstSync && known.ids.length) { pending++; entries[input.id] = { pdf: null, find: 'waiting', landing: null }; continue; }
       const landing = known.doi ? `https://doi.org/${known.doi}` : known.arxiv ? `https://arxiv.org/abs/${known.arxiv}` : null;
+      if (zoteroQueueId && this.queued.has(zoteroQueueId)) {
+        pending++;
+        entries[input.id] = { pdf: null, find: 'waiting', landing };
+        continue;
+      }
+      if (this.continuations.has(cKey)) {
+        pending++;
+        entries[input.id] = { pdf: null, find: 'waiting', landing };
+        continue;
+      }
       if (!options.online) { entries[input.id] = { pdf: null, find: 'off', landing }; continue; }
-      // Without an identifier of its own, an entry waits for the online
-      // check that may find its record, then is looked for by title.
-      if (!known.doi && !known.arxiv && !input.check) { pending++; entries[input.id] = { pdf: null, find: 'waiting', landing: null }; continue; }
-      if (!known.ids.length) { entries[input.id] = { pdf: null, find: 'unidentified', landing: null }; continue; }
-      const missed = options.retry ? null : this.miss(known.ids);
-      if (missed && (missed.failed ? options.poll || this.now - missed.at < RETRY_FAILED : this.now - missed.at < RETRY)) {
-        entries[input.id] = { pdf: null, find: missed.failed ? 'unreachable' : missed.removed ? 'removed' : known.doi || known.arxiv || missed.landing ? 'paywalled' : 'unidentified', landing: missed.landing };
+      if (this.queued.has(queue)) {
+        pending++;
+        entries[input.id] = { pdf: null, find: this.lanes.online.active === queue ? 'searching' : 'waiting', landing };
+        continue;
+      }
+      // Without an identifier of its own, an entry explicitly asked to look online
+      // waits for the online check in a POST-owned background continuation.
+      if (!known.doi && !known.arxiv && !input.check) {
+        if (targeted) {
+          if (options.waitForCheck) {
+            const syncWait = syncingZotero ? this.syncTask : null;
+            this.trackContinuation(cKey, () => this.continueOnlineLookup(input, { zotero: options.zotero, retry: Boolean(options.retry), poll: Boolean(options.poll), waitForCheck: options.waitForCheck, syncWait }));
+          }
+          pending++;
+          entries[input.id] = { pdf: null, find: 'waiting', landing: null };
+          continue;
+        }
+        // An unchecked entry with a short title has not been verified yet; leave it
+        // unsearched (null) rather than 'unidentified' so bulk Find PDFs remains available.
+        if (!known.ids.length && known.title) {
+          entries[input.id] = { pdf: null, find: null, landing };
+          continue;
+        }
+      }
+      if (!known.ids.length) { entries[input.id] = { pdf: null, find: 'unidentified', landing }; continue; }
+      const missed = targeted && options.retry ? null : this.miss(known.ids);
+      if (missed && (!targeted || (missed.failed ? options.poll || this.now - missed.at < RETRY_FAILED : this.now - missed.at < RETRY))) {
+        entries[input.id] = { pdf: null, find: missed.failed ? 'unreachable' : missed.removed ? 'removed' : known.doi || known.arxiv || missed.landing ? 'paywalled' : 'unidentified', landing: missed.landing ?? landing };
+        continue;
+      }
+      if (!targeted) {
+        entries[input.id] = { pdf: null, find: null, landing };
         continue;
       }
       pending++;
       this.enqueue('online', queue, () => this.find(input, known), () => this.missed(known.ids, { at: this.now, landing, failed: true }));
       entries[input.id] = { pdf: null, find: this.lanes.online.active === queue ? 'searching' : 'waiting', landing };
     }
-    return { entries, pending };
+    return { entries, pending, ...(options.zotero && this.account() ? { zoteroCloud: true } : {}) };
   }
 
   // --- The author's own PDFs -----------------------------------------------
@@ -825,10 +1070,72 @@ export class Library {
     const got = await this.download(url);
     if (got === 'unavailable') throw refuse('Could not reach that address. Try again later or find another copy.');
     if (!got) throw refuse('That address gave no PDF: it may need a browser or a sign-in, or not be a public web address. Find a direct link to an openly available PDF.');
-    const { hash } = got;
+    return this.verifyAndClaimAgentPdf(got.hash, got.url, input, known, refuse);
+  }
+
+  /** Add PDF bytes obtained for an entry (such as a completed PDF downloaded
+   * through Papilot Desktop's built-in browser), enforcing the same first-page
+   * title/DOI check and rejection tracking as addFrom. */
+  async addFromBytes(bytes: Uint8Array, input: LibraryInput, sourceUrl = '') {
+    const known = identify(input), refuse = (message: string) => Object.assign(new Error(message), { statusCode: 400 });
+    if (!known.ids.length) throw refuse('This entry has no DOI, arXiv identifier, author or year to keep a PDF for. Tell the author.');
+    if (this.linked(known)) throw refuse(`${input.key} already has a PDF in the library.`);
+    if (!isPdf(bytes)) throw refuse('This file is not a PDF.');
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    if (this.rejected(known.ids, hash)) throw refuse('The author took this PDF away from this work as not being it.');
+    this.writeOwnFile(hash, bytes);
+    let safeUrl = '';
+    if (sourceUrl && sourceUrl.length <= 4096 && !/[\u0000-\u001f\u007f]/.test(sourceUrl)) {
+      try {
+        const parsed = new URL(sourceUrl.trim());
+        if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && !parsed.username && !parsed.password && parsed.href.length <= 4096) {
+          safeUrl = parsed.href;
+        }
+      } catch { /* drop malformed source URL */ }
+    }
+    return this.verifyAndClaimAgentPdf(hash, safeUrl, input, known, refuse, bytes);
+  }
+
+  private writeOwnFile(hash: string, bytes: Uint8Array) {
+    const file = this.own(hash);
+    if (fs.existsSync(file)) return;
+    const temporary = path.join(this.dir, 'files', `.${randomUUID()}.tmp`);
+    try {
+      fs.writeFileSync(temporary, bytes);
+      fs.renameSync(temporary, file);
+    } finally {
+      fs.rmSync(temporary, { force: true });
+    }
+  }
+
+  private async verifyAndClaimAgentPdf(
+    hash: string,
+    sourceUrl: string,
+    input: LibraryInput,
+    known: Known,
+    refuse: (message: string) => Error,
+    bytes?: Uint8Array,
+  ) {
     if (this.rejected(known.ids, hash)) { this.dropIfUnlinked(hash); throw refuse('The author took this PDF away from this work as not being it.'); }
-    const { snapshot, kept } = await this.adopt(hash, 'agent', got.url, snapshot => Boolean(snapshot && looksLike({ ...snapshot, lines: snapshot.lines.filter(line => line.page === 0) }, input.fields.title ?? '', known.doi)));
+    const preStored = this.stored(hash);
+    let result: { snapshot: ReviewSnapshot | null; kept: boolean };
+    try {
+      result = await this.adopt(hash, 'agent', sourceUrl, snapshot => Boolean(snapshot && looksLike({ ...snapshot, lines: snapshot.lines.filter(line => line.page === 0) }, input.fields.title ?? '', known.doi)));
+    } catch (error) {
+      if (preStored?.file) fs.rmSync(this.own(hash), { force: true }); else this.dropIfUnlinked(hash);
+      throw error;
+    }
+    const { snapshot, kept } = result;
     if (!kept) throw refuse(snapshot ? 'The first page of this PDF shows neither the work\'s full title nor its DOI, so it was not kept. Find a copy of this work itself.' : 'This PDF has no selectable text, so Papilot cannot check that it is the work. Tell the author, who can add it in Library.');
+    // If a concurrent unlinked cleanup removed the file while adopting, restore from bytes if available.
+    if (!this.file(hash)) {
+      if (bytes) {
+        this.writeOwnFile(hash, bytes);
+        if (!this.stored(hash)) this.save(hash, { source: 'agent', url: sourceUrl, pages: snapshot?.lines.reduce((m, l) => Math.max(m, l.page + 1), 0) ?? null, text: 'ready', added: this.now });
+      } else {
+        throw refuse('Could not reach that address. Try again later or find another copy.');
+      }
+    }
     // Another PDF linked meanwhile stays the entry's.
     if (!this.claim(known, hash)) throw refuse(`${input.key} already has a PDF in the library.`);
     return { hash, pages: this.stored(hash)?.pages ?? null };
@@ -856,20 +1163,23 @@ export class Library {
     const parts: Buffer[] = [];
     for await (const chunk of chunks) parts.push(Buffer.from(chunk));
     return { body: JSON.parse(Buffer.concat(parts).toString('utf8')) as unknown, headers: response.headers };
-  }, key);
+  }, this.zoteroAuth(key));
 
   private syncId() { return `zotero-sync:${this.generation}`; }
   /** Sync the account's libraries, one sync at a time. */
   syncZotero() {
     const account = this.account(), generation = this.generation;
     if (!account) return;
-    this.enqueue('account', this.syncId(), async () => {
+    const id = this.syncId();
+    const task = this.enqueue('account', id, async () => {
       const { cache, problem } = await syncAccount(account, this.cache(), this.zoteroGet, this.now);
       // An account disconnected or replaced meanwhile keeps nothing.
       if (this.generation !== generation) return;
       this.syncProblem = problem;
       if (cache) { this.accounts.saveCache(cache); this.cacheValue = cache; }
     }, () => { this.syncProblem = 'unreachable'; });
+    this.syncTask = task;
+    void task.finally(() => { if (this.syncTask === task) this.syncTask = null; });
   }
   /** Connect the account an API key belongs to, in place of any other. */
   async connectZotero(key: string) {
@@ -941,6 +1251,61 @@ export class Library {
       this.db.prepare('DELETE FROM links WHERE hash = ?').run(hash);
       if (!pdf.file) this.forget(hash);
     }
+  }
+
+  // --- OpenAlex API key ----------------------------------------------------
+
+  private openalexAccount() { return this.openalexAccountValue === undefined ? (this.openalexAccountValue = this.openalexAccounts.account()) : this.openalexAccountValue; }
+  private readonly openalexGet: OpenAlexGet = (url, key) => this.request(url, 'application/json', async (chunks, response) => {
+    const parts: Buffer[] = [];
+    for await (const chunk of chunks) parts.push(Buffer.from(chunk));
+    return { body: JSON.parse(Buffer.concat(parts).toString('utf8')) as unknown, headers: response.headers };
+  }, this.openalexAuth(key));
+
+  /** Status of the configured OpenAlex API key, refreshing the daily budget when asked. */
+  async openalexStatus(refresh = false): Promise<OpenAlexStatus> {
+    const account = this.openalexAccount();
+    if (!account) return { configured: false, savedAt: null, budget: null, problem: null };
+    if (refresh) {
+      const generation = this.openalexGeneration;
+      const result = await fetchOpenAlexBudget(account.key, this.openalexGet);
+      if (this.openalexGeneration === generation && this.openalexAccount()?.key === account.key) {
+        this.openalexProblem = result.problem;
+        if (result.budget) this.openalexBudget = result.budget;
+      }
+    }
+    const latest = this.openalexAccount();
+    if (!latest) return { configured: false, savedAt: null, budget: null, problem: null };
+    return { configured: true, savedAt: latest.savedAt, budget: this.openalexBudget, problem: this.openalexProblem };
+  }
+
+  /** Verify and save an OpenAlex API key, clearing cached misses so the next
+   * manual lookup can retry with OpenAlex's higher limits and cached PDFs. */
+  async connectOpenAlex(key: string): Promise<OpenAlexStatus> {
+    const trimmed = key.trim();
+    if (!trimmed || /\s/.test(trimmed)) throw Object.assign(new Error('OpenAlex does not accept this key. Check it and try again.'), { statusCode: 400 });
+    const generation = ++this.openalexGeneration;
+    const { account, budget } = await checkOpenAlexKey(trimmed, this.openalexGet, this.now);
+    if (this.stopped || this.openalexGeneration !== generation) return this.openalexStatus(false);
+    this.openalexAccounts.save(account);
+    this.openalexAccountValue = account;
+    this.openalexBudget = budget;
+    this.openalexProblem = null;
+    for (const row of this.db.prepare('SELECT identity, data FROM misses').all() as { identity: string; data: string }[]) {
+      const miss = JSON.parse(row.data) as Miss;
+      if (!miss.removed) this.db.prepare('DELETE FROM misses WHERE identity = ?').run(row.identity);
+    }
+    return { configured: true, savedAt: account.savedAt, budget, problem: null };
+  }
+
+  /** Forget the saved OpenAlex API key. */
+  disconnectOpenAlex(): OpenAlexStatus {
+    this.openalexGeneration++;
+    this.openalexAccounts.remove();
+    this.openalexAccountValue = null;
+    this.openalexBudget = null;
+    this.openalexProblem = null;
+    return { configured: false, savedAt: null, budget: null, problem: null };
   }
 
   /** The PDF linked to an entry, for agents to read. */

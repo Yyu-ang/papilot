@@ -178,7 +178,7 @@ export function UpdateNotice({ api, version }: { api: UpdateApi; version: string
   </>;
 }
 
-export function UpdateSettings({ api }: { api: UpdateApi }) {
+export function UpdateSettings({ api, embedded = false }: { api: UpdateApi; embedded?: boolean }) {
   const { status, setStatus } = useUpdates(api);
   const [sending, setSending] = useState(false), [error, setError] = useState('');
   async function send(route: string, body: unknown = {}) {
@@ -187,7 +187,12 @@ export function UpdateSettings({ api }: { api: UpdateApi }) {
     catch (error) { setError(error instanceof Error ? error.message : t('Could not check for updates. Try again when connected.')); }
     finally { setSending(false); }
   }
-  if (!status) return <div className="update-settings settings-page"><section className="settings-card update-summary update-loading"><p role="status">{t('Reading update status…')}</p><button className="button secondary" disabled={sending} onClick={() => void send('/updates/check')}>{t('Check for updates')}</button>{error && <p className="inline-error" role="alert">{updateError(error)}</p>}</section></div>;
+  if (!status) {
+    const loadingCard = <section className="settings-card update-summary update-loading"><p role="status">{t('Reading update status…')}</p><button className="button secondary" disabled={sending} onClick={() => void send('/updates/check')}>{t('Check for updates')}</button>{error && <p className="inline-error" role="alert">{updateError(error)}</p>}</section>;
+    return embedded
+      ? <section id="settings-updates" tabIndex={-1} className="update-settings" aria-labelledby="settings-updates-heading"><h3 id="settings-updates-heading" className="settings-section-title">{t('Updates')}</h3>{loadingCard}</section>
+      : <div className="update-settings settings-page">{loadingCard}</div>;
+  }
   const busy = working(status), available = status.latestVersion && status.latestVersion !== status.currentVersion && status.phase !== 'idle' && status.phase !== 'checking';
   const checking = status.phase === 'checking';
   // An installation that pins its version has nothing to check or install.
@@ -196,21 +201,20 @@ export function UpdateSettings({ api }: { api: UpdateApi }) {
   const checkFailed = !!message && !busy && !checking && status.phase !== 'failed';
   const title = status.phase === 'installing' ? t('Updating…') : status.phase === 'waiting' ? t('Update ready')
     : status.phase === 'restarting' ? t('Restarting…') : checking ? t('Checking for updates…')
-    : status.phase === 'failed' ? t('Update failed') : checkFailed ? t('Could not check for updates') : available ? t('Update available')
-    : status.latestVersion ? t('Up to date') : t('Ready to check for updates');
+    : status.phase === 'failed' ? t('Update failed') : checkFailed ? t('Could not check for updates') : available ? t('Update available') : '';
   const tone = status.phase === 'failed' ? 'failed' : checkFailed ? 'warning' : busy || checking ? 'active' : available ? 'available' : status.latestVersion ? 'current' : 'idle';
   const icon = tone === 'failed' || tone === 'warning' ? 'alert' : busy || checking ? 'refresh' : available ? 'arrowUp' : status.latestVersion ? 'check' : 'refresh';
   const openInstaller = status.updateMode === 'open-installer';
-  return <div className="update-settings settings-page">
-    <section className="settings-card update-summary" aria-label={t('Update Papilot')}>
+  const showStatusCard = !managed && tone !== 'current' && tone !== 'idle';
+  const summaryCard = <section className="settings-card update-summary" aria-label={t('Update Papilot')}>
       <div className="update-product-row">
         <div className="update-product">
           <span className="update-product-mark"><PapilotMark size={32}/></span>
-          <div><h3>Papilot</h3><p className="update-current-version"><span>{t('Current version')}</span><code title={status.currentVersion}>{versionLabel(status.currentVersion)}</code></p></div>
+          <div><h3>Papilot</h3><p className="update-current-version"><span>{t('Current version')}</span><code title={status.currentVersion}>{versionLabel(status.currentVersion)}</code>{!managed && tone === 'current' && <span className="update-current-status" role="status">· {t('Up to date')}</span>}</p></div>
         </div>
         {!managed && <button className="button secondary update-check" disabled={sending || busy || checking} onClick={() => void send('/updates/check')}><Icon name="refresh" size={14}/>{t('Check for updates')}</button>}
       </div>
-      {!managed && <div className={'update-status ' + tone}>
+      {showStatusCard && <div className={'update-status ' + tone}>
         <div className="update-summary-heading" role="status">
           <span className="update-summary-icon"><Icon name={icon} size={17}/></span>
           <h4 id="update-settings-title">{title}</h4>
@@ -220,8 +224,7 @@ export function UpdateSettings({ api }: { api: UpdateApi }) {
           : status.phase === 'restarting' ? t('Restarting Papilot. This page will reconnect automatically; your drafts are kept.')
           : checking ? null
           : status.phase === 'failed' ? t('The update did not finish. Your current version is still available. You can retry here.')
-          : available ? availableDescription(status)
-          : status.latestVersion ? t('You are using the latest version on this channel.') : t('Check for updates to see the latest version.')}</p>}
+          : available ? availableDescription(status) : null}</p>}
         <div className="update-settings-progress">
           <DownloadProgress progress={status.progress} show={status.phase === 'installing' && (Boolean(status.progress) || status.updateMode === 'auto-installer' || status.updateMode === 'open-installer')}/>
         </div>
@@ -243,6 +246,8 @@ export function UpdateSettings({ api }: { api: UpdateApi }) {
         <div className="update-channel-copy"><h4>{t('Update channel')}</h4><p>{status.channel === 'dev' ? t('Early updates from GitHub main. May be less stable.') : t('Published releases, recommended for everyday use.')}</p></div>
         <ChipSelect label={t('Update channel')} icon={status.channel === 'dev' ? 'branch' : undefined} value={status.channel || 'stable'} disabled={sending || busy} onChange={channel => void send('/updates/channel', { channel })} options={[{ value: 'stable', label: t('Stable') }, { value: 'dev', label: t('Dev (GitHub main)') }]}/>
       </div>}
-    </section>
-  </div>;
+    </section>;
+  return embedded
+    ? <section id="settings-updates" tabIndex={-1} className="update-settings" aria-labelledby="settings-updates-heading"><h3 id="settings-updates-heading" className="settings-section-title">{t('Updates')}</h3>{summaryCard}</section>
+    : <div className="update-settings settings-page">{summaryCard}</div>;
 }

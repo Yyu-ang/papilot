@@ -64,7 +64,7 @@ export function classify(
   old: Build,
   next: Build,
   unit: Unit,
-  body: Set<string>,
+  body: Set<string> | null,
   figureFiles: (file: string) => boolean,
   mine?: Mine,
   sourceMoved = false,
@@ -107,8 +107,12 @@ export function classify(
     sourceIdentical
   )
     return { pairs: [], comparison: "identical" };
+  // For LaTeX (body === null), let SyncTeX itself decide whether an edit
+  // printed in the PDF rather than gating on static source-\input discovery.
+  // Non-LaTeX builds (Typst/Markdown) use heuristic text-map alignment and
+  // retain reachable prose membership so imported templates stay unmapped.
   const located =
-      isMarkup(name) && unit.kind !== "binary" && body.has(name),
+      isMarkup(name) && unit.kind !== "binary" && (!body || body.has(name)),
     whole = unit.whole_file || figureFiles(name),
     own0 = {
       left:
@@ -282,13 +286,13 @@ export function classify(
 // lend its lines to an edit whose SyncTeX crops reach into it; for a line
 // no edit printed, such as a renumbered reference, it says nothing (see
 // changedLines in align.ts).
-function owners(old: Build, next: Build, units: Unit[], body: Set<string>) {
+function owners(old: Build, next: Build, units: Unit[], body: Set<string> | null) {
   const al = alignment(old, next);
   const records = (build: Build, unit: Unit, start: number, end: number) => {
       const file = build.path(unit.file);
       if (
         !isMarkup(unit.file) ||
-        !body.has(unit.file) ||
+        (body && !body.has(unit.file)) ||
         !fs.existsSync(file)
       )
         return [];
@@ -403,7 +407,10 @@ export function renderRound(
     old = new Build(request.old, request.main, request.source_dir),
     next = new Build(request.new, request.main, request.source_dir);
   try {
-    const body = new Set([old, next].flatMap((b) => b.bodyFiles)),
+    const body =
+        old.markupFiles && next.markupFiles
+          ? new Set([...old.markupFiles, ...next.markupFiles])
+          : null,
       cards: Card[] = [],
       result: RenderedRound = { units: {}, sections: [], loose: [] };
     const mine =

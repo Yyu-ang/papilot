@@ -12,6 +12,7 @@ import {
   changeKinds,
   commentScope,
   stripQuote,
+  waitingDiffPreview,
 } from "../../src/web/model.ts";
 import type { RenderedRound, Decision, ChangeBlock, Unit } from "../../src/types.ts";
 const change = (units: string[]): ChangeBlock => ({
@@ -145,4 +146,59 @@ it("quotes the words a change's crops print, line by line", () => {
   expect(stripQuote([{ ...strip(undefined), text: [{ chars: [{ text: "G" }, { text: "o" }] } as never] }])).toBe("Go");
   // A shown crop without a text layer leaves the quote to the source.
   expect(stripQuote([strip(["half of it"]), strip(undefined)])).toBe("");
+});
+
+it("builds bounded, Unicode-safe waiting diff previews that keep both sides of long replacements", () => {
+  // Long CJK replacement must not crowd out the insertion or drop truncation ellipsis.
+  const cjk = waitingDiffPreview([
+    { kind: "text", old_text: "甲".repeat(180), new_text: "乙" },
+  ]);
+  expect(cjk.some((part) => part.type === "del" && part.text.endsWith("…"))).toBe(true);
+  expect(cjk.some((part) => part.type === "ins" && part.text === "乙")).toBe(true);
+
+  // Very long replacements on both sides stay bounded and preserve both del and ins.
+  const longProse = waitingDiffPreview([
+    {
+      kind: "text",
+      old_text: "old sentence with many words ".repeat(20),
+      new_text: "new revised wording with details ".repeat(20),
+    },
+  ]);
+  expect(longProse.some((part) => part.type === "del" && part.text.endsWith("…"))).toBe(true);
+  expect(longProse.some((part) => part.type === "ins" && part.text.endsWith("…"))).toBe(true);
+
+  // Astral Unicode characters (surrogate pairs) must never be split at prefix or cap boundaries.
+  const hasLoneSurrogate = (text: string) =>
+    /(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?:[^\uDC00-\uDFFF]|$)/.test(text);
+  const astralPrefix = waitingDiffPreview([
+    { kind: "text", old_text: `${"𝐀".repeat(40)} alpha`, new_text: `${"𝐀".repeat(40)} beta` },
+  ]);
+  expect(astralPrefix.every((part) => !hasLoneSurrogate(part.text))).toBe(true);
+  expect(astralPrefix.some((part) => part.type === "del" && part.text.includes("alpha"))).toBe(true);
+  expect(astralPrefix.some((part) => part.type === "ins" && part.text.includes("beta"))).toBe(true);
+
+  const astralInsert = waitingDiffPreview([
+    { kind: "text", old_text: "", new_text: "🎉".repeat(200) },
+  ]);
+  expect(astralInsert).toHaveLength(1);
+  expect(astralInsert[0].type).toBe("ins");
+  expect(hasLoneSurrogate(astralInsert[0].text)).toBe(false);
+  expect(astralInsert[0].text.endsWith("…")).toBe(true);
+
+  // Binary units produce no text preview so the card keeps its visible waiting label.
+  expect(waitingDiffPreview([{ kind: "binary", old_text: "x", new_text: "y" }])).toEqual([]);
+
+  // Preview output must strictly respect the 180-code-point budget, even when 1 code point remains.
+  const tightBudget = waitingDiffPreview([
+    {
+      kind: "text",
+      old_text: `${"x".repeat(70)} ${"b".repeat(60)}`,
+      new_text: `${"y".repeat(90)} ${"b".repeat(60)} now`,
+    },
+  ]);
+  const codePointLength = (parts: { text: string }[]) =>
+    parts.reduce((sum, part) => sum + Array.from(part.text).length, 0);
+  expect(codePointLength(tightBudget)).toBeLessThanOrEqual(180);
+  expect(codePointLength(cjk)).toBeLessThanOrEqual(180);
+  expect(codePointLength(longProse)).toBeLessThanOrEqual(180);
 });

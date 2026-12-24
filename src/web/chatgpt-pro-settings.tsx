@@ -4,6 +4,7 @@ import { agentOff, shownModels } from './agent-choice.ts';
 import { ChipSelect, type SelectOption } from './chip-select.tsx';
 import { EffortSlider } from './effort-slider.tsx';
 import { errorText, t } from './i18n.ts';
+import { formatModelSelectLabel, formatModelSlug } from './model-search.ts';
 
 export interface ChatgptProSettingsProps {
   enabled: boolean;
@@ -68,20 +69,24 @@ export function ChatgptProSettings({ enabled, online, runtimes, load, save }: Ch
   const options: SelectOption[] = [
     { value: 'auto', label: t('Automatic') },
     ...localAgents.flatMap(agent => {
-      const models = shownModels(runtimes[agent], executor?.agent === agent ? executor.model : undefined);
-      const fallback = models.find(model => model.isDefault);
+      const shown = shownModels(runtimes[agent], executor?.agent === agent ? executor.model : undefined);
+      const missingSaved = executor?.agent === agent && executor.model && !shown.some(model => model.id === executor.model)
+        ? [{ id: executor.model, name: executor.model }]
+        : [];
+      const models = [...shown, ...missingSaved];
+      const fallback = shown.find(model => model.isDefault);
       return [
-        { value: JSON.stringify([agent, '']), label: fallback ? `${fallback.name || fallback.id} · ${t('Default')}` : t('Default model'), group: AGENT_NAMES[agent] },
-        ...models.map(model => ({ value: JSON.stringify([agent, model.id]), label: model.name || model.id, group: AGENT_NAMES[agent] })),
+        { value: JSON.stringify([agent, '']), label: fallback ? `${formatModelSelectLabel(fallback, models)} · ${t('Default')}` : t('Default model'), group: AGENT_NAMES[agent] },
+        ...models.map(model => ({ value: JSON.stringify([agent, model.id]), label: formatModelSelectLabel(model, models), group: AGENT_NAMES[agent] })),
       ];
     }),
   ];
   const value = executor ? JSON.stringify([executor.agent, executor.model || '']) : 'auto';
   if (executor && !options.some(option => option.value === value)) {
-    options.push({ value, label: executor.model || t('Default model'), group: AGENT_NAMES[executor.agent] });
+    options.push({ value, label: executor.model ? formatModelSlug(executor.model) : t('Default model'), group: AGENT_NAMES[executor.agent] });
   }
   const selected = options.find(option => option.value === value);
-  const display = executor ? `${AGENT_NAMES[executor.agent]} · ${selected?.label || executor.model || t('Default model')}` : t('Automatic');
+  const display = executor ? `${AGENT_NAMES[executor.agent]} · ${selected?.label || (executor.model ? formatModelSlug(executor.model) : '') || t('Default model')}` : t('Automatic');
   const selectedRuntime = executor ? runtimes[executor.agent] : undefined;
   const selectedModel = executor ? (executor.model ? selectedRuntime?.models.find(item => item.id === executor.model) : selectedRuntime?.models.find(item => item.isDefault)) : undefined;
 

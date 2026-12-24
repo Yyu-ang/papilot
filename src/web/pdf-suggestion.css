@@ -14,7 +14,7 @@
 .pdf-note-input:focus{outline:none;box-shadow:none}
 .pdf-note-card .icon-button{flex:none;width:28px;height:28px;border-radius:5px;color:var(--text-2)}
 .pdf-note-card .icon-button:hover:not(:disabled){color:var(--text);background:var(--bg-muted)}
-.pdf-note-card .icon-button:focus-visible{outline:1px solid var(--accent);outline-offset:-1px}
+.pdf-note-card .icon-button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .pdf-note-card .typeless-note-button[data-state=sent]{color:var(--accent)}
 .pdf-note-card .pdf-note-close{align-self:flex-start;margin-top:-4px}
 .pdf-note-tools{display:flex;align-items:center;gap:2px;flex:none;color:var(--text-3)}
@@ -57,7 +57,7 @@
 @media(pointer:coarse){.pdf-note-attach{width:36px;height:36px}}
 
 /* The popover's send button matches the chat composer's; once the note is in the task it becomes a remove icon that takes it back out. */
-.note-send{display:inline-flex;align-items:center;justify-content:center;gap:4px;flex:none;width:28px;height:28px;padding:0;border-radius:50%;background:var(--primary);color:#fff;font:500 12px/1 var(--sans);white-space:nowrap;transition:background-color .15s,color .15s,transform .1s}
+.note-send{display:inline-flex;align-items:center;justify-content:center;gap:4px;flex:none;width:28px;height:28px;padding:0;border-radius:50%;background:var(--primary);color:var(--primary-fg);font:500 12px/1 var(--sans);white-space:nowrap;transition:background-color .15s,color .15s,transform .1s}
 .note-send:hover:not(:disabled){background:var(--primary-hover)}
 .note-send:active:not(:disabled){transform:scale(.94)}
 .note-send:disabled{opacity:1;background:var(--bg-active);color:var(--text-3)}
@@ -67,7 +67,7 @@
 .note-send[aria-pressed=true]:hover:not(:disabled) svg{opacity:1}
 .note-send:disabled .spinner,.note-send[aria-pressed=true] .spinner{border-color:var(--line-strong);border-top-color:var(--text-2)}
 .note-send.quiet:not([aria-pressed=true]){background:transparent;color:var(--text-2)}
-.note-send.quiet:not([aria-pressed=true]):hover:not(:disabled){background:var(--primary);color:#fff}
+.note-send.quiet:not([aria-pressed=true]):hover:not(:disabled){background:var(--primary);color:var(--primary-fg)}
 .note-send.quiet{width:24px;height:24px}
 @media(pointer:coarse){.note-send,.note-send.quiet{width:36px;height:36px}}
 

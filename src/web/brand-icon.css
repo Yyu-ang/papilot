@@ -1,18 +1,78 @@
-.brand-icon{display:inline-block;flex:none;vertical-align:middle;background:currentColor;mask:var(--brand-image) center/contain no-repeat;color:var(--brand-color,currentColor)}
-.brand-icon.brand-icon-svg{display:inline-flex;align-items:center;justify-content:center;background:none;mask:none;-webkit-mask:none}
-.brand-icon[data-brand=collaboration]{--brand-color:var(--accent)}
-.brand-icon[data-brand=claude]{--brand-color:#d97757}
-.brand-icon[data-brand=antigravity]{--brand-color:#4285f4}
-.brand-icon[data-brand=kimi]{--brand-color:#6366f1}
-.brand-icon[data-brand=glm]{--brand-color:#5d78e5}
-.brand-icon[data-brand=deepseek]{--brand-color:#4d6bfe}
-.brand-icon[data-brand=qwen]{--brand-color:#8b5cf6}
-.brand-icon[data-brand=git]{--brand-color:#f05032}
-.brand-icon[data-brand=latex]{--brand-color:var(--text-2)}
-.brand-icon[data-brand=gemini]{--brand-color:#4285f4}
-.brand-icon[data-brand=mistral]{--brand-color:#f28c28}
-.brand-icon[data-brand=minimax]{--brand-color:#f23f5d}
-.brand-icon[data-brand=arxiv]{--brand-color:#b31b1b}
-.brand-icon[data-brand=overleaf]{--brand-color:#04652f}
-.brand-icon[data-brand=zotero]{--brand-color:#cc2936}
-:root[data-theme="dark"] .brand-icon:is([data-brand=arxiv],[data-brand=overleaf],[data-brand=zotero]){--brand-color:#fff}
+.brand-icon{display:inline-block;flex:none;vertical-align:middle;background:currentColor;mask:var(--brand-image) center/contain no-repeat;color:var(--brand-color,currentColor);forced-color-adjust:none}
+.brand-icon.brand-icon-svg{display:inline-flex;align-items:center;justify-content:center;background:none;mask:none;-webkit-mask:none;forced-color-adjust:auto}
+
+/* Brand colors (light mode — zero specificity so contextual overrides like .settings-category win) */
+:where(.brand-icon[data-brand=collaboration]){--brand-color:var(--accent)}
+:where(.brand-icon[data-brand=claude]){--brand-color:#d97757}
+:where(.brand-icon[data-brand=antigravity]){--brand-color:#5b87bf}
+:where(.brand-icon[data-brand=kimi]){--brand-color:#6366f1}
+:where(.brand-icon[data-brand=glm]){--brand-color:#5d78e5}
+:where(.brand-icon[data-brand=deepseek]){--brand-color:#4d6bfe}
+:where(.brand-icon[data-brand=qwen]){--brand-color:#8b5cf6}
+:where(.brand-icon[data-brand=grok]){--brand-color:#0f0f0f}
+:where(.brand-icon[data-brand=qoder]){--brand-color:#064238}
+:where(.brand-icon[data-brand=codebuddy]){--brand-color:#1a368a}
+:where(.brand-icon[data-brand=workbuddy]){--brand-color:#4c1d95}
+:where(.brand-icon[data-brand=zcode]){--brand-color:#6c2d0c}
+:where(.brand-icon[data-brand=git]){--brand-color:#de4c36}
+:where(.brand-icon[data-brand=latex]){--brand-color:var(--text-2)}
+:where(.brand-icon[data-brand=typst]){--brand-color:#239dad}
+:where(.brand-icon[data-brand=gemini]){--brand-color:#4285f4}
+:where(.brand-icon[data-brand=mistral]){--brand-color:#f28c28}
+:where(.brand-icon[data-brand=minimax]){--brand-color:#f23f5d}
+:where(.brand-icon[data-brand=arxiv]){--brand-color:#b31b1b}
+:where(.brand-icon[data-brand=googlescholar]){--brand-color:#4285f4}
+:where(.brand-icon[data-brand=openreview]){--brand-color:#8c1b13}
+:where(.brand-icon[data-brand=semanticscholar]){--brand-color:#1857b6}
+:where(.brand-icon[data-brand=ieee]){--brand-color:#00629b}
+:where(.brand-icon[data-brand=acm]){--brand-color:#0085ca}
+:where(.brand-icon[data-brand=overleaf]){--brand-color:#04652f}
+:where(.brand-icon[data-brand=zotero]){--brand-color:#cc2936}
+
+/* T3 Code inline SVG fills (light & dark inherit theme ink via --text) */
+.brand-mono-fill{fill:currentColor}
+.brand-claude-fill{fill:#d97757}
+.brand-git-fill{fill:#de4c36}
+.brand-opencode-frame{fill:#211e1e}
+.brand-opencode-inner{fill:#cfcecd}
+.brand-ag-hc{display:none}
+
+/* Dark mode brand colors & SVG fills */
+:where(:root[data-theme="dark"] .brand-icon[data-brand=kimi]){--brand-color:#818cf8}
+:where(:root[data-theme="dark"] .brand-icon[data-brand=glm]){--brand-color:#7b93f4}
+:where(:root[data-theme="dark"] .brand-icon[data-brand=deepseek]){--brand-color:#6e87ff}
+:where(:root[data-theme="dark"] .brand-icon[data-brand=qwen]){--brand-color:#a78bfa}
+:where(:root[data-theme="dark"] .brand-icon[data-brand=grok]){--brand-color:#f5f5f5}
+:where(:root[data-theme="dark"] .brand-icon[data-brand=qoder]){--brand-color:#2dd4bf}
+:where(:root[data-theme="dark"] .brand-icon[data-brand=codebuddy]){--brand-color:#73b2ff}
+:where(:root[data-theme="dark"] .brand-icon[data-brand=workbuddy]){--brand-color:#c4b5fd}
+:where(:root[data-theme="dark"] .brand-icon[data-brand=zcode]){--brand-color:#fbbf24}
+:where(:root[data-theme="dark"] .brand-icon[data-brand=mistral]){--brand-color:#fb923c}
+:where(:root[data-theme="dark"] .brand-icon[data-brand=minimax]){--brand-color:#fb5b75}
+:where(:root[data-theme="dark"] .brand-icon[data-brand=arxiv]){--brand-color:#f87171}
+:where(:root[data-theme="dark"] .brand-icon[data-brand=googlescholar]){--brand-color:#60a5fa}
+:where(:root[data-theme="dark"] .brand-icon[data-brand=openreview]){--brand-color:#f87171}
+:where(:root[data-theme="dark"] .brand-icon[data-brand=semanticscholar]){--brand-color:#60a5fa}
+:where(:root[data-theme="dark"] .brand-icon[data-brand=ieee]){--brand-color:#38bdf8}
+:where(:root[data-theme="dark"] .brand-icon[data-brand=acm]){--brand-color:#38bdf8}
+:where(:root[data-theme="dark"] .brand-icon[data-brand=overleaf]){--brand-color:#34d399}
+:where(:root[data-theme="dark"] .brand-icon[data-brand=zotero]){--brand-color:#fb7185}
+:where(:root[data-theme="dark"] .brand-icon[data-brand=typst]){--brand-color:#45c4d6}
+
+:where(:root[data-theme="dark"]) .brand-opencode-frame{fill:#f1ecec}
+:where(:root[data-theme="dark"]) .brand-opencode-inner{fill:#4b4646}
+
+/* Contextual monochrome override (e.g. settings nav category icon) */
+.settings-category .brand-icon.brand-icon-svg :is(.brand-mono-fill,.brand-claude-fill,.brand-git-fill,.brand-opencode-frame){fill:var(--brand-color,currentColor)}
+
+@media(forced-colors:active){
+  .brand-icon{--brand-color:CanvasText;color:CanvasText}
+  .brand-icon.brand-icon-svg .brand-svg-fill,
+  .brand-icon.brand-icon-svg .brand-mono-fill,
+  .brand-icon.brand-icon-svg .brand-claude-fill,
+  .brand-icon.brand-icon-svg .brand-git-fill,
+  .brand-icon.brand-icon-svg .brand-opencode-frame{fill:CanvasText}
+  .brand-icon.brand-icon-svg .brand-opencode-inner{fill:Canvas}
+  .brand-icon.brand-icon-svg .brand-ag-image{display:none}
+  .brand-icon.brand-icon-svg .brand-ag-hc{display:block;fill:CanvasText}
+}

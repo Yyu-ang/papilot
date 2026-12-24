@@ -82,6 +82,29 @@ test('conflicts become a review of only overlapping passages, preserving clean e
   } finally { await disk.close(); }
 });
 
+test('a merge review is prepared in a task worktree checked out with CRLF over LF stored text', async () => {
+  // `.gitattributes` `eol=crlf` checks text out with CRLF, as Windows does for
+  // `text=auto`, while Git and every snapshot keep it with LF.
+  const disk = new Fixture();
+  disk.write('.gitattributes', '*.tex text eol=crlf\n');
+  disk.repo.run(['add', '.']); disk.repo.run(['commit', '-qm', 'Line endings']);
+  for (const file of [METHOD, 'paper/main.tex']) { disk.write(file, ''); disk.repo.run(['checkout', '--', file]); }
+  assert.match(disk.read(METHOD), /\r\n/);
+  const app = disk.app();
+  try {
+    const task = app.tasks.create('crlf-merge', 'Review', [], ['paper'], true);
+    assert.match(disk.read(METHOD, task.worktree), /\r\n/, 'the task worktree has CRLF too');
+    disk.edit(task, METHOD, 'Method sentence 2.', 'Accepted conflicting statement.');
+    await decide(app, task.name);
+    disk.write(METHOD, disk.read(METHOD).replace('Method sentence 2.', 'Latest manuscript statement.'));
+    const result = await app.delivery.apply(task.name);
+    assert.deepEqual(result.reconciliation?.files, [METHOD]);
+    const prepared = disk.read(METHOD, task.worktree);
+    assert.match(prepared, /Latest manuscript statement/);
+    assert.doesNotMatch(prepared, /[^\r]\n/, 'the prepared file keeps CRLF');
+  } finally { await disk.close(); }
+});
+
 test('rejecting a merge suggestion preserves the latest manuscript, including when nothing remains to apply', async () => {
   const disk = new Fixture(), app = disk.app();
   try {
@@ -116,6 +139,55 @@ test('a second overlapping manuscript edit requires a fresh review instead of ov
     assert.match(disk.read(METHOD), /Changed again during review/);
     assert.match(disk.read(METHOD, task.worktree), /Changed again during review/);
     assert.match(app.repo.blob(second.sourceAccepted, METHOD)!.toString(), /First combined statement/);
+  } finally { await disk.close(); }
+});
+
+test('preparing a merge review keeps an author edit made while Git checks line endings', async () => {
+  const disk = new Fixture();
+  disk.write('.gitattributes', '*.tex text eol=crlf\n');
+  disk.repo.run(['add', '.']); disk.repo.run(['commit', '-qm', 'Line endings']);
+  for (const file of [METHOD, 'paper/main.tex']) { disk.write(file, ''); disk.repo.run(['checkout', '--', file]); }
+  const app = disk.app();
+  try {
+    const task = app.tasks.create('eol-race', 'Review', [], ['paper'], true);
+    disk.edit(task, METHOD, 'Method sentence 2.', 'Accepted conflicting statement.');
+    await decide(app, task.name);
+    disk.write(METHOD, disk.read(METHOD).replace('Method sentence 2.', 'Latest manuscript statement.'));
+    // The author saves the task's file while preparation asks Git about it.
+    const text = app.repo.textAsync.bind(app.repo);
+    let edited = '';
+    app.repo.textAsync = async (args, options) => {
+      if (!edited && args[0] === 'rev-parse' && args.at(-1)?.endsWith(`:${METHOD}`)) {
+        edited = disk.read(METHOD, task.worktree).replace('Method sentence 3.', 'Author edit.');
+        disk.write(METHOD, edited, task.worktree);
+      }
+      return text(args, options);
+    };
+    await assert.rejects(async () => app.delivery.apply(task.name), /task changed while preparing/);
+    assert.ok(edited);
+    assert.equal(disk.read(METHOD, task.worktree), edited);
+    assert.equal(app.reconciliation.get(task.name)?.ready, false);
+  } finally { await disk.close(); }
+});
+
+test('recovering a merge review refuses a line-ending change Git tracks in the task worktree', async () => {
+  const disk = new Fixture(), app = disk.app();
+  try {
+    const task = app.tasks.create('recover-eol', 'Review', [], ['paper'], true);
+    disk.edit(task, METHOD, 'Method sentence 2.', 'Accepted proposal.');
+    await decide(app, task.name);
+    disk.write(METHOD, disk.read(METHOD).replace('Method sentence 2.', 'Latest statement.'));
+    const update = app.repo.updateRefAsync.bind(app.repo);
+    app.repo.updateRefAsync = async (ref, value) => { if (ref.endsWith('/accepted')) throw new Error('Simulated interruption'); await update(ref, value); };
+    await assert.rejects(async () => app.delivery.apply(task.name), /Simulated interruption/);
+    // Without line-ending rules, converting the worktree file to CRLF is a change Git sees.
+    const converted = disk.read(METHOD, task.worktree).replace(/\n/g, '\r\n');
+    disk.write(METHOD, converted, task.worktree);
+    const merge = app.reconciliation.get(task.name)!;
+    app.repo.updateRefAsync = update;
+    await assert.rejects(async () => app.reconciliation.prepare(task.name, merge), /task changed while preparing/);
+    assert.equal(disk.read(METHOD, task.worktree), converted);
+    assert.equal(app.reconciliation.get(task.name)?.ready, false);
   } finally { await disk.close(); }
 });
 

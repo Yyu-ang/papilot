@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { App } from "../server.ts";
-import { REFS, merge3Async } from "./git.ts";
+import { REFS, Repo, merge3Async } from "./git.ts";
 import { readBytes, same, writeOrDelete } from "./files.ts";
+import { sameText, withEolOf } from "./eol.ts";
 import { safePath } from "./review.ts";
 import { GENERATED, revisionReaderAsync } from "./tasks.ts";
 import { buildOutline, resolveSections, selectedRanges } from "./outline.ts";
@@ -74,11 +75,21 @@ export class Reconciliations {
     const app = this.app, task = app.tasks.get(name);
     const files = await app.repo.changedFilesAsync(data.worktreeBefore, data.reviewBase);
     const [before, after] = await Promise.all([app.repo.blobsAsync(data.worktreeBefore, files), app.repo.blobsAsync(data.reviewBase, files)]);
-    const writes = files.map(file => ({ file, path: safePath(task.worktree, file) }));
+    const writes = files.map(file => ({ file, path: safePath(task.worktree, file), current: null as Buffer | null, normalized: false }));
+    const worktree = new Repo(task.worktree);
     for (const write of writes) {
-      const current = readBytes(write.path);
-      if (!same(current, before[write.file]) && !same(current, after[write.file]))
+      const current = write.current = readBytes(write.path), was = before[write.file], next = after[write.file];
+      if (same(current, was) || same(current, next)) continue;
+      // The snapshots hold Git's text, which differs from the worktree in line
+      // endings alone only where the worktree's own rules convert this file
+      // (see eol.ts): Git must store the file on disk as one of them.
+      const blob = current && (sameText(current, was) || sameText(current, next))
+        ? await worktree.textAsync(["hash-object", "--path", write.file, "--", write.path]) : null;
+      const known = blob ? await Promise.all([data.worktreeBefore, data.reviewBase].map(rev =>
+        app.repo.textAsync(["rev-parse", "--verify", "--quiet", `${rev}:${write.file}`], { check: false }))) : [];
+      if (!blob || !known.includes(blob))
         throw new Error("The task changed while preparing its merge review. Keep those edits and retry after reviewing them.");
+      write.normalized = true;
     }
     let scope = task.scope;
     if (scope.sections.length) {
@@ -88,7 +99,14 @@ export class Reconciliations {
       const [ranges, sections] = selectedRanges(outline.nodes, resolveSections(outline.nodes, scope.sections.map(section => section.id.replace(/^label:/, ""))));
       scope = { ranges, sections, paths: Object.keys(ranges).sort() };
     }
-    for (const write of writes) writeOrDelete(write.path, after[write.file]);
+    // Checking took a while: write nothing unless every file is still as read.
+    if (writes.some(write => !same(readBytes(write.path), write.current)))
+      throw new Error("The task changed while preparing its merge review. Keep those edits and retry after reviewing them.");
+    for (const write of writes) {
+      // Where Git converts the file's line endings, its text takes the file's.
+      const next = after[write.file];
+      writeOrDelete(write.path, next && write.normalized ? withEolOf(next, write.current) : next);
+    }
     await app.repo.updateRefAsync(`${REFS}${name}/base`, data.reviewBase);
     await app.repo.updateRefAsync(`${REFS}${name}/accepted`, data.reviewBase);
     app.store.transaction(() => {

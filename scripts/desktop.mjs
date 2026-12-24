@@ -2,7 +2,6 @@ import { npmCli } from '../engine/src/core/platform.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { spawnSync, spawn } from 'node:child_process';
@@ -16,50 +15,12 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 process.chdir(root);
 const require = createRequire(import.meta.url), pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
 const npm = npmCli();
-const run = (command, args, cwd = root, env = process.env) => {
-  const result = spawnSync(command, args, { cwd, env, stdio: 'inherit' });
+const run = (command, args, cwd = root) => {
+  const result = spawnSync(command, args, { cwd, stdio: 'inherit' });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`${path.basename(command)} exited with ${result.status ?? result.signal}`);
 };
 const runNpm = (args, cwd = root) => run(process.execPath, [npm, ...args], cwd);
-const unpackServer = directory => {
-  runNpm(['pack', '--ignore-scripts', '--pack-destination', directory, '--loglevel=error']);
-  const archive = path.join(directory, `${pkg.name}-${pkg.version}.tgz`);
-  const server = path.join(directory, 'server');
-  fs.mkdirSync(server);
-  run(tarCommand(), ['-xzf', archive, '--strip-components=1', '-C', server]);
-  fs.rmSync(archive);
-  fs.copyFileSync('package-lock.json', path.join(server, 'package-lock.json'));
-  return server;
-};
-const linuxPayload = server => {
-  // Only code and lockfiles. Each SSH or WSL host installs its own dependencies.
-  fs.rmSync('.desktop/wsl', { recursive: true, force: true });
-  fs.mkdirSync('.desktop/wsl', { recursive: true });
-  const archive = path.resolve('.desktop/wsl/server.tgz');
-  run(tarCommand(), ['-czf', archive, '--exclude=node_modules', '-C', server, '.'], root, { ...process.env, COPYFILE_DISABLE: '1' });
-  const checksum = createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
-  const hash = createHash('sha256');
-  function hashFiles(folder, prefix = '') {
-    for (const name of fs.readdirSync(folder).sort()) {
-      if (name === 'node_modules') continue;
-      const file = path.join(folder, name), relative = prefix + name;
-      const stat = fs.lstatSync(file);
-      if (stat.isDirectory()) hashFiles(file, relative + '/');
-      else if (stat.isFile()) hash.update(`${relative}\0${stat.size}\0`).update(fs.readFileSync(file));
-    }
-  }
-  hashFiles(server);
-  for (const file of ['wsl-runtime.mjs', 'runtime.js', 'platform.mjs', 'agent-paths.mjs']) fs.copyFileSync('.desktop/app/' + file, '.desktop/wsl/' + file);
-  fs.writeFileSync('.desktop/wsl/package.json', '{"type":"module"}\n');
-  fs.writeFileSync('.desktop/wsl/manifest.json', JSON.stringify({ nodeMajor: process.versions.node.split('.')[0], build: hash.digest('hex'), checksum }) + '\n');
-};
-const prepareDevelopmentPayload = () => {
-  fs.mkdirSync('.desktop', { recursive: true });
-  const stage = fs.mkdtempSync(path.resolve('.desktop/linux-payload-'));
-  try { linuxPayload(unpackServer(stage)); }
-  finally { fs.rmSync(stage, { recursive: true, force: true }); }
-};
 // Only packaged apps record their shell, so only they install update layers;
 // the development app always runs this checkout.
 const writeApp = (fingerprint) => {
@@ -79,14 +40,11 @@ if (process.argv[2] === 'layer') {
 } else if (process.argv[2] === 'dev') {
   writeApp();
   if (!fs.existsSync('engine/dist/web/index.html')) runNpm(['run', 'setup:review']);
-  prepareDevelopmentPayload();
   const env = { ...process.env, PAPILOT_DESKTOP_NODE: process.execPath };
   delete env.ELECTRON_RUN_AS_NODE;
   const child = spawn(require('electron'), ['.desktop/app'], { stdio: 'inherit', env });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));
   child.on('exit', code => process.exit(code ?? 1));
-} else if (process.argv[2] === 'linux-payload') {
-  prepareDevelopmentPayload();
 } else if (process.argv[2] === 'package') {
   if (!['darwin', 'linux', 'win32'].includes(process.platform)) throw new Error('Desktop packaging currently supports macOS, Linux and Windows. Build on the target OS and CPU architecture.');
   if (process.platform === 'win32') buildWindowsIcon();
@@ -139,19 +97,33 @@ if (process.argv[2] === 'layer') {
 
   // Use npm's existing package allowlist; never copy the checkout or user data.
   fs.rmSync('.desktop/server', { recursive: true, force: true });
-  unpackServer('.desktop');
+  fs.mkdirSync('.desktop/server', { recursive: true });
+  runNpm(['pack', '--ignore-scripts', '--pack-destination', '.desktop', '--loglevel=error']);
+  const archive = `.desktop/${pkg.name}-${pkg.version}.tgz`;
+  run(tarCommand(), ['-xzf', archive, '--strip-components=1', '-C', '.desktop/server']);
+  fs.rmSync(archive);
+  fs.copyFileSync('package-lock.json', '.desktop/server/package-lock.json');
   const serverPackage = JSON.parse(fs.readFileSync('.desktop/server/package.json', 'utf8'));
   // A main build reports the same dev version as its update layer.
   serverPackage.version = desktopVersion(pkg.version);
   // Codex is not bundled: the server uses the Codex installed on the computer
   // (src/server/codex-binary.ts).
   fs.writeFileSync('.desktop/server/package.json', JSON.stringify(serverPackage, null, 2) + '\n');
-  linuxPayload('.desktop/server');
   runNpm(['install', '--omit=dev', '--no-audit', '--no-fund'], path.join(root, '.desktop/server'));
   runNpm(['ci', '--omit=dev', '--no-audit', '--no-fund'], path.join(root, '.desktop/server/engine'));
   console.log(`Removed ${(dedupeEngine(path.join(root, '.desktop/server')) / 1048576).toFixed(1)} MB of engine dependencies the server already has.`);
+  if (process.platform === 'win32') {
+    // Code and lockfiles only. Linux installs its own native dependencies;
+    // Windows node_modules and Windows Node must never run inside WSL.
+    fs.rmSync('.desktop/wsl', { recursive: true, force: true });
+    fs.mkdirSync('.desktop/wsl', { recursive: true });
+    run(tarCommand(), ['-czf', path.resolve('.desktop/wsl/server.tgz'), '--exclude=node_modules', '-C', '.desktop/server', '.']);
+    for (const file of ['wsl-runtime.mjs', 'runtime.js', 'platform.mjs', 'agent-paths.mjs']) fs.copyFileSync('.desktop/app/' + file, '.desktop/wsl/' + file);
+    fs.writeFileSync('.desktop/wsl/package.json', '{"type":"module"}\n');
+    fs.writeFileSync('.desktop/wsl/manifest.json', JSON.stringify({ nodeMajor: process.versions.node.split('.')[0] }) + '\n');
+  }
   run(process.execPath, [
     ...(process.platform === 'darwin' ? ['--require', path.join(root, 'scripts/desktop-signing.cjs')] : []),
     require.resolve('electron-builder/cli.js'), '--config', 'desktop/builder.cjs',
     process.platform === 'darwin' ? '--mac' : process.platform === 'win32' ? '--win' : '--linux', `--${process.arch}`, '--publish', 'never', ...process.argv.slice(3)]);
-} else throw new Error('Expected dev, package, layer, linux-payload or manifest.');
+} else throw new Error('Expected dev, package, layer or manifest.');

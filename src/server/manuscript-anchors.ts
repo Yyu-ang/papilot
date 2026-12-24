@@ -6,10 +6,11 @@ import type { Manuscripts } from './manuscript.ts';
 import type { Store } from './store.ts';
 import { ENGINE } from './paths.ts';
 import { followLines, type LineOp } from './note-location.ts';
+import { comparableLines } from '../../engine/src/core/eol.ts';
 import { placeSource, revision } from './manuscript-source.ts';
 
 type Rect = [number, number, number, number];
-const linesOf = (text: string) => text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n');
+const linesOf = (text: string) => comparableLines(text.replace(/^\uFEFF/, '').split('\n'));
 
 /** Preserve the source itself, not a build-cache path that can disappear. */
 export async function captureAnchor(manuscripts: Manuscripts, store: Store, projectId: string, key: string, page: number, rect: Rect, rects: Rect[], quote: string): Promise<{ source: SourceAnchor | null }> {

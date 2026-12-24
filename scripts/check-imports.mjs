@@ -26,6 +26,7 @@ server.post('/api/imports/upload', async request => {
 await server.listen({ host: '127.0.0.1', port: 0 });
 try {
   const context = await browser.newContext({ locale: 'en-US', viewport: { width: 1280, height: 850 } });
+  await context.addInitScript(() => { localStorage.setItem('papilot:setup-seen', '1'); });
   // A browser on this computer gets the system picker; other devices browse in the page.
   let picker = { unavailable: true }, releasePicker = () => undefined, holdNextListing = null;
   const mockApi = async route => {
@@ -336,6 +337,7 @@ try {
   assert.equal(await dialog.getByRole('alert').count(), 0, 'Retry clears the picker error');
   assert.equal(requests.length, beforeCancel, 'Canceling the picker sends no import request');
   const touchContext = await browser.newContext({ locale: 'zh-CN', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'light' });
+  await touchContext.addInitScript(() => { localStorage.setItem('papilot:setup-seen', '1'); });
   await touchContext.route('**/api/**', mockApi);
   try {
     const phone = await touchContext.newPage(); await phone.goto(`http://127.0.0.1:${server.server.address().port}`);

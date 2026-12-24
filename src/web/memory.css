@@ -1,13 +1,13 @@
 /* Settings → Memory: one rounded list per file that holds preferences, its
    name and path above it, like the skill list. The suggestion beside a task's
    save step is in memory-nudge.css. */
-.memory-rules{display:grid;gap:16px;padding:16px 0}
+.memory-rules{display:grid;gap:16px;padding:0}
 .memory-view{justify-self:start}
 .memory-settings .segmented label{white-space:nowrap}
 .memory-loading{margin:0;color:var(--text-3)}
 .memory-group{display:grid;gap:6px;min-width:0}
-.memory-group>header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;min-width:0;padding-inline:2px}
-.memory-group>header>span{flex:none;font-size:12px;font-weight:500;color:var(--text-2)}
+.memory-group>header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;min-width:0;padding:0 4px 4px}
+.memory-group>header>span{flex:none;font-size:15px;font-weight:600;letter-spacing:-.015em;color:var(--text)}
 .memory-group>header>code{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:11px var(--mono);color:var(--text-3)}
 .memory-list{margin:0;list-style:none}
 .memory-list>li{display:flex;align-items:center;gap:8px;min-height:44px;padding:8px 0}

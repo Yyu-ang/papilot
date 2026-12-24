@@ -75,7 +75,7 @@ for (const initial of ['workspace', 'full'] as const) test(`real Codex switches 
       }
       await codex.request('thread/resume', { threadId: thread.id, cwd, ...first.thread, developerInstructions });
     }
-    for (const permissions of [initial, initial === 'full' ? 'workspace' : 'full', initial] as const) {
+    for (const permissions of [initial, 'auto', 'supervised', initial === 'full' ? 'workspace' : 'full', initial] as const) {
       const config = await codex.taskPermissionConfig(permissions, cwd);
       // Preserve the loaded conversation; native turn settings carry both the
       // effective permissions and the current application instructions.
@@ -83,9 +83,12 @@ for (const initial of ['workspace', 'full'] as const) test(`real Codex switches 
       await finish(started.turn.id);
       const effective = await codex.request('thread/resume', { threadId: thread.id, excludeTurns: true });
       assert.equal(effective.thread.id, thread.id);
-      assert.equal(effective.sandbox.type, permissions === 'full' ? 'dangerFullAccess' : 'workspaceWrite');
-      assert.equal(effective.approvalPolicy, permissions === 'full' ? 'never' : 'on-request');
-      if (permissions === 'workspace') {
+      assert.equal(effective.sandbox.type, permissions === 'full' ? 'dangerFullAccess' : permissions === 'supervised' ? 'readOnly' : 'workspaceWrite');
+      assert.equal(effective.approvalPolicy, permissions === 'full' ? 'never' : permissions === 'supervised' ? 'untrusted' : 'on-request');
+      if (effective.approvalsReviewer !== undefined) {
+        assert.equal(effective.approvalsReviewer, permissions === 'auto' ? 'auto_review' : 'user');
+      }
+      if (permissions === 'workspace' || permissions === 'auto') {
         assert.equal(effective.sandbox.networkAccess, true);
         assert.equal(effective.sandbox.excludeTmpdirEnvVar, true);
         assert.equal(effective.sandbox.excludeSlashTmp, true);

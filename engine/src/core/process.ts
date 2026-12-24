@@ -78,7 +78,6 @@ export function capture(
     cwd?: string;
     env?: NodeJS.ProcessEnv;
     input?: string | Buffer;
-    inputFd?: number;
     check?: boolean;
     timeout?: number;
     maxBuffer?: number;
@@ -91,7 +90,7 @@ export function capture(
     let child: ChildProcess;
     try {
       child = startTracked(() =>
-        spawn(command, args, { cwd: options.cwd, env: options.env, detached: process.platform !== "win32", stdio: [options.inputFd ?? (options.input === undefined ? "ignore" : "pipe"), "pipe", "pipe"] }),
+        spawn(command, args, { cwd: options.cwd, env: options.env, detached: process.platform !== "win32", stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"] }),
       );
     } catch (error) {
       reject(error);

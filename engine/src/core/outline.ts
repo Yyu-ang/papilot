@@ -12,7 +12,7 @@ import {
   typstScan,
   typstSource,
 } from "./markup.ts";
-import { resolveSourceInput } from "./tex-source.ts";
+import { resolveSourceInput, sourceInputs, structuralSource } from "./tex-source.ts";
 import type { Heading, Ranges, SectionRef, Span } from "../types.ts";
 const LEVELS: Record<string, number> = {
   part: 0,
@@ -449,53 +449,88 @@ export function buildOutline(
     used = new Set<string>();
   const counters = [0, 0, 0, 0, 0];
   let appendix = false,
-    numbered = true;
-  const record = (file: string, line: number, root: boolean) => {
-    if (root && (!stack.length || stack.at(-1)!.file !== file)) return;
+    numbered = true,
+    documentDepth = 0,
+    ended = false,
+    documentFile: string | null = null;
+  const record = (file: string, line: number, container: boolean) => {
+    if (container && (!stack.length || stack.at(-1)!.file !== file)) return;
     for (const node of stack) (node.points[file] ??= new Set()).add(line);
   };
   const walk = (file: string, active: string[] = [], importDirs: readonly string[] = []) => {
+    if (ended) return;
     if (active.includes(file)) {
-      warnings.push("Circular input: " + file);
+      if (documentDepth > 0) warnings.push("Circular input: " + file);
       return;
     }
     const text = read(file);
     if (text == null) {
-      warnings.push("Input not found: " + file);
+      if (documentDepth > 0 || !active.length) warnings.push("Input not found: " + file);
       return;
     }
-    const root = file === main,
-      lines = sourceLines(stripComments(text)),
+    const lines = sourceLines(stripComments(text)),
+      structural = structuralSource(text),
+      structuralLines = sourceLines(structural),
       first = lines.findIndex((line) => line.trim()),
       opening = first >= 0 ? lines[first].match(COMMAND) : null;
-    const prefix = opening && opening[1] in LEVELS ? first : 0;
+    const prefix = documentDepth > 0 && opening && opening[1] in LEVELS ? first : 0;
     if (prefix)
       while (stack.length && stack.at(-1)!.level >= LEVELS[opening![1]])
         stack.pop();
-    let inDocument = !root,
-      verbatim: string | null = null,
+    const isContainer = () => file === main || file === documentFile;
+    let verbatim: string | null = null,
       i = 0;
-    while (i < lines.length) {
-      const line = lines[i];
-      if (!inDocument) {
-        inDocument = line.includes("\\begin{document}");
-        i++;
-        continue;
+    if (documentDepth === 0) {
+      const beginDoc = /\\begin\s*\{document\}/.exec(structural);
+      const preamble = beginDoc ? structural.slice(0, beginDoc.index) : structural;
+      for (const input of sourceInputs(preamble, main, read, importDirs)) {
+        if (ended) return;
+        walk(input.file, [...active, file], input.importDirs);
+        if (documentDepth > 0 && !ended) {
+          i = input.line;
+          break;
+        }
       }
-      if (root && line.includes("\\end{document}")) break;
+      if (ended) return;
+      if (documentDepth === 0) {
+        if (!beginDoc) return;
+        documentDepth = 1;
+        documentFile = file;
+        i = structural.slice(0, beginDoc.index).split("\n").length;
+      }
+    }
+    while (i < lines.length && !ended) {
+      const line = lines[i];
       const environment = line.match(
         /\\begin\{(verbatim\*?|Verbatim\*?|lstlisting|minted|comment)\}/,
       );
       if (environment) verbatim = environment[1];
       if (verbatim) {
-        record(file, i + 1, root);
+        record(file, i + 1, isContainer());
         if (line.includes("\\end{" + verbatim + "}")) verbatim = null;
+        i++;
+        continue;
+      }
+      const boundaries = [
+        ...(structuralLines[i] ?? "").matchAll(/\\(begin|end)\s*\{document\}/g),
+      ];
+      if (boundaries.length) {
+        for (const boundary of boundaries) {
+          if (boundary[1] === "begin") documentDepth++;
+          else if (documentDepth > 0) {
+            documentDepth--;
+            if (documentDepth === 0) {
+              ended = true;
+              break;
+            }
+          }
+        }
         i++;
         continue;
       }
       const match = line.match(COMMAND);
       if (!match) {
-        if (i >= prefix) record(file, i + 1, root);
+        if (i >= prefix) record(file, i + 1, isContainer());
         i++;
         continue;
       }
@@ -515,17 +550,17 @@ export function buildOutline(
       const joined = lines.slice(i).join("\n"),
         start = match[0].length,
         star = command === "import" && !match[2] ? /^\s*\*/.exec(joined.slice(start))?.[0] : undefined,
-        [first, firstEnd] = argument(joined, start + (star?.length ?? 0)),
-        [value, end] = command === "import" ? argument(joined, firstEnd) : [first, firstEnd];
-      if (first === null || value === null) {
+        [firstArg, firstEnd] = argument(joined, start + (star?.length ?? 0)),
+        [value, end] = command === "import" ? argument(joined, firstEnd) : [firstArg, firstEnd];
+      if (firstArg === null || value === null) {
         warnings.push(`Could not parse ${file}:${i + 1}`);
         i++;
         continue;
       }
       const consumed = joined.slice(0, end).split("\n").length;
       if (["input", "include", "subfile", "import"].includes(command)) {
-        if (!root) record(file, i + 1, root);
-        const child = resolveSourceInput(read, main, value, command === "import" ? first : undefined, importDirs);
+        if (!isContainer()) record(file, i + 1, false);
+        const child = resolveSourceInput(read, main, value, command === "import" ? firstArg : undefined, importDirs);
         if (child) walk(child.file, [...active, file], child.importDirs);
         else
           warnings.push(`Dynamic input needs manual review: ${file}:${i + 1}`);
@@ -574,8 +609,8 @@ export function buildOutline(
       nodes.push(node);
       stack.push(node);
       if (i === prefix)
-        for (let k = 0; k < prefix; k++) record(file, k + 1, root);
-      for (let k = 0; k < consumed; k++) record(file, i + k + 1, root);
+        for (let k = 0; k < prefix; k++) record(file, k + 1, isContainer());
+      for (let k = 0; k < consumed; k++) record(file, i + k + 1, isContainer());
       i += consumed;
     }
   };

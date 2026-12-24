@@ -1,17 +1,17 @@
 /* Settings for the magic pen's quick notes: the ring as it will look, then
    the list in wheel order, then adding and restoring. */
-.quick-note-settings.settings-page{padding-top:16px}
-.quick-note-intro{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:24px;margin-bottom:8px;padding:16px 20px;border-radius:var(--r-md);background:var(--bg-muted)}
+.quick-note-intro{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:24px;padding:16px 20px;border-radius:var(--r-lg);background:var(--bg-muted)}
 .quick-note-intro>div{display:grid;gap:6px}
 .quick-note-intro .settings-intro+.settings-intro{font-size:11px;color:var(--text-2)}
 .stamp-wheel.stamp-preview{position:relative;flex:none;transform:none;animation:none;pointer-events:none}
-.quick-note-row{display:grid;grid-template-columns:24px 18px 28px minmax(0,1fr) auto;align-items:center;gap:8px;min-height:40px;padding:4px 0;background:var(--raised)}
+.quick-note-row{display:grid;grid-template-columns:24px 18px 28px minmax(0,1fr) auto;align-items:center;gap:8px;min-height:48px;padding:10px 0;background:var(--raised)}
+.quick-note-row+.quick-note-row{border-top:1px solid color-mix(in srgb,var(--line) 75%,transparent)}
 .quick-note-row[data-dragging]{position:relative;z-index:1;border-radius:var(--r);box-shadow:var(--shadow-sm)}
 .quick-note-handle{display:flex;align-items:center;justify-content:center;width:24px;height:28px;border-radius:var(--r);color:var(--text-3);cursor:grab;touch-action:none}
 .quick-note-handle:hover:not(:disabled){background:var(--bg-muted);color:var(--text-2)}
 .quick-note-row[data-dragging] .quick-note-handle{cursor:grabbing}
 .quick-note-handle:disabled{cursor:default;opacity:.4}
-.quick-note-key{display:inline-flex;align-items:center;justify-content:center;justify-self:center;min-width:18px;height:18px;padding:0 4px;border-radius:4px;background:var(--bg-muted);color:var(--text-2);font:11px/1 var(--sans)}
+.quick-note-key{display:inline-flex;align-items:center;justify-content:center;justify-self:center;min-width:18px;height:18px;padding:0 5px;border-radius:var(--r-sm);background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--text-2);font:500 11px/1 var(--sans)}
 .quick-note-icon{display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:var(--r);background:var(--bg-muted);color:var(--text-2)}
 .quick-note-icon>svg{width:16px;height:16px}
 .quick-note-text{display:grid;gap:1px;min-width:0;padding:4px 8px;margin:-4px -8px;border-radius:var(--r);text-align:left}
@@ -22,10 +22,11 @@
 .quick-note-editor{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:16px;padding:16px 0}
 .quick-note-fields{display:grid;gap:12px}
 .quick-note-fields label{display:grid;gap:4px;font-size:11px;font-weight:500;color:var(--text-2)}
-.quick-note-settings .quick-note-fields :is(input,textarea){margin:0;padding:0 8px;height:28px;border:1px solid transparent;border-radius:var(--r);background:var(--bg-muted);box-shadow:none;font-size:12px;font-weight:400;color:var(--text)}
-.quick-note-settings .quick-note-fields textarea{height:auto;min-height:64px;padding:6px 8px;line-height:1.45;resize:vertical}
-.quick-note-settings .quick-note-fields :is(input,textarea):hover{border-color:var(--line)}
-.quick-note-settings .quick-note-fields :is(input,textarea):focus{border-color:var(--accent);background:var(--bg);box-shadow:none}
+.quick-note-settings .quick-note-fields :is(input,textarea){margin:0;padding:0 10px;height:32px;border:1px solid var(--line-strong);border-radius:var(--r-md);background:var(--bg);box-shadow:0 1px 2px rgb(0 0 0/.04);font-size:12.5px;font-weight:400;color:var(--text)}
+:root[data-theme="dark"] .quick-note-settings .quick-note-fields :is(input,textarea){background:var(--bg-muted);box-shadow:none}
+.quick-note-settings .quick-note-fields textarea{height:auto;min-height:64px;padding:8px 10px;line-height:1.45;resize:vertical}
+.quick-note-settings .quick-note-fields :is(input,textarea):hover{border-color:var(--line-hover)}
+.quick-note-settings .quick-note-fields :is(input,textarea):focus{border-color:var(--accent);background:var(--bg);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 16%,transparent)}
 .quick-note-editor-actions{display:flex;justify-content:flex-end;gap:8px}
 .quick-note-undo{display:flex;align-items:center;gap:8px;margin:8px 0 0;font-size:12px;color:var(--text-2)}
 .quick-note-settings>.inline-error{margin:8px 0 0}

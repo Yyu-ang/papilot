@@ -4,7 +4,9 @@ on:
   pull_request:
     paths:
       - 'scripts/prepare-winget.mts'
+      - 'scripts/winget-prs.mts'
       - 'scripts/stable-release.mts'
+      - 'tests/winget-packaging.test.ts'
       - '.github/workflows/winget.yml'
       - '.github/workflows/release.yml'
   workflow_call:
@@ -25,9 +27,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: winget-${{ github.event_name == 'pull_request' && github.run_id || 'publish' }}
+  cancel-in-progress: false
+
 jobs:
   winget:
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -53,6 +60,10 @@ jobs:
             --pattern desktop.json --dir "$RUNNER_TEMP"
           node scripts/prepare-winget.mts "$tag" "$RUNNER_TEMP/winget-release.json" "$RUNNER_TEMP/desktop.json" "$PWD/winget-manifests"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Run WinGet packaging tests
+        shell: pwsh
+        run: |
+          node --test tests/winget-packaging.test.ts
       - name: Validate manifests with winget
         shell: pwsh
         run: |
@@ -61,13 +72,12 @@ jobs:
         if: github.event_name != 'pull_request' && github.repository == 'PapilotAI/papilot'
         shell: pwsh
         env:
-          WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
           VERSION: ${{ steps.generate.outputs.version }}
         run: |
-          if ([string]::IsNullOrEmpty($env:WINGET_GITHUB_TOKEN)) {
+          if ([string]::IsNullOrEmpty($env:WINGET_CREATE_GITHUB_TOKEN)) {
             Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "WinGet manifests for PapilotAI.Papilot $env:VERSION validated. Set the WINGET_GITHUB_TOKEN secret (a PAT with public_repo scope) to submit PRs to microsoft/winget-pkgs automatically."
             exit 0
           }
           Invoke-WebRequest -Uri https://aka.ms/wingetcreate/latest -OutFile "$env:RUNNER_TEMP\wingetcreate.exe"
-          & "$env:RUNNER_TEMP\wingetcreate.exe" submit --token $env:WINGET_GITHUB_TOKEN .\winget-manifests
-          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "Submitted PapilotAI.Papilot $env:VERSION to microsoft/winget-pkgs."
+          node scripts/winget-prs.mts submit "$env:VERSION" "$env:RUNNER_TEMP\wingetcreate.exe" "$PWD\winget-manifests"

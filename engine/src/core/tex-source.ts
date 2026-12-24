@@ -152,29 +152,62 @@ export function sourceInputs(source: string, main: string, read: ReadSource, imp
   return result;
 }
 
+const DOC_BOUNDARY = /\\(?<doc>begin|end)\s*\{document\}/;
+
 // Body membership is independent of the optional section outline. Inputs may
-// occur after text, several times on one line, or inside a frame command.
+// occur after text, several times on one line, inside a frame command, or
+// before \begin{document} (such as a wrapper entry file that \input's the real
+// master document).
 export function bodyFiles(
   read: ReadSource,
   main: string,
 ): string[] {
-  const files = new Set<string>(), seen = new Set<string>();
+  const files = new Set<string>(),
+    seenPreamble = new Set<string>(),
+    seenBody = new Set<string>();
+  let documentDepth = 0,
+    ended = false;
   const walk = (file: string, importDirs: readonly string[] = []) => {
+    if (ended) return;
     const key = sourceInputKey(file, importDirs);
+    const seen = documentDepth > 0 ? seenBody : seenPreamble;
     if (seen.has(key)) return;
     seen.add(key);
     const text = read(file);
     if (text == null) return;
-    let source = structuralSource(text);
-    if (file === main) {
-      const opening = /\\begin\s*\{document\}/.exec(source);
-      if (!opening) return;
-      source = source.slice(opening.index + opening[0].length);
-      const ending = /\\end\s*\{document\}/.exec(source);
-      if (ending) source = source.slice(0, ending.index);
+    if (documentDepth > 0) files.add(file);
+    const source = structuralSource(text);
+    const pattern = new RegExp(`${DOC_BOUNDARY.source}|${INPUT_COMMAND.source}`, "g");
+    for (const match of source.matchAll(pattern)) {
+      if (ended) return;
+      const { doc, file: input, imported, directory } = match.groups!;
+      if (doc === "begin") {
+        documentDepth++;
+        if (documentDepth === 1) {
+          seenBody.add(key);
+          files.add(file);
+        }
+        continue;
+      }
+      if (doc === "end") {
+        if (documentDepth > 0) {
+          documentDepth--;
+          if (documentDepth === 0) {
+            ended = true;
+            return;
+          }
+        }
+        continue;
+      }
+      const child = resolveSourceInput(read, main, input ?? imported, directory, importDirs);
+      if (child) {
+        walk(child.file, child.importDirs);
+        if (documentDepth > 0 && !ended) {
+          seenBody.add(key);
+          files.add(file);
+        }
+      }
     }
-    files.add(file);
-    for (const input of sourceInputs(source, main, read, importDirs)) walk(input.file, input.importDirs);
   };
   walk(main);
   return [...files].sort();
@@ -203,37 +236,36 @@ export function readingOrder(
   const lines = new Map<string, Map<number, number>>(),
     unclear = new Map<string, Set<number>>(),
     repeated = new Set<string>(),
-    seen = new Set<string>(),
+    preambleFiles = new Set<string>(),
+    seenPreamble = new Set<string>(),
+    seenBody = new Set<string>(),
     breaks: number[] = [];
   let position = 0,
+    documentDepth = 0,
+    ended = false,
     // titlesec and KOMA-Script can turn chapters into run-in headings, and
     // \newpage only ends a column in two-column layouts.
     chapters = true,
-    newpage = false;
+    oneColumnClass = false,
+    multiColumn = false;
+  const notePreamble = (chunk: string) => {
+    if (/\\(?:titleclass|RedeclareSectionCommands?)(?![A-Za-z@])/.test(chunk)) chapters = false;
+    if (ONE_COLUMN.test(chunk)) oneColumnClass = true;
+    if (/twocolumn|multicol/.test(chunk)) multiColumn = true;
+  };
   const walk = (file: string, importDirs: readonly string[] = []) => {
-    if (lines.has(file)) repeated.add(file);
+    if (ended) return;
+    if (documentDepth > 0 && lines.has(file)) repeated.add(file);
     const key = sourceInputKey(file, importDirs);
+    const seen = documentDepth > 0 ? seenBody : seenPreamble;
     if (seen.has(key)) return;
     seen.add(key);
     const text = read(file);
     if (text == null) return;
     const source = structuralSource(text);
-    let start = 0,
-      end = source.length;
-    if (file === main) {
-      const opening = /\\begin\s*\{document\}/.exec(source);
-      if (!opening) return;
-      const preamble = source.slice(0, opening.index);
-      chapters = !/\\(?:titleclass|RedeclareSectionCommands?)(?![A-Za-z@])/.test(preamble);
-      newpage = ONE_COLUMN.test(preamble) && !/twocolumn|multicol/.test(source);
-      start = opening.index + opening[0].length;
-      const ending = /\\end\s*\{document\}/.exec(source.slice(start));
-      if (ending) end = start + ending.index;
-    }
-    const own = new Map<number, number>(),
-      odd = new Set<number>();
-    lines.set(file, own);
-    unclear.set(file, odd);
+    const enteredInPreamble = documentDepth === 0;
+    let own: Map<number, number> | null = null,
+      odd: Set<number> | null = null;
     let line = 0,
       offset = 0,
       cursor = 0;
@@ -241,29 +273,85 @@ export function readingOrder(
       for (; offset < index; offset++) if (source[offset] === "\n") line++;
       return line;
     };
+    const enterBody = (atOffset: number) => {
+      seenBody.add(key);
+      if (lines.has(file) || preambleFiles.has(file)) {
+        repeated.add(file);
+        own = lines.get(file) ?? new Map<number, number>();
+        odd = unclear.get(file) ?? new Set<number>();
+        lines.set(file, own);
+        unclear.set(file, odd);
+      } else {
+        own = new Map<number, number>();
+        odd = new Set<number>();
+        lines.set(file, own);
+        unclear.set(file, odd);
+      }
+      if (/twocolumn|multicol/.test(source.slice(atOffset))) multiColumn = true;
+      cursor = lineAt(atOffset);
+    };
     const take = (last: number) => {
+      if (!own) return;
       for (; cursor <= last; cursor++) own.set(cursor, position++);
     };
-    cursor = lineAt(start);
+    if (documentDepth > 0) enterBody(0);
     const pageBreak = /\\(?<break>chapter|clearpage|cleardoublepage|newpage)(?![A-Za-z@])/;
-    const pattern = new RegExp(`${INPUT_COMMAND.source}|${pageBreak.source}`, "g");
-    pattern.lastIndex = start;
-    for (let match = pattern.exec(source); match && match.index < end; match = pattern.exec(source)) {
+    const pattern = new RegExp(`${DOC_BOUNDARY.source}|${INPUT_COMMAND.source}|${pageBreak.source}`, "g");
+    let preambleFrom = 0;
+    for (const match of source.matchAll(pattern)) {
+      if (ended) break;
+      const { doc, command, file: input, imported, directory, break: forced } = match.groups!;
+      if (doc === "begin") {
+        documentDepth++;
+        if (documentDepth === 1) {
+          notePreamble(source.slice(preambleFrom, match.index));
+          enterBody(match.index + match[0].length);
+        }
+        continue;
+      }
+      if (doc === "end") {
+        if (documentDepth > 0) {
+          documentDepth--;
+          if (documentDepth === 0) {
+            take(lineAt(match.index));
+            ended = true;
+            return;
+          }
+        }
+        continue;
+      }
+      if (documentDepth === 0) {
+        if (forced) continue;
+        notePreamble(source.slice(preambleFrom, match.index));
+        preambleFrom = match.index + match[0].length;
+        const child = resolveSourceInput(read, main, input ?? imported, directory, importDirs);
+        if (child) {
+          const inputStart = lineAt(match.index);
+          walk(child.file, child.importDirs);
+          if (documentDepth > 0 && !ended) {
+            enterBody(match.index + match[0].length);
+            for (let l = inputStart; l <= cursor; l++) odd!.add(l);
+          }
+        }
+        continue;
+      }
       const at = lineAt(match.index);
       take(at);
-      const { command, file: input, imported, directory, break: forced } = match.groups!;
       if (!forced) {
         // Text before and after an input on its line reads around the file.
-        odd.add(at);
+        odd!.add(at);
         const child = resolveSourceInput(read, main, input ?? imported, directory, importDirs),
           include = command === "include";
         if (include) breaks.push(position++);
         if (child) walk(child.file, child.importDirs);
         if (include) breaks.push(position++);
-      } else if (forced === "chapter" ? chapters : forced === "newpage" ? newpage : true)
-        breaks.push(own.get(at)!);
+      } else if (forced === "chapter" ? chapters : forced === "newpage" ? (oneColumnClass && !multiColumn) : true)
+        breaks.push(own!.get(at)!);
     }
-    take(lineAt(end));
+    if (documentDepth === 0) {
+      notePreamble(source.slice(preambleFrom));
+      if (enteredInPreamble) preambleFiles.add(file);
+    } else if (!ended) take(lineAt(source.length));
   };
   walk(main);
   return {

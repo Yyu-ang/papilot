@@ -36,9 +36,12 @@ export async function call<T>(
     signal: AbortSignal.timeout(timeout),
     redirect: "error",
   });
-  const value = (await response.json()) as T & { error?: string };
+  const value = (await response.json()) as T & { error?: string; code?: string };
   if (!response.ok)
-    throw new ServerError(value.error || `HTTP ${response.status}`);
+    throw Object.assign(new ServerError(value.error || `HTTP ${response.status}`), {
+      statusCode: response.status,
+      ...(typeof value.code === "string" && value.code ? { code: value.code } : {}),
+    });
   return value;
 }
 export class Client {

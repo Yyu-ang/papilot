@@ -17,6 +17,7 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { Store } from './store.ts';
 import { Attachments } from './attachments.ts';
+import { formatBrowserResourcesPrompt, parseBrowserResources } from './browser-resources.ts';
 import { Codex, RpcResponseError } from './codex.ts';
 import { taskAccessInstructions } from './task-permissions.ts';
 import { latexRepairInstructions } from './latex-repair.ts';
@@ -43,19 +44,20 @@ import { moveLegacyStates } from './state.ts';
 import { REFS } from '../../engine/src/core/git.ts';
 import { pathIdentity, realPath } from './real-path.ts';
 import { findSkill, type SkillFile } from './skills.ts';
-import { buildFixPrompt, reviewInstructions, skillPrompt, summarizeFeedback } from '../conversation.ts';
+import { buildFixPrompt, mergeReviewPrompt, reviewInstructions, skillPrompt, summarizeFeedback } from '../conversation.ts';
 import { reconciliationPrompt } from './reconcile.ts';
 import { commitMessageFrom, type CommitMessageLanguage } from '../commit.ts';
 import { LANGUAGES } from '../../engine/src/locales.ts';
 import { taskCaptionFrom, taskCaptionInstructions } from '../task-caption.ts';
-import { noteOptionsSummary, preparedNoteOptionsInstructions, readPreparedNoteOptions, savePreparedNoteOptions, prepareNoteComparisons } from './prepared-note-options.ts';
+import { preparedNoteOptionsInstructions, readPreparedNoteOptions, savePreparedNoteOptions, prepareNoteComparisons } from './prepared-note-options.ts';
+import { assistantSummary, mergeDeclaredNoteLinks, noteLinksInstructions, readDeclaredNoteLinks } from './note-links.ts';
 import { notesInstructions, reviewNotesInstructions, summarizeNotes } from '../notes.ts';
 import { canonicalGroup, groupsWithoutInstructions, parseGroupInstructions, type GroupInstructions } from '../note-groups.ts';
 import { commitChanges, gitCommit, gitRemote, gitStatus, mergeConflicts, mergeInProgress, recentCommitSubjects } from './manuscript.ts';
 import { Memory, memoryDigest, memoryUpdate } from './memory.ts';
 import { MEMORY_EVIDENCE, MEMORY_LANGUAGE, MEMORY_LEARNING, MEMORY_SINCE, acceptedSuggestions, dismissedKey, evidenceHash, hasEvidence, learningPrompt, memoryLearningInstructions, taskEvidence, type EvidenceRecord, type MemoryEvidence } from './memory-learning.ts';
-import { AGENT_IDS, COLLABORATION_WORKERS, DEFAULT_COLLABORATION_CONFIG, defaultTaskPermissions, isAgentId, isCollaborationStrategy, isManualAgent, usesCodex, effectiveServiceTier, modelServiceTier, isTaskReviewNote, collaborationConfig, collaborationRoutes, type ChatgptProSettings, type CollaborationConfig, type CollaborationRole, type CollaborationRoute, type CollaborationRoutes, type CollaborationSettings, type CollaborationWorkerAgent, type PreparedNoteOptions } from '../shared.ts';
-import type { Project, HelperChoice, Task, TaskPermissions, Run, TimelineItem, PendingRequest, RuntimeStatus, Snapshot, PendingReview, PendingBuild, AgentModel, Usage, AgentId, MessageMeta, FeedbackSummary, BuildFailure, Annotation, NoteSummary, TaskReconciliation, TaskCommitReview, PageView, ToolPlace } from '../shared.ts';
+import { AGENT_IDS, COLLABORATION_WORKERS, DEFAULT_COLLABORATION_CONFIG, MAX_FAVORITE_MODELS, defaultTaskPermissions, isAgentId, isCollaborationStrategy, isManualAgent, normalizeFavoriteModels, usesCodex, effectiveServiceTier, modelServiceTier, isTaskReviewNote, collaborationConfig, collaborationRoutes, type ChatgptProSettings, type CollaborationConfig, type CollaborationRole, type CollaborationRoute, type CollaborationRoutes, type CollaborationSettings, type CollaborationWorkerAgent, type FavoriteModel, type PreparedNoteOptions } from '../shared.ts';
+import type { Project, HelperChoice, Task, TaskPermissions, Run, TimelineItem, PendingRequest, RuntimeStatus, Snapshot, PendingReview, PendingBuild, AgentModel, Usage, AgentId, MessageMeta, FeedbackSummary, BuildFailure, Annotation, NoteSummary, TaskReconciliation, TaskCommitReview, PageView, ToolPlace, Attachment, BrowserResource, BrowserResourceInput, FollowUpBehavior, QueuedRunSummary } from '../shared.ts';
 
 const execute = promisify(execFile);
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -97,8 +99,39 @@ export function accountUsage(response: any): Usage | null {
 const BUSY = new Set(['preparing', 'running', 'waiting_input', 'building', 'uncertain', 'deleting']);
 // Review builds that fail on the agent's own edits (see the review engine's
 // publish.ts), and the request keys of the turns that send them back to it.
+const MEMORY_WRITE_TOOLS = new Set(['memory_add', 'memory_update', 'memory_remove']);
 const FIXABLE = /^(Some edits are outside the task scope|The revised document could not be compiled)/;
 const BUILD_FIX = 'build-fix-';
+function sortQueuedRuns(runs: Run[]): Run[] {
+  return [...runs].sort((a, b) => {
+    const pinnedDiff = (a.queuedOnly ? 1 : 0) - (b.queuedOnly ? 1 : 0);
+    if (pinnedDiff !== 0) return pinnedDiff;
+    const orderDiff = (a.queueOrder ?? a.createdAt) - (b.queueOrder ?? b.createdAt);
+    if (orderDiff !== 0) return orderDiff;
+    const createdDiff = a.createdAt - b.createdAt;
+    if (createdDiff !== 0) return createdDiff;
+    return a.id.localeCompare(b.id);
+  });
+}
+function isQueuedRunEditable(run: Run): boolean {
+  if (run.status !== 'queued' || !run.queuedOnly) return false;
+  if (run.requestKey.startsWith(BUILD_FIX) || run.requestKey.startsWith('merge-review-')) return false;
+  const meta = run.meta;
+  if (meta?.sendsFeedback || meta?.build || meta?.feedback || meta?.notes?.length || meta?.browserResources?.length) return false;
+  return true;
+}
+function queuedRunSummary(run: Run): QueuedRunSummary {
+  return {
+    id: run.id,
+    text: run.displayText ?? '',
+    createdAt: run.createdAt,
+    ...(run.meta?.skill ? { skill: run.meta.skill } : {}),
+    ...(run.attachments?.length ? { attachments: run.attachments } : {}),
+    ...(run.meta?.notes?.length ? { notesCount: run.meta.notes.length } : {}),
+    ...(run.meta?.sendsFeedback ? { sendsFeedback: true } : {}),
+    editable: isQueuedRunEditable(run),
+  };
+}
 // The tool Papilot gives Codex threads for looking at the typeset paper. The
 // review engine compiles the task worktree as it is and draws the pages.
 export const VIEW_PDF = 'view_pdf';
@@ -170,8 +203,78 @@ export class Workspace extends EventEmitter {
   runtimes = Object.fromEntries(AGENTS.map(id => [id, blankRuntime()])) as Record<AgentId, RuntimeStatus>;
   runtime = this.runtimes.codex;
   agents: Record<AgentId, AgentRuntime>;
-  requests = new Map<string, PendingRequest & { rpcId: string | number; agent: AgentId }>();
+  requests = new Map<string, PendingRequest & { rpcId: string | number; agent: AgentId; resolve?: (response: unknown) => void }>();
+  private dropRequest(key: string) {
+    const request = this.requests.get(key);
+    if (!request) return false;
+    this.requests.delete(key);
+    request.resolve?.({ decision: 'cancel' });
+    return true;
+  }
   private active = new Map<string, Run>();
+  private steering = new Map<string, { targetAttempt: string; steerRunId: string }>();
+  private steeredInterrupt = new Map<string, { attempt: string; state: 'pending' | 'acked'; completedWhilePending?: boolean }>();
+  private pausing = new Set<string>();
+  private getPendingSteer(taskId: string): { targetAttempt: string; steerRunId: string } | null {
+    return this.steering.get(taskId) ?? this.store.findTask(taskId)?.pendingSteer ?? null;
+  }
+  private setPendingSteer(taskId: string, entry: { targetAttempt: string; steerRunId: string } | null) {
+    if (entry) this.steering.set(taskId, entry);
+    else this.steering.delete(taskId);
+    const task = this.store.findTask(taskId);
+    if (!task) return;
+    const same = entry
+      ? task.pendingSteer?.targetAttempt === entry.targetAttempt && task.pendingSteer?.steerRunId === entry.steerRunId
+      : !task.pendingSteer;
+    if (!same) this.store.updateTask(taskId, { pendingSteer: entry });
+  }
+  private clearPendingSteer(taskId: string) {
+    this.setPendingSteer(taskId, null);
+  }
+  private latestSettledRunSignature(taskId: string): { attempt: string | null; finishedAt: number | null } {
+    let latest: Run | null = null;
+    for (const run of this.store.runs()) {
+      if (run.taskId !== taskId || run.status === 'queued') continue;
+      if (!latest || (run.startedAt ?? run.createdAt) >= (latest.startedAt ?? latest.createdAt)) latest = run;
+    }
+    return latest ? { attempt: latest.attemptId || latest.id, finishedAt: latest.finishedAt ?? null } : { attempt: null, finishedAt: null };
+  }
+  enqueueContext(taskId: string): {
+    activeAttempt: string | null;
+    pauseVersion: number;
+    behindWork: boolean;
+    originHold: { status: 'failed' | 'interrupted'; holdVersion: number; failedRunId: string | null; lastAttempt: string | null; lastFinishedAt: number | null } | null;
+  } {
+    const task = this.store.findTask(taskId);
+    const active = this.active.get(taskId);
+    const activeAttempt = active ? (active.attemptId || active.id) : null;
+    const isHeldStatus = task?.status === 'failed' || task?.status === 'interrupted';
+    const behindWork = Boolean(activeAttempt)
+      || this.enqueueChains.has(taskId)
+      || Boolean(task && !isHeldStatus && (BUSY.has(task.status) || this.store.queuedRunsForTask(taskId).length > 0));
+    const settled = isHeldStatus ? this.latestSettledRunSignature(taskId) : null;
+    const originHold = isHeldStatus && task
+      ? { status: task.status as 'failed' | 'interrupted', holdVersion: task.holdVersion || 0, failedRunId: task.failedRunId ?? null, lastAttempt: settled!.attempt, lastFinishedAt: settled!.finishedAt }
+      : null;
+    return {
+      activeAttempt,
+      pauseVersion: task?.pauseVersion || 0,
+      behindWork,
+      originHold,
+    };
+  }
+  private enqueueChains = new Map<string, Promise<void>>();
+  private withTaskEnqueueLock<T>(taskId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.enqueueChains.get(taskId) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const chain = prev.then(() => gate);
+    this.enqueueChains.set(taskId, chain);
+    return prev.then(fn).finally(() => {
+      release();
+      if (this.enqueueChains.get(taskId) === chain) this.enqueueChains.delete(taskId);
+    });
+  }
   private codexUsage = new CodexUsageTracker();
   workflowGenerate: WorkflowGenerate = (worker, prompt, signal, edit, step, activity, options) => runWorkflowHelper(worker, prompt, signal, edit, step, undefined, activity, options);
   private workflowAudits = new Map<string, string>();
@@ -282,6 +385,33 @@ export class Workspace extends EventEmitter {
       const models = saved?.[id];
       return Array.isArray(models) && models.length ? [[id, models.filter((model): model is string => typeof model === 'string')]] : [];
     }));
+  }
+  get favoriteModels(): FavoriteModel[] {
+    const all = normalizeFavoriteModels(this.store.preference<unknown>('favorite-models'), null);
+    if (!this.allowedAgents) return all;
+    return all.filter(item => this.isAgentAllowed(item.agent));
+  }
+  setFavoriteModels(models: FavoriteModel[]) {
+    const keyOf = (item: FavoriteModel) => `${item.providerId || item.agent}\0${item.model}`;
+    const existing = normalizeFavoriteModels(this.store.preference<unknown>('favorite-models'), null);
+    const preserved = existing.filter(item => !this.isAgentAllowed(item.agent));
+    const existingAllowedKeys = new Set(existing.filter(item => this.isAgentAllowed(item.agent)).map(keyOf));
+    const incomingAllowed = normalizeFavoriteModels(models, null).filter(item => this.isAgentAllowed(item.agent));
+    // Preserve already-stored entries across reorder/removal; enforce MAX_FAVORITE_MODELS only on new additions.
+    const keptExistingCount = incomingAllowed.filter(item => existingAllowedKeys.has(keyOf(item))).length;
+    let remainingNew = Math.max(0, MAX_FAVORITE_MODELS - keptExistingCount);
+    const allowed: FavoriteModel[] = [];
+    for (const item of incomingAllowed) {
+      if (existingAllowedKeys.has(keyOf(item))) {
+        allowed.push(item);
+      } else if (remainingNew > 0) {
+        allowed.push(item);
+        remainingNew--;
+      }
+    }
+    const merged = normalizeFavoriteModels([...allowed, ...preserved], null);
+    this.store.savePreference('favorite-models', merged.length ? merged : undefined);
+    this.emit('change');
   }
   agentOff(id: AgentId) { return this.agentsOff.includes(id); }
   setAgentEnabled(id: AgentId, enabled: boolean) {
@@ -443,7 +573,19 @@ export class Workspace extends EventEmitter {
       onNoteOptions: (taskId, runId, options: PreparedNoteOptions[]) => {
         const active = this.active.get(taskId);
         if (active && active.id === runId) {
-          const updated = { ...active, noteOptions: options };
+          const saved = this.store.runByKey(active.requestKey);
+          const status = saved?.status && saved.status !== 'queued' ? saved.status : 'running';
+          const updated = { ...active, status, noteOptions: options };
+          this.active.set(taskId, updated);
+          this.store.saveRun(updated);
+        }
+      },
+      onNoteLinks: (taskId, runId, links) => {
+        const active = this.active.get(taskId);
+        if (active && active.id === runId && links.length) {
+          const saved = this.store.runByKey(active.requestKey);
+          const status = saved?.status && saved.status !== 'queued' ? saved.status : 'running';
+          const updated = { ...active, status, noteLinks: mergeDeclaredNoteLinks(active.noteLinks || [], links) };
           this.active.set(taskId, updated);
           this.store.saveRun(updated);
         }
@@ -504,6 +646,17 @@ export class Workspace extends EventEmitter {
   // Async tools must never answer a request from an earlier connection.
   private connectionEpochs = new Map<AgentId, number>();
   private loaded = new Set<string>();
+  // Persisted per Codex thread ID so an interrupted start, reconnect, or cold
+  // resume still knows to reset approvalsReviewer back to 'user' when leaving auto.
+  private isCodexAutoThread(threadId: string) { return this.store.preference<boolean>(`codex-auto-thread:${threadId}`) === true; }
+  private setCodexAutoThread(threadId: string, active: boolean) {
+    this.store.savePreference(`codex-auto-thread:${threadId}`, active ? true : undefined);
+  }
+  private retireThread(threadId: string) {
+    this.loaded.delete(threadId);
+    this.setCodexAutoThread(threadId, false);
+    this.codexUsage.forgetThread(threadId);
+  }
   // Whether rounds list each edit's changes elsewhere (Settings); buildApp
   // reads it from the saved preferences.
   indirectChanges: () => boolean = () => false;
@@ -673,13 +826,13 @@ export class Workspace extends EventEmitter {
     this.connectionEpochs.set(id, (this.connectionEpochs.get(id) || 0) + 1);
     this.woken.delete(id);
     this.runtimes[id].connected = false; this.runtimes[id].error = errorText(e);
-    for (const [key, request] of this.requests) if (request.agent === id) this.requests.delete(key);
+    for (const [key, request] of this.requests) if (request.agent === id) this.dropRequest(key);
     for (const [taskId, run] of this.active) {
       const task = this.store.task(taskId);
       if (this.runAgentOf(task) !== id) continue;
       this.stopWorkflow(taskId);
       if (task.threadId) { this.loaded.delete(task.threadId); this.codexUsage.forgetThread(task.threadId); }
-      this.earlyCompletions.delete(taskId); this.earlyRequests.delete(taskId); this.active.delete(taskId);
+      this.earlyCompletions.delete(taskId); this.earlyRequests.delete(taskId); this.clearPendingSteer(taskId); this.steeredInterrupt.delete(taskId); this.pausing.delete(taskId); this.active.delete(taskId);
       const finishedAt = Date.now();
       this.store.saveRun({ ...run, status: 'interrupted', finishedAt });
       this.store.recordActivity({
@@ -704,15 +857,32 @@ export class Workspace extends EventEmitter {
     const rawTasks = this.store.tasks();
     const candidates = rawTasks.filter(task => task.status === 'failed' && !task.preparation);
     const lastRuns = candidates.length ? this.store.latestRunStatus(candidates.map(task => task.id)) : null;
-    const tasks = lastRuns ? rawTasks.map(task => {
-      const retry = this.retryInfo(task, lastRuns.get(task.id));
-      return retry ? { ...task, canRetry: true, retryAgent: retry.agent } : task;
-    }) : rawTasks;
-    return { version: VERSION, projects: this.store.projects().map(withOrigin), manuscriptNoteCounts: this.store.manuscriptNoteCounts(), tasks, pinnedTaskIds: this.store.pinnedTaskIds(), requests: [...this.requests.values()].map(({ rpcId: _, agent: __, ...r }) => r), runtime: this.runtime, runtimes: this.runtimeStatus(), ...(this.allowedAgents ? { allowedAgents: [...this.allowedAgents] } : {}) };
+    const queuedByTask = new Map<string, Run[]>();
+    const pinnedQueuedTasks = new Set<string>();
+    for (const run of this.store.queuedRuns()) {
+      if (!run.queuedOnly) { pinnedQueuedTasks.add(run.taskId); continue; }
+      const list = queuedByTask.get(run.taskId);
+      if (list) list.push(run); else queuedByTask.set(run.taskId, [run]);
+    }
+    const tasks = rawTasks.map(task => {
+      const failedRun = task.failedRunId ? this.store.findRun(task.failedRunId) : undefined;
+      const retryRun = task.failedRunId ? (failedRun && failedRun.taskId === task.id ? failedRun : undefined) : lastRuns?.get(task.id);
+      const retry = retryRun ? this.retryInfo(task, retryRun, pinnedQueuedTasks.has(task.id)) : null;
+      const queued = queuedByTask.get(task.id);
+      const queuedRuns = queued?.length ? sortQueuedRuns(queued).map(queuedRunSummary) : undefined;
+      if (!retry && !queuedRuns) return task;
+      return {
+        ...task,
+        ...(retry ? { canRetry: true, retryAgent: retry.agent } : {}),
+        ...(queuedRuns ? { queuedRuns } : {}),
+      };
+    });
+    return { version: VERSION, projects: this.store.projects().map(withOrigin), manuscriptNoteCounts: this.store.manuscriptNoteCounts(), tasks, pinnedTaskIds: this.store.pinnedTaskIds(), requests: [...this.requests.values()].map(({ rpcId: _, agent: __, resolve: ___, ...r }) => r), runtime: this.runtime, runtimes: this.runtimeStatus(), favoriteModels: this.favoriteModels, ...(this.allowedAgents ? { allowedAgents: [...this.allowedAgents] } : {}) };
   }
-  private retryInfo(task: Task, last?: { id: string; status: Run['status']; requestKey: string }) {
+  private retryInfo(task: Task, last?: { id: string; status: Run['status']; requestKey: string }, hasPinnedQueued = false) {
     if (task.status !== 'failed' || task.preparation || last?.status !== 'failed') return null;
     if (task.failedRunId !== undefined ? task.failedRunId !== last.id : task.review?.job?.status === 'failed') return null;
+    if (hasPinnedQueued) return null;
     const agent = this.agentOf(task);
     if (!this.isAgentAllowed(agent) || isManualAgent(agent)) return null;
     if (task.mode === 'review' && this.agents[agent].supportsReadOnlyTasks === false) return null;
@@ -891,6 +1061,14 @@ export class Workspace extends EventEmitter {
     const project = { id: randomUUID(), name: name?.trim() || path.basename(root), path: root, createdAt: Date.now() };
     this.store.saveProject(project); return project;
   }
+  /** Registers an existing Git checkout (must already have a HEAD commit) without running git init or creating commits. */
+  async registerExistingProject(input: string, name?: string) {
+    const root = await this.projectRoot(input);
+    await moveLegacyStates([root]);
+    const existing = this.projectByPath(root); if (existing) return existing;
+    const project = { id: randomUUID(), name: name?.trim() || path.basename(root), path: root, createdAt: Date.now() };
+    this.store.saveProject(project); return project;
+  }
   projectByPath(root: string) {
     const existing = this.store.projectByPath(root); if (existing) return existing;
     const identity = pathIdentity(root);
@@ -944,7 +1122,7 @@ export class Workspace extends EventEmitter {
         for (const task of tasks) {
           const worktree = worktrees.get(task.id)!;
           if (worktree !== pathIdentity(task.worktree)) {
-            if (task.threadId) { this.loaded.delete(task.threadId); this.codexUsage.forgetThread(task.threadId); }
+            if (task.threadId) this.retireThread(task.threadId);
             // A session in the old folder cannot continue; the next one is given its conversation.
             this.store.updateTask(task.id, { worktree, threadId: null, turnId: null, ...(task.threadId ? { handoff: true } : {}) });
           }
@@ -961,15 +1139,20 @@ export class Workspace extends EventEmitter {
       check();
       const tasks = this.store.tasks().filter(task => task.projectId === id), ids = new Set(tasks.map(task => task.id));
       for (const [key, item] of this.liveItems) if (ids.has(item.taskId)) this.liveItems.delete(key);
-      for (const [key, request] of this.requests) if (ids.has(request.taskId)) this.requests.delete(key);
-      for (const task of tasks) { if (task.threadId) { this.loaded.delete(task.threadId); this.codexUsage.forgetThread(task.threadId); } this.earlyCompletions.delete(task.id); this.earlyRequests.delete(task.id); }
+      for (const [key, request] of this.requests) if (ids.has(request.taskId)) this.dropRequest(key);
+      for (const task of tasks) { if (task.threadId) this.retireThread(task.threadId); this.earlyCompletions.delete(task.id); this.earlyRequests.delete(task.id); }
       this.store.removeProject(id);
       return { ok: true };
     } finally { release(); }
   }
   // A task combines the author's words, an optional skill and selected PDF notes.
   // A note is being sent while the task that claimed it is being prepared.
-  annotationSending(id: string) {
+  annotationSending(id: string, note?: { taskId?: string }) {
+    if (note) {
+      if (!note.taskId) return false;
+      const task = this.store.findTask(note.taskId);
+      return Boolean(task && task.status === 'preparing');
+    }
     return this.store.tasks().some(task => task.status === 'preparing' && this.store.annotations(task.projectId).some(note => note.id === id && note.taskId === task.id));
   }
   // The task is saved at once, with its first message queued and its notes
@@ -1013,7 +1196,37 @@ export class Workspace extends EventEmitter {
     this.runCitationCheck?.(this.store.task(task.id));
     return this.store.task(task.id);
   }
-  async createTask(input: { permissions?: TaskPermissions; prepareReview?: (worktree: string, document?: string) => Promise<ReviewSnapshot>; projectId: string; document?: string; title: string; instructions: string; skill?: string; annotations?: string[]; noteContexts?: Record<string, TaskNoteContext>; groupInstructions?: GroupInstructions; attachments?: string[]; agent?: AgentId; model?: string; effort?: string; serviceTier?: string; id: string }) {
+  private resolveBrowserResources(
+    projectId: string,
+    rawInputs: BrowserResourceInput[] | undefined,
+    taskId: string,
+    plainAttachmentIds: Set<string>,
+  ): { resources: BrowserResource[]; images: Attachment[] } {
+    const inputs = parseBrowserResources(rawInputs);
+    if (!inputs.length) return { resources: [], images: [] };
+    const imageIds: string[] = [];
+    for (const item of inputs) {
+      if (!item.imageAttachmentId) continue;
+      if (plainAttachmentIds.has(item.imageAttachmentId)) {
+        throw new Error('Browser resource images cannot duplicate plain file attachments.');
+      }
+      imageIds.push(item.imageAttachmentId);
+    }
+    const resolvedImages = this.attachments.resolve(projectId, imageIds, taskId);
+    const byId = new Map<string, Attachment>();
+    for (const image of resolvedImages) {
+      if (!image.mime.startsWith('image/')) {
+        throw new Error('Browser resource previews must be valid image files.');
+      }
+      byId.set(image.id, image);
+    }
+    const resources: BrowserResource[] = inputs.map(({ imageAttachmentId, ...rest }) => ({
+      ...rest,
+      ...(imageAttachmentId ? { image: byId.get(imageAttachmentId)! } : {}),
+    }));
+    return { resources, images: resolvedImages };
+  }
+  async createTask(input: { permissions?: TaskPermissions; prepareReview?: (worktree: string, document?: string) => Promise<ReviewSnapshot>; projectId: string; document?: string; title: string; instructions: string; skill?: string; annotations?: string[]; noteContexts?: Record<string, TaskNoteContext>; groupInstructions?: GroupInstructions; attachments?: string[]; browserResources?: BrowserResourceInput[]; agent?: AgentId; model?: string; effort?: string; serviceTier?: string; id: string }) {
     if (!/^[\w-]{16,64}$/.test(input.id)) throw new Error('Invalid task ID.');
     if (this.store.taskDeleted(input.id)) throw new Error('This task was deleted. Create a new task instead.');
     // A retried request returns its task, preparing it again if that failed;
@@ -1034,7 +1247,7 @@ export class Workspace extends EventEmitter {
     if (input.prepareReview) this.requireReviewAgent(taskAgent);
     const taskPermissions = input.prepareReview ? (input.permissions ?? 'workspace') : (input.permissions ?? this.defaultPermissionsFor(taskAgent));
     this.validateTaskPermissions(taskPermissions, taskAgent, Boolean(input.prepareReview));
-    if (input.prepareReview && (input.annotations?.length || input.attachments?.length)) throw new Error('AI review uses the manuscript PDF. Start a separate editing task to send notes or attachments.');
+    if (input.prepareReview && (input.annotations?.length || input.attachments?.length || input.browserResources?.length)) throw new Error('AI review uses the manuscript PDF. Start a separate editing task to send notes, attachments, or browser resources.');
     // Pin the model shown to the author, including for clients using the default.
     const agentModels = this.runtimes[taskAgent].models, hidden = this.hiddenModels[taskAgent] || [];
     const defaultModel = agentModels.find(model => model.isDefault);
@@ -1049,10 +1262,13 @@ export class Workspace extends EventEmitter {
       const project = this.store.project(input.projectId), skill = input.skill ? findSkill(project.path, input.skill) : undefined;
       if (skill?.output === 'annotations' && !input.prepareReview) throw new Error('Start a new task to run the AI review skill on the current PDF.');
       const files = this.attachments.resolve(project.id, input.attachments || [], input.id);
+      const browserResources = parseBrowserResources(input.browserResources);
+      const resolvedBrowser = this.resolveBrowserResources(project.id, browserResources, input.id, new Set(files.map(file => file.id)));
       const available = new Map(this.store.annotations(project.id).filter(note => !note.taskId && !isTaskReviewNote(note)).map(note => [note.id, note]));
     const notes = [...new Set(input.annotations || [])].map(id => {
         const note = available.get(id);
       if (!note) throw new Error(this.annotationSending(id) ? 'A selected PDF note is already being sent. Wait for that task to finish creating.' : 'A selected PDF note is no longer available. Refresh the manuscript and try again.');
+        if (note.resolution) throw new Error('Unresolve a resolved PDF note before sending it to a task.');
         const scoped = input.noteContexts?.[id];
         // Section lookup yields to manuscript reanchoring. Its ancestry must
         // describe the same PDF/source location we are about to send.
@@ -1066,7 +1282,7 @@ export class Workspace extends EventEmitter {
       const selectedGroups = new Set(notes.flatMap(note => note.group ? [canonicalGroup(note.group)] : []));
       if (Object.keys(groupInstructions).some(group => !selectedGroups.has(group as keyof GroupInstructions))) throw new Error('Group instructions must refer to selected PDF notes.');
       if (groupsWithoutInstructions(notes, groupInstructions).length && !input.instructions.trim() && !skill) throw new Error('Describe what to do with each selected color group.');
-      if (!input.prepareReview && !skill && !notes.length && !files.length && !input.instructions.trim()) throw new Error('Describe the revision, choose a skill, or add a PDF note.');
+      if (!input.prepareReview && !skill && !notes.length && !files.length && !resolvedBrowser.resources.length && !input.instructions.trim()) throw new Error('Describe the revision, choose a skill, or add a PDF note.');
       const instructions = notes.length ? notesInstructions(notes, input.instructions, groupInstructions) : input.instructions;
       const name = 'p-' + input.id.toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 48);
     const task: Task = { ...(input.prepareReview ? { mode: 'review' as const } : {}), id: input.id, projectId: project.id, ...(input.document ? { document: input.document } : {}), name, title: input.title, titleSource: 'prompt', instructions: skill ? skillPrompt(skill, instructions) : instructions,
@@ -1074,7 +1290,7 @@ export class Workspace extends EventEmitter {
         createdAt: Date.now(), updatedAt: Date.now(), feedbackCursor: 0, error: null, review: null };
     // One transaction saves the task, its first message and the claims on
     // its notes and attachments, so none can be sent by another task.
-    await this.enqueue(task.id, input.instructions || (input.prepareReview && !skill ? 'Review this manuscript and suggest improvements.' : ''), 'initial-' + task.id, false, { skill, notes, groupInstructions, attachments: files.map(file => file.id), admit: task });
+    await this.enqueue(task.id, input.instructions || (input.prepareReview && !skill ? 'Review this manuscript and suggest improvements.' : ''), 'initial-' + task.id, false, { skill, notes, groupInstructions, attachments: files.map(file => file.id), browserResources, admit: task });
     if (input.prepareReview) this.reviewCopies.set(task.id, input.prepareReview);
       // Naming is independent of the editing turn. An unavailable helper must
       // not fail creation or prevent the queued task from running.
@@ -1163,7 +1379,7 @@ export class Workspace extends EventEmitter {
     // The old session is no longer used; let its agent release it and the worktree.
     const sessionAgent = isManualAgent(from) ? task.manualExecutor?.agent ?? from : from;
     if (isManualAgent(from)) this.store.savePreference(`manual-prompt:${task.id}`, undefined);
-    if (task.threadId) { this.loaded.delete(task.threadId); void this.agents[sessionAgent].closeThread?.(task.threadId).catch(() => {}); }
+    if (task.threadId) { this.retireThread(task.threadId); void this.agents[sessionAgent].closeThread?.(task.threadId).catch(() => {}); }
     if (task.worktree) void this.agents[sessionAgent].closeWorktree?.(task.worktree).catch(() => {});
     return this.store.updateTask(task.id, { ...settings, threadId: null, turnId: null, viewPdf: undefined, context: null, manualTurn: null, manualExecutor: null, ...(conversation ? { handoff: true } : {}) });
   }
@@ -1173,11 +1389,14 @@ export class Workspace extends EventEmitter {
   // worktree. Runs take turns, so a reply belongs to the first run that had
   // not finished when it appeared.
   private handoffPrompt(task: Task, current: Run) {
-    const runs = this.store.runs().filter(run => run.taskId === task.id && run.id !== current.id && run.status !== 'queued').sort((a, b) => a.createdAt - b.createdAt);
+    const runs = this.store.runs()
+      .filter(run => run.taskId === task.id && run.id !== current.id && run.status !== 'queued')
+      .sort((a, b) => (a.startedAt ?? a.createdAt) - (b.startedAt ?? b.createdAt) || (a.finishedAt ?? Infinity) - (b.finishedAt ?? Infinity) || a.createdAt - b.createdAt);
     const replies = new Map<string, string[]>(runs.filter(run => run.startedAt).map(run => [run.id, []]));
     for (const item of this.store.items(task.id)) {
       if (item.type === 'user') continue;
-      const run = runs.find(run => item.createdAt <= (run.finishedAt ?? Infinity));
+      const byTurn = runs.find(run => run.turnId && item.id.startsWith(`${task.id}:${run.turnId}:`));
+      const run = byTurn ?? runs.find(run => item.createdAt <= (run.finishedAt ?? Infinity));
       if (!run) continue;
       const texts = replies.get(run.id) || [];
       if ((item.type === 'assistant' || item.type === 'reviewOutput') && !item.parent && item.text.trim()) texts.push(item.text.trim());
@@ -1191,6 +1410,11 @@ export class Workspace extends EventEmitter {
       return `Earlier turn ${index + 1}, request:\n${request}\n\nEarlier turn ${index + 1}, ${reply.length ? 'reply:\n' + reply.join('\n\n') : 'no reply.'}`;
     });
     if (!turns.length) return '';
+    if (task.restart?.kind === 'fork') {
+      return 'Papilot handoff: this task was forked from an earlier conversation in another agent session, which you cannot see. The conversation up to the fork point follows, oldest first. '
+        + 'This forked task starts in a fresh worktree from the repository\'s current manuscript state, so uncommitted edits from the original task\'s worktree are not automatically present; inspect the files in your worktree before making changes. The author\'s new message comes after it.\n\n'
+        + turns.join('\n\n') + '\n\nNew message from the author:\n';
+    }
     return 'Papilot handoff: earlier turns of this task ran in another agent session, which you cannot see. Its conversation follows, oldest first. '
       + 'Your worktree already contains the files as that session left them; read them rather than relying on this record. The author\'s new message comes after it.\n\n'
       + turns.join('\n\n') + '\n\nNew message from the author:\n';
@@ -1203,7 +1427,7 @@ export class Workspace extends EventEmitter {
     const current = this.store.task(task.id);
     if (!current.handoff) return;
     if (completed || (turnId && this.store.items(task.id).some(item => item.id.startsWith(`${task.id}:${turnId}:`)))) { this.store.updateTask(task.id, { handoff: undefined }); return; }
-    if (current.threadId) { this.loaded.delete(current.threadId); void this.agents[this.runAgentOf(current)].closeThread?.(current.threadId).catch(() => {}); }
+    if (current.threadId) { this.retireThread(current.threadId); void this.agents[this.runAgentOf(current)].closeThread?.(current.threadId).catch(() => {}); }
     this.store.updateTask(task.id, { threadId: null });
   }
   // Retry after a failed preparation; any other task is returned as it is.
@@ -1226,8 +1450,8 @@ export class Workspace extends EventEmitter {
     this.assertAgentAllowed(agent);
     if (isManualAgent(agent)) throw new Error('Only a failed step can be retried.');
     if (task.mode === 'review') this.requireReviewAgent(agent);
-    const initialLast = this.store.lastRun(taskId);
-    if (!initialLast || initialLast.status !== 'failed') throw new Error('There is no failed step to retry.');
+    const initialLast = task.failedRunId ? this.store.findRun(task.failedRunId) : this.store.lastRun(taskId);
+    if (!initialLast || initialLast.taskId !== taskId || initialLast.status !== 'failed') throw new Error('There is no failed step to retry.');
     if (task.failedRunId !== undefined ? task.failedRunId !== initialLast.id : task.review?.job?.status === 'failed') throw new Error('There is no failed step to retry.');
     const handover = this.mergeHandover(task, initialLast);
     const effectiveAgent = handover?.agent ?? agent;
@@ -1243,7 +1467,7 @@ export class Workspace extends EventEmitter {
       }
     }
     this.store.transaction(() => {
-      if (this.store.runs().some(r => r.taskId === taskId && r.status === 'queued')) throw new Error('This task already has queued instructions. Wait or pause it first.');
+      if (this.store.runs().some(r => r.taskId === taskId && r.status === 'queued' && !r.queuedOnly)) throw new Error('This task already has queued instructions. Wait or pause it first.');
       const current = this.store.task(taskId);
       if (current.status !== 'failed' || current.preparation) throw new Error('Only a failed step can be retried.');
       const currentAgent = this.agentOf(current);
@@ -1252,12 +1476,12 @@ export class Workspace extends EventEmitter {
       if (current.mode === 'review') this.requireReviewAgent(currentAgent);
       if (this.switching.has(taskId)) throw new Error('Wait for this task to switch agents before sending more instructions.');
       if (this.committing.has(current.projectId) || current.delivery?.pending) throw new Error('Wait for the current delivery before sending more instructions.');
-      const last = this.store.lastRun(taskId);
-      if (!last || last.status !== 'failed' || last.id !== initialLast.id || last.attemptId !== initialLast.attemptId) throw new Error('There is no failed step to retry.');
+      const last = current.failedRunId ? this.store.findRun(current.failedRunId) : this.store.lastRun(taskId);
+      if (!last || last.taskId !== taskId || last.status !== 'failed' || last.id !== initialLast.id || last.attemptId !== initialLast.attemptId) throw new Error('There is no failed step to retry.');
       if (current.failedRunId !== undefined ? current.failedRunId !== last.id : current.review?.job?.status === 'failed') throw new Error('There is no failed step to retry.');
       const currentHandover = this.mergeHandover(current, last);
       if (currentHandover) this.assertAgentAllowed(currentHandover.agent);
-      const { startedAt: _, model: _m, noteRounds: _nr, noteOptions: _no, workflowAudit: _wa, ...base } = last;
+      const { startedAt: _, model: _m, noteRounds: _nr, noteOptions: _no, noteLinks: _nl, workflowAudit: _wa, queuedOnly: _qo, ...base } = last;
       const run: Run = {
         ...base,
         attemptId: randomUUID(),
@@ -1270,6 +1494,233 @@ export class Workspace extends EventEmitter {
     });
     this.schedule();
     return this.store.task(taskId);
+  }
+  // Forks a task from a specific message (inclusive via itemId, or strictly
+  // before beforeItemId), preserving inert conversation history via handoff on
+  // a fresh worktree while cloning inherited attachments independently so the
+  // original task remains completely decoupled.
+  async forkTask(taskId: string, options: { itemId?: string; beforeItemId?: string; title?: string; id?: string } = {}): Promise<Task> {
+    if (options.itemId && options.beforeItemId) {
+      throw Object.assign(new Error('Specify either itemId or beforeItemId, not both.'), { statusCode: 400 });
+    }
+    const newId = options.id || randomUUID();
+    if (!/^[\w-]{16,64}$/.test(newId)) throw Object.assign(new Error('Invalid task ID.'), { statusCode: 400 });
+    const forkPoint = options.beforeItemId
+      ? { beforeItemId: options.beforeItemId }
+      : options.itemId
+        ? { itemId: options.itemId }
+        : undefined;
+    const created = this.store.transaction(() => {
+      const source = this.store.task(taskId);
+      if (source.status === 'deleting') throw Object.assign(new Error('This task is being deleted.'), { statusCode: 409 });
+      if (source.preparation) throw Object.assign(new Error('Wait for this task to finish preparing before forking.'), { statusCode: 409 });
+      if (source.mode === 'citations') throw Object.assign(new Error('Citation check tasks cannot be forked.'), { statusCode: 400 });
+      if (source.mode === 'review') throw Object.assign(new Error('AI review tasks cannot be forked.'), { statusCode: 400 });
+      if (this.store.taskDeleted(newId)) {
+        throw Object.assign(new Error('This task ID is already in use.'), { statusCode: 409 });
+      }
+      const existing = this.store.findTask(newId);
+      if (existing) {
+        const sameForkPoint = (existing.restart?.forkPoint?.itemId ?? undefined) === (forkPoint?.itemId ?? undefined)
+          && (existing.restart?.forkPoint?.beforeItemId ?? undefined) === (forkPoint?.beforeItemId ?? undefined);
+        if (existing.projectId !== source.projectId || existing.restart?.taskId !== taskId || existing.restart?.kind !== 'fork' || !sameForkPoint) {
+          throw Object.assign(new Error('This task ID is already in use.'), { statusCode: 409 });
+        }
+        return existing;
+      }
+      const sourceItems = this.store.items(taskId);
+      let slicedItems = sourceItems;
+      if (options.beforeItemId) {
+        const idx = sourceItems.findIndex(item => item.id === options.beforeItemId);
+        if (idx === -1) throw Object.assign(new Error('Target message was not found.'), { statusCode: 404 });
+        slicedItems = sourceItems.slice(0, idx);
+      } else if (options.itemId) {
+        const idx = sourceItems.findIndex(item => item.id === options.itemId);
+        if (idx === -1) throw Object.assign(new Error('Target message was not found.'), { statusCode: 404 });
+        slicedItems = sourceItems.slice(0, idx + 1);
+      }
+      const idMap = new Map<string, string>();
+      const sourcePrefix = `${source.id}:`;
+      slicedItems.forEach((item, index) => {
+        const mapped = item.id.startsWith(sourcePrefix)
+          ? `${newId}:${item.id.slice(sourcePrefix.length)}`
+          : `${newId}:item:${index}:${randomUUID().slice(0, 8)}`;
+        idMap.set(item.id, mapped);
+      });
+      const keptSourceItemIds = new Set(slicedItems.map(item => item.id));
+      const excludedUserIds = new Set(sourceItems.slice(slicedItems.length).filter(item => item.type === 'user').map(item => item.id));
+      const lastKeptTime = slicedItems.at(-1)?.createdAt ?? -1;
+      const sourceRuns = this.store.runs()
+        .filter(run => run.taskId === taskId && run.status !== 'queued')
+        .sort((a, b) => (a.startedAt ?? a.createdAt) - (b.startedAt ?? b.createdAt));
+      const keptRuns = slicedItems.length === 0
+        ? []
+        : sourceRuns.filter(run => !excludedUserIds.has(run.id) && (keptSourceItemIds.has(run.id) || (run.startedAt ?? run.createdAt) <= lastKeptTime));
+
+      // Collect and independently clone all attachments referenced in the kept slice
+      // so deleting the source task never removes files still shown in the fork.
+      const sourceAttachmentsById = new Map<string, Attachment>();
+      const registerAttachment = (file: Attachment | undefined) => {
+        if (file?.id && !sourceAttachmentsById.has(file.id)) sourceAttachmentsById.set(file.id, file);
+      };
+      for (const item of slicedItems) {
+        for (const file of item.meta?.attachments ?? []) registerAttachment(file);
+        for (const res of item.meta?.browserResources ?? []) registerAttachment(res.image);
+      }
+      for (const run of keptRuns) {
+        for (const file of run.attachments ?? []) registerAttachment(file);
+        for (const file of run.meta?.attachments ?? []) registerAttachment(file);
+        for (const res of run.meta?.browserResources ?? []) registerAttachment(res.image);
+      }
+      const clonedAttachments = this.attachments.cloneForTask(source.projectId, [...sourceAttachmentsById.keys()], newId);
+      const promptPathPairs: Array<[string, string]> = [];
+      for (const [sourceId, clonedFile] of clonedAttachments) {
+        const sourceFile = sourceAttachmentsById.get(sourceId);
+        if (!sourceFile) continue;
+        const srcPath = this.attachments.path(sourceFile);
+        const dstPath = this.attachments.path(clonedFile);
+        if (srcPath === dstPath) continue;
+        promptPathPairs.push([srcPath, dstPath]);
+        const srcJson = JSON.stringify(srcPath).slice(1, -1);
+        const dstJson = JSON.stringify(dstPath).slice(1, -1);
+        if (srcJson !== srcPath) promptPathPairs.push([srcJson, dstJson]);
+      }
+      const remapPromptPaths = (text: string): string => {
+        let out = text;
+        for (const [from, to] of promptPathPairs) {
+          if (out.includes(from)) out = out.replaceAll(from, to);
+        }
+        return out;
+      };
+      const remapMeta = (meta: MessageMeta | undefined): MessageMeta | undefined => {
+        if (!meta) return undefined;
+        const next: MessageMeta = { ...meta };
+        if (meta.attachments) {
+          const mappedFiles = meta.attachments.map(file => clonedAttachments.get(file.id)).filter((file): file is Attachment => Boolean(file));
+          if (mappedFiles.length) next.attachments = mappedFiles;
+          else delete next.attachments;
+        }
+        if (meta.browserResources) {
+          next.browserResources = meta.browserResources.map(res => {
+            if (!res.image) return res;
+            const mappedImg = clonedAttachments.get(res.image.id);
+            if (mappedImg) return { ...res, image: mappedImg };
+            const { image: _dropped, ...restRes } = res;
+            return restRes;
+          });
+        }
+        if (meta.notes) {
+          next.notes = meta.notes.map(note => {
+            if (!note.chat) return note;
+            const mappedTarget = idMap.get(note.chat.itemId);
+            if (mappedTarget) return { ...note, chat: { ...note.chat, itemId: mappedTarget } };
+            const { chat: _droppedChat, ...restNote } = note;
+            return restNote;
+          });
+        }
+        return next;
+      };
+
+      // Generate an independent engine worktree name verified unique in the project
+      // so case-sensitive task IDs can never collide onto the same engine worktree.
+      const existingNames = new Set(this.store.tasks().filter(t => t.projectId === source.projectId).map(t => t.name.toLowerCase()));
+      let name = '';
+      do {
+        name = 'p-' + randomUUID().replace(/-/g, '').slice(0, 24);
+      } while (existingNames.has(name));
+
+      // Derive instructions strictly from retained user history so an empty fork
+      // never sends a discarded original instruction in developerInstructions.
+      const firstRetainedUser = slicedItems.find(item => item.type === 'user');
+      const retainedInstructions = firstRetainedUser
+        ? (firstRetainedUser.meta?.request?.trim() || firstRetainedUser.text || '').trim()
+        : '';
+
+      const now = Date.now();
+      const title = (options.title?.trim() || `${source.title} (fork)`).slice(0, 120);
+      const forked: Task = {
+        id: newId,
+        projectId: source.projectId,
+        ...(source.document ? { document: source.document } : {}),
+        name,
+        title,
+        titleSource: 'manual',
+        instructions: retainedInstructions,
+        permissions: source.permissions,
+        worktree: '',
+        deferred: true,
+        threadId: null,
+        turnId: null,
+        agent: source.agent || this.defaultAgentId(),
+        model: source.model,
+        effort: source.effort ?? null,
+        ...(source.serviceTier ? { serviceTier: source.serviceTier } : {}),
+        restart: { taskId: source.id, kind: 'fork', ...(forkPoint ? { forkPoint } : {}) },
+        ...(keptRuns.length > 0 ? { handoff: true } : {}),
+        status: 'preparing',
+        preparation: {},
+        createdAt: now,
+        updatedAt: now,
+        feedbackCursor: 0,
+        error: null,
+        review: null,
+      };
+      this.store.saveTask(forked);
+      for (const item of slicedItems) {
+        // Strip source-worktree-bound artifacts (pages PNGs & file diffs/changes)
+        // that do not exist in the forked task's fresh manuscript copy.
+        const { parent, pages: _pages, changes: _changes, meta, ...rest } = item;
+        const mappedParent = parent ? idMap.get(parent) : undefined;
+        const mappedMeta = remapMeta(meta);
+        const cloned: TimelineItem = {
+          ...rest,
+          id: idMap.get(item.id)!,
+          taskId: newId,
+          ...(mappedMeta ? { meta: mappedMeta } : {}),
+          ...(mappedParent ? { parent: mappedParent } : {}),
+          ...(item.status === 'inProgress' ? { status: 'interrupted' } : {}),
+        };
+        this.store.saveItem(cloned);
+      }
+      keptRuns.forEach((run, index) => {
+        // Normalize inherited runs into inert historical records so review rounds,
+        // note links, workflow audits, or uncertain states never affect the fork.
+        const {
+          workflowAudit: _wa,
+          attemptId: _aid,
+          turnId: _tid,
+          reviewRound: _rr,
+          noteRounds: _nr,
+          noteOptionsRequested: _nor,
+          noteOptions: _no,
+          noteLinksRequested: _nlr,
+          noteLinks: _nl,
+          feedbackCursor: _fc,
+          feedbackAfter: _fa,
+          feedbackBasePrompt: _fbp,
+          attachments: runAttachments,
+          meta: runMeta,
+          ...restRun
+        } = run;
+        const mappedRunFiles = runAttachments?.map(file => clonedAttachments.get(file.id)).filter((file): file is Attachment => Boolean(file));
+        const mappedRunMeta = remapMeta(runMeta);
+        const clonedRun: Run = {
+          ...restRun,
+          prompt: remapPromptPaths(restRun.prompt),
+          id: idMap.get(run.id) ?? randomUUID(),
+          taskId: newId,
+          requestKey: `fork-${newId}-${index}`,
+          ...(mappedRunFiles?.length ? { attachments: mappedRunFiles } : {}),
+          ...(mappedRunMeta ? { meta: mappedRunMeta } : {}),
+          status: run.status === 'running' || run.status === 'uncertain' ? 'interrupted' : run.status,
+          finishedAt: run.finishedAt ?? now,
+        };
+        this.store.saveRun(clonedRun);
+      });
+      return this.store.task(newId);
+    });
+    if (created.preparation) void this.prepareTask(created.id);
+    return this.store.task(created.id);
   }
   // Makes a saved task's manuscript copy: connecting to the review engine,
   // its task and worktree, and an AI review's PDF; then the queued first
@@ -1341,12 +1792,19 @@ export class Workspace extends EventEmitter {
   // feedback alone, or a build the agent broke. The chat keeps what happened;
   // the agent gets the prompt.
   // admit is a new task, saved with its first message (see createTask).
-  async enqueue(taskId: string, text: string, requestKey: string, includeFeedback = true, options: { attachments?: string[]; skill?: SkillFile; notes?: Annotation[]; groupInstructions?: GroupInstructions; reviewNotes?: NoteSummary[]; returnedNotes?: Map<string, number>; feedback?: boolean; build?: BuildFailure; merge?: TaskReconciliation; admit?: Task } = {}) {
+  async enqueue(taskId: string, text: string, requestKey: string, includeFeedback = true, options: { attachments?: string[]; browserResources?: BrowserResourceInput[]; skill?: SkillFile; notes?: Annotation[]; groupInstructions?: GroupInstructions; reviewNotes?: NoteSummary[]; returnedNotes?: Map<string, number>; feedback?: boolean; build?: BuildFailure; merge?: TaskReconciliation; admit?: Task; dispatch?: FollowUpBehavior; origin?: { activeAttempt: string | null; pauseVersion: number; behindWork?: boolean; originHold?: { status: 'failed' | 'interrupted'; holdVersion: number; failedRunId: string | null; lastAttempt: string | null; lastFinishedAt: number | null } | null } } = {}) {
+    const origin = options.origin ?? this.enqueueContext(taskId);
+    const initialActiveAttempt = origin.activeAttempt;
+    const originatedBehindWork = origin.behindWork ?? Boolean(initialActiveAttempt);
+    const originHold = origin.originHold ?? null;
+    const pauseVersion = options.admit ? (options.admit.pauseVersion || 0) : origin.pauseVersion;
+    let shouldRefresh = false;
+    const result = await this.withTaskEnqueueLock(taskId, async () => {
     if (this.switching.has(taskId)) throw new Error('Wait for this task to switch agents before sending more instructions.');
     const task = options.admit ?? this.store.task(taskId);
     this.assertAgentAllowed(this.agentOf(task));
     if (task.status === 'deleting') throw new Error('This task is being deleted.');
-    if (task.mode === 'review' && ((options.skill && options.skill.output !== 'annotations') || options.notes?.length || options.reviewNotes?.length || options.attachments?.length || options.feedback || options.build)) throw new Error('AI review accepts review instructions only. Start an editing task to send notes, skills or attachments.');
+    if (task.mode === 'review' && ((options.skill && options.skill.output !== 'annotations') || options.notes?.length || options.reviewNotes?.length || options.attachments?.length || options.browserResources?.length || options.feedback || options.build)) throw new Error('AI review accepts review instructions only. Start an editing task to send notes, skills, attachments, or browser resources.');
     if (task.mode !== 'review' && options.skill?.output === 'annotations') throw new Error('Start a new task to run the AI review skill on the current PDF.');
     const existing = this.store.runByKey(requestKey);
     if (existing) { if (existing.taskId !== taskId) throw new Error('This request ID is already in use by another task.'); return existing; }
@@ -1357,40 +1815,55 @@ export class Workspace extends EventEmitter {
     if (task.delivery?.pending) throw new Error('Retry the pending delivery before sending more instructions.');
     if (this.committing.has(task.projectId)) throw new Error('Wait for the current Git operation before sending more instructions.');
     const files = this.attachments.resolve(task.projectId, options.attachments || [], taskId);
-    const pauseVersion = task.pauseVersion || 0;
-    if (this.store.runs().some(r => r.taskId === taskId && r.status === 'queued')) throw new Error('This task already has queued instructions. Wait or pause it first.');
+    const resolvedBrowser = this.resolveBrowserResources(task.projectId, options.browserResources, taskId, new Set(files.map(file => file.id)));
+    const runAttachments = [...files, ...resolvedBrowser.images];
     const instructions = options.notes?.length ? notesInstructions(options.notes, text, options.groupInstructions) : options.reviewNotes?.length ? reviewNotesInstructions(options.reviewNotes, text) : text.trim();
-    let prompt = options.merge ? reconciliationPrompt(options.merge) : options.build ? buildFixPrompt(options.build) : options.feedback ? reviewInstructions : options.skill ? skillPrompt(options.skill, instructions) : instructions, cursor = task.feedbackCursor;
+    let prompt = options.merge ? reconciliationPrompt(options.merge) : options.build ? buildFixPrompt(options.build) : options.feedback ? reviewInstructions : options.skill ? skillPrompt(options.skill, instructions) : instructions;
+    const feedbackAfterCursor = Math.max(
+      task.feedbackCursor,
+      ...this.store.runs().filter(r => r.taskId === taskId && ['queued', 'running', 'uncertain'].includes(r.status)).map(r => r.feedbackCursor || 0),
+    );
+    let cursor = feedbackAfterCursor;
+    let capturedFeedbackCursor: number | undefined;
+    let feedbackBlock = '';
     let summary: FeedbackSummary | undefined;
     if (task.mode === 'review') includeFeedback = false;
     if (includeFeedback) {
       const client = await this.connectReview(this.store.project(task.projectId).path);
-      const feedback = await client.get(`${taskRoute(task.name)}/feedback?after=${task.feedbackCursor}`);
+      const feedback = await client.get(`${taskRoute(task.name)}/feedback?after=${cursor}`);
       cursor = feedback.cursor; summary = summarizeFeedback(feedback);
       if (options.feedback && !summary) throw new Error('There is no new review feedback to send.');
-      if (feedback.feedback?.length || feedback.build_error) prompt += '\n\nPapilot review feedback (bound to the specified review round and source changes):\n' + JSON.stringify(feedback, null, 2);
+      if (feedback.feedback?.length || feedback.build_error) {
+        capturedFeedbackCursor = cursor;
+        feedbackBlock = '\n\nPapilot review feedback (bound to the specified review round and source changes):\n' + JSON.stringify(feedback, null, 2);
+      }
       if (task.error) prompt += '\n\nLatest task/review error:\n' + task.error + '\nThe latest accepted manuscript is at ' + this.store.project(task.projectId).path + '. You may read it to understand accepted changes, but must only edit your isolated task worktree. Prepare a revised proposal for another review; never write to or accept changes in the manuscript checkout.';
     }
     if (files.length) prompt = (prompt || 'The user attached reference material without an instruction. Briefly identify the material and ask what they would like to do with it. Do not change the manuscript yet.') + this.attachments.prompt(files);
+    if (resolvedBrowser.resources.length) prompt = (prompt || 'The user shared browser resources without an instruction. Briefly identify what was captured and ask how they would like to use it in the manuscript. Do not change the manuscript yet.') + formatBrowserResourcesPrompt(resolvedBrowser.resources, file => this.attachments.path(file));
     // Ensure a review started by an older Papilot has its line text.
     if (task.mode === 'review' && !options.admit) {
       await saveReviewText(task.worktree, this.store.reviewInput(taskId));
     }
-    const noteOptionsRequested = task.mode !== 'review' && this.agentOf(task) !== 'collaboration' && !isManualAgent(this.agentOf(task)) && Boolean(options.notes?.length || options.reviewNotes?.length) && this.store.preference<boolean>('note-alternatives') === true;
+    const hasNotes = Boolean(options.notes?.length || options.reviewNotes?.length);
+    const noteLinksRequested = task.mode !== 'review' && hasNotes;
+    const noteOptionsRequested = noteLinksRequested && this.agentOf(task) !== 'collaboration' && !isManualAgent(this.agentOf(task)) && this.store.preference<boolean>('note-alternatives') === true;
     if (noteOptionsRequested) prompt += '\n\n' + preparedNoteOptionsInstructions(this.store.preference('note-alternative-range'));
-    const run: Run = { id: randomUUID(), taskId, requestKey, prompt, ...(task.mode === 'review' ? { reviewRequestOnly: true } : {}), ...(noteOptionsRequested ? { noteOptionsRequested } : {}), ...(files.length ? { attachments: files } : {}), feedbackCursor: cursor, status: 'queued', createdAt: Date.now(), finishedAt: null, reviewRound: 0 };
+    const feedbackBasePrompt = capturedFeedbackCursor !== undefined ? prompt : undefined;
+    if (feedbackBlock) prompt += feedbackBlock;
+    const run: Run = { id: randomUUID(), taskId, requestKey, prompt, ...(task.mode === 'review' ? { reviewRequestOnly: true } : {}), ...(noteLinksRequested ? { noteLinksRequested } : {}), ...(noteOptionsRequested ? { noteOptionsRequested } : {}), ...(runAttachments.length ? { attachments: runAttachments } : {}), ...(capturedFeedbackCursor !== undefined ? { feedbackCursor: capturedFeedbackCursor, feedbackAfter: feedbackAfterCursor, feedbackBasePrompt } : {}), status: 'queued', createdAt: Date.now(), finishedAt: null, reviewRound: 0 };
     const meta: MessageMeta = { ...(options.skill ? { skill: { id: options.skill.id, name: options.skill.name, ...(options.skill.icon ? { icon: options.skill.icon } : {}) } } : {}), ...(options.notes?.length ? { notes: summarizeNotes(options.notes) } : options.reviewNotes?.length ? { notes: options.reviewNotes } : {}), ...(summary ? { feedback: summary } : {}), ...(options.feedback ? { sendsFeedback: true } : {}), ...(options.build ? { build: options.build } : {}) };
     if (options.groupInstructions && Object.keys(options.groupInstructions).length) meta.groupInstructions = options.groupInstructions;
     if (meta.notes && text.trim()) meta.request = text.trim();
-    const saved = this.store.transaction(() => {
+    const displayText = options.feedback || options.build ? '' : text.trim();
+    const { saved, steerTarget } = this.store.transaction(() => {
       // Feedback loading yields to other requests. Recheck identity, queue, and
       // task status together before committing; none of the earlier reads own a lock.
       const duplicate = this.store.runByKey(requestKey);
       if (duplicate) {
         if (duplicate.taskId !== taskId) throw new Error('This request ID is already in use by another task.');
-        return duplicate;
+        return { saved: duplicate, steerTarget: null as { targetAttempt: string; steerRunId: string } | null };
       }
-      if (this.store.runs().some(r => r.taskId === taskId && r.status === 'queued')) throw new Error('This task already has queued instructions. Wait or pause it first.');
       const current = options.admit ? this.store.saveTask(options.admit) : this.store.task(taskId);
       if (this.switching.has(taskId)) throw new Error('Wait for this task to switch agents before sending more instructions.');
       if (this.committing.has(current.projectId) || current.delivery?.pending) throw new Error('Wait for the current delivery before sending more instructions.');
@@ -1398,30 +1871,103 @@ export class Workspace extends EventEmitter {
       if ((current.pauseVersion || 0) !== pauseVersion) throw new Error('The task was paused before these instructions were queued. Your draft has been kept.');
       if (current.status === 'uncertain') throw new Error('Check the task status before sending more instructions.');
       if (current.manualTurn?.status === 'awaiting_reply') throw new Error('Paste ChatGPT Pro’s reply or pause the task before sending new instructions.');
+      if (runAttachments.length) {
+        this.attachments.claim(task.projectId, runAttachments.map(file => file.id), taskId);
+      }
       if (files.length) {
-        this.attachments.claim(task.projectId, files.map(file => file.id), taskId);
         meta.attachments = files;
+      }
+      if (resolvedBrowser.resources.length) {
+        meta.browserResources = resolvedBrowser.resources;
       }
       for (const note of options.reviewNotes || []) {
         const generation = note.id && options.returnedNotes?.get(note.id);
         if (typeof generation !== 'number') continue;
         const copy = this.store.findAnnotation(current.projectId, note.id!);
-        if (!copy || copy.createdAt !== generation || copy.taskId || copy.deletedAt !== undefined)
+        if (!copy || copy.createdAt !== generation || copy.taskId || copy.deletedAt !== undefined || copy.resolution)
           throw new Error('A selected PDF note is no longer available. Refresh the manuscript and try again.');
         this.store.saveAnnotation({ ...copy, taskId, comment: note.comment });
       }
-      this.store.saveRun(run);
+      const existingQueued = sortQueuedRuns(this.store.queuedRunsForTask(taskId));
+      const isCurrentlyHeld = current.status === 'failed' || current.status === 'interrupted';
+      let sameOriginHold = false;
+      if (
+        isCurrentlyHeld
+        && !originatedBehindWork
+        && originHold
+        && current.status === originHold.status
+        && (current.holdVersion || 0) === originHold.holdVersion
+        && (current.failedRunId ?? null) === originHold.failedRunId
+      ) {
+        const latestSettled = this.latestSettledRunSignature(taskId);
+        sameOriginHold = latestSettled.attempt === originHold.lastAttempt && latestSettled.finishedAt === originHold.lastFinishedAt;
+      }
+      const heldByFailureOrInterrupt = isCurrentlyHeld && !sameOriginHold;
+      const isBehindActive = !options.admit && !options.build && !options.merge && (BUSY.has(current.status) || this.active.has(taskId) || existingQueued.length > 0 || heldByFailureOrInterrupt);
+      const wantsSteer = options.dispatch === 'steer' && isBehindActive;
+      if (wantsSteer) {
+        meta.intent = 'steer';
+      }
+      const pinnedQueued = existingQueued.filter(r => !r.queuedOnly);
+      const followUpQueued = existingQueued.filter(r => r.queuedOnly);
+      let queueOrder = run.createdAt;
+      if (existingQueued.length) {
+        if (wantsSteer) {
+          if (pinnedQueued.length) {
+            const base = Math.min(...existingQueued.map(r => r.queueOrder ?? r.createdAt));
+            pinnedQueued.forEach((entry, index) => {
+              const nextOrder = base + index;
+              if (entry.queueOrder !== nextOrder) this.store.saveRun({ ...entry, queueOrder: nextOrder });
+            });
+            queueOrder = base + pinnedQueued.length;
+            followUpQueued.forEach((entry, index) => {
+              const nextOrder = queueOrder + 1 + index;
+              if (entry.queueOrder !== nextOrder) this.store.saveRun({ ...entry, queueOrder: nextOrder });
+            });
+          } else {
+            const minOrder = Math.min(...followUpQueued.map(r => r.queueOrder ?? r.createdAt));
+            queueOrder = minOrder - 1;
+          }
+        } else {
+          const maxOrder = Math.max(...existingQueued.map(r => r.queueOrder ?? r.createdAt));
+          queueOrder = Math.max(run.createdAt, maxOrder + 1);
+        }
+      }
+      const hasMeta = Object.keys(meta).length > 0;
+      const queuedRun: Run = {
+        ...run,
+        queueOrder,
+        displayText,
+        ...(hasMeta ? { meta } : {}),
+        ...(isBehindActive ? { queuedOnly: true } : {}),
+      };
+      this.store.saveRun(queuedRun);
       for (const note of options.notes || []) {
         // Claims are saved with the message, so two tasks never send one note.
         const saved = this.store.annotation(note.projectId, note.id);
         if ((saved.taskId && saved.taskId !== taskId) || saved.deletedAt !== undefined) throw new Error('A selected PDF note is no longer available. Refresh the manuscript and try again.');
+        if (saved.resolution) throw new Error('Unresolve a resolved PDF note before sending it to a task.');
         this.store.saveAnnotation({ ...note, taskId });
       }
-      if (!BUSY.has(current.status)) this.store.updateTask(taskId, { status: 'queued', error: null, failedRunId: null });
+      if (!BUSY.has(current.status) && !heldByFailureOrInterrupt) this.store.updateTask(taskId, { status: 'queued', error: null, failedRunId: null });
       // Writing to an archived task brings it back to the task list.
       if (current.archivedAt && !options.build) this.store.updateTask(taskId, { archivedAt: null });
-      this.store.saveItem({ id: run.id, taskId, type: 'user', text: options.feedback || options.build ? '' : text.trim(), createdAt: run.createdAt, ...(Object.keys(meta).length ? { meta } : {}) });
       const projectName = this.projectName(current.projectId);
+      if (!isBehindActive) {
+        this.store.saveItem({ id: queuedRun.id, taskId, type: 'user', text: displayText, createdAt: queuedRun.createdAt, ...(hasMeta ? { meta } : {}) });
+        if (meta.notes?.length) {
+          this.store.recordActivity({
+            key: `notes-sent:${queuedRun.id}`,
+            at: queuedRun.createdAt,
+            kind: 'annotations_sent',
+            projectId: current.projectId,
+            taskId: current.id,
+            agent: this.agentOf(current),
+            model: current.model,
+            data: { count: meta.notes.length, ...(projectName ? { projectName } : {}) },
+          });
+        }
+      }
       if (options.admit) {
         this.store.recordActivity({
           key: `task:${current.id}`,
@@ -1434,23 +1980,49 @@ export class Workspace extends EventEmitter {
           data: { mode: current.mode === 'review' ? 'review' : 'edit', title: current.title, ...(projectName ? { projectName } : {}) },
         });
       }
-      if (meta.notes?.length) {
-        this.store.recordActivity({
-          key: `notes-sent:${run.id}`,
-          at: run.createdAt,
-          kind: 'annotations_sent',
-          projectId: current.projectId,
-          taskId: current.id,
-          agent: this.agentOf(current),
-          model: current.model,
-          data: { count: meta.notes.length, ...(projectName ? { projectName } : {}) },
-        });
-      }
-      return run;
+      const currentActive = this.active.get(taskId);
+      const nextSteerTarget = wantsSteer && currentActive && initialActiveAttempt && runAttempt(currentActive) === initialActiveAttempt
+        ? { targetAttempt: initialActiveAttempt, steerRunId: queuedRun.id }
+        : null;
+      return { saved: queuedRun, steerTarget: nextSteerTarget };
     });
-    this.schedule();
-    if (includeFeedback) void this.refresh(taskId);
+    if (steerTarget) {
+      await this.steerActiveTurn(taskId, steerTarget.targetAttempt, steerTarget.steerRunId);
+    } else {
+      this.schedule();
+    }
+    shouldRefresh = includeFeedback;
     return saved;
+    });
+    if (shouldRefresh) void this.refresh(taskId);
+    return result;
+  }
+  private commitQueuedRunItem(task: Task, run: Run) {
+    if (!run.queuedOnly) return;
+    if (this.store.item(task.id, run.id)) return;
+    const meta = run.meta;
+    const createdAt = Date.now();
+    this.store.saveItem({
+      id: run.id,
+      taskId: task.id,
+      type: 'user',
+      text: meta?.sendsFeedback || meta?.build ? '' : (run.displayText ?? ''),
+      createdAt,
+      ...(meta && Object.keys(meta).length ? { meta } : {}),
+    });
+    if (meta?.notes?.length) {
+      const projectName = this.projectName(task.projectId);
+      this.store.recordActivity({
+        key: `notes-sent:${run.id}`,
+        at: createdAt,
+        kind: 'annotations_sent',
+        projectId: task.projectId,
+        taskId: task.id,
+        agent: this.agentOf(task),
+        model: task.model,
+        data: { count: meta.notes.length, ...(projectName ? { projectName } : {}) },
+      });
+    }
   }
   private schedule() {
     if (this.queued || this.closing) return;
@@ -1459,10 +2031,32 @@ export class Workspace extends EventEmitter {
   }
   private async drain() {
     if (this.closing) return;
-    for (const run of this.store.runs().filter(r => r.status === 'queued')) {
-      const task = this.store.task(run.taskId), handover = this.mergeHandover(task, run), agent = handover?.agent ?? this.agentOf(task);
+    const queuedByTask = new Map<string, Run[]>();
+    for (const run of this.store.queuedRuns()) {
+      const list = queuedByTask.get(run.taskId);
+      if (list) list.push(run); else queuedByTask.set(run.taskId, [run]);
+    }
+    for (const [taskId, taskRuns] of queuedByTask) {
+      const run = sortQueuedRuns(taskRuns)[0];
+      if (!run) continue;
+      const task = this.store.task(taskId), handover = this.mergeHandover(task, run), agent = handover?.agent ?? this.agentOf(task);
       if (!this.agents[agent].ready || !this.runtimes[agent].authenticated) { if (this.agentOff(agent)) this.wake(agent); continue; }
-      if (this.switching.has(run.taskId) || this.active.has(run.taskId) || this.reviewWrites.has(run.taskId) || this.publishing.has(run.taskId) || this.store.task(run.taskId).delivery?.pending || BUSY.has(this.store.task(run.taskId).status) || this.store.task(run.taskId).preparation) continue;
+      const currentTask = this.store.task(taskId);
+      if (
+        this.switching.has(taskId)
+        || this.pausing.has(taskId)
+        || this.active.has(taskId)
+        || this.reviewWrites.has(taskId)
+        || this.publishing.has(taskId)
+        || currentTask.delivery?.pending
+        || Boolean(currentTask.pendingReview)
+        || Boolean(currentTask.pendingBuild)
+        || currentTask.manualTurn?.status === 'awaiting_reply'
+        || BUSY.has(currentTask.status)
+        || currentTask.status === 'failed'
+        || currentTask.status === 'interrupted'
+        || currentTask.preparation
+      ) continue;
       if (handover) {
         // The merge waits for the chosen agent; one that cannot take the task
         // fails the run, as the task's own agent failing would, never another.
@@ -1470,23 +2064,28 @@ export class Workspace extends EventEmitter {
         void this.switchTaskAgent(task.id, { agent: handover.agent, model: handover.model, effort: handover.effort, serviceTier: handover.serviceTier })
           .then(() => { this.store.updateTask(task.id, { mergeReturn: back }); }, () => {
             const failed = { ...run, startedAt: Date.now() };
-            this.active.set(run.taskId, failed);
+            this.active.set(taskId, failed);
             this.failRun(failed, new Error('The selected conflict-resolution agent is unavailable. Connect it in Settings → Agents or choose another in Settings → Git.'));
           });
         continue;
       }
       if (isManualAgent(agent)) {
-        try {
-          this.startManualTurn(run);
-        } catch (e) {
-          const failed = { ...run, startedAt: Date.now() };
-          this.active.set(run.taskId, failed);
-          this.failRun(failed, e);
-        }
+        const claimed = this.store.transaction(() => {
+          const freshRun = this.store.findRun(run.id);
+          if (!freshRun || freshRun.taskId !== taskId || freshRun.status !== 'queued') return null;
+          const maxStartedAt = this.store.runs().filter(r => r.taskId === taskId).reduce((max, r) => Math.max(max, r.startedAt ?? 0), 0);
+          const started: Run = { ...freshRun, status: 'running', manualPreparing: true, startedAt: Math.max(Date.now(), maxStartedAt + 1) };
+          this.store.saveRun(started);
+          return started;
+        });
+        if (!claimed) continue;
+        this.active.set(taskId, claimed);
+        void this.startManualTurn(claimed).catch(e => this.failRun(claimed, e));
         continue;
       }
-      const started = { ...run, startedAt: Date.now() };
-      this.active.set(run.taskId, started);
+      const maxStartedAt = this.store.runs().filter(r => r.taskId === taskId).reduce((max, r) => Math.max(max, r.startedAt ?? 0), 0);
+      const started: Run = { ...run, status: 'running', startedAt: Math.max(Date.now(), maxStartedAt + 1) };
+      this.active.set(taskId, started);
       void this.startRun(started).catch(e => this.failRun(started, e));
     }
   }
@@ -1532,24 +2131,104 @@ export class Workspace extends EventEmitter {
     }
   }
   private manualSyncing = new Map<string, { runId: string; remote?: string; promise: Promise<{ runId: string; prompt: string; executor: { agent: AgentId; name: string; model: string | null; effort: string | null } | null; github: import('../shared.ts').ManualGithubContext }> }>();
-  private startManualTurn(run: Run) {
+  private async reconcileRunFeedback(task: Task, run: Run): Promise<Run | null> {
+    if (task.mode === 'review' || run.feedbackCursor === undefined || run.feedbackBasePrompt === undefined) return run;
+    const latestTask = this.store.task(task.id);
+    if (latestTask.feedbackCursor === (run.feedbackAfter ?? 0)) return run;
+    const client = await this.connectReview(this.store.project(task.projectId).path);
+    const fresh = await client.get(`${taskRoute(task.name)}/feedback?after=${latestTask.feedbackCursor}`);
+    if (this.closing || runAttempt(this.active.get(task.id)) !== runAttempt(run)) return null;
+    const base = run.feedbackBasePrompt;
+    const freshSummary = summarizeFeedback(fresh);
+    // If a feedback-only queued run's feedback was already delivered by an earlier turn, retire it cleanly without starting an empty turn.
+    if (!(fresh.feedback?.length || fresh.build_error) && run.meta?.sendsFeedback && !(run.displayText?.trim()) && !run.meta?.skill && !run.attachments?.length && !run.meta?.notes?.length) {
+      this.active.delete(task.id);
+      this.clearPendingSteer(task.id);
+      this.steeredInterrupt.delete(task.id);
+      this.store.transaction(() => {
+        if (run.queuedOnly) {
+          this.store.deleteRun(run.id);
+          this.store.deleteItem(task.id, run.id);
+        } else {
+          this.store.saveRun({ ...run, status: 'completed', finishedAt: Date.now() });
+        }
+        this.store.clearActivity(`turn:${runAttempt(run)}`);
+        const cur = this.store.task(task.id);
+        const hasMore = this.store.queuedRunsForTask(task.id).length > 0;
+        if (!hasMore && (cur.status === 'queued' || cur.status === 'running')) {
+          this.store.updateTask(task.id, { status: cur.review ? 'reviewing' : 'idle', turnId: null, pendingRunId: null });
+        } else if (hasMore && cur.status === 'running') {
+          this.store.updateTask(task.id, { status: 'queued', turnId: null, pendingRunId: null });
+        }
+      });
+      this.schedule();
+      return null;
+    }
+    let updated: Run;
+    if (fresh.feedback?.length || fresh.build_error) {
+      const rebuilt = base + '\n\nPapilot review feedback (bound to the specified review round and source changes):\n' + JSON.stringify(fresh, null, 2);
+      const nextMeta = freshSummary ? { ...(run.meta || {}), feedback: freshSummary } : run.meta;
+      updated = { ...run, prompt: rebuilt, feedbackAfter: latestTask.feedbackCursor, feedbackCursor: fresh.cursor, ...(nextMeta ? { meta: nextMeta } : {}) };
+    } else {
+      const { feedback: _f, ...restMeta } = run.meta || {};
+      updated = { ...run, prompt: base, feedbackAfter: undefined, feedbackCursor: undefined, meta: Object.keys(restMeta).length ? restMeta : undefined };
+    }
+    this.active.set(task.id, updated);
+    this.store.saveRun(updated);
+    const userItem = this.store.item(task.id, updated.id);
+    if (userItem) {
+      this.store.saveItem({ ...userItem, ...(updated.meta ? { meta: updated.meta } : { meta: undefined }) });
+    }
+    return updated;
+  }
+  private async startManualTurn(run: Run) {
     const task = this.store.task(run.taskId);
     if (task.titleSource === 'prompt' && !task.titleGeneration) {
       try { this.requestTaskTitle(task.id); } catch { /* Naming remains optional when no local helper is ready. */ }
     }
-    const started: Run = { ...run, status: 'running', startedAt: Date.now() };
-    this.store.transaction(() => {
-      this.store.saveRun(started);
+    let reconciled: Run | null;
+    try {
+      reconciled = await this.reconcileRunFeedback(task, run);
+    } catch (error) {
+      // Preserve undelivered manual queued work on reconciliation failure so attachments/text/feedback are never lost.
+      if (runAttempt(this.active.get(task.id)) !== runAttempt(run)) return;
+      this.active.delete(task.id);
+      this.clearPendingSteer(task.id);
+      this.steeredInterrupt.delete(task.id);
+      this.store.transaction(() => {
+        const persisted = this.store.findRun(run.id);
+        if (persisted && persisted.status === 'running') {
+          const { startedAt: _, manualPreparing: _mp, ...restored } = persisted;
+          this.store.saveRun({ ...restored, status: 'queued' });
+        }
+        this.store.updateTask(task.id, { status: 'failed', failedRunId: null, turnId: null, pendingRunId: null, error: errorText(error) });
+      });
+      return;
+    }
+    if (!reconciled || this.closing || runAttempt(this.active.get(task.id)) !== runAttempt(run)) return;
+    // Delivery happens as the manual turn enters awaiting_reply; clear reconciliation and pending steer markers
+    // so submitManualReply()'s executor prompt is never overwritten or interrupted by a pre-reply steer.
+    const { feedbackBasePrompt: _fbp, feedbackAfter: _fa, manualPreparing: _mp, ...delivered } = reconciled;
+    this.active.delete(task.id);
+    this.clearPendingSteer(task.id);
+    this.steeredInterrupt.delete(task.id);
+    const committed = this.store.transaction(() => {
+      const persisted = this.store.findRun(delivered.id);
+      if (!persisted || persisted.taskId !== task.id || persisted.status !== 'running') return false;
+      const latest = this.store.task(task.id);
+      this.store.saveRun(delivered);
+      this.commitQueuedRunItem(latest, delivered);
       this.store.savePreference(`manual-prompt:${task.id}`, undefined);
       this.store.updateTask(task.id, {
         status: 'waiting_input',
         turnId: null,
         error: null,
-        ...(started.feedbackCursor !== undefined ? { feedbackCursor: Math.max(task.feedbackCursor, started.feedbackCursor) } : {}),
-        manualTurn: { runId: started.id, status: 'awaiting_reply' },
+        ...(delivered.feedbackCursor !== undefined ? { feedbackCursor: Math.max(latest.feedbackCursor, delivered.feedbackCursor) } : {}),
+        manualTurn: { runId: delivered.id, status: 'awaiting_reply' },
       });
+      return true;
     });
-    if (this.chatgptProAutoSyncGithub && !this.committing.has(task.projectId)) {
+    if (committed && this.chatgptProAutoSyncGithub && !this.committing.has(task.projectId)) {
       void this.syncManualGithub(task.id).catch(() => {});
     }
   }
@@ -1668,12 +2347,13 @@ export class Workspace extends EventEmitter {
     const switchedExecutor = Boolean(task.manualExecutor && task.manualExecutor.agent !== exec.agent);
     if (switchedExecutor) {
       if (task.threadId) {
-        this.loaded.delete(task.threadId);
+        this.retireThread(task.threadId);
         void this.agents[task.manualExecutor!.agent].closeThread?.(task.threadId).catch(() => {});
       }
       if (task.worktree) void this.agents[task.manualExecutor!.agent].closeWorktree?.(task.worktree).catch(() => {});
     }
-    const updatedRun: Run = { ...run, prompt: buildExecutorPrompt(run.prompt, trimmed), model: exec.model };
+    const { feedbackBasePrompt: _fbp, feedbackAfter: _fa, ...cleanRun } = run;
+    const updatedRun: Run = { ...cleanRun, attemptId: randomUUID(), prompt: buildExecutorPrompt(run.prompt, trimmed), model: exec.model };
     this.store.transaction(() => {
       this.store.saveItem({
         id: replyItemId,
@@ -1760,42 +2440,63 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
     const agent = this.agents[runAgent], name = AGENT_NAMES[runAgent];
     const projectName = this.projectName(task.projectId);
     this.earlyCompletions.delete(task.id); this.earlyRequests.delete(task.id);
-    this.store.saveRun({ ...run, status: 'running' });
+    run = { ...run, status: 'running' };
+    this.active.set(task.id, run);
     const isCollabV2 = this.agentOf(task) === 'collaboration' && this.agents.collaboration instanceof CollaborationRuntime;
     const isLegacyCollab = this.agentOf(task) === 'collaboration' && !isCollabV2;
-    this.store.recordActivity({
-      key: `turn:${runAttempt(run)}`,
-      at: run.startedAt ?? Date.now(),
-      kind: 'agent_turn',
-      projectId: task.projectId,
-      taskId: task.id,
-      agent: runAgent,
-      model: isCollabV2 ? null : activeModel,
-      data: { role: task.mode === 'review' ? 'review' : 'edit', status: 'running', ...(projectName ? { projectName } : {}) },
-    }, true);
-    this.store.updateTask(task.id, { status: 'running', turnId: null, error: null, failedRunId: null });
+    this.store.transaction(() => {
+      this.store.saveRun(run);
+      this.commitQueuedRunItem(task, run);
+      this.store.recordActivity({
+        key: `turn:${runAttempt(run)}`,
+        at: run.startedAt ?? Date.now(),
+        kind: 'agent_turn',
+        projectId: task.projectId,
+        taskId: task.id,
+        agent: runAgent,
+        model: isCollabV2 ? null : activeModel,
+        data: { role: task.mode === 'review' ? 'review' : 'edit', status: 'running', ...(projectName ? { projectName } : {}) },
+      }, true);
+      this.store.updateTask(task.id, { status: 'running', turnId: null, error: null, failedRunId: null });
+    });
     const reviewer = await this.approvalReviewer(task);
     const agentOptions = agent.permissionOptions?.() || [];
-    const effectivePermissions = task.permissions && (!agentOptions.length || agentOptions.some(option => option.value === task.permissions))
-      ? task.permissions
-      : this.defaultPermissionsFor(runAgent);
+    let effectivePermissions: TaskPermissions;
+    if (task.mode === 'review') {
+      effectivePermissions = 'workspace';
+    } else if (task.permissions) {
+      if (agentOptions.length && !agentOptions.some(option => option.value === task.permissions)) {
+        throw new Error('This agent does not support the selected permissions.');
+      }
+      effectivePermissions = task.permissions;
+    } else {
+      effectivePermissions = this.defaultPermissionsFor(runAgent);
+    }
+    const codex = usesCodex(runAgent);
+    let resetReviewer = codex && task.threadId && effectivePermissions !== 'auto' && this.isCodexAutoThread(task.threadId) && !reviewer.approvalsReviewer
+      ? { approvalsReviewer: 'user' as const }
+      : {};
+    let effectiveReviewer = { ...resetReviewer, ...reviewer };
     const permissions = task.mode !== 'review' ? await agent.taskPermissionConfig?.(effectivePermissions, task.worktree) : undefined;
     if (runAttempt(this.active.get(task.id)) !== runAttempt(run)) return;
+    // Record auto_review before sending any thread/resume or turn/start so an
+    // interrupted start, reconnect, or restart still resets back to 'user'.
+    if (codex && task.threadId && effectivePermissions === 'auto') this.setCodexAutoThread(task.threadId, true);
     // A new thread hears the author's memory in its instructions. Resumed
     // threads keep their first instructions under most agents, so a change
     // since then reaches them at the start of the next turn instead.
     const memory = this.memoryPrompt(task);
     if (!task.threadId || !this.loaded.has(task.threadId)) {
       // Codex threads get the view_pdf tool when they start, and keep it when resumed.
-      const scope = task.mode === 'review' ? [] : await this.reviewScope(task), codex = usesCodex(runAgent) || isLegacyCollab;
+      const scope = task.mode === 'review' ? [] : await this.reviewScope(task), usesCodexTools = codex || isLegacyCollab;
       const freshThread = !task.threadId;
       // A Markdown document has no PDF to look at.
-      let viewPdf = task.mode !== 'review' && codex && documentFormat(this.paperRoot(task), task.document) !== 'markdown' && (task.threadId ? Boolean(task.viewPdf) : !this.noViewPdf);
+      let viewPdf = task.mode !== 'review' && usesCodexTools && documentFormat(this.paperRoot(task), task.document) !== 'markdown' && (task.threadId ? Boolean(task.viewPdf) : !this.noViewPdf);
       // Agents that start MCP servers get Papilot's tools natively; the
       // others use the JSON client named in each turn's instructions.
-      const mcp = this.paperTools && task.mode !== 'review' && !codex && runAgent !== 'papilot' && !isCollabV2 ? { command: process.execPath, args: [path.join(ROOT, 'bin/papilot-mcp.mjs'), this.toolBridge.file(task.id)] } : undefined;
+      const mcp = this.paperTools && task.mode !== 'review' && !usesCodexTools && runAgent !== 'papilot' && !isCollabV2 ? { command: process.execPath, args: [path.join(ROOT, 'bin/papilot-mcp.mjs'), this.toolBridge.file(task.id)] } : undefined;
       const effectiveModel = isCollabV2 ? (isCollaborationStrategy(task.model) ? task.model : 'balanced') : activeModel;
-      const options = (tool: boolean) => ({ cwd: task.worktree, approvalPolicy: 'on-request', sandbox: 'workspace-write', ...permissions?.thread, ...reviewer, ...(mcp ? { mcp } : {}), config: { web_search: 'live', 'sandbox_workspace_write.network_access': true }, developerInstructions: this.instructions(task, scope, tool, memory) + (isLegacyCollab ? '\n\n' + workflowInstructions(this.collaborationRoutes) : ''), ...(effectiveModel ? { model: effectiveModel } : {}) });
+      const options = (tool: boolean) => ({ cwd: task.worktree, ...(runAgent === 'papilot' ? { projectId: task.projectId } : {}), approvalPolicy: 'on-request', sandbox: 'workspace-write', ...effectiveReviewer, ...permissions?.thread, ...(mcp ? { mcp } : {}), config: { web_search: 'live', 'sandbox_workspace_write.network_access': true }, developerInstructions: this.instructions(task, scope, tool, memory) + (isLegacyCollab ? '\n\n' + workflowInstructions(this.collaborationRoutes) : ''), ...(effectiveModel ? { model: effectiveModel } : {}) });
       let result;
       if (task.threadId) result = await agent.request('thread/resume', { ...options(viewPdf), threadId: task.threadId, excludeTurns: true });
       else {
@@ -1807,7 +2508,15 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
           result = await agent.request('thread/start', options(false));
         }
       }
-      if (freshThread && codex && result?.thread?.id) this.codexUsage.seedThread(result.thread.id);
+      if (codex && result?.thread?.id) {
+        if (freshThread) this.codexUsage.seedThread(result.thread.id);
+        if (effectivePermissions === 'auto') this.setCodexAutoThread(result.thread.id, true);
+        else if (result.approvalsReviewer === 'auto_review' && !reviewer.approvalsReviewer) {
+          this.setCodexAutoThread(result.thread.id, true);
+          resetReviewer = { approvalsReviewer: 'user' as const };
+          effectiveReviewer = { ...resetReviewer, ...reviewer };
+        }
+      }
       if (runAttempt(this.active.get(task.id)) !== runAttempt(run)) return;
       // Settings can change while the agent loads. Keep this turn's snapshot,
       // and never overwrite a newer choice with the thread's resolved model.
@@ -1846,6 +2555,10 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
     const pdf = snapshot && this.resolveReviewPdf ? await this.resolveReviewPdf(task, snapshot).catch(() => undefined) : snapshot?.pdf;
     if (this.closing || runAttempt(this.active.get(task.id)) !== runAttempt(run)) return;
     const aiReview = snapshot && runAgent === 'antigravity' ? { pdf } : undefined;
+    // Reconcile undelivered queued feedback if delete/reorder/overlap changed the task cursor.
+    const reconciled = await this.reconcileRunFeedback(task, run);
+    if (!reconciled) return;
+    run = reconciled;
     const request = snapshot ? reviewPrompt(originalReviewRequest(run), { ...snapshot, pdf: aiReview ? undefined : pdf }, reviewTextPath(task.worktree)) : run.prompt;
     const message = (task.handoff ? this.handoffPrompt(task, run) : '') + request;
     const prompt = remembered + (permissionMode
@@ -1857,14 +2570,15 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
       const current = () => !this.closing && agent.ready && runAttempt(this.active.get(task.id)) === runAttempt(run) && this.connectionEpochs.get(runAgent) === epoch;
       paperInstructions = '\n\n' + paperToolInstructions;
       if (runAgent !== 'papilot') {
-        const file = await this.toolBridge.open(task.id, current, (tool, args) => this.paperTools!(this.store.task(task.id), tool, args, current));
+        const file = await this.toolBridge.open(task.id, current, (tool, args) => this.invokePaperTool(this.store.task(task.id), tool, args, current));
         // JSON quoting is for the model to see arguments, never executed as shell code here.
         paperInstructions += `\nUse native paper tools when available (the papilot MCP server's tools). Otherwise run the local JSON client: ${JSON.stringify(process.execPath)} ${JSON.stringify(path.join(ROOT, 'bin/paper-tools.mjs'))} ${JSON.stringify(file)} TOOL JSON. Use help for schemas; pass @FILE or - (stdin) to avoid shell quoting of comments. The session file is private; do not print it. It works only during this turn.`;
       }
       if (!current()) return;
     }
     if (this.paperTools && task.mode !== 'review' && runAgent === 'cursor' && effectivePermissions !== 'full') paperInstructions = '\n\nThe current Cursor sandbox blocks local network tools, so annotation operations are unavailable in this turn. Explain this limitation if asked to save annotations; never claim to have saved them.';
-    const input = [{ type: 'text', text: prompt + paperInstructions + (isLegacyCollab ? '\n\nWorkflow annotation ledger (use these IDs in delegation and audit):\n' + JSON.stringify(this.workflowNotesFor(task, run)) : '') }, ...(run.attachments || []).filter(file => file.mime.startsWith('image/')).map(file => ({ type: 'localImage', path: this.attachments.path(file) }))];
+    const linkInstructions = run.noteLinksRequested && task.mode !== 'review' && !isCollabV2 && !isLegacyCollab && !isManualAgent(runAgent) ? '\n\n' + noteLinksInstructions() : '';
+    const input = [{ type: 'text', text: prompt + linkInstructions + paperInstructions + (isLegacyCollab ? '\n\nWorkflow annotation ledger (use these IDs in delegation and audit):\n' + JSON.stringify(this.workflowNotesFor(task, run)) : '') }, ...(run.attachments || []).filter(file => file.mime.startsWith('image/')).map(file => ({ type: 'localImage', path: this.attachments.path(file) }))];
     const attachmentPaths = runAgent === 'antigravity' && run.attachments?.length ? run.attachments.map(file => this.attachments.path(file)) : undefined;
     let result: any;
     run = { ...run, model: activeModel };
@@ -1872,14 +2586,13 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
     const models = this.runtimes[runAgent].models;
     const model = activeModel ? models.find(model => model.id === activeModel) : models.find(model => model.isDefault);
     // Explicit defaults replace a previous turn's reasoning override.
-    const codex = usesCodex(runAgent);
     const effort = activeEffort || (codex ? model?.defaultEffort : undefined);
     // A catalog refresh can remove an accelerated speed from an existing task.
     // Keep the saved choice and preserve host inheritance for tasks without one.
     const serviceTier = exec ? undefined : effectiveServiceTier(model, task.serviceTier);
     // Apply the native policy (including configured roots and tmp exclusions)
     // and the current worktree reviewer even on already-loaded threads.
-    try { result = await agent.request('turn/start', { threadId: task.threadId, input, cwd: task.worktree, ...permissions?.turn, ...reviewer, clientUserMessageId: runAttempt(run), ...(activeModel ? { model: activeModel } : {}), ...(effort ? { effort } : {}), ...(codex && serviceTier ? { serviceTier } : {}), ...(aiReview ? { aiReview } : {}), ...(attachmentPaths ? { attachmentPaths } : {}) }); }
+    try { result = await agent.request('turn/start', { threadId: task.threadId, input, cwd: task.worktree, ...effectiveReviewer, ...permissions?.turn, clientUserMessageId: runAttempt(run), ...(activeModel ? { model: activeModel } : {}), ...(effort ? { effort } : {}), ...(codex && serviceTier ? { serviceTier } : {}), ...(aiReview ? { aiReview } : {}), ...(attachmentPaths ? { attachmentPaths } : {}) }); }
     catch (error) {
       if (runAttempt(this.active.get(task.id)) !== runAttempt(run)) return;
       if (error instanceof RpcResponseError) throw error;
@@ -1887,21 +2600,32 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
       this.store.updateTask(task.id, { status: 'uncertain', error: `${name} did not confirm whether this turn started. Select Check status before continuing. ` + errorText(error) });
       return;
     }
+    if (codex && task.threadId && effectivePermissions !== 'auto') {
+      this.setCodexAutoThread(task.threadId, false);
+    }
     if (runAttempt(this.active.get(task.id)) !== runAttempt(run)) return;
     // A cancelled queued message has not delivered its comments. Advance only
     // after Codex acknowledges starting the turn that contains that feedback.
     if (run.feedbackCursor !== undefined) this.store.updateTask(task.id, { feedbackCursor: Math.max(this.store.task(task.id).feedbackCursor, run.feedbackCursor) });
+    // Feedback has now been delivered; clear reconciliation markers so retries preserve the exact prompt.
+    const { feedbackBasePrompt: _fbp, feedbackAfter: _fa, ...confirmedRun } = run;
+    run = { ...confirmedRun, turnId: result.turn.id };
+    this.active.set(task.id, run);
+    this.store.saveRun(run);
     this.store.updateTask(task.id, { turnId: result.turn.id, pendingRunId: null, memoryDigest: memoryDigest(memory) });
     const requests = this.earlyRequests.get(task.id) || [];
     const completion = this.earlyCompletions.get(task.id)?.get(result.turn.id);
     this.earlyRequests.delete(task.id); this.earlyCompletions.delete(task.id);
     for (const request of requests) this.serverRequest(request, runAgent);
     if (completion) await this.notification(completion, runAgent);
+    else this.flushPendingSteer(task.id, runAgent, task.threadId, result.turn.id, run.attemptId || run.id);
   }
   private failRun(run: Run, error: unknown) {
     const active = this.active.get(run.taskId);
     if (runAttempt(active) !== runAttempt(run)) return;
     this.stopWorkflow(run.taskId);
+    this.clearPendingSteer(run.taskId);
+    this.steeredInterrupt.delete(run.taskId);
     this.active.delete(run.taskId);
     this.earlyCompletions.delete(run.taskId); this.earlyRequests.delete(run.taskId);
     this.store.settleSteps(run.taskId);
@@ -1951,8 +2675,9 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
     else {
       if (type === 'assistant') {
         const raw = (item.rawText ?? item.text) + (params.delta || '');
-        item.text = noteOptionsSummary(raw, true);
-        if (raw !== item.text || this.active.get(task.id)?.noteOptionsRequested) item.rawText = raw;
+        const activeRun = this.active.get(task.id);
+        item.text = assistantSummary(raw, true, { noteLinks: Boolean(activeRun?.noteLinksRequested) });
+        if (raw !== item.text || activeRun?.noteOptionsRequested || activeRun?.noteLinksRequested) item.rawText = raw;
         else delete item.rawText;
       } else item.text += params.delta || '';
       // Explicit state distinguishes live replies (including interrupted ones)
@@ -1976,8 +2701,9 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
     if (item.type === 'agentMessage') entry.type = task.mode === 'review' && !worker ? 'reviewOutput' : 'assistant';
     if (item.type === 'agentMessage') {
       const raw = item.text || previous?.rawText || previous?.text || '';
-      entry.text = noteOptionsSummary(raw, !completed);
-      if ((!worker && this.active.get(task.id)?.noteOptionsRequested) || (!completed && raw !== entry.text)) entry.rawText = raw;
+      const activeRun = this.active.get(task.id);
+      entry.text = assistantSummary(raw, !completed, { noteLinks: Boolean(activeRun?.noteLinksRequested) });
+      if ((!worker && (activeRun?.noteOptionsRequested || activeRun?.noteLinksRequested)) || (!completed && raw !== entry.text)) entry.rawText = raw;
     }
     if (item.type === 'commandExecution') { entry.type = 'command'; entry.detail = String(item.aggregatedOutput || previous?.detail || '').slice(-40000); }
     if (item.type === 'fileChange') {
@@ -2088,7 +2814,7 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
       const buffered = this.earlyRequests.get(task.id);
       if (buffered) this.earlyRequests.set(task.id, buffered.filter(request => String(request.id) !== String(p.requestId)));
       let removed = false;
-      for (const [key, request] of this.requests) if (request.taskId === task.id && String(request.rpcId) === String(p.requestId)) { this.requests.delete(key); removed = true; }
+      for (const [key, request] of this.requests) if (request.taskId === task.id && String(request.rpcId) === String(p.requestId)) { this.dropRequest(key); removed = true; }
       if (removed && task.status === 'waiting_input' && ![...this.requests.values()].some(r => r.taskId === task.id) && this.active.has(task.id)) this.store.updateTask(task.id, { status: 'running' });
       this.emit('change');
     } else if (method === 'turn/completed') {
@@ -2115,19 +2841,47 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
         else if (failure) { this.failRun(run, failure); return; }
       }
       this.stopWorkflow(task.id);
-      if (run.noteOptionsRequested && !run.noteOptions?.length) {
+      this.clearPendingSteer(task.id);
+      const currentAttempt = run.attemptId || run.id;
+      const steerEntry = this.steeredInterrupt.get(task.id);
+      let wasIntentionalInterrupt = false;
+      if (p.turn.status === 'interrupted') {
+        if (this.switching.has(task.id)) {
+          wasIntentionalInterrupt = true;
+          this.steeredInterrupt.delete(task.id);
+        } else if (steerEntry && steerEntry.attempt === currentAttempt) {
+          if (steerEntry.state === 'acked') {
+            wasIntentionalInterrupt = true;
+            this.steeredInterrupt.delete(task.id);
+          } else {
+            steerEntry.completedWhilePending = true;
+          }
+        } else {
+          this.steeredInterrupt.delete(task.id);
+        }
+      } else {
+        this.steeredInterrupt.delete(task.id);
+      }
+      if ((run.noteOptionsRequested && !run.noteOptions?.length) || run.noteLinksRequested) {
         const items = this.store.items(task.id), count = items.find(item => item.id === run!.id)?.meta?.notes?.length || 0;
-        const prepared = items.filter(item => item.type === 'assistant' && item.id.startsWith(`${task.id}:${eventTurn}:`))
-          .flatMap(item => readPreparedNoteOptions(item.rawText || item.text, count));
-        run = { ...run, noteOptions: prepared };
+        const replies = items.filter(item => item.type === 'assistant' && !item.parent && item.id.startsWith(`${task.id}:${eventTurn}:`));
+        if (run.noteOptionsRequested && !run.noteOptions?.length) {
+          const prepared = replies.flatMap(item => readPreparedNoteOptions(item.rawText || item.text, count));
+          run = { ...run, noteOptions: prepared };
+        }
+        if (run.noteLinksRequested && count > 0) {
+          const declared = mergeDeclaredNoteLinks(...replies.map(item => readDeclaredNoteLinks(item.rawText || item.text, count)));
+          if (declared.length) run = { ...run, noteLinks: mergeDeclaredNoteLinks(run.noteLinks || [], declared) };
+        }
       }
       this.active.delete(task.id);
-      for (const [key, r] of this.requests) if (r.taskId === task.id) this.requests.delete(key);
+      for (const [key, r] of this.requests) if (r.taskId === task.id) this.dropRequest(key);
       const status = p.turn.status === 'completed' ? 'completed' : p.turn.status === 'interrupted' ? 'interrupted' : 'failed';
       const finishedAt = Date.now(), latestTask = this.store.findTask(task.id) || task;
       const savedRun = this.store.runByKey(run.requestKey);
       const mergedNoteOptions = run.noteOptions?.length ? run.noteOptions : savedRun?.noteOptions;
-      this.store.saveRun({ ...run, ...(mergedNoteOptions?.length ? { noteOptions: mergedNoteOptions } : {}), ...(agent === 'collaboration' && !isCollabV2 ? { workflowAudit: savedRun?.workflowAudit } : {}), status, finishedAt });
+      const mergedNoteLinks = mergeDeclaredNoteLinks(savedRun?.noteLinks || [], run.noteLinks || []);
+      this.store.saveRun({ ...run, ...(mergedNoteOptions?.length ? { noteOptions: mergedNoteOptions } : {}), ...(mergedNoteLinks.length ? { noteLinks: mergedNoteLinks } : {}), ...(agent === 'collaboration' && !isCollabV2 ? { workflowAudit: savedRun?.workflowAudit } : {}), status, finishedAt });
       this.store.recordActivity({
         key: `turn:${runAttempt(run)}`,
         at: run.startedAt ?? run.createdAt,
@@ -2143,7 +2897,10 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
       const ended = { turnId: null, pendingRunId: null, failedRunId: status === 'failed' ? run.id : null, ...(latestTask.manualTurn ? { manualTurn: null } : {}), error: p.turn.error?.message || null };
       // A completed turn builds; publish() holds that build for the action.
       if (status === 'completed') this.store.updateTask(task.id, { ...ended, status: 'building' });
-      else this.holdForReview(task.id, { ...ended, status });
+      else {
+        const nextStatus = status === 'interrupted' && wasIntentionalInterrupt && this.store.queuedRunsForTask(task.id).length > 0 ? 'queued' : status;
+        this.holdForReview(task.id, { ...ended, status: nextStatus });
+      }
       if (status === 'failed' && usesCodex(agent) && signInFailure(p.turn.error)) this.signedOut(agent);
       this.schedule();
       if (status === 'completed') {
@@ -2196,8 +2953,7 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
     };
     if (isPaperTool(tool)) {
       try {
-        if (!this.paperTools) throw agentToolError('Paper tools are unavailable.');
-        const result = await this.paperTools(task, tool, args, () => Boolean(current()));
+        const result = await this.invokePaperTool(task, tool, args, () => Boolean(current()), message.id);
         reply(true, JSON.stringify(result));
       } catch (error) { reply(false, errorText(error)); }
       return;
@@ -2324,32 +3080,319 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
         ? { permissions: input.decision === 'accept' ? request.params.permissions : {}, scope: 'turn' }
         : { decision: input.decision };
     }
-    this.agents[request.agent].respond(request.rpcId, response);
+    if (request.resolve) request.resolve(response);
+    else this.agents[request.agent].respond(request.rpcId, response);
     this.requests.delete(id);
     if (![...this.requests.values()].some(r => r.taskId === request.taskId)) this.store.updateTask(request.taskId, { status: 'running' });
+  }
+  private async invokePaperTool(task: Task, tool: string, args: unknown, current: () => boolean, originRpcId?: string | number) {
+    if (!this.paperTools) throw agentToolError('Paper tools are unavailable.');
+    if (task.mode !== 'review' && task.permissions === 'supervised' && MEMORY_WRITE_TOOLS.has(tool)) {
+      const scope = typeof (args as { scope?: unknown } | null)?.scope === 'string' ? (args as { scope: string }).scope : 'paper';
+      const personalPath = path.join(this.memory.roots.user, this.memory.roots.file || 'memory.md');
+      const targetPath = scope === 'shared' ? '.papilot/memory.md' : scope === 'personal' ? personalPath : '.papilot/memory.local.md';
+      const actionLabel = tool === 'memory_remove' ? 'Remove writing preference' : tool === 'memory_update' ? 'Update writing preference' : 'Save writing preference';
+      const id = randomUUID();
+      const decision = await new Promise<string>(resolve => {
+        if (!current()) { resolve('cancel'); return; }
+        this.requests.set(id, {
+          id,
+          taskId: task.id,
+          rpcId: originRpcId ?? id,
+          agent: this.runAgentOf(task),
+          method: 'item/fileChange/requestApproval',
+          params: {
+            threadId: task.threadId || task.id,
+            turnId: task.turnId || '',
+            reason: 'Supervised mode asks before changing files or running commands.',
+            command: `${actionLabel} (${targetPath})`,
+            paths: [targetPath],
+          },
+          createdAt: Date.now(),
+          resolve: value => resolve(typeof (value as { decision?: unknown } | null)?.decision === 'string' ? (value as { decision: string }).decision : 'cancel'),
+        });
+        this.store.updateTask(task.id, { status: 'waiting_input' });
+      });
+      if (!current() || decision !== 'accept') {
+        throw agentToolError('The author declined this action. Do not retry it; continue without it or ask the author how to proceed.');
+      }
+    }
+    return this.paperTools(task, tool, args, current);
+  }
+  private flushPendingSteer(taskId: string, runAgent: AgentId, threadId: string | null, turnId: string, currentAttempt: string) {
+    const pendingSteer = this.getPendingSteer(taskId);
+    this.clearPendingSteer(taskId);
+    if (pendingSteer && pendingSteer.targetAttempt === currentAttempt && this.active.has(taskId)) {
+      const steerRun = this.store.findRun(pendingSteer.steerRunId);
+      if (steerRun && steerRun.taskId === taskId && steerRun.status === 'queued') {
+        void this.sendSteerInterrupt(taskId, runAgent, threadId, turnId, currentAttempt);
+      }
+    }
+  }
+  private async sendSteerInterrupt(taskId: string, runAgent: AgentId, threadId: string | null, turnId: string, targetAttempt: string) {
+    const existing = this.steeredInterrupt.get(taskId);
+    if (existing && existing.attempt === targetAttempt) return;
+    this.steeredInterrupt.set(taskId, { attempt: targetAttempt, state: 'pending' });
+    this.stopWorkflow(taskId);
+    for (const [key, request] of this.requests) if (request.taskId === taskId && request.resolve) this.dropRequest(key);
+    try {
+      await this.agents[runAgent].request('turn/interrupt', { threadId, turnId });
+      const entry = this.steeredInterrupt.get(taskId);
+      if (entry && entry.attempt === targetAttempt) {
+        if (entry.completedWhilePending) {
+          this.steeredInterrupt.delete(taskId);
+          const latest = this.store.findTask(taskId);
+          if (latest && latest.status === 'interrupted' && !this.active.has(taskId) && !this.pausing.has(taskId) && this.store.queuedRunsForTask(taskId).length > 0) {
+            this.holdForReview(taskId, { status: 'queued' });
+            this.schedule();
+          }
+        } else {
+          entry.state = 'acked';
+        }
+      }
+    } catch {
+      if (this.steeredInterrupt.get(taskId)?.attempt === targetAttempt) {
+        this.steeredInterrupt.delete(taskId);
+      }
+    }
+  }
+  private async steerActiveTurn(taskId: string, targetAttempt: string, steerRunId: string) {
+    try {
+      const task = this.store.findTask(taskId);
+      if (!task || task.status === 'deleting') return;
+      const active = this.active.get(taskId);
+      if (!active || runAttempt(active) !== targetAttempt) return;
+      const steerRun = this.store.findRun(steerRunId);
+      if (!steerRun || steerRun.taskId !== taskId || steerRun.status !== 'queued') return;
+      if (task.manualTurn?.status === 'awaiting_reply') return;
+      if (!task.turnId) {
+        this.setPendingSteer(taskId, { targetAttempt, steerRunId });
+        return;
+      }
+      const runAgent = this.runAgentOf(task);
+      await this.sendSteerInterrupt(taskId, runAgent, task.threadId, task.turnId, targetAttempt);
+    } finally {
+      this.schedule();
+    }
+  }
+  private releaseQueuedRunAnnotations(task: Task, run: Run, excludeRunIds: Set<string>) {
+    if (!run.meta?.notes?.length) return;
+    const otherNoteIds = new Set<string>();
+    for (const other of this.store.runs()) {
+      if (other.taskId !== task.id || excludeRunIds.has(other.id) || (other.status === 'interrupted' && !other.startedAt)) continue;
+      for (const note of other.meta?.notes || []) if (note.id) otherNoteIds.add(note.id);
+    }
+    for (const item of this.store.items(task.id)) {
+      if (excludeRunIds.has(item.id)) continue;
+      for (const note of item.meta?.notes || []) if (note.id) otherNoteIds.add(note.id);
+    }
+    for (const note of run.meta.notes) {
+      if (!note.id || otherNoteIds.has(note.id)) continue;
+      const saved = this.store.findAnnotation(task.projectId, note.id);
+      if (saved && saved.taskId === task.id) {
+        const { taskId: _, ...released } = saved;
+        this.store.saveAnnotation(released);
+      }
+    }
+  }
+  private exclusiveQueuedRunAttachmentIds(task: Task, run: Run, excludeRunIds: Set<string>): string[] {
+    if (!run.attachments?.length) return [];
+    const otherAttachmentIds = new Set<string>();
+    for (const other of this.store.runs()) {
+      if (other.taskId !== task.id || excludeRunIds.has(other.id) || (other.status === 'interrupted' && !other.startedAt)) continue;
+      for (const file of other.attachments || []) otherAttachmentIds.add(file.id);
+    }
+    for (const item of this.store.items(task.id)) {
+      if (excludeRunIds.has(item.id)) continue;
+      for (const file of item.meta?.attachments || []) otherAttachmentIds.add(file.id);
+      for (const resource of item.meta?.browserResources || []) if (resource.image?.id) otherAttachmentIds.add(resource.image.id);
+    }
+    return run.attachments.filter(file => !otherAttachmentIds.has(file.id)).map(file => file.id);
+  }
+  editQueuedRun(taskId: string, runId: string, text: string): Run {
+    return this.store.transaction(() => {
+      const task = this.store.findTask(taskId);
+      if (!task) throw Object.assign(new Error('Task not found.'), { statusCode: 404 });
+      if (task.status === 'deleting') throw Object.assign(new Error('This task is being deleted.'), { statusCode: 409 });
+      const run = this.store.findRun(runId);
+      if (!run || run.taskId !== taskId) throw Object.assign(new Error('This queued message was not found.'), { statusCode: 404 });
+      if (run.status !== 'queued') throw Object.assign(new Error('This queued message is no longer queued.'), { statusCode: 409 });
+      if (!isQueuedRunEditable(run)) throw Object.assign(new Error('This queued message cannot be edited.'), { statusCode: 409 });
+      const trimmed = text.trim();
+      if (!trimmed && !run.meta?.skill && !run.attachments?.length) throw Object.assign(new Error('Enter revision instructions.'), { statusCode: 400 });
+      let prompt = trimmed;
+      if (run.meta?.skill?.id) {
+        const skill = findSkill(this.store.project(task.projectId).path, run.meta.skill.id);
+        prompt = skillPrompt(skill, trimmed);
+      }
+      if (run.attachments?.length) {
+        prompt = (prompt || 'The user attached reference material without an instruction. Briefly identify the material and ask what they would like to do with it. Do not change the manuscript yet.') + this.attachments.prompt(run.attachments);
+      }
+      const updated: Run = { ...run, prompt, displayText: trimmed };
+      this.store.saveRun(updated);
+      return updated;
+    });
+  }
+  reorderQueuedRun(taskId: string, runId: string, move: { beforeRunId?: string | null; direction?: 'up' | 'down' }): QueuedRunSummary[] {
+    return this.store.transaction(() => {
+      const task = this.store.findTask(taskId);
+      if (!task) throw Object.assign(new Error('Task not found.'), { statusCode: 404 });
+      if (task.status === 'deleting') throw Object.assign(new Error('This task is being deleted.'), { statusCode: 409 });
+      const existing = this.store.findRun(runId);
+      if (!existing || existing.taskId !== taskId) throw Object.assign(new Error('This queued message was not found.'), { statusCode: 404 });
+      if (existing.status !== 'queued' || !existing.queuedOnly) throw Object.assign(new Error('This queued message is no longer queued.'), { statusCode: 409 });
+      const allQueued = sortQueuedRuns(this.store.queuedRunsForTask(taskId));
+      const pinned = allQueued.filter(r => !r.queuedOnly);
+      const queued = allQueued.filter(r => r.queuedOnly);
+      const idx = queued.findIndex(r => r.id === runId);
+      if (idx === -1) throw Object.assign(new Error('This queued message is no longer queued.'), { statusCode: 409 });
+      const reordered = [...queued];
+      if (move.direction === 'up') {
+        if (idx > 0) [reordered[idx - 1], reordered[idx]] = [reordered[idx], reordered[idx - 1]];
+      } else if (move.direction === 'down') {
+        if (idx < reordered.length - 1) [reordered[idx], reordered[idx + 1]] = [reordered[idx + 1], reordered[idx]];
+      } else if ('beforeRunId' in move) {
+        const [item] = reordered.splice(idx, 1);
+        if (move.beforeRunId === null) {
+          reordered.push(item);
+        } else {
+          const targetIdx = reordered.findIndex(r => r.id === move.beforeRunId);
+          if (targetIdx === -1) throw Object.assign(new Error('Target queued message was not found.'), { statusCode: 404 });
+          reordered.splice(targetIdx, 0, item);
+        }
+      }
+      const combined = [...pinned, ...reordered];
+      const base = Math.min(...combined.map(r => r.queueOrder ?? r.createdAt));
+      combined.forEach((entry, index) => {
+        const nextOrder = base + index;
+        if (entry.queueOrder !== nextOrder) this.store.saveRun({ ...entry, queueOrder: nextOrder });
+      });
+      return reordered.map(queuedRunSummary);
+    });
+  }
+  async promoteQueuedRun(taskId: string, runId: string): Promise<{ ok: true }> {
+    let steerTargetAttempt: string | null = null;
+    this.store.transaction(() => {
+      const task = this.store.findTask(taskId);
+      if (!task) throw Object.assign(new Error('Task not found.'), { statusCode: 404 });
+      if (task.status === 'deleting') throw Object.assign(new Error('This task is being deleted.'), { statusCode: 409 });
+      if (this.switching.has(taskId)) throw Object.assign(new Error('Wait for this task to switch agents before sending more instructions.'), { statusCode: 409 });
+      if (this.committing.has(task.projectId) || task.delivery?.pending) throw Object.assign(new Error('Wait for the current delivery before sending more instructions.'), { statusCode: 409 });
+      if (task.preparation) throw Object.assign(new Error('This task has not started yet.'), { statusCode: 409 });
+      if (task.status === 'uncertain') throw Object.assign(new Error('Check the task status before sending more instructions.'), { statusCode: 409 });
+      if (task.manualTurn?.status === 'awaiting_reply') throw Object.assign(new Error('Paste ChatGPT Pro’s reply or pause the task before sending new instructions.'), { statusCode: 409 });
+      const existing = this.store.findRun(runId);
+      if (!existing || existing.taskId !== taskId) throw Object.assign(new Error('This queued message was not found.'), { statusCode: 404 });
+      if (existing.status !== 'queued' || !existing.queuedOnly) throw Object.assign(new Error('This queued message is no longer queued.'), { statusCode: 409 });
+      const allQueued = sortQueuedRuns(this.store.queuedRunsForTask(taskId));
+      const pinned = allQueued.filter(r => !r.queuedOnly && r.id !== runId);
+      const restQueued = allQueued.filter(r => r.queuedOnly && r.id !== runId);
+      const target = allQueued.find(r => r.id === runId);
+      if (!target) throw Object.assign(new Error('This queued message is no longer queued.'), { statusCode: 409 });
+      const active = this.active.get(taskId);
+      const next = [...pinned, target, ...restQueued];
+      const base = Math.min(...next.map(r => r.queueOrder ?? r.createdAt));
+      next.forEach((entry, index) => {
+        const nextOrder = base + index;
+        const promotedMeta = active && entry.id === runId
+          ? { ...(entry.meta ?? {}), intent: (entry.meta?.intent === 'steer' ? 'steer' : 'promoted_queued_to_steer') as 'steer' | 'promoted_queued_to_steer' }
+          : entry.meta;
+        const metaChanged = active && entry.id === runId && entry.meta?.intent !== promotedMeta?.intent;
+        if (entry.queueOrder !== nextOrder || metaChanged) {
+          this.store.saveRun({ ...entry, queueOrder: nextOrder, ...(promotedMeta ? { meta: promotedMeta } : {}) });
+        }
+      });
+      if (!BUSY.has(task.status) && !this.active.has(taskId)) {
+        this.store.updateTask(taskId, { status: 'queued', error: null, failedRunId: null });
+      }
+      if (active) steerTargetAttempt = active.attemptId || active.id;
+    });
+    if (steerTargetAttempt) await this.steerActiveTurn(taskId, steerTargetAttempt, runId);
+    else this.schedule();
+    return { ok: true };
+  }
+  deleteQueuedRun(taskId: string, runId: string): { ok: true } {
+    let projectId = '';
+    const attachmentsToRemove = new Set<string>();
+    this.store.transaction(() => {
+      const task = this.store.findTask(taskId);
+      if (!task) throw Object.assign(new Error('Task not found.'), { statusCode: 404 });
+      if (task.status === 'deleting') throw Object.assign(new Error('This task is being deleted.'), { statusCode: 409 });
+      const run = this.store.findRun(runId);
+      if (!run || run.taskId !== taskId) throw Object.assign(new Error('This queued message was not found.'), { statusCode: 404 });
+      if (run.status !== 'queued' || !run.queuedOnly) throw Object.assign(new Error('This queued message is no longer queued.'), { statusCode: 409 });
+      projectId = task.projectId;
+      const exclude = new Set([runId]);
+      this.releaseQueuedRunAnnotations(task, run, exclude);
+      for (const fileId of this.exclusiveQueuedRunAttachmentIds(task, run, exclude)) attachmentsToRemove.add(fileId);
+      this.store.deleteRun(runId);
+      if (this.getPendingSteer(taskId)?.steerRunId === runId) this.clearPendingSteer(taskId);
+      if (task.status === 'queued' && !this.active.has(taskId) && this.store.queuedRunsForTask(taskId).length === 0) {
+        this.store.updateTask(taskId, { status: task.review ? 'reviewing' : 'idle' });
+      }
+    });
+    for (const fileId of attachmentsToRemove) this.attachments.removeIfTask(projectId, fileId, taskId);
+    void this.refresh(taskId);
+    return { ok: true };
   }
   async interrupt(taskId: string) {
     const task = this.store.task(taskId);
     if (task.status === 'deleting') throw new Error('This task is being deleted. Retry deletion to finish cleanup.');
     if (task.status === 'building') throw new Error('The PDF is building. Wait for this build to finish.');
     if (task.preparation) throw new Error('This task has not started yet.');
-    this.store.updateTask(taskId, { pauseVersion: (task.pauseVersion || 0) + 1 });
-    for (const run of this.store.runs().filter(r => r.taskId === taskId && r.status === 'queued')) this.store.saveRun({ ...run, status: 'interrupted', finishedAt: Date.now() });
-    void this.refresh(taskId);
-    if (task.manualTurn?.status === 'awaiting_reply') {
-      const waitingRun = this.store.runs().find(r => r.id === task.manualTurn!.runId && r.taskId === taskId);
-      if (waitingRun && waitingRun.status === 'running') this.store.saveRun({ ...waitingRun, status: 'interrupted', finishedAt: Date.now() });
-      this.store.savePreference(`manual-prompt:${taskId}`, undefined);
-      this.store.updateTask(taskId, { status: 'interrupted', manualTurn: null });
+    const isManualWaiting = task.manualTurn?.status === 'awaiting_reply';
+    const isActiveTurn = !isManualWaiting && this.active.has(taskId);
+    if (isActiveTurn && !task.turnId) {
+      const runAgent = this.runAgentOf(task);
+      throw new Error(`${AGENT_NAMES[runAgent]} is starting. Try pausing again in a moment.`);
+    }
+    if (!isManualWaiting && !isActiveTurn && task.status === 'uncertain') {
+      throw new Error('Check the task status before pausing this turn.');
+    }
+    this.clearPendingSteer(taskId);
+    this.steeredInterrupt.delete(taskId);
+    const cancelQueuedRuns = (updateIdleStatus: boolean) => {
+      const attachmentsToRemove = new Set<string>();
+      this.store.transaction(() => {
+        const current = this.store.task(taskId);
+        const now = Date.now();
+        this.store.updateTask(taskId, { pauseVersion: (current.pauseVersion || 0) + 1 });
+        const queuedRuns = this.store.queuedRunsForTask(taskId);
+        const queuedOnlyIds = new Set(queuedRuns.filter(r => r.queuedOnly).map(r => r.id));
+        for (const run of queuedRuns) {
+          if (run.queuedOnly) {
+            this.releaseQueuedRunAnnotations(current, run, queuedOnlyIds);
+            for (const fileId of this.exclusiveQueuedRunAttachmentIds(current, run, queuedOnlyIds)) attachmentsToRemove.add(fileId);
+          }
+          this.store.saveRun({ ...run, status: 'interrupted', finishedAt: now });
+        }
+        if (isManualWaiting) {
+          const waitingRun = this.store.runs().find(r => r.id === current.manualTurn!.runId && r.taskId === taskId);
+          if (waitingRun && waitingRun.status === 'running') this.store.saveRun({ ...waitingRun, status: 'interrupted', finishedAt: now });
+          this.store.savePreference(`manual-prompt:${taskId}`, undefined);
+          this.store.updateTask(taskId, { status: 'interrupted', manualTurn: null });
+        } else if (updateIdleStatus && !BUSY.has(current.status)) {
+          this.store.updateTask(taskId, { status: 'interrupted', ...(current.manualTurn ? { manualTurn: null } : {}) });
+        }
+      });
+      for (const fileId of attachmentsToRemove) this.attachments.removeIfTask(task.projectId, fileId, taskId);
+      void this.refresh(taskId);
+    };
+    if (isActiveTurn) {
+      this.pausing.add(taskId);
+      try {
+        const runAgent = this.runAgentOf(task);
+        this.stopWorkflow(taskId);
+        for (const [key, request] of this.requests) if (request.taskId === taskId && request.resolve) this.dropRequest(key);
+        await this.agents[runAgent].request('turn/interrupt', { threadId: task.threadId, turnId: task.turnId });
+        cancelQueuedRuns(!this.active.has(taskId));
+      } finally {
+        this.pausing.delete(taskId);
+        this.schedule();
+      }
       return;
     }
-    if (this.active.has(taskId)) {
-      const runAgent = this.runAgentOf(task);
-      if (!task.turnId) throw new Error(`${AGENT_NAMES[runAgent]} is starting. Try pausing again in a moment.`);
-      this.stopWorkflow(taskId);
-      await this.agents[runAgent].request('turn/interrupt', { threadId: task.threadId, turnId: task.turnId });
-    } else if (task.status === 'uncertain') throw new Error('Check the task status before pausing this turn.');
-    else this.store.updateTask(taskId, { status: 'interrupted', ...(task.manualTurn ? { manualTurn: null } : {}) });
+    cancelQueuedRuns(true);
   }
   async reconcile(taskId: string) {
     const task = this.store.task(taskId);
@@ -2368,8 +3411,11 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
     if (!turn) throw new Error(`${name} has not confirmed this turn yet. Check again in a moment.`);
     const completion = this.earlyCompletions.get(taskId)?.get(turn.id);
     this.earlyCompletions.delete(taskId);
-    this.active.set(taskId, run);
-    this.store.updateTask(taskId, { turnId: turn.id, pendingRunId: null, error: null, feedbackCursor: Math.max(task.feedbackCursor, run.feedbackCursor || 0) });
+    const { feedbackBasePrompt: _fbp, feedbackAfter: _fa, ...confirmedRun } = run;
+    const reconciledRun: Run = { ...confirmedRun, turnId: turn.id };
+    this.active.set(taskId, reconciledRun);
+    this.store.saveRun(reconciledRun);
+    this.store.updateTask(taskId, { turnId: turn.id, pendingRunId: null, error: null, feedbackCursor: Math.max(task.feedbackCursor, reconciledRun.feedbackCursor || 0) });
     // Recover the structured review reply when the completion notification was lost.
     if (task.mode === 'review' && turn.status === 'completed') for (const item of turn.items || []) {
       if (item.type === 'agentMessage') await this.notification({ method: 'item/completed', params: { threadId: task.threadId, turnId: turn.id, item } }, runAgent);
@@ -2377,11 +3423,12 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
     if (completion) {
       await this.notification(completion, runAgent);
     } else if (turn.status === 'inProgress' && thread.status?.type !== 'notLoaded') {
-      this.store.saveRun({ ...run, status: 'running' });
+      this.store.saveRun({ ...reconciledRun, status: 'running' });
       this.store.updateTask(taskId, { status: 'running' });
       const requests = this.earlyRequests.get(taskId) || [];
       this.earlyRequests.delete(taskId);
       for (const request of requests) this.serverRequest(request, runAgent);
+      this.flushPendingSteer(taskId, runAgent, task.threadId, turn.id, reconciledRun.attemptId || reconciledRun.id);
     } else {
       await this.notification({ method: 'turn/completed', params: { threadId: task.threadId, turn: turn.status === 'inProgress' ? { ...turn, status: 'interrupted' } : turn } }, runAgent);
     }
@@ -2444,14 +3491,45 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
         // turn or build still in progress ends on its own.
         const current = this.store.task(task.id), reached = current.pendingReview ?? pending;
         const going = this.active.has(task.id) || (this.publishing.has(task.id) && current.status === 'building');
-        const status = going ? current.status : this.store.runs().some(r => r.taskId === task.id && r.status === 'queued') ? 'queued' : reached.previousStatus;
-        this.store.updateTask(task.id, { pendingReview: null, status, error: !response.ok ? value.error || 'Check the review result before continuing.' : going ? null : reached.previousError ?? null });
+        const pendingUncertainRun = current.pendingRunId ? this.store.findRun(current.pendingRunId) : undefined;
+        const hasUncertainTurn = Boolean(pendingUncertainRun && pendingUncertainRun.taskId === task.id && pendingUncertainRun.status === 'uncertain');
+        const hasPendingBuild = sourceBuild || Boolean(current.pendingBuild);
+        const awaitingManualReply = current.manualTurn?.status === 'awaiting_reply';
+        const held = reached.previousStatus === 'failed' || reached.previousStatus === 'interrupted';
+        const status = hasUncertainTurn
+          ? 'uncertain'
+          : going
+            ? current.status
+            : hasPendingBuild
+              ? 'building'
+              : awaitingManualReply
+                ? 'waiting_input'
+                : held
+                  ? reached.previousStatus
+                  : this.store.runs().some(r => r.taskId === task.id && r.status === 'queued')
+                    ? 'queued'
+                    : reached.previousStatus;
+        const uncertainTurnError = `${AGENT_NAMES[this.runAgentOf(current)]} did not confirm whether this turn started. Select Check status before continuing.`;
+        const nextError = !response.ok
+          ? value.error || 'Check the review result before continuing.'
+          : hasUncertainTurn
+            ? (reached.previousError || uncertainTurnError)
+            : (going || hasPendingBuild || awaitingManualReply)
+              ? null
+              : reached.previousError ?? null;
+        this.store.updateTask(task.id, { pendingReview: null, status, error: nextError });
         if (response.ok) this.settleReviewNotes(task, pending);
         if (sourceBuild) this.rememberSourceBuild(task.id, value);
       });
       // So does the build held after the agent's turn for this action, and a
       // build whose connection was lost meanwhile.
       if (sourceBuild || this.store.task(task.id).pendingBuild) void this.resumeBuild(task.id);
+      else {
+        const settled = this.store.task(task.id);
+        if (!this.closing && settled.status === 'reviewing' && settled.review?.round) {
+          this.emit('published', task.id, settled.review.round, { settled: true });
+        }
+      }
       return this.store.task(task.id);
     } finally { this.reviewWrites.delete(task.id); this.schedule(); }
   }
@@ -2485,7 +3563,7 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
     this.reviewWriting.set(taskId, new Promise<void>(resolve => { written = resolve; }));
     // A turn ends before anyone checks an unconfirmed write: the turn's end
     // sets the status to return to, and a restart leaves the turn interrupted.
-    if (pending) this.store.updateTask(taskId, { pendingReview: { ...pending, previousStatus: turn ? 'interrupted' : task.status } });
+    if (pending) this.store.updateTask(taskId, { pendingReview: { ...pending, previousStatus: (turn && this.active.has(taskId)) ? 'interrupted' : task.status } });
     try {
       const result = await operation();
       const sourceBuild = Boolean(pending && startsBuild(pending.route, result)) && confirmedReviewResponse(200, result, task.name);
@@ -2517,10 +3595,11 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
   // response returns it. Returns whether the task waits for the check.
   private holdForReview(taskId: string, update: Partial<Task> & { status: Task['status'] }) {
     const task = this.store.task(taskId);
-    if (!task.pendingReview) { this.store.updateTask(taskId, update); return false; }
+    const holdBump = update.status === 'failed' || update.status === 'interrupted' ? { holdVersion: (task.holdVersion || 0) + 1 } : {};
+    if (!task.pendingReview) { this.store.updateTask(taskId, { ...update, ...holdBump }); return false; }
     const pendingReview = { ...task.pendingReview, previousStatus: update.status, previousError: 'error' in update ? update.error ?? null : task.error };
-    if (this.reviewWrites.has(taskId)) { this.store.updateTask(taskId, { ...update, pendingReview }); return false; }
-    this.store.updateTask(taskId, { ...update, status: 'uncertain', pendingReview, error: 'The review engine could not confirm this action. Select Check status before continuing.' });
+    if (this.reviewWrites.has(taskId)) { this.store.updateTask(taskId, { ...update, ...holdBump, pendingReview }); return false; }
+    this.store.updateTask(taskId, { ...update, ...holdBump, status: 'uncertain', pendingReview, error: 'The review engine could not confirm this action. Select Check status before continuing.' });
     return true;
   }
   // Source saves start a build in the engine. Track that exact job, including
@@ -2609,6 +3688,8 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
       this.store.updateTask(taskId, { pendingBuild: merged });
       return merged;
     };
+    let publishedRound: number | null = null;
+    let lastOutcome: string | undefined;
     try {
       for (;;) {
         if (this.closing) return;
@@ -2640,8 +3721,10 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
         if (current.status === 'done' || current.status === 'completed' || current.status === 'succeeded') {
           // Freeze the result round for these instructions. Later follow-ups
           // have their own results and cannot silently replace these links.
+          lastOutcome = current.outcome;
+          publishedRound = current.outcome === 'empty' || current.outcome === 'unchanged' ? null : current.round ?? summary.round ?? null;
           this.store.transaction(() => {
-            for (const run of this.store.runs().filter(run => pending.runs.includes(run.id))) this.store.saveRun({ ...run, reviewRound: current.outcome === 'empty' || current.outcome === 'unchanged' ? null : current.round ?? summary.round ?? null });
+            for (const run of this.store.runs().filter(run => pending.runs.includes(run.id))) this.store.saveRun({ ...run, reviewRound: publishedRound });
           });
           for (const run of this.store.runs().filter(run => pending.runs.includes(run.id) && run.noteOptions?.length))
             await savePreparedNoteOptions(this.store, { ...this.store.task(taskId), status: 'reviewing' }, run, client!);
@@ -2660,7 +3743,7 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
           }
           const failure: BuildFailure = { error: current.error || 'PDF build failed.', details: current.details || [], ...(current.log ? { log: current.log } : {}) };
           // Instructions the author queued meanwhile go first; the build after them sends any error that remains.
-          if (pending.sendBack && FIXABLE.test(failure.error) && await this.enqueue(taskId, '', BUILD_FIX + pending.job, false, { build: failure }).then(() => true, () => false)) {
+          if (pending.sendBack && FIXABLE.test(failure.error) && !this.store.queuedRunsForTask(taskId).length && await this.enqueue(taskId, '', BUILD_FIX + pending.job, false, { build: failure }).then(() => true, () => false)) {
             this.holdForReview(taskId, { status: 'queued', error: null, pendingBuild: null });
             return;
           }
@@ -2669,6 +3752,13 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
         await delay(1500);
       }
       await this.refresh(taskId);
+      if (!this.closing) {
+        if (publishedRound) this.emit('published', taskId, publishedRound);
+        else if (lastOutcome === 'unchanged') {
+          const settled = this.store.findTask(taskId);
+          if (settled?.status === 'reviewing' && settled.review?.round) this.emit('published', taskId, settled.review.round, { settled: true });
+        }
+      }
       this.prepareOptions(this.store.task(taskId), client!);
     } catch (e) {
       if (this.closing) return;
@@ -2762,7 +3852,16 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
       const current = this.store.task(taskId);
       if (current.status === 'deleting') return;
       const review = { state: summary.state, round: summary.round, counts: summary.counts, ready: summary.ready, job: current.review?.job, unsent, comments, files };
-      this.store.updateTask(taskId, { deferred, delivery, reconciliation, review });
+      // Preserve meaningful `updatedAt` timestamps during passive startup or
+      // background refreshes when nothing in the review snapshot changed.
+      if (
+        current.deferred !== deferred
+        || JSON.stringify(current.delivery ?? null) !== JSON.stringify(delivery ?? null)
+        || JSON.stringify(current.reconciliation ?? null) !== JSON.stringify(reconciliation ?? null)
+        || JSON.stringify(current.review ?? null) !== JSON.stringify(review)
+      ) {
+        this.store.updateTask(taskId, { deferred, delivery, reconciliation, review });
+      }
       if (!reconciliation && current.mergeReturn) this.returnFromMerge(taskId);
       this.announceSelection(current, review);
       // A task with nothing to save learns as its review finishes; one with a save step, as it is saved.
@@ -3248,7 +4347,7 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
     return result;
   }
   private queueMergeSuggestion(taskId: string, merge: TaskReconciliation) {
-    return this.enqueue(taskId, 'The manuscript has changed in overlapping passages. Prepare a merge suggestion for me to review; keep the manuscript unchanged.', 'merge-review-' + merge.id, false, { merge });
+    return this.enqueue(taskId, mergeReviewPrompt, 'merge-review-' + merge.id, false, { merge });
   }
   // The conflict-resolution agent the author chose prepares a merge
   // suggestion in the task's conversation, where it can ask the author: the
@@ -3421,9 +4520,9 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
       // The review engine owns worktree cleanup. Drop Papilot's attachments
       // and records only after it has acknowledged finishing the task.
       for (const [id, item] of this.liveItems) if (item.taskId === taskId) this.liveItems.delete(id);
-      for (const [id, request] of this.requests) if (request.taskId === taskId) this.requests.delete(id);
+      for (const [id, request] of this.requests) if (request.taskId === taskId) this.dropRequest(id);
       this.earlyCompletions.delete(taskId); this.earlyRequests.delete(taskId);
-      if (task.threadId) { this.loaded.delete(task.threadId); this.codexUsage.forgetThread(task.threadId); }
+      if (task.threadId) this.retireThread(task.threadId);
       // Notes the agent never received go back to the manuscript.
       if (unprepared) for (const { taskId: _, ...note } of this.store.annotations(task.projectId).filter(note => note.taskId === taskId)) this.store.saveAnnotation(note);
       this.reviewCopies.delete(taskId); this.announced.delete(taskId);
@@ -3439,6 +4538,7 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
   close() {
     this.closing = true;
     this.toolBridge.close();
+    for (const key of [...this.requests.keys()]) this.dropRequest(key);
     for (const taskId of this.workflowStops.keys()) this.stopWorkflow(taskId);
     for (const stop of this.helperStops) stop();
     for (const timer of this.usageTimers.values()) clearTimeout(timer);

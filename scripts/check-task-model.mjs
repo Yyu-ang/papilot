@@ -21,8 +21,8 @@ const runtime = { connected: true, authenticated: true, account: null, error: nu
   { id: 'deep-model', name: 'Deep model', isDefault: false, efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'high', serviceTiers: ['priority', 'ultrafast'] },
 ] };
 const snapshot = { version: 'test', csrf: 'test', projects: [{ id: 'paper', name: 'Paper', path: '/tmp/paper', createdAt: 1 }], tasks: [task], requests: [], runtime, runtimes: { codex: runtime, claude: { ...runtime, models: [{ id: 'opus', name: 'Opus', isDefault: true, efforts: ['low', 'high'], defaultEffort: 'high' }] } } };
-const modelChanges = [], messages = [];
-let modelFailure = false, holdModel, releaseModel;
+const modelChanges = [], agentSwitches = [], messages = [];
+let modelFailure = false, holdModel, releaseModel, holdAgentSwitch, releaseAgentSwitch;
 await context.addInitScript(() => {
   localStorage.setItem('papilot:task', 'fixture-task');
   localStorage.setItem('papilot:recent-models', JSON.stringify([{ agent: 'claude', model: 'opus' }]));
@@ -48,6 +48,20 @@ await page.route('**/api/**', async route => {
     Object.assign(task, body, { model: body.model || null, effort: body.effort || null });
     return json(task);
   }
+  if (url.pathname.endsWith('/permissions')) {
+    const body = route.request().postDataJSON();
+    task.permissions = body.permissions;
+    return json(task);
+  }
+  if (url.pathname.endsWith('/agent')) {
+    const body = route.request().postDataJSON(); agentSwitches.push(body);
+    if (!body.stop && task.status === 'running') {
+      return route.fulfill({ status: 400, json: { error: 'Confirm stopping the current turn before switching agents.' } });
+    }
+    Object.assign(task, { agent: body.agent, model: body.model || null, effort: body.effort || null, permissions: body.permissions });
+    if (holdAgentSwitch) await holdAgentSwitch;
+    return json(task);
+  }
   if (url.pathname.endsWith('/messages')) { messages.push(route.request().postDataJSON()); return json({ ok: true }); }
   if (url.pathname === '/api/quick-model') return route.fulfill({ json: { choice: null } });
   throw new Error(`Unexpected fixture request: ${url.pathname}`);
@@ -58,23 +72,43 @@ try {
   await page.getByRole('textbox', { name: 'Instructions for Codex' }).fill('Continue with these settings.');
   const taskSettings = page.locator('.activity-panel').getByRole('button', { name: 'Agent settings', exact: true });
   const taskModelMenu = page.getByRole('dialog', { name: 'Agent settings', exact: true });
-  const taskEffort = taskModelMenu.getByRole('slider', { name: 'Reasoning effort', exact: true });
+  const taskEffort = taskModelMenu.getByRole('radiogroup', { name: 'Reasoning effort', exact: true });
+  const effortOption = (group, name) => group.getByRole('radio', { name: new RegExp(`^${name}(?:\\s|$)`) });
   await expect(taskSettings).toContainText('Fast model');
   await expect(taskSettings).toContainText('Medium');
   await taskSettings.click();
   await taskModelMenu.getByText('Next turn', { exact: true }).waitFor();
-  await expect(taskModelMenu.getByRole('option', { name: 'Opus · Claude', exact: true }).last()).toBeVisible();
-  await taskModelMenu.getByRole('combobox').fill('opus');
+  // Cross-agent fuzzy search hides left sidebar and finds models across every offered provider.
+  await taskModelMenu.getByRole('combobox').fill('ops');
+  await expect(taskModelMenu.locator('.agent-rail')).toHaveCount(0);
   await expect(taskModelMenu.getByRole('option', { name: 'Opus · Claude', exact: true })).toHaveCount(1);
+  // Starring a model from search pins it to Favorites with a shortcut slot.
+  await taskModelMenu.locator('.model-row').first().getByRole('button', { name: 'Add Opus to favorites', exact: true }).click();
   await taskModelMenu.getByRole('combobox').fill('');
+  await expect(taskModelMenu.locator('.agent-rail')).toHaveCount(1);
+  await taskModelMenu.getByRole('tab', { name: 'Favorites', exact: true }).click();
+  await expect(taskModelMenu.getByRole('option', { name: 'Opus · Claude', exact: true })).toBeVisible();
+  await expect(taskModelMenu.locator('.model-option-shortcut').first()).toBeVisible();
+  // Remove favorite and switch back to Codex rail tab.
+  await taskModelMenu.locator('.model-row').first().getByRole('button', { name: 'Remove Opus from favorites', exact: true }).click();
+  await taskModelMenu.getByRole('tab', { name: 'Codex', exact: true }).click();
+  // ⌘1–⌘9 / Ctrl+1–9 jump badges appear on visible models in any provider tab too.
+  await expect(taskModelMenu.locator('.model-option-shortcut').first()).toBeVisible();
   await taskModelMenu.getByRole('option', { name: 'Deep model · Codex', exact: true }).last().click();
   await expect.poll(() => task.model).toBe('deep-model');
-  await taskEffort.press('End');
+  // Picking a model moves focus to its active effort level; first-letter typeahead jumps directly to Xhigh.
+  await expect(effortOption(taskEffort, 'High')).toBeFocused();
+  await page.keyboard.press('x');
+  await expect(effortOption(taskEffort, 'Xhigh')).toBeFocused();
+  await page.keyboard.press('Enter');
   await expect.poll(() => task.effort).toBe('xhigh');
   await expect(taskSettings).toContainText('Xhigh');
-  const taskSpeed = taskModelMenu.getByRole('group', { name: 'Speed', exact: true });
-  await expect(taskSpeed.locator('label', { hasText: 'Standard' }).locator('svg')).toHaveCount(0);
-  await taskSpeed.getByRole('radio', { name: 'Fast', exact: true }).check();
+  // ArrowLeft from effort column returns focus to search input.
+  await page.keyboard.press('ArrowLeft');
+  await expect(taskModelMenu.getByRole('combobox')).toBeFocused();
+  const taskSpeed = taskModelMenu.getByRole('radiogroup', { name: 'Speed', exact: true });
+  await expect(taskSpeed.getByRole('radio', { name: 'Standard', exact: true }).locator('svg')).toHaveCount(0); // Standard has no bolts
+  await taskSpeed.getByRole('radio', { name: 'Fast', exact: true }).click();
   await expect.poll(() => task.serviceTier).toBe('priority');
   await expect(taskSettings.locator('.agent-speed-bolts svg')).toHaveCount(1);
   await taskSpeed.getByRole('radio', { name: 'Fast', exact: true }).press('ArrowRight');
@@ -84,7 +118,7 @@ try {
   await taskModelMenu.getByRole('button', { name: 'Model default', exact: true }).click();
   await expect.poll(() => task.effort).toBe(null);
   await expect(taskSettings).toContainText('High');
-  await taskEffort.press('End');
+  await effortOption(taskEffort, 'Xhigh').click();
   await expect.poll(() => task.effort).toBe('xhigh');
   await taskModelMenu.getByRole('option', { name: 'Fast model · Codex', exact: true }).last().click();
   await expect.poll(() => task.model).toBe('fast-model');
@@ -92,14 +126,87 @@ try {
   await expect(taskSpeed).toHaveCount(0);
   assert.equal(task.effort, null, 'incompatible Xhigh resets to model default');
   assert.equal(task.serviceTier, 'default');
+  // Selecting an unavailable saved permission mode on an existing task does not masquerade as another mode.
+  const prevStatus = task.status;
+  task.status = 'idle';
+  task.permissions = 'supervised';
+  runtime.permissionOptions = [
+    { value: 'workspace', label: 'Workspace access', detail: 'Write inside the task worktree' },
+    { value: 'full', label: 'Full access', detail: 'Approve all tools' },
+  ];
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  const taskPermTrigger = taskModelMenu.locator('[data-composer-permissions-trigger]');
+  await expect(taskPermTrigger).toContainText('Supervised');
+  await expect(taskPermTrigger).toHaveAttribute('data-unavailable', 'true');
+  await taskPermTrigger.click();
+  await expect(taskModelMenu.locator('.task-permissions-menu [role="menuitemradio"][aria-checked="true"]')).toHaveCount(0);
+  await taskModelMenu.locator('.task-permissions-menu [role="menuitemradio"][aria-label="Workspace access"]').click();
+  await expect.poll(() => task.permissions).toBe('workspace');
+  await taskSettings.click();
+  await expect(taskPermTrigger).toContainText('Workspace access');
+  await expect(taskPermTrigger).not.toHaveAttribute('data-unavailable', 'true');
+  delete runtime.permissionOptions;
+  delete task.permissions;
+  task.status = prevStatus;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await taskModelMenu.getByRole('combobox').press('Escape');
   await page.reload();
   await expect(taskSettings).toContainText('Fast model');
+  // Desktop Mod+1 favorite shortcut on a running Full access task must send stop: false and never overwrite saved permissions or model preferences.
+  task.permissions = 'full';
+  snapshot.favoriteModels = [{ agent: 'claude', model: 'opus' }];
+  const savedFastPref = JSON.stringify({ effort: 'xhigh', serviceTier: 'ultrafast' });
+  await page.evaluate(pref => {
+    localStorage.setItem('papilot:permissions:codex', 'supervised');
+    localStorage.setItem('papilot:model-preferences:["codex","fast-model"]', pref);
+    window.papilotDesktop = { platform: 'darwin' };
+    window.dispatchEvent(new Event('online'));
+  }, savedFastPref);
+  await page.getByRole('textbox', { name: 'Instructions for Codex' }).focus();
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+1' : 'Control+1');
+  await expect.poll(() => agentSwitches.length).toBe(1);
+  assert.equal(agentSwitches[0].agent, 'claude');
+  assert.equal(agentSwitches[0].stop, false, 'desktop favorite shortcut must not pass stop: true');
+  assert.equal(task.agent, 'codex', 'running Codex task must remain uninterrupted');
+  assert.equal(await page.evaluate(() => localStorage.getItem('papilot:permissions:codex')), 'supervised', 'rejected cross-agent shortcut must not overwrite saved permissions');
+  assert.equal(await page.evaluate(() => localStorage.getItem('papilot:model-preferences:["codex","fast-model"]')), savedFastPref, 'rejected cross-agent shortcut must not overwrite saved model preferences');
+  // Opening the picker with a cross-agent favorite highlighted and pressing ArrowRight must not interrupt the running task.
   await taskSettings.click();
-  await expect(taskEffort).toHaveAttribute('aria-valuetext', 'Medium');
+  await taskModelMenu.getByRole('combobox').press('ArrowRight');
+  assert.equal(agentSwitches.length, 1, 'ArrowRight navigation must not trigger a cross-agent switch');
+  await page.keyboard.press('Escape');
+  delete task.permissions;
+  delete snapshot.favoriteModels;
+  await page.evaluate(() => {
+    localStorage.removeItem('papilot:permissions:codex');
+    localStorage.removeItem('papilot:model-preferences:["codex","fast-model"]');
+    delete window.papilotDesktop;
+    window.dispatchEvent(new Event('online'));
+  });
+  // A delayed successful cross-agent switch where a state refresh updates task to the destination model first must not write the destination model under the outgoing agent.
+  holdAgentSwitch = new Promise(resolve => { releaseAgentSwitch = resolve; });
+  await taskSettings.click();
+  await taskModelMenu.getByRole('tab', { name: 'Claude', exact: true }).click();
+  await taskModelMenu.getByRole('option', { name: 'Opus · Claude', exact: true }).click();
+  await expect.poll(() => agentSwitches.length).toBe(2);
+  // Trigger a state refresh while /agent is still in flight (task already reflects Claude opus on the server).
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(taskSettings).toContainText('Opus');
+  releaseAgentSwitch(); holdAgentSwitch = null;
+  await expect(taskSettings).toBeEnabled();
+  assert.equal(await page.evaluate(() => localStorage.getItem('papilot:model-preferences:["codex","opus"]')), null, 'outgoing agent must not record destination model when state refreshes before /agent resolves');
+  // Restore Codex fast-model for subsequent assertions.
+  Object.assign(task, { agent: 'codex', model: 'fast-model', effort: 'medium', serviceTier: 'default' });
+  await page.evaluate(() => {
+    localStorage.removeItem('papilot:model-preferences:["codex","fast-model"]');
+    window.dispatchEvent(new Event('online'));
+  });
+  await expect(taskSettings).toContainText('Fast model');
+  await taskSettings.click();
+  await expect(effortOption(taskEffort, 'Medium')).toHaveAttribute('aria-checked', 'true');
   await taskModelMenu.getByRole('option', { name: 'Deep model · Codex', exact: true }).last().click();
   await expect.poll(() => task.model).toBe('deep-model');
-  await expect(taskEffort, 'returning to a model restores its effort after reload').toHaveAttribute('aria-valuetext', 'Xhigh');
+  await expect(effortOption(taskEffort, 'Xhigh'), 'returning to a model restores its effort after reload').toHaveAttribute('aria-checked', 'true');
   assert.equal(task.serviceTier, 'ultrafast', 'Ultrafast is remembered with its model');
   await taskModelMenu.getByRole('option', { name: 'Fast model · Codex', exact: true }).last().click();
   await expect.poll(() => task.model).toBe('fast-model');
@@ -113,14 +220,14 @@ try {
   await expect(taskModelMenu.getByRole('group', { name: 'Codex', exact: true }).locator('.model-option-tag').filter({ hasText: 'Default' })).toHaveCount(1);
   // Rapid changes are saved in order; instructions wait for their settings.
   holdModel = new Promise(resolve => { releaseModel = resolve; });
-  await taskEffort.press('End');
-  await taskEffort.press('Home');
+  await effortOption(taskEffort, 'High').click();
+  await effortOption(taskEffort, 'Low').click();
   await expect(taskSettings).toContainText('Low');
-  await expect(page.getByRole('button', { name: 'Send instructions', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Queue message', exact: true })).toBeDisabled();
   releaseModel(); holdModel = null;
   await expect.poll(() => task.effort).toBe('low');
   modelFailure = true;
-  await taskEffort.press('End');
+  await effortOption(taskEffort, 'High').click();
   await page.getByText('Model settings could not be saved.', { exact: true }).waitFor();
   await expect(taskSettings).toContainText('Low');
   modelFailure = false;
@@ -130,35 +237,35 @@ try {
   await page.reload(); await taskSettings.click();
   await taskModelMenu.getByRole('option', { name: 'Fast model · Codex', exact: true }).last().click();
   await expect.poll(() => task.model).toBe('fast-model');
-  await expect(taskEffort).toHaveAttribute('aria-valuetext', 'Low');
+  await expect(effortOption(taskEffort, 'Low')).toHaveAttribute('aria-checked', 'true');
   holdModel = new Promise(resolve => { releaseModel = resolve; });
-  await taskEffort.press('End');
+  await effortOption(taskEffort, 'High').click();
   await taskModelMenu.getByRole('option', { name: 'Deep model · Codex', exact: true }).last().click();
   await taskModelMenu.getByRole('option', { name: 'Fast model · Codex', exact: true }).last().click();
   releaseModel(); holdModel = null;
   await expect(taskModelMenu.getByText('Saving…', { exact: true })).toHaveCount(0);
   await expect.poll(() => task.model).toBe('fast-model');
-  await expect(taskEffort).toHaveAttribute('aria-valuetext', 'High');
+  await expect(effortOption(taskEffort, 'High')).toHaveAttribute('aria-checked', 'true');
   assert.equal(task.effort, 'high', 'rapid model switches restore the preceding queued effort save');
   const pickTaskModel = name => taskModelMenu.getByRole('option', { name: `${name} · Codex`, exact: true }).last().click();
   const standardSpeed = taskSpeed.getByRole('radio', { name: 'Standard', exact: true });
   const ultrafastSpeed = taskSpeed.getByRole('radio', { name: 'Ultrafast', exact: true });
   await pickTaskModel('Deep model');
   await expect.poll(() => task.model).toBe('deep-model');
-  await taskEffort.press('Home'); await standardSpeed.check();
+  await effortOption(taskEffort, 'Low').click(); await standardSpeed.click();
   await expect(taskModelMenu.getByText('Saving…', { exact: true })).toHaveCount(0);
   holdModel = new Promise(resolve => { releaseModel = resolve; });
-  await taskEffort.press('End');
+  await effortOption(taskEffort, 'Xhigh').click();
   await pickTaskModel('Fast model'); await pickTaskModel('Deep model');
-  await ultrafastSpeed.check();
+  await ultrafastSpeed.click();
   releaseModel(); holdModel = null;
   await expect(taskModelMenu.getByText('Saving…', { exact: true })).toHaveCount(0);
   assert.equal(task.effort, 'xhigh', 'a queued speed change keeps the restored effort');
   assert.equal(task.serviceTier, 'ultrafast');
   holdModel = new Promise(resolve => { releaseModel = resolve; });
-  await standardSpeed.check();
+  await standardSpeed.click();
   await pickTaskModel('Fast model'); await pickTaskModel('Deep model');
-  await taskEffort.press('Home');
+  await effortOption(taskEffort, 'Low').click();
   releaseModel(); holdModel = null;
   await expect(taskModelMenu.getByText('Saving…', { exact: true })).toHaveCount(0);
   assert.equal(task.effort, 'low');
@@ -166,7 +273,7 @@ try {
   fs.mkdirSync('test-results', { recursive: true });
   await page.screenshot({ path: 'test-results/task-model-desktop.png' });
   await taskModelMenu.getByRole('combobox').press('Escape');
-  await page.getByRole('button', { name: 'Send instructions', exact: true }).click();
+  await page.getByRole('button', { name: 'Queue message', exact: true }).click();
   assert.equal(messages.length, 1);
   assert.equal(task.status, 'running'); assert.equal(task.threadId, 'thread'); assert.equal(task.turnId, 'turn');
   assert.ok(modelChanges.every(change => !('agent' in change)));
@@ -237,17 +344,21 @@ try {
       return route.fulfill({ status: 503, json: { error: 'Test submission captured.' } });
     }
     if (url.pathname === '/api/quick-model') return route.fulfill({ json: { choice: null } });
+    if (/^\/api\/runtime\/[^/]+\/usage$/.test(url.pathname)) return json({ ok: true });
     throw new Error(`Unexpected default-model request: ${url.pathname}`);
   });
   await composer.goto(origin);
   const modelName = composer.locator('.new-task-panel .agent-model-name');
   await expect(modelName).toHaveText('Deep model');
   const settings = composer.getByRole('dialog', { name: 'Settings', exact: true });
-  const defaultModel = settings.getByRole('combobox', { name: 'Default model', exact: true });
   await composer.getByRole('button', { name: 'Settings', exact: true }).click();
-  assert.equal(await selectedValue(defaultModel), JSON.stringify(['codex', '']));
-  await expect(defaultModel).toHaveText('Codex · Deep model · Default');
+  await expect(settings.getByRole('combobox', { name: 'Default model', exact: true })).toHaveCount(0);
+  await expect(settings.getByRole('slider', { name: 'Default reasoning effort', exact: true })).toHaveCount(0);
   await composer.keyboard.press('Escape');
+  const openComposerPicker = async () => {
+    await composer.locator('.new-task-panel').getByRole('button', { name: 'Agent settings', exact: true }).click();
+    return composer.getByRole('dialog', { name: 'Agent settings', exact: true });
+  };
   await composer.getByRole('textbox', { name: 'Describe the revision' }).fill('Revise the introduction.');
   const submit = async (model, agent = 'codex') => {
     const before = creates.length;
@@ -258,31 +369,46 @@ try {
     await expect(composer.getByRole('button', { name: 'Start task', exact: true })).toBeEnabled();
   };
   await submit('deep-model');
-  // Explicit choices win; resetting to the default restores the resolved model.
-  await composer.getByRole('button', { name: 'Settings', exact: true }).click();
-  await selectOption(defaultModel, JSON.stringify(['codex', 'fast-model']));
-  await composer.keyboard.press('Escape');
+  // Explicit choices win; choosing the default model restores it.
+  {
+    const menu = await openComposerPicker();
+    await menu.getByRole('tab', { name: 'Codex', exact: true }).click();
+    await menu.getByRole('option', { name: 'Fast model · Codex', exact: true }).click();
+    await composer.keyboard.press('Escape');
+  }
   await expect(modelName).toHaveText('Fast model');
   await submit('fast-model');
-  await composer.getByRole('button', { name: 'Settings', exact: true }).click();
-  await selectOption(defaultModel, JSON.stringify(['codex', '']));
-  await expect(defaultModel).toHaveText('Codex · Deep model · Default');
-  await composer.keyboard.press('Escape');
+  {
+    const menu = await openComposerPicker();
+    await menu.getByRole('tab', { name: 'Codex', exact: true }).click();
+    await menu.getByRole('option', { name: 'Deep model · Codex', exact: true }).click();
+    await composer.keyboard.press('Escape');
+  }
   await expect(modelName).toHaveText('Deep model');
   await submit('deep-model');
-  // A failed config read leaves the default unknown; don't label either model.
+  // A failed config read leaves the default unknown; picking the model labeled Default restored dynamic default tracking.
   defaults.runtime.models[1].isDefault = false;
   await composer.evaluate(() => window.dispatchEvent(new Event('online')));
   await expect(modelName).toHaveText('Default model');
-  await composer.getByRole('button', { name: 'Agent settings', exact: true }).click();
-  const unknown = composer.getByRole('dialog', { name: 'Agent settings', exact: true });
-  await expect(unknown.getByRole('option', { name: 'Default model · Codex', exact: true })).toHaveAttribute('aria-selected', 'true');
-  await composer.keyboard.press('Escape');
-  await composer.getByRole('button', { name: 'Settings', exact: true }).click();
-  await expect(defaultModel).toHaveText('Codex · Default model');
-  await composer.keyboard.press('Escape');
+  await composer.getByRole('textbox', { name: 'Describe the revision' }).fill('Revise the introduction.');
+  {
+    const unknown = await openComposerPicker();
+    await expect(unknown.getByRole('option', { name: 'Default model · Codex', exact: true })).toHaveAttribute('aria-selected', 'true');
+    // Enter with zero search matches must not submit the enclosing composer, and IME Escape must not close the picker.
+    const createsBefore = creates.length;
+    const searchInput = unknown.getByRole('combobox');
+    await searchInput.fill('zzzz-no-such-model');
+    await searchInput.press('Enter');
+    assert.equal(creates.length, createsBefore, 'Enter with zero matches must not submit a task');
+    await searchInput.evaluate(el => {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 229, bubbles: true, cancelable: true }));
+    });
+    await expect(unknown).toBeVisible();
+    await searchInput.fill('');
+    await composer.keyboard.press('Escape');
+  }
   await submit('');
-  // Every other agent uses the same resolution in Settings, the composer and
+  // Every other agent uses the same resolution in the composer and
   // task creation, even when its default isn't the first catalog entry.
   for (const [agent, label, model, name] of [
     ['pi', 'Pi', 'custom/research', 'Research model'],
@@ -298,21 +424,27 @@ try {
       { id: model, name, isDefault: true, efforts: [], defaultEffort: null },
     ] };
     await composer.evaluate(() => window.dispatchEvent(new Event('online')));
-    await composer.getByRole('button', { name: 'Settings', exact: true }).click();
-    await selectOption(defaultModel, JSON.stringify([agent, '']));
-    await expect(defaultModel).toHaveText(`${label} · ${name} · Default`);
-    await composer.keyboard.press('Escape');
+    {
+      const menu = await openComposerPicker();
+      await menu.getByRole('tab', { name: label, exact: true }).click();
+      await menu.getByRole('option', { name: `${name} · ${label}`, exact: true }).click();
+      await composer.keyboard.press('Escape');
+    }
     await expect(modelName).toHaveText(name);
     await submit(model, agent);
-    await composer.getByRole('button', { name: 'Settings', exact: true }).click();
-    await selectOption(defaultModel, JSON.stringify([agent, alternate]));
-    await composer.keyboard.press('Escape');
+    {
+      const menu = await openComposerPicker();
+      await menu.getByRole('tab', { name: label, exact: true }).click();
+      await menu.getByRole('option', { name: `Other model · ${label}`, exact: true }).click();
+      await composer.keyboard.press('Escape');
+    }
     await expect(modelName).toHaveText('Other model');
     if (agent === 'opencode') {
       await composer.locator('.new-task-panel').getByRole('button', { name: 'Agent settings', exact: true }).click();
       const picker = composer.getByRole('dialog', { name: 'Agent settings', exact: true });
-      await picker.getByRole('slider', { name: 'Reasoning effort', exact: true }).press('End');
-      await expect(picker.getByRole('slider')).toHaveAttribute('aria-valuetext', 'Max');
+      const opencodeEffort = picker.getByRole('radiogroup', { name: 'Reasoning effort', exact: true });
+      await effortOption(opencodeEffort, 'Max').click();
+      await expect(effortOption(opencodeEffort, 'Max')).toHaveAttribute('aria-checked', 'true');
       fs.mkdirSync('test-results', { recursive: true });
       await composer.screenshot({ path: 'test-results/opencode-effort.png' });
       await composer.keyboard.press('Escape');
@@ -330,42 +462,62 @@ try {
   await composer.evaluate(() => window.dispatchEvent(new Event('online')));
   const newSettings = composer.locator('.new-task-panel').getByRole('button', { name: 'Agent settings', exact: true });
   const picker = composer.getByRole('dialog', { name: 'Agent settings', exact: true });
-  const slider = picker.getByRole('slider', { name: 'Reasoning effort', exact: true });
+  const effortGroup = picker.getByRole('radiogroup', { name: 'Reasoning effort', exact: true });
+  const permTrigger = picker.locator('.task-permissions-trigger');
+  const permMenu = picker.getByRole('menu', { name: 'Permissions', exact: true });
+  const choosePermission = async label => {
+    await permTrigger.click();
+    await permMenu.getByRole('menuitemradio', { name: new RegExp(`^${label}`) }).click();
+  };
   const pick = async name => {
     if (!await picker.isVisible()) await newSettings.click();
     await picker.getByRole('combobox').fill(name.split(' · ')[0]);
     await picker.getByRole('option', { name, exact: true }).last().click();
   };
   await pick('Deep model · Codex');
-  await slider.press('End');
+  await effortOption(effortGroup, 'Xhigh').click();
   const ultrafast = picker.getByRole('radio', { name: 'Ultrafast', exact: true });
-  await ultrafast.check();
-  await picker.getByRole('radio', { name: 'Full access', exact: true }).check();
+  await ultrafast.click();
+  await choosePermission('Full access');
   await pick('Fast model · Codex');
-  await slider.press('Home');
+  await effortOption(effortGroup, 'Low').click();
   await pick('Opus · Claude');
-  await expect(picker.getByRole('radio', { name: 'Full access', exact: true })).toBeChecked();
-  await picker.getByRole('radio', { name: 'Workspace access', exact: true }).check();
-  await slider.press('Home');
+  await expect(permTrigger).toContainText('Full access');
+  await choosePermission('Workspace access');
+  await effortOption(effortGroup, 'Low').click();
   await pick('Deep model · Codex');
-  await expect(slider).toHaveAttribute('aria-valuetext', 'Xhigh');
-  await expect(ultrafast).toBeChecked();
-  await expect(picker.getByRole('radio', { name: 'Full access', exact: true })).toBeChecked();
+  await expect(effortOption(effortGroup, 'Xhigh')).toHaveAttribute('aria-checked', 'true');
+  await expect(ultrafast).toHaveAttribute('aria-checked', 'true');
+  await expect(permTrigger).toContainText('Full access');
   await composer.keyboard.press('Escape');
   await composer.reload();
   await newSettings.click();
-  await expect(slider).toHaveAttribute('aria-valuetext', 'Xhigh');
-  await expect(picker.getByRole('radio', { name: 'Full access', exact: true })).toBeChecked();
+  await expect(effortOption(effortGroup, 'Xhigh')).toHaveAttribute('aria-checked', 'true');
+  await expect(permTrigger).toContainText('Full access');
+  // Star Deep model and Opus and verify shortcut switching inside the open popover.
+  await picker.getByRole('combobox').fill('Deep model');
+  await picker.locator('.model-row').first().getByRole('button', { name: 'Add Deep model to favorites', exact: true }).click();
+  await picker.getByRole('combobox').fill('Opus');
+  await picker.locator('.model-row').first().getByRole('button', { name: 'Add Opus to favorites', exact: true }).click();
+  await picker.getByRole('combobox').fill('');
+  await picker.getByRole('tab', { name: 'Favorites', exact: true }).click();
+  await expect(picker.getByRole('option', { name: 'Deep model · Codex', exact: true })).toBeVisible();
+  await expect(picker.getByRole('option', { name: 'Opus · Claude', exact: true })).toBeVisible();
+  const modKey = process.platform === 'darwin' ? 'Meta' : 'Control';
+  await picker.press(`${modKey}+2`);
+  await expect(newSettings).toContainText('Opus');
+  await picker.press(`${modKey}+1`);
+  await expect(newSettings).toContainText('Deep model');
   await composer.screenshot({ path: 'test-results/model-preferences-desktop.png', animations: 'disabled' });
   await composer.keyboard.press('Escape');
   await composer.getByRole('textbox', { name: 'Describe the revision' }).fill('Use the remembered settings.');
   await submit('deep-model');
   assert.equal(creates.at(-1).effort, 'xhigh'); assert.equal(creates.at(-1).permissions, 'full'); assert.equal(creates.at(-1).serviceTier, 'ultrafast');
   await pick('Fast model · Codex');
-  await expect(slider).toHaveAttribute('aria-valuetext', 'Low');
+  await expect(effortOption(effortGroup, 'Low')).toHaveAttribute('aria-checked', 'true');
   await pick('Opus · Claude');
-  await expect(slider).toHaveAttribute('aria-valuetext', 'Low');
-  await expect(picker.getByRole('radio', { name: 'Workspace access', exact: true })).toBeChecked();
+  await expect(effortOption(effortGroup, 'Low')).toHaveAttribute('aria-checked', 'true');
+  await expect(permTrigger).toContainText('Workspace access');
   // An explicit Model default remains distinct from an unconfigured model.
   await picker.getByRole('button', { name: 'Model default', exact: true }).click();
   await pick('Deep model · Codex');
@@ -376,26 +528,65 @@ try {
   await composer.getByRole('textbox', { name: 'Describe the revision' }).fill('Use the default effort.');
   await submit('opus', 'claude');
   assert.equal(creates.at(-1).effort, ''); assert.equal(creates.at(-1).permissions, 'workspace');
-  // A removed permission option is not submitted, or copied to another agent.
+  // A removed permission option is preserved as unavailable and blocks submission until explicitly replaced.
   defaults.runtime.permissionOptions = defaults.runtime.permissionOptions.slice(0, 1);
   await composer.evaluate(() => window.dispatchEvent(new Event('online')));
   await pick('Deep model · Codex');
-  await expect(picker.getByRole('radio', { name: 'Workspace access', exact: true })).toBeChecked();
+  await expect(permTrigger).toContainText('Full access');
+  await expect(permTrigger).toHaveAttribute('data-unavailable', 'true');
+  await composer.keyboard.press('Escape');
+  const blockedCount = creates.length;
+  await composer.getByRole('textbox', { name: 'Describe the revision' }).fill('Blocked by unavailable permission.');
+  await composer.getByRole('button', { name: 'Start task', exact: true }).click();
+  await expect(composer.getByRole('alert')).toHaveText('This agent does not support the selected permissions.');
+  assert.equal(creates.length, blockedCount, 'unavailable saved permission must not submit');
+  await newSettings.click();
+  await choosePermission('Workspace access');
   await composer.keyboard.press('Escape');
   await submit('deep-model'); assert.equal(creates.at(-1).permissions, 'workspace');
-  defaults.runtime.permissionOptions.push({ value: 'full', label: 'Full access', detail: 'Approve all tools' });
+  // Startup with missing permissionOptions must preserve saved supervised permissions instead of submitting workspace.
+  const savedPermOptions = defaults.runtime.permissionOptions;
+  delete defaults.runtime.permissionOptions;
+  await composer.evaluate(() => {
+    localStorage.setItem('papilot:permissions:codex', 'supervised');
+    window.dispatchEvent(new Event('online'));
+  });
+  await submit('deep-model');
+  assert.equal(creates.at(-1).permissions, 'supervised', 'missing runtime permissionOptions must preserve saved supervised preference');
+  defaults.runtime.permissionOptions = [...savedPermOptions, { value: 'full', label: 'Full access', detail: 'Approve all tools' }];
   await composer.evaluate(() => window.dispatchEvent(new Event('online')));
+  await newSettings.click();
+  await choosePermission('Full access');
+  await composer.keyboard.press('Escape');
   await composer.setViewportSize({ width: 390, height: 844 });
   await composer.emulateMedia({ colorScheme: 'dark' });
   await newSettings.click();
-  await expect(picker.getByRole('radio', { name: 'Full access', exact: true })).toBeChecked();
-  await expect(slider).toHaveAttribute('aria-valuetext', 'Xhigh');
-  await expect(ultrafast).toBeChecked();
+  await expect(permTrigger).toContainText('Full access');
+  await expect(effortOption(effortGroup, 'Xhigh')).toHaveAttribute('aria-checked', 'true');
+  await expect(ultrafast).toHaveAttribute('aria-checked', 'true');
   await composer.screenshot({ path: 'test-results/model-preferences-mobile-dark.png', animations: 'disabled' });
+  // Short landscape viewport (568 x 320): model list stays visible and reachable instead of clipped below its container.
+  await composer.keyboard.press('Escape');
+  await expect(picker).toBeHidden();
+  await composer.setViewportSize({ width: 568, height: 320 });
+  await newSettings.click();
+  await expect(picker).toBeVisible();
+  const shortLayout = await picker.evaluate(el => {
+    const panelRect = el.getBoundingClientRect();
+    const listRect = el.querySelector('.model-list')?.getBoundingClientRect();
+    if (!listRect) return null;
+    const visibleTop = Math.max(panelRect.top, listRect.top);
+    const visibleBottom = Math.min(panelRect.bottom, listRect.bottom);
+    return { listTop: listRect.top, panelBottom: panelRect.bottom, visibleHeight: Math.max(0, visibleBottom - visibleTop) };
+  });
+  assert.ok(shortLayout && shortLayout.listTop < shortLayout.panelBottom && shortLayout.visibleHeight >= 40, `Expected visible model list on 568x320, got ${JSON.stringify(shortLayout)}`);
+  await expect(picker).toBeVisible();
+  await composer.screenshot({ path: 'test-results/model-preferences-short-landscape.png', animations: 'disabled' });
   assert.deepEqual(errors, []);
   await fresh.close();
   console.log('PASS: Configured defaults agree across composer, Settings and submitted models; explicit choices, reset and unknown defaults remain consistent');
 } finally {
   releaseModel?.();
+  releaseAgentSwitch?.();
   await browser.close(); await server.close();
 }

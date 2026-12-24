@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { ROOT, codeVersion } from "../runtime.ts";
-import { pruneBuildCache, Builder, BuildError, auxiliaryBuildError, auxiliaryDiagnostics, buildDate, freezeBuildInputs, reprioritize, type BuildPriority } from "./build.ts";
+import { pruneBuildCache, Builder, BuildError, auxiliaryBuildError, auxiliaryDiagnostics, buildDate, reprioritize, type BuildPriority } from "./build.ts";
 import { diffUnitsAsync, scopeViolationsAsync, withHashesAsync, withUnits } from "./changes.ts";
 import { provisional, roundFolder, writeProvisional } from "./carry.ts";
 import { buildWorkers, readSettings, isFigure, signature } from "./config.ts";
@@ -315,8 +315,15 @@ export class Publisher {
   private watching: NodeJS.Timeout | null = null;
   // Each task whose agent's writes are being followed: the run under way,
   // which the next write cancels, and the baseline it built.
-  private following = new Map<string, AbortController>();
+  private following = new Map<string, { stop: AbortController; done: Promise<void> }>();
+  private taskSpeculations = new Map<string, Set<{ stop: AbortController; done: Promise<void> }>>();
   private speculations = new Set<Promise<void>>();
+  private speculativeKeys = new Map<string, { key: string; seq: number }>();
+  private publishSpecs = new Map<string, { key: string; seq: number } | undefined>();
+  private specSeq = 0;
+  private closingTasks = new Map<string, number>();
+  private settlingRenders = new Set<Promise<void>>();
+  private taskRenders = new Map<string, Set<Promise<void>>>();
   private guesses = new Map<string, string>();
   private verdicts = new Map<string, "hit" | "miss">();
   /** How much following a task's agent matters: more while the author has
@@ -332,19 +339,35 @@ export class Publisher {
    *  where the next build continues. Answers at once. */
   prefetch(name: string) {
     this.app.tasks.get(name);
-    if (this.stopping) return;
+    if (this.stopping || this.closingTasks.has(name)) return;
     const previous = this.following.get(name), stop = new AbortController();
-    this.following.set(name, stop);
-    const promise = this.follow(name, stop.signal, () => previous?.abort())
+    const active = { stop, done: Promise.resolve() };
+    this.following.set(name, active);
+    let runs = this.taskSpeculations.get(name);
+    if (!runs) {
+      runs = new Set();
+      this.taskSpeculations.set(name, runs);
+    }
+    runs.add(active);
+    const promise = this.follow(name, stop.signal, () => previous?.stop.abort())
       // A guess that does not compile is no error: the round reports it.
-      .catch(() => previous?.abort())
-      .finally(() => { if (this.following.get(name) === stop) this.following.delete(name); });
+      .catch(() => previous?.stop.abort())
+      .finally(() => {
+        if (this.following.get(name) === active) this.following.delete(name);
+        runs.delete(active);
+        if (!runs.size && this.taskSpeculations.get(name) === runs) this.taskSpeculations.delete(name);
+      });
+    active.done = promise;
     this.speculations.add(promise);
-    void promise.finally(() => this.speculations.delete(promise));
+    void promise.finally(() => {
+      this.speculations.delete(promise);
+      if (!this.speculations.size && !this.busy() && !this.stopping) void this.pruneCache();
+    });
   }
   /** The accepted text changed while the agent's writes were being
    *  followed: the round its turn publishes compares against the new one. */
   refollow(name: string) {
+    if (this.closingTasks.has(name)) return;
     if (this.following.has(name) || this.guesses.has(name)) this.prefetch(name);
   }
   private async follow(name: string, signal: AbortSignal, replace: () => void) {
@@ -355,7 +378,7 @@ export class Publisher {
     const after = await app.review.queuedTree(name, await app.tasks.snapshotAsync(task)), before = task.accepted,
       files = await app.repo.changedFilesAsync(before, after);
     if (!files.length || signal.aborted) return replace();
-    const builder = new Builder(project, app.repo, await freezeBuildInputs(project, app.repo, [task.base, before, after])),
+    const builder = new Builder(project, app.repo),
       priority = () => this.followPriority(name);
     const date = buildDate(), options = { date, signal, priority };
     let targets = await builder.planAsync(before, after, files, task.base), seed: BuildInfo | null = null;
@@ -363,7 +386,7 @@ export class Publisher {
     // publication will compile it (see renderComparison).
     if (targets[0] !== "full") {
       if (!(await knownBroken(builder, task.base, ["full"], null, date).catch(compileFailure)))
-        seed = await builder.buildSeed(task.base, { priority }).catch(compileFailure);
+        seed = await builder.buildSeed(task.base, { priority, signal }).catch(compileFailure);
       if (!seed || seed.errors?.length) { targets = ["full"]; seed = null; }
     }
     if (signal.aborted || this.stopping) return replace();
@@ -375,83 +398,196 @@ export class Publisher {
     if (baseline.status === "rejected" && !(baseline.reason instanceof BuildError && !signal.aborted)) throw baseline.reason;
     const next = revised.value,
       old = baseline.status === "fulfilled" ? baseline.value : await builder.build(before, targets, seed, { ...options, pastErrors: true });
+    if (signal.aborted || this.stopping || this.closingTasks.has(name)) return;
     this.guesses.set(name, old.key);
     const indirect = this.tracking.get(name) ?? false;
     // A Markdown round renders nothing ahead: it shows its source.
     if (project.format === "markdown") return;
     const units = await withHashesAsync(app.repo, before, after, await diffUnitsAsync(app.repo, before, after, (f) => isFigure(project, f)));
-    if (signal.aborted) return;
-    await this.renderCached(
-      { main: project.main, source_dir: project.source_dir, figures: project.figures, old, new: next, units, indirect },
-      indirect ? (subset, shared) => builder.build(withUnits(app.repo, before, after, subset), targets, seed, { ...options, ...shared }) : undefined,
-      priority,
-      signal,
-    );
+    if (signal.aborted || this.stopping || this.closingTasks.has(name)) return;
+    const request: RenderRequest = { main: project.main, source_dir: project.source_dir, figures: project.figures, old, new: next, units, indirect };
+    const key = renderKey(request);
+    const releaseLease = this.acquireRenderLease(key);
+    try {
+      await this.renderCached(
+        request,
+        indirect ? (subset, shared) => builder.build(withUnits(app.repo, before, after, subset), targets, seed, { ...options, ...shared }) : undefined,
+        priority,
+        signal,
+        name,
+      );
+      if (!signal.aborted && !this.stopping && !this.closingTasks.has(name)) {
+        const prev = this.speculativeKeys.get(name);
+        this.speculativeKeys.set(name, { key, seq: ++this.specSeq });
+        if (prev && prev.key !== key) await this.removeRenderIfUnheld(prev.key);
+      }
+    } finally {
+      releaseLease();
+      if (signal.aborted || this.stopping || this.closingTasks.has(name)) {
+        await this.removeRenderIfUnheld(key);
+      }
+    }
+  }
+  /** Block new prefetches for `name`, abort and settle in-flight speculative
+   *  work and underlying renders, and remove its staging folder. Caller must
+   *  invoke the returned release function in a `finally` block. */
+  async closeTaskSpeculations(name: string): Promise<() => void> {
+    this.closingTasks.set(name, (this.closingTasks.get(name) ?? 0) + 1);
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      const next = (this.closingTasks.get(name) ?? 1) - 1;
+      if (next <= 0) this.closingTasks.delete(name);
+      else this.closingTasks.set(name, next);
+    };
+    try {
+      while (this.taskSpeculations.get(name)?.size || this.taskRenders.get(name)?.size) {
+        const specs = [...(this.taskSpeculations.get(name) ?? [])];
+        for (const run of specs) run.stop.abort();
+        const renders = [...(this.taskRenders.get(name) ?? [])];
+        await Promise.allSettled([...specs.map((r) => r.done), ...renders]);
+      }
+      this.guesses.delete(name);
+      const prev = this.speculativeKeys.get(name);
+      this.speculativeKeys.delete(name);
+      if (prev) await this.removeRenderIfUnheld(prev.key);
+      return release;
+    } catch (error) {
+      release();
+      throw error;
+    }
   }
   // Comparisons rendering now, by key, with how much each matters to whoever
   // waits for it.
-  private renders = new Map<string, { done: Promise<string>; wanted: Set<() => BuildPriority>; stop: AbortController }>();
+  private renders = new Map<string, { done: Promise<string>; settled: Promise<void>; wanted: Set<() => BuildPriority>; stop: AbortController }>();
+  // Active readers cloning from a completed render cache folder, by cache key.
+  private leased = new Map<string, number>();
+  private acquireRenderLease(key: string) {
+    this.leased.set(key, (this.leased.get(key) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const next = (this.leased.get(key) ?? 1) - 1;
+      if (next <= 0) this.leased.delete(key);
+      else this.leased.set(key, next);
+    };
+  }
+  private trackRenderForTask(taskName: string | undefined, promise: Promise<void>) {
+    if (!taskName) return;
+    let set = this.taskRenders.get(taskName);
+    if (!set) {
+      set = new Set();
+      this.taskRenders.set(taskName, set);
+    }
+    set.add(promise);
+    void promise.finally(() => {
+      set.delete(promise);
+      if (!set.size && this.taskRenders.get(taskName) === set) this.taskRenders.delete(taskName);
+    });
+  }
+  private isRenderHeld(key: string): boolean {
+    if (this.renders.has(key) || this.leased.has(key)) return true;
+    for (const kept of this.speculativeKeys.values()) {
+      if (kept.key === key) return true;
+    }
+    return false;
+  }
+  private async removeRenderIfUnheld(name: string) {
+    const pendingAt = name.indexOf(".pending-");
+    const baseKey = pendingAt >= 0 ? name.slice(0, pendingAt) : name;
+    if (pendingAt >= 0 ? this.renders.has(baseKey) : this.isRenderHeld(name)) return;
+    const root = path.join(this.app.state, "cache/renders");
+    const folder = path.join(root, name);
+    const trash = path.join(root, `.trash-${randomBytes(4).toString("hex")}`);
+    try {
+      fs.renameSync(folder, trash);
+    } catch {
+      return;
+    }
+    await fs.promises.rm(trash, { recursive: true, force: true }).catch(() => undefined);
+  }
   /** The folder of a rendered comparison: one rendered before, the one under
    *  way, or a new one. A caller that cancels stops waiting; the rendering
    *  stops once nobody waits for it. */
-  private async renderCached(request: RenderRequest, variant: ((units: Unit[], shared: { signal: AbortSignal; priority: () => BuildPriority }) => Promise<BuildInfo>) | undefined, priority: () => BuildPriority, signal?: AbortSignal): Promise<string> {
+  private async renderCached(request: RenderRequest, variant: ((units: Unit[], shared: { signal: AbortSignal; priority: () => BuildPriority }) => Promise<BuildInfo>) | undefined, priority: () => BuildPriority, signal?: AbortSignal, owner?: string): Promise<string> {
     const key = renderKey(request), folder = path.join(this.app.state, "cache/renders", key);
-    if (fs.existsSync(path.join(folder, "round.json"))) {
-      const time = new Date();
-      await fs.promises.utimes(folder, time, time).catch(() => undefined);
-      return folder;
-    }
-    if (signal?.aborted) throw new Cancelled();
-    let entry = this.renders.get(key);
-    if (!entry) {
-      const wanted = new Set<() => BuildPriority>(), stop = new AbortController(),
-        top = () => [...wanted].reduce<BuildPriority>((best, get) => (RANK[get()] > RANK[best] ? get() : best), "background"),
-        output = folder + ".pending-" + randomBytes(4).toString("hex");
-      const done = (async () => {
-        await fs.promises.mkdir(output, { recursive: true });
-        try {
-          // Variants belong to this shared render, not the first caller: a
-          // speculative caller may leave while a publication still needs it.
-          await render(output, request, variant ? (units) => variant(units, { signal: stop.signal, priority: top }) : undefined, top, stop.signal);
-          await fs.promises.rm(folder, { recursive: true, force: true });
-          await fs.promises.rename(output, folder);
-          return folder;
-        } finally {
-          await fs.promises.rm(output, { recursive: true, force: true });
-        }
-      })();
-      const created = { done, wanted, stop };
-      entry = created;
-      this.renders.set(key, created);
-      void done.catch(() => undefined).finally(() => { if (this.renders.get(key) === created) this.renders.delete(key); });
-    }
-    const shared = entry;
-    shared.wanted.add(priority);
-    reprioritizeRenders();
-    let leave = () => {};
-    const cancelled = new Promise<never>((_, reject) => {
-      leave = () => {
-        shared.wanted.delete(priority);
-        if (!shared.wanted.size) shared.stop.abort();
-        else reprioritizeRenders();
-        reject(new Cancelled());
-      };
-      signal?.addEventListener("abort", leave, { once: true });
-    });
-    cancelled.catch(() => undefined);
+    const release = this.acquireRenderLease(key);
     try {
-      return await (signal ? Promise.race([shared.done, cancelled]) : shared.done);
-    } catch (error) {
-      // A new caller can arrive while a cancelled render is stopping. Once
-      // it has cleaned up, start again for the caller that still needs it.
-      if (error instanceof Cancelled && !signal?.aborted) {
-        if (this.renders.get(key) === shared) this.renders.delete(key);
-        return this.renderCached(request, variant, priority, signal);
+      if (fs.existsSync(path.join(folder, "round.json"))) return folder;
+      if (signal?.aborted) throw new Cancelled();
+      let entry = this.renders.get(key);
+      if (!entry) {
+        const wanted = new Set<() => BuildPriority>(), stop = new AbortController(),
+          top = () => [...wanted].reduce<BuildPriority>((best, get) => (RANK[get()] > RANK[best] ? get() : best), "background"),
+          output = folder + ".pending-" + randomBytes(4).toString("hex");
+        const created = {
+          done: null as unknown as Promise<string>,
+          settled: null as unknown as Promise<void>,
+          wanted,
+          stop,
+        };
+        this.renders.set(key, created);
+        const done = (async () => {
+          let published = false;
+          try {
+            await fs.promises.mkdir(output, { recursive: true });
+            // Variants belong to this shared render, not the first caller: a
+            // speculative caller may leave while a publication still needs it.
+            await render(output, request, variant ? (units) => variant(units, { signal: stop.signal, priority: top }) : undefined, top, stop.signal);
+            if (stop.signal.aborted || !wanted.size) throw new Cancelled();
+            await fs.promises.rm(folder, { recursive: true, force: true });
+            if (stop.signal.aborted || !wanted.size) throw new Cancelled();
+            await fs.promises.rename(output, folder);
+            published = true;
+            return folder;
+          } finally {
+            await fs.promises.rm(output, { recursive: true, force: true }).catch(() => undefined);
+            if (this.renders.get(key) === created) this.renders.delete(key);
+            if (published && !this.isRenderHeld(key)) {
+              await this.removeRenderIfUnheld(key);
+            }
+          }
+        })();
+        const settled = done.then(() => undefined, () => undefined);
+        created.done = done;
+        created.settled = settled;
+        this.settlingRenders.add(settled);
+        void settled.finally(() => this.settlingRenders.delete(settled));
+        entry = created;
       }
-      throw error;
+      const shared = entry;
+      this.trackRenderForTask(owner, shared.settled);
+      shared.wanted.add(priority);
+      reprioritizeRenders();
+      let leave = () => {};
+      const cancelled = new Promise<never>((_, reject) => {
+        leave = () => {
+          shared.wanted.delete(priority);
+          if (!shared.wanted.size) shared.stop.abort();
+          else reprioritizeRenders();
+          reject(new Cancelled());
+        };
+        signal?.addEventListener("abort", leave, { once: true });
+      });
+      cancelled.catch(() => undefined);
+      try {
+        return await (signal ? Promise.race([shared.done, cancelled]) : shared.done);
+      } catch (error) {
+        // A new caller can arrive while a cancelled render is stopping. Once
+        // it has cleaned up, start again for the caller that still needs it.
+        if (error instanceof Cancelled && !signal?.aborted) {
+          if (this.renders.get(key) === shared) this.renders.delete(key);
+          return this.renderCached(request, variant, priority, signal, owner);
+        }
+        throw error;
+      } finally {
+        signal?.removeEventListener("abort", leave);
+        shared.wanted.delete(priority);
+      }
     } finally {
-      signal?.removeEventListener("abort", leave);
-      shared.wanted.delete(priority);
+      release();
     }
   }
   private async compile(job: Pick<Job, "id" | "task">, side: "baseline" | "revised", builder: Builder, rev: string, targets = ["full"], seed: BuildInfo | null = null, { asSeed = false, force = false, date, pastErrors = false }: { asSeed?: boolean; force?: boolean; date?: ReturnType<typeof buildDate>; pastErrors?: boolean } = {}) {
@@ -570,7 +706,9 @@ export class Publisher {
   }
   stop() {
     this.stopping = true;
-    for (const run of this.following.values()) run.abort();
+    for (const runs of this.taskSpeculations.values()) {
+      for (const run of runs) run.stop.abort();
+    }
   }
   private phase(job: Pick<Job, "id">, phase: string) {
     if (this.stopping) throw new Error("Server stopped during publication.");
@@ -578,10 +716,11 @@ export class Publisher {
   }
   async join() {
     await Promise.resolve();
-    while (this.running.size || this.pruning || this.speculations.size)
+    while (this.running.size || this.pruning || this.speculations.size || this.settlingRenders.size)
       await Promise.allSettled([
         ...this.running.values(),
         ...this.speculations,
+        ...this.settlingRenders,
         ...(this.pruning ? [this.pruning] : []),
       ]);
   }
@@ -638,6 +777,7 @@ export class Publisher {
       this.revisions.delete(job.id);
       this.builds.delete(job.id);
       this.indirect.delete(job.id);
+      this.publishSpecs.delete(job.id);
       // A guess serves the round after the writes it saw, once.
       if (this.verdicts.delete(job.id)) this.guesses.delete(job.task);
       this.running.delete(job.task);
@@ -660,13 +800,13 @@ export class Publisher {
       await app.review.applyQueued(name);
       return this.insertNow(job);
     });
-    return "result" in inserted ? inserted.result : this.renderRound(job, inserted.round);
+    return "result" in inserted ? inserted.result : this.renderRound(job, inserted.round, inserted.specAtSnapshot);
   }
   /** Inserts a round for the worktree as it is now, with its comparison
    *  pending. The caller holds the engine's write turn: the worktree, the
    *  accepted text and the latest round are read together with the insert, so
    *  a decision either comes before the round, or applies to it. */
-  async insertNow(job: Pick<Job, "id" | "task">): Promise<{ result: JobResult } | { round: Round }> {
+  async insertNow(job: Pick<Job, "id" | "task">): Promise<{ result: JobResult } | { round: Round; specAtSnapshot?: { key: string; seq: number } }> {
     const app = this.app,
       name = job.task;
     const task = app.tasks.get(name), project = app.projectOf(task);
@@ -676,6 +816,13 @@ export class Publisher {
         [],
         "Run `finish --force`, then start a new task.",
       );
+    // Capture any pre-existing speculative staging before snapshotting the
+    // worktree so a newer prefetch completing during round insertion or
+    // compilation is never discarded by this publication.
+    const specAtSnapshot = this.publishSpecs.has(job.id)
+      ? this.publishSpecs.get(job.id)
+      : this.speculativeKeys.get(name);
+    if (!this.publishSpecs.has(job.id)) this.publishSpecs.set(job.id, specAtSnapshot);
     const after = await app.tasks.snapshotAsync(task),
       before = app.tasks.get(name).accepted,
       latest = app.review.latestRound(name);
@@ -701,14 +848,12 @@ export class Publisher {
     // A round from before the choice existed listed indirect changes.
     const indirect = this.indirect.get(job.id) ?? this.tracking.get(name) ?? false;
     const buildSettings = signature(project);
-    const buildInputs = await freezeBuildInputs(project, app.repo, [task.base, before, after]);
     if (
       latest &&
       latest.before === before &&
       (await app.repo.treeIdAsync(latest.after)) === (await app.repo.treeIdAsync(after)) &&
       latest.summary.renderer === codeVersion() &&
       latest.summary.buildSettings === buildSettings &&
-      latest.summary.buildInputs === buildInputs &&
       (latest.summary.indirect ?? true) === indirect
     ) {
       // A round whose render failed, was interrupted, or fell back to source-only renders again.
@@ -720,7 +865,7 @@ export class Publisher {
         "UPDATE rounds SET visuals='pending', summary=? WHERE task=? AND number=?",
         JSON.stringify({ ...latest.summary, job: job.id }), name, latest.number,
       );
-      return { round: app.review.round(name, latest.number) };
+      return { round: app.review.round(name, latest.number), specAtSnapshot };
     }
     const files = await app.repo.changedFilesAsync(before, after);
     const number = (latest?.number ?? 0) + 1,
@@ -729,7 +874,6 @@ export class Publisher {
       // The ref comes first: a round in the store always keeps its version
       // across Git's garbage collection.
       await app.repo.updateRefAsync(`${REFS}${name}/round-${number}`, after);
-      if (summary.buildInputs) await app.repo.updateRefAsync(`${REFS}${name}/inputs-${number}`, summary.buildInputs);
       app.store.execute(
         "INSERT INTO rounds(task,number,before,after,units,summary,created,visuals) VALUES(?,?,?,?,?,?,?,?)",
         name,
@@ -749,7 +893,7 @@ export class Publisher {
       // wording for acceptance after it has disappeared from the worktree.
       if (latest && app.store.one("SELECT id FROM build_requests WHERE job=? AND id LIKE 'source-%'", job.id)) {
         await fs.promises.rm(final, { recursive: true, force: true });
-        await insert([], { renderer: codeVersion(), buildSettings, buildInputs, indirect, warnings: [], targets: ["full"], builds: [], job: job.id }, "ready");
+        await insert([], { renderer: codeVersion(), indirect, warnings: [], targets: ["full"], builds: [], job: job.id }, "ready");
         return { result: { outcome: "empty", round: number, changes: 0 } };
       }
       return { result: { outcome: "empty", round: null, changes: 0 } };
@@ -767,8 +911,8 @@ export class Publisher {
     } finally {
       await fs.promises.rm(pending, { recursive: true, force: true });
     }
-    const round = await insert(units, { renderer: codeVersion(), buildSettings, buildInputs, indirect, warnings: [], targets, date: buildDate(), builds: [], job: job.id }, "pending");
-    return { round };
+    const round = await insert(units, { renderer: codeVersion(), buildSettings, indirect, warnings: [], targets, date: buildDate(), builds: [], job: job.id }, "pending");
+    return { round, specAtSnapshot };
   }
   /** Inserts the worktree's round now when an earlier build of the task is
    *  still running, so a source edit need not wait for it. The caller holds
@@ -786,16 +930,16 @@ export class Publisher {
   }
   /** Compiles and renders a round's PDF comparison and attaches it to that
    *  round. Running it again for the same round is safe. */
-  private async renderRound(job: Pick<Job, "id" | "task">, round: Round): Promise<JobResult> {
+  private async renderRound(job: Pick<Job, "id" | "task">, round: Round, specAtStart?: { key: string; seq: number }): Promise<JobResult> {
     try {
-      return await this.renderComparison(job, round);
+      return await this.renderComparison(job, round, specAtStart);
     } catch (error) {
       // A build the server stopped renders again after the restart.
       if (!this.stopping) await this.app.exclusive(() => this.renderFailed(round)).catch((problem) => console.error("Marking a failed comparison:", problem));
       throw error;
     }
   }
-  private async renderComparison(job: Pick<Job, "id" | "task">, round: Round): Promise<JobResult> {
+  private async renderComparison(job: Pick<Job, "id" | "task">, round: Round, specAtStart?: { key: string; seq: number }): Promise<JobResult> {
     const app = this.app,
       name = job.task,
       project = app.projectOf(name),
@@ -804,7 +948,7 @@ export class Publisher {
     // A newer round needs its own render; this one would only be replaced.
     if (this.roundSuperseded(round)) return superseded;
     this.phase(job, "build");
-    const builder = new Builder(project, app.repo, round.summary.buildInputs),
+    const builder = new Builder(project, app.repo),
       date = round.summary.date ?? buildDate(new Date(round.created * 1000)),
       indirect = round.summary.indirect ?? true;
     let targets = round.summary.targets?.length ? round.summary.targets : ["full"];
@@ -894,30 +1038,45 @@ export class Publisher {
       } else {
         // The comparison the agent's writes were rendered into ahead, when it
         // shows exactly these builds and edits; otherwise it renders now.
-        const rendered = await this.renderCached(
-          {
-            main: project.main,
-            source_dir: project.source_dir,
-            figures: project.figures,
-            old,
-            new: next,
-            units,
-            indirect,
-          },
-          // Only a round that lists indirect changes compiles variants to
-          // find the edits behind them.
-          indirect
-            ? (subset, shared) =>
-                builder.build(
-                  withUnits(app.repo, before, after, subset),
-                  targets,
-                  seed,
-                  { date, ...shared },
-                )
-            : undefined,
-          () => this.priority(job),
-        );
-        await cloneTree(rendered, output);
+        const renderRequest: RenderRequest = {
+          main: project.main,
+          source_dir: project.source_dir,
+          figures: project.figures,
+          old,
+          new: next,
+          units,
+          indirect,
+        };
+        const key = renderKey(renderRequest);
+        const releaseLease = this.acquireRenderLease(key);
+        try {
+          const rendered = await this.renderCached(
+            renderRequest,
+            // Only a round that lists indirect changes compiles variants to
+            // find the edits behind them.
+            indirect
+              ? (subset, shared) =>
+                  builder.build(
+                    withUnits(app.repo, before, after, subset),
+                    targets,
+                    seed,
+                    { date, ...shared },
+                  )
+              : undefined,
+            () => this.priority(job),
+            undefined,
+            name,
+          );
+          await cloneTree(rendered, output);
+        } finally {
+          releaseLease();
+          const currentSpec = this.speculativeKeys.get(name);
+          if (currentSpec && ((specAtStart && currentSpec.seq === specAtStart.seq) || currentSpec.key === key)) {
+            this.speculativeKeys.delete(name);
+          }
+          await this.removeRenderIfUnheld(key);
+          if (specAtStart && specAtStart.key !== key) await this.removeRenderIfUnheld(specAtStart.key);
+        }
       }
       // Decisions go on meanwhile; they never change a round's versions.
       await app.exclusive(async () => {
@@ -973,25 +1132,17 @@ export class Publisher {
   async recover() {
     const app = this.app;
     for (const task of app.tasks.list()) {
-      const rounds = app.store.all<Pick<Round, "number" | "after" | "summary">>("SELECT number,after,summary FROM rounds WHERE task=?", task.name),
+      const rounds = app.store.all<Pick<Round, "number" | "after">>("SELECT number,after FROM rounds WHERE task=?", task.name),
         refs = new Map(
           (await app.repo.textAsync(["for-each-ref", "--format=%(refname) %(objectname)", `${REFS}${task.name}/`]))
             .split("\n")
             .filter(Boolean)
             .map((line) => line.split(" ") as [string, string]),
         );
-      const expectedInputRefs = new Set<string>();
       for (const round of rounds) {
         const ref = `${REFS}${task.name}/round-${round.number}`;
         if (refs.get(ref) !== round.after) await app.repo.updateRefAsync(ref, round.after);
-        const inputRef = `${REFS}${task.name}/inputs-${round.number}`;
-        if (round.summary.buildInputs) {
-          expectedInputRefs.add(inputRef);
-          if (refs.get(inputRef) !== round.summary.buildInputs) await app.repo.updateRefAsync(inputRef, round.summary.buildInputs);
-        }
       }
-      const orphanedInputs = [...refs.keys()].filter(ref => ref.startsWith(`${REFS}${task.name}/inputs-`) && !expectedInputRefs.has(ref));
-      if (orphanedInputs.length) await app.repo.runAsync(["update-ref", "--stdin"], { input: orphanedInputs.map(ref => `delete ${ref}\n`).join("") });
       const latest = app.review.latestRound(task.name);
       // An undo that inserts a round stopped before the insert: its accept
       // is undone, so the round with the change pending again follows now.
@@ -1015,23 +1166,36 @@ export class Publisher {
       } else if (!this.pending.has(task.name)) this.submit(task.name, undefined, indirect);
     }
   }
-  // Comparisons rendered ahead and not used for three days, and folders a
-  // rendering stopped by a restart left after an hour.
-  private async pruneRenders(maxAge = 3 * 86400) {
+  // Remove render cache folders no longer held by any active render, lease, or
+  // open task's latest unconsumed speculative prefetch, plus leftover `.pending-*`
+  // or `.trash-*` folders left behind by a restart.
+  async pruneRenders(openTasks?: Set<string>) {
     const root = path.join(this.app.state, "cache/renders");
     let entries: fs.Dirent[];
     try { entries = await fs.promises.readdir(root, { withFileTypes: true }); }
     catch { return; }
+    if (openTasks) {
+      for (const taskName of [...this.speculativeKeys.keys()]) {
+        if (!openTasks.has(taskName)) this.speculativeKeys.delete(taskName);
+      }
+    }
     for (const entry of entries) {
-      const folder = path.join(root, entry.name), pending = entry.name.includes(".pending-");
-      if (!entry.isDirectory() || (!pending && this.renders.has(entry.name))) continue;
-      const stat = await fs.promises.stat(folder).catch(() => null);
-      if (stat && now() - stat.mtimeMs / 1000 > (pending ? 3600 : maxAge)) await fs.promises.rm(folder, { recursive: true, force: true });
+      if (!entry.isDirectory()) continue;
+      if (entry.name.startsWith(".trash-")) {
+        await fs.promises.rm(path.join(root, entry.name), { recursive: true, force: true }).catch(() => undefined);
+        continue;
+      }
+      await this.removeRenderIfUnheld(entry.name);
     }
   }
   async pruneCache() {
     if (this.pruning) return this.pruning;
     if (this.busy()) return;
+    const openTasks = new Set(
+      this.app.store
+        .all<{ name: string }>("SELECT name FROM tasks WHERE closed IS NULL")
+        .map((t) => t.name),
+    );
     const keep = new Set(
       this.app.store
         .all<Pick<Round, "summary">>(
@@ -1039,7 +1203,7 @@ export class Publisher {
         )
         .flatMap((r) => r.summary.builds ?? []),
     );
-    this.pruning = Promise.all([pruneBuildCache(path.join(this.app.state, "cache/builds"), keep), this.pruneRenders()]).then(() => undefined);
+    this.pruning = Promise.all([pruneBuildCache(path.join(this.app.state, "cache/builds"), keep), this.pruneRenders(openTasks)]).then(() => undefined);
     try {
       await this.pruning;
     } catch (error) {

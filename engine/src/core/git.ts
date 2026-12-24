@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import { capture, run, startTracked, which } from "./process.ts";
 import { realPath, same } from "./files.ts";
 import { moveLegacyState } from "./legacy-state.ts";
+import { eolInfo, sameWithoutCrlf, stripCrlf, toCrlf } from "./eol.ts";
 const IDENTITY = {
   GIT_AUTHOR_NAME: "Papilot",
   GIT_AUTHOR_EMAIL: "papilot@localhost",
@@ -13,21 +14,24 @@ const IDENTITY = {
   GIT_COMMITTER_EMAIL: "papilot@localhost",
 };
 export class GitError extends Error {}
-let binary: string | undefined;
+let cachedBinary: { pathEnv: string; execPath: string; value: string } | undefined;
 export function gitBinary() {
-  if (binary) return binary;
-  binary = which("git") ?? "git";
+  const pathEnv = process.env.PATH ?? process.env.Path ?? "";
+  const execPath = process.env.GIT_EXEC_PATH ?? "";
+  if (cachedBinary && cachedBinary.pathEnv === pathEnv && cachedBinary.execPath === execPath) return cachedBinary.value;
+  let resolved = which("git") ?? "git";
   try {
     const candidate = path.join(
-      run(binary, ["--exec-path"]).stdout.toString().trim(),
+      run(resolved, ["--exec-path"]).stdout.toString().trim(),
       process.platform === "win32" ? "git.exe" : "git",
     );
     fs.accessSync(candidate, fs.constants.X_OK);
-    binary = candidate;
+    resolved = candidate;
   } catch {
     /* The PATH executable remains usable. */
   }
-  return binary;
+  cachedBinary = { pathEnv, execPath, value: resolved };
+  return resolved;
 }
 // A repository's Git directory, looked up once: every build and connection
 // asks for it, and each lookup would run Git. It is looked up again if the
@@ -82,10 +86,10 @@ function temporary<T>(prefix: string, work: (folder: string) => T): T {
   }
 }
 // `ls-tree -r -l -z` output as blob entries.
-function parseEntries(output: Buffer, includeGitlinks = false) {
+function parseEntries(output: Buffer) {
   return output.toString().split("\0").filter(Boolean).flatMap(entry => {
     const tab = entry.indexOf("\t"), [mode, type, oid, size] = entry.slice(0, tab).split(/ +/);
-    return type === "blob" || includeGitlinks && mode === "160000" ? [{ mode, oid, size: type === "blob" ? Number(size) : 0, file: entry.slice(tab + 1) }] : [];
+    return type === "blob" ? [{ mode, oid, size: Number(size), file: entry.slice(tab + 1) }] : [];
   });
 }
 // `cat-file --batch` output for these names, in order.
@@ -214,8 +218,8 @@ export class Repo {
   entries(rev: string, folder = "") {
     return parseEntries(this.run(["ls-tree", "-r", "-l", "-z", rev, ...(folder ? ["--", folder] : [])]));
   }
-  async entriesAsync(rev: string, folder = "", includeGitlinks = false) {
-    return parseEntries(await this.runAsync(["ls-tree", "-r", "-l", "-z", rev, ...(folder ? ["--", folder] : [])]), includeGitlinks);
+  async entriesAsync(rev: string, folder = "") {
+    return parseEntries(await this.runAsync(["ls-tree", "-r", "-l", "-z", rev, ...(folder ? ["--", folder] : [])]));
   }
   changedFiles(before: string, after: string) {
     return this.run([
@@ -459,31 +463,6 @@ export class Repo {
       await fs.promises.rm(folder, { recursive: true, force: true });
     }
   }
-  /** check-ignore does not accept --literal-pathspecs. The caller has already
-   * normalized these paths and forbidden pathspec magic. */
-  async ignoredFiles(files: string[]) {
-    if (!files.length) return new Set<string>();
-    const { status, stdout, stderr } = await capture(gitBinary(), ["check-ignore", "-z", "--stdin"], {
-      cwd: this.root, input: files.join("\0") + "\0", check: false,
-    });
-    if (status !== 0 && status !== 1) throw new GitError(stderr.toString().trim());
-    return new Set(stdout.toString().split("\0").filter(Boolean));
-  }
-  /** Stream an already checked file through Git without checkout filters. */
-  async hashBuildInput(fd: number) {
-    return (await capture(gitBinary(), ["hash-object", "--no-filters", "-w", "--stdin"], { cwd: this.root, inputFd: fd })).stdout.toString().trim();
-  }
-  /** Compose compiler inputs under a private index. */
-  async buildInputTree(parent: string | null, files: Record<string, string>) {
-    const folder = await fs.promises.mkdtemp(path.join(os.tmpdir(), "papilot-build-index-"));
-    try {
-      const env = { ...process.env, GIT_INDEX_FILE: path.join(folder, "index") };
-      const input = Object.entries(files).map(([file, oid]) => `100644 ${oid}\t${file}\0`).join("");
-      await this.runAsync(["read-tree", parent ?? "--empty"], { env });
-      await this.runAsync(["update-index", "-z", "--index-info"], { env, input });
-      return await this.textAsync(["write-tree"], { env });
-    } finally { await fs.promises.rm(folder, { recursive: true, force: true }); }
-  }
   // Write a revision's files under destination. Given an earlier export of
   // another tree, files with the same Git object are cloned from it
   // (copy-on-write where the file system supports it), so only changed files
@@ -629,46 +608,6 @@ export class Repo {
       await finished;
     }
   }
-}
-// Counts LF and CRLF line breaks so merges can reconcile Windows CRLF working
-// trees with LF Git blobs (e.g. under `core.autocrlf=true`) without rewriting
-// unrelated binary bytes or changing line endings when all inputs agree.
-function eolInfo(data: Buffer) {
-  let lf = 0, crlf = 0;
-  for (let i = 0; i < data.length; i++) {
-    if (data[i] === 0x0a) {
-      lf++;
-      if (i > 0 && data[i - 1] === 0x0d) crlf++;
-    }
-  }
-  return { lf, crlf, style: lf === 0 ? null : crlf * 2 >= lf ? ("\r\n" as const) : ("\n" as const) };
-}
-function stripCrlf(data: Buffer): Buffer {
-  if (!data.includes("\r\n")) return data;
-  const out = Buffer.allocUnsafe(data.length);
-  let len = 0;
-  for (let i = 0; i < data.length; i++) {
-    if (data[i] === 0x0d && i + 1 < data.length && data[i + 1] === 0x0a) continue;
-    out[len++] = data[i];
-  }
-  return out.subarray(0, len);
-}
-// Called only on LF-normalized buffers from `stripCrlf`, so inserting CR before
-// every LF also preserves a bare CR immediately before CRLF (`\r\r\n`).
-function toCrlf(data: Buffer): Buffer {
-  let extra = 0;
-  for (let i = 0; i < data.length; i++) if (data[i] === 0x0a) extra++;
-  if (extra === 0) return data;
-  const out = Buffer.allocUnsafe(data.length + extra);
-  let len = 0;
-  for (let i = 0; i < data.length; i++) {
-    if (data[i] === 0x0a) out[len++] = 0x0d;
-    out[len++] = data[i];
-  }
-  return out;
-}
-function sameWithoutCrlf(a: Buffer, b: Buffer) {
-  return !a.includes(0) && !b.includes(0) && same(stripCrlf(a), stripCrlf(b));
 }
 async function runMergeFile(
   ours: Buffer,

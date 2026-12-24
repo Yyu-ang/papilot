@@ -191,8 +191,8 @@ export function createServer(app: App) {
     }
   });
   server.setErrorHandler((error, _request, reply) => {
-    const e = error as Error & { statusCode?: number };
-    reply.code(e.statusCode ?? 400).send({ error: e.message });
+    const e = error as Error & { statusCode?: number; code?: string };
+    reply.code(e.statusCode ?? 400).send({ error: e.message, ...(typeof e.code === "string" && e.code ? { code: e.code } : {}) });
   });
   server.after(() => {
     server.get("/api/info", () => ({
@@ -266,10 +266,10 @@ export function createServer(app: App) {
       request => app.sourceEdits.save(request.params.name, request.body),
     );
     // A whole file of the task, for an editor beside the review.
-    server.get<{ Params: { name: string }; Querystring: { file: string } }>(
+    server.get<{ Params: { name: string }; Querystring: { file: string; round?: number } }>(
       "/api/tasks/:name/source/file",
-      { schema: { querystring: { type: "object", required: ["file"], properties: { file: { type: "string", minLength: 1, maxLength: 1024 } } } } },
-      request => app.sourceEdits.readFile(request.params.name, request.query.file),
+      { schema: { querystring: { type: "object", required: ["file"], properties: { file: { type: "string", minLength: 1, maxLength: 1024 }, round: { type: "integer", minimum: 1 } } } } },
+      request => app.sourceEdits.readFile(request.params.name, request.query.file, request.query.round),
     );
     server.post<{ Params: { name: string }; Body: SourceFileSave }>(
       "/api/tasks/:name/source/file",

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Icon } from './icons.tsx';
 import { t } from './i18n.ts';
 import { IconPicker } from './skill-icon-picker.tsx';
@@ -20,8 +20,15 @@ export function QuickNoteSettings() {
   const [draft, setDraft] = useState<Draft | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [undo, setUndo] = useState<{ text: string; stamps: Stamp[]; base: QuickNote[] | null } | null>(null);
   const [hover, setHover] = useState<number | null>(null), [dragging, setDragging] = useState<string | null>(null);
-  const rows = useRef<HTMLDivElement>(null);
+  const rows = useRef<HTMLDivElement>(null), pendingFocus = useRef<string | null>(null);
   useEffect(() => { loadStamps(); }, []);
+  useLayoutEffect(() => {
+    if (busy || draft || !pendingFocus.current) return;
+    const id = pendingFocus.current;
+    pendingFocus.current = null;
+    const row = Array.from(rows.current?.querySelectorAll<HTMLElement>('.quick-note-row') || []).find(item => item.dataset.id === id);
+    row?.querySelector<HTMLElement>('.quick-note-handle')?.focus();
+  }, [busy, draft, list]);
 
   async function save(next: Stamp[], undoable?: string, base: QuickNote[] | null = storedStamps(list)) {
     const previous = list;
@@ -35,6 +42,7 @@ export function QuickNoteSettings() {
     finally { setOrder(null); setBusy(false); }
   }
   function edit(stamp?: Stamp) {
+    pendingFocus.current = null;
     // A new note starts with an icon no other note uses.
     const icon = stamp?.icon || stampIcons().find(item => !list.some(other => other.icon === item.id))?.id || 'notes';
     setDraft({ id: stamp?.id ?? null, label: stamp?.label || '', instruction: stamp?.instruction || '', icon }); setError(''); setUndo(null);
@@ -94,9 +102,7 @@ export function QuickNoteSettings() {
     <div className="quick-note-intro">
       <StampRingPreview stamps={adding && label ? [...list, { id: 'draft', label, instruction, icon: draft.icon }] : list} highlight={adding && label ? list.length : lit}/>
       <div>
-        <p className="settings-intro">{t('After you mark text with the magic pen, its wheel offers these notes, clockwise from the top. Each is sent to the agent as the instruction for that text.')}</p>
-        <p className="settings-intro">{t('Number keys pick the same slots. Press one before marking to keep that note on the pen; 0 or Escape lets go.')}</p>
-        <p className="settings-intro">{t('Papilot keeps this list for you, so your phone and computer offer the same notes.')}</p>
+        <p className="settings-intro">{t('Shown clockwise on the magic pen wheel. Press 1–8 to pick a slot, or 0 / Esc to release.')}</p>
       </div>
     </div>
     <div ref={rows} className="quick-note-list settings-card" role="list" aria-label={t('Quick notes')} onPointerLeave={() => { if (!dragging) setHover(null); }}>
@@ -106,9 +112,10 @@ export function QuickNoteSettings() {
           onKeyDown={event => {
             const to = event.key === 'ArrowUp' ? index - 1 : event.key === 'ArrowDown' ? index + 1 : -1;
             if (to < 0 || to >= list.length) return;
-            // Saving disables the handle, so focus returns to it afterwards.
+            // Saving disables the handle, so focus returns once React re-enables it.
             event.preventDefault();
-            void save(moved(index, to)).then(() => requestAnimationFrame(() => rows.current?.querySelector<HTMLElement>(`[data-id="${stamp.id}"] .quick-note-handle`)?.focus()));
+            pendingFocus.current = stamp.id;
+            void save(moved(index, to));
           }}><Icon name="grip" size={16}/></button>
         <kbd className="quick-note-key">{slotKey(index)}</kbd>
         <span className="quick-note-icon"><Icon name={stamp.icon} size={20}/></span>

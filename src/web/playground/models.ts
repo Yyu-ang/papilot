@@ -25,15 +25,20 @@ const catalog: Partial<Record<AgentId, AgentModel[]>> = {
 };
 const permissions: Partial<Record<AgentId, TaskPermissionOption[]>> = {
   papilot: [
+    { value: 'supervised', label: 'Supervised', detail: 'Ask before commands and file changes.' },
     { value: 'workspace', label: 'Paper edits', detail: 'Read, edit manuscript and BibTeX files, compile, view pages and add verified references without asking. Ask before other files change, files are moved or deleted, and before chore mode runs shell commands.' },
     { value: 'full', label: 'Full access', detail: 'Never ask: every edit, deletion and chore-mode command runs without approval, still only inside the task worktree.' },
   ],
   codex: [
+    { value: 'supervised', label: 'Supervised', detail: 'Ask before commands and file changes.' },
     { value: 'workspace', label: 'Workspace access', detail: 'Write within the workspace and configured writable roots, with network access. Ask before exceeding sandbox restrictions.' },
+    { value: 'auto', label: 'Auto', detail: 'Approve safe operations' },
     { value: 'full', label: 'Full access', detail: 'Disable the sandbox and run tools without approval, subject to managed settings.' },
   ],
   claude: [
+    { value: 'supervised', label: 'Supervised', detail: 'Ask before commands and file changes.' },
     { value: 'workspace', label: 'Sandboxed edits', detail: 'Automatically approve edits and sandboxed commands. Ask before other actions.' },
+    { value: 'auto', label: 'Auto', detail: 'Approve safe operations' },
     { value: 'full', label: 'Bypass permissions', detail: 'Disable the command sandbox and bypass tool approvals, subject to managed settings.' },
   ],
 };

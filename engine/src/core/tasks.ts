@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
+import { evictRenderedCache } from "./carry.ts";
+import { closeTaskMixedPreviews } from "./mixed-preview.ts";
+import { closeTaskOptionPreviews } from "./option-preview.ts";
 import { REFS, Repo, cleanPath } from "./git.ts";
 import { now } from "./files.ts";
 import { buildOutline, resolveSections, selectedRanges } from "./outline.ts";
@@ -293,15 +296,28 @@ export class Tasks {
       throw new Error(
         `The task still has ${problems.join("; ")}. Publish and finish the review first, or use --force to discard them.`,
       );
-    await removeWorktree(task.worktree);
-    await app.repo.runAsync(["worktree", "prune"], { check: false });
-    await app.repo.deleteRefsAsync(`${REFS}${name}/`);
-    await fs.promises.rm(path.join(app.state, "rounds", name), {
-      recursive: true,
-      force: true,
-    });
-    await fs.promises.rm(path.join(app.state, "cache/option-previews", task.name), { recursive: true, force: true });
-    app.store.execute("UPDATE tasks SET closed=? WHERE name=?", now(), name);
+    const [releaseOptionClose, releaseMixedClose, releaseSpeculativeClose] = await Promise.all([
+      closeTaskOptionPreviews(app.state, task.name),
+      closeTaskMixedPreviews(app.state, task.name),
+      app.publisher.closeTaskSpeculations(task.name),
+    ]);
+    try {
+      await removeWorktree(task.worktree);
+      await app.repo.runAsync(["worktree", "prune"], { check: false });
+      await app.repo.deleteRefsAsync(`${REFS}${name}/`);
+      await fs.promises.rm(path.join(app.state, "rounds", name), {
+        recursive: true,
+        force: true,
+      });
+      evictRenderedCache(path.join(app.state, "rounds", name));
+      await fs.promises.rm(path.join(app.state, "cache/option-previews", task.name), { recursive: true, force: true });
+      await fs.promises.rm(path.join(app.state, "cache/mixed-previews", task.name), { recursive: true, force: true });
+      app.store.execute("UPDATE tasks SET closed=? WHERE name=?", now(), name);
+    } finally {
+      releaseOptionClose();
+      releaseMixedClose();
+      releaseSpeculativeClose();
+    }
     return {
       changed: await app.repo.changedFilesAsync(task.base, task.accepted),
       discarded: counts,

@@ -7,7 +7,8 @@ import type { TaskPermissionOption, TaskPermissions } from '../../shared.ts';
 import { Adapter, type Item, type Thread, type Turn } from '../agents.ts';
 import { readInlineImage } from '../attachments.ts';
 import { AUTH_FILE, GATEWAY_PROVIDER, WRITER_DIR, WriterCredentials, isCustomProvider, isGatewayProvider, customModelUnavailable } from './auth.ts';
-import { CHARTER, COMPACTION } from './charter.ts';
+import { BROWSER_CHARTER, CHARTER, COMPACTION } from './charter.ts';
+import { desktopBrowserConfig, releaseDesktopBrowserTurn, runDesktopBrowserOperation } from './browser-client.ts';
 import { contextBreakdown } from './context.ts';
 import { fallbackModels, fromList, listGatewayModels, listModels } from './models.ts';
 import { toolError, type WriterMode } from './policy.ts';
@@ -38,7 +39,7 @@ export interface WriterOptions {
   setup?: (registry: ModelRegistry, ai: Ai) => void;
 }
 interface Live {
-  session: AgentSession; cwd: string; mode: WriterMode; build: BuildNote | null;
+  session: AgentSession; cwd: string; projectId?: string; hasBrowser: boolean; mode: WriterMode; build: BuildNote | null;
   chore: { reason: string } | null; choreChanged: boolean; turn: Turn | null; tools: string[];
   /** The paper map as last sent, whole or with its updates, so the next turn sends only what changed. */
   map?: string;
@@ -107,6 +108,7 @@ export class WriterAgent extends Adapter {
 
   permissionOptions(): TaskPermissionOption[] {
     return [
+      { value: 'supervised', label: 'Supervised', detail: 'Ask before commands and file changes.' },
       { value: 'workspace', label: 'Paper edits', detail: 'Read, edit manuscript and BibTeX files, compile, view pages and add verified references without asking. Ask before other files change, files are moved or deleted, and before chore mode runs shell commands.' },
       { value: 'full', label: 'Full access', detail: 'Never ask: read external folders and run every edit, copy, deletion and shell command without approval.' },
     ];
@@ -283,6 +285,7 @@ export class WriterAgent extends Adapter {
   }
   private host(live: Live): ToolHost {
     const turn = () => { if (!live.turn) throw toolError('No turn is running.'); return live.turn; };
+    const browserConfig = live.hasBrowser && live.projectId ? desktopBrowserConfig(this.options.env || process.env) : null;
     return {
       cwd: live.cwd,
       mode: () => live.mode,
@@ -292,6 +295,11 @@ export class WriterAgent extends Adapter {
       ask: (questions: Question[], signal) => this.send<string[]>(turn(), 'question', 'item/tool/requestUserInput',
         { questions: questions.map((q, index) => ({ id: String(index), header: q.header || 'Question', question: q.question, options: q.options, isOther: true })) }, [], signal, questions.length),
       papilot: (tool, args, signal, callId) => this.send(turn(), 'tool', 'item/tool/call', { callId: callId || randomUUID(), tool, arguments: args }, { success: false, text: 'The turn stopped before Papilot answered.' }, signal),
+      ...(browserConfig && live.projectId
+        ? {
+          browser: (request, signal) => runDesktopBrowserOperation(browserConfig, live.projectId!, turn().id, request, signal),
+        }
+        : {}),
       lastBuild: () => live.build,
       recordBuild: note => { live.build = note; },
       chore: () => live.chore,
@@ -313,8 +321,9 @@ export class WriterAgent extends Adapter {
 
   private async open(threadId: string, thread: Thread, model: Model<Api>): Promise<Live> {
     const known = this.live.get(threadId);
-    const mode: WriterMode = thread.readOnly ? 'read-only' : thread.permissions === 'full' ? 'full' : 'paper';
-    if (known && known.cwd === thread.cwd && (known.mode === 'read-only') === (mode === 'read-only')) {
+    const mode: WriterMode = thread.readOnly ? 'read-only' : thread.permissions === 'full' ? 'full' : thread.permissions === 'supervised' ? 'supervised' : 'paper';
+    const hasBrowser = Boolean(!thread.ephemeral && thread.projectId && desktopBrowserConfig(this.options.env || process.env));
+    if (known && known.cwd === thread.cwd && known.projectId === thread.projectId && known.hasBrowser === hasBrowser && (known.mode === 'read-only') === (mode === 'read-only')) {
       if (known.mode !== mode) { known.mode = mode; this.activate(known); }
       return known;
     }
@@ -324,7 +333,7 @@ export class WriterAgent extends Adapter {
     // Papilot's helper turns (titles, commit messages) keep no session file.
     const sessionManager = thread.ephemeral ? sdk.SessionManager.inMemory(thread.cwd) : sdk.SessionManager.open(path.join(sessions, `${threadId}.jsonl`), sessions, thread.cwd);
     const settingsManager = sdk.SettingsManager.inMemory({ compaction: { enabled: true } });
-    const live: Live = { session: undefined as never, cwd: thread.cwd, mode, build: null, chore: null, choreChanged: false, turn: null, tools: [] };
+    const live: Live = { session: undefined as never, cwd: thread.cwd, projectId: thread.projectId, hasBrowser, mode, build: null, chore: null, choreChanged: false, turn: null, tools: [] };
     // Earlier turns are summarized with Papilot Writer's own priorities.
     const compaction: ExtensionFactory = pi => {
       pi.on('session_before_compact', async (event, ctx) => {
@@ -358,7 +367,7 @@ export class WriterAgent extends Adapter {
     };
     const loader = new sdk.DefaultResourceLoader({
       cwd: thread.cwd, agentDir: this.dir, settingsManager, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-      systemPrompt: `${CHARTER}\n\n# Papilot task\n\n${thread.instructions}`,
+      systemPrompt: `${CHARTER}${hasBrowser ? `\n\n${BROWSER_CHARTER}` : ''}\n\n# Papilot task\n\n${thread.instructions}`,
       agentsFilesOverride: () => ({ agentsFiles: projectInstructions(thread.cwd) }),
       extensionFactories: [compaction],
     });
@@ -389,9 +398,11 @@ export class WriterAgent extends Adapter {
     let finishWaiting: (() => void) | undefined;
     let cancelPendingRetry: (() => void) | undefined;
     let redactError = (message: string) => message;
+    const browserConfig = !thread.ephemeral && thread.projectId ? desktopBrowserConfig(this.options.env || process.env) : null;
     turn.stop = () => {
       stopped = true;
       for (const [id, wait] of this.waits) if (wait.turn === turn) this.reject(id, 'The turn was stopped.');
+      if (browserConfig) void releaseDesktopBrowserTurn(browserConfig, turn.id);
       live?.session.abortCompaction();
       live?.session.abortRetry();
       cancelPendingRetry?.();
@@ -490,6 +501,7 @@ export class WriterAgent extends Adapter {
       if (!stopped) this.finish(turn, 'failed', redactError(e instanceof Error ? e.message : String(e)));
     } finally {
       unsubscribe();
+      if (browserConfig) void releaseDesktopBrowserTurn(browserConfig, turn.id);
       if (live) {
         live.turn = null;
         // A chore never outlives the turn the author approved it in.
@@ -586,8 +598,11 @@ export function toolItem(id: string, name: string, args: Record<string, any>): I
   if (name === 'run_command') return { id, type: 'commandExecution', command: String(args.command || ''), status: 'inProgress' };
   if (name === 'view_pages') return { id, type: 'dynamicToolCall', tool: 'view_pdf', arguments: args, status: 'inProgress' };
   const label: Record<string, string> = { paper_outline: 'Outline', read_file: 'Read', search_text: 'Search text', search_source: 'Search source', find_references: 'Find references', list_files: 'List files',
-    check_build: 'Compile', lookup_reference: 'Look up reference', read_webpage: 'Read webpage', ask_author: 'Ask the author', enter_chore_mode: 'Enter chore mode', exit_chore_mode: 'End chore mode' };
-  const target = String(args.section || args.path || args.query || args.pattern || args.name || args.url || args.chore || '').slice(0, 200);
+    check_build: 'Compile', lookup_reference: 'Look up reference', read_webpage: 'Read webpage', browser: 'Browser', ask_author: 'Ask the author', enter_chore_mode: 'Enter chore mode', exit_chore_mode: 'End chore mode' };
+  const browserTarget = name === 'browser'
+    ? [typeof args.operation === 'string' ? args.operation : '', typeof args.url === 'string' ? args.url : ''].filter(Boolean).join(' ')
+    : '';
+  const target = String(browserTarget || args.section || args.path || args.query || args.pattern || args.name || args.url || args.chore || '').slice(0, 200);
   const lines = !args.section && args.start_line ? `${args.start_line}${args.end_line ? `-${args.end_line}` : ''}` : '';
   // text is the plain fallback; kind and target let the chat word and group the call.
   return { id, type: 'toolCall', text: `${label[name] || name}${target ? ` ${target}${lines ? `:${lines}` : ''}` : ''}`, status: 'inProgress',
@@ -595,7 +610,7 @@ export function toolItem(id: string, name: string, args: Record<string, any>): I
 }
 // The kinds of Writer tool call the chat words, groups and gives an icon.
 const TOOL_KINDS: Record<string, string> = { paper_outline: 'outline', read_file: 'read', search_text: 'search', search_source: 'search', find_references: 'references', list_files: 'list',
-  check_build: 'build', lookup_reference: 'lookup', read_webpage: 'web', ask_author: 'ask', enter_chore_mode: 'chore', exit_chore_mode: 'chore-end' };
+  check_build: 'build', lookup_reference: 'lookup', read_webpage: 'web', browser: 'web', ask_author: 'ask', enter_chore_mode: 'chore', exit_chore_mode: 'chore-end' };
 
 // The paper's own agent instructions, from the top of the worktree only.
 function projectInstructions(cwd: string) {

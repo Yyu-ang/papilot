@@ -192,7 +192,7 @@ test("focusing a note and switching options preserves unrelated resolved groups"
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
   await expect(page.locator('.change[data-state="rejected"]')).toHaveCount(0);
 });
-test("renders vectors and selectable text without browser errors", async ({
+test("renders SVG strips, SVG marks and selectable text without browser errors", async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -214,6 +214,23 @@ test("renders vectors and selectable text without browser errors", async ({
     .toBe(0);
   await expect.poll(() => page.locator(".pdf-glyph").count()).toBeGreaterThan(100);
   await page.screenshot({ path: ".cache/browser-review.png", fullPage: false });
+  const overlay = page.locator(".pdf-strip .pdf-focus-marks").first();
+  await expect(overlay).toHaveAttribute("aria-hidden", "true");
+  await expect(overlay).toHaveCSS("pointer-events", "none");
+  await expect(overlay).toHaveCSS("mix-blend-mode", "multiply");
+  await expect(page.locator(".pdf-strip img").first()).toHaveAttribute("src", /\.svg$/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  // The workspace supplies the paper variables when it embeds the viewer.
+  await page.evaluate(() => {
+    const root = document.documentElement;
+    root.dataset.theme = "dark";
+    root.style.setProperty("--pdf-filter", "invert(.84) hue-rotate(180deg)");
+    root.style.setProperty("--pdf-page", "#292929");
+    root.style.setProperty("--before", "#362221");
+    root.style.setProperty("--after", "#1f3026");
+  });
+  await expect(overlay).toHaveCSS("mix-blend-mode", "screen");
+  await page.screenshot({ path: ".cache/browser-review-dark.png" });
   expect(errors).toEqual([]);
 });
 test("long reviews keep searchable text and preserve selections while limiting glyph layout", async ({ page }) => {
@@ -277,6 +294,56 @@ test("long reviews keep searchable text and preserve selections while limiting g
     return Boolean(selected.anchorNode!.compareDocumentPosition(selected.focusNode!) & Node.DOCUMENT_POSITION_PRECEDING);
   })).toBe(true);
   expect(await allText()).toEqual(original);
+});
+test("long reviews with unique strip URLs keep mounted images bounded to viewport overscan", async ({ page }) => {
+  await page.route("**/rounds/1", async route => {
+    const response = await route.fetch(), detail = await response.json();
+    const blocks = Array.from({ length: 100 }, (_, i) => ({
+      kind: "context",
+      image: {
+        src: `unique-strip-${i}.svg`,
+        clean: `unique-strip-${i}.svg`,
+        width: 600,
+        height: 240,
+        page: i + 1,
+        label: `unique-${i}`,
+        text: [{ text: `UniqueStripText${i}`, rect: [20, 20, 180, 34], delta: Array.from(`UniqueStripText${i}`, (_, c) => c === 0 ? [20480, 20480, 26624, 34816] : [6144, 0, 6144, 0]).flat() }],
+      },
+    }));
+    detail.sections.unshift({ node: "unique-fixture", title: "Unique fixture", number: "", blocks });
+    await route.fulfill({ json: detail });
+  });
+  await page.route("**/unique-strip-*.svg", route =>
+    route.fulfill({
+      contentType: "image/svg+xml",
+      body: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 240" width="600" height="240"><rect x="10" y="10" width="580" height="220" fill="#fff"/></svg>`,
+    }),
+  );
+  await page.reload();
+  const first = page.locator('.pdf-strip[data-page="unique-0"]');
+  const last = page.locator('.pdf-strip[data-page="unique-99"]');
+  await first.waitFor();
+  await page.locator("#paper").evaluate(paper => { paper.scrollTop = 0; });
+  await expect(first.locator("img")).toHaveCount(1);
+  await expect(last.locator("img")).toHaveCount(0);
+  const topMounted = await page.locator('.pdf-strip[data-page^="unique-"] img').count();
+  expect(topMounted).toBeGreaterThan(0);
+  expect(topMounted).toBeLessThan(25);
+  // Offscreen strips keep their searchable text even when their <img> is detached.
+  await expect(last.locator(".pdf-text")).toContainText("UniqueStripText99");
+
+  // Scroll to bottom: last strip mounts its image, first strip detaches its image.
+  await last.evaluate(el => el.scrollIntoView({ block: "center" }));
+  await expect(last.locator("img")).toHaveCount(1);
+  await expect(first.locator("img")).toHaveCount(0);
+  const bottomMounted = await page.locator('.pdf-strip[data-page^="unique-"] img').count();
+  expect(bottomMounted).toBeGreaterThan(0);
+  expect(bottomMounted).toBeLessThan(25);
+
+  // Scroll back to top: first strip re-mounts its image, last detaches.
+  await first.evaluate(el => el.scrollIntoView({ block: "center" }));
+  await expect(first.locator("img")).toHaveCount(1);
+  await expect(last.locator("img")).toHaveCount(0);
 });
 test("expanding a selected compact line preserves its boundaries and copy text", async ({ page }) => {
   const equation = "w(v) = |left(v)|.";
@@ -465,13 +532,26 @@ test("Copy reference preserves selection and adds file, lines and page", async (
   expect(copied).toContain("p.");
   expect(copied).toContain(selected.trim());
 });
-test("source diff shows TeX and local accept can be undone", async ({
+test("host source action routes TeX inspection out of the card and local accept can be undone", async ({
   page,
 }) => {
   await page.evaluate(() => window.getSelection()?.removeAllRanges());
   const block = page.locator(".change.current");
+  // Standalone mode without a host editor hides the source button and renders no inline source.
+  await expect(block.locator(".source-toggle")).toHaveCount(0);
+  await expect(block.locator(".source")).toHaveCount(0);
+  // With a host editor registered, clicking LaTeX dispatches OPEN_SOURCE_EVENT without inline source.
+  await page.evaluate(() => {
+    (window as unknown as { __opened?: unknown[] }).__opened = [];
+    document.documentElement.dataset.papilotSource = "1";
+    window.addEventListener("latex-review:open-source", (event) => {
+      event.preventDefault();
+      (window as unknown as { __opened: unknown[] }).__opened.push((event as CustomEvent).detail);
+    });
+  });
   await block.getByRole("button", { name: "LaTeX", exact: true }).click();
-  await expect(block.locator(".source-code").first()).toBeVisible();
+  expect(await page.evaluate(() => ((window as unknown as { __opened?: unknown[] }).__opened ?? []).length)).toBe(1);
+  await expect(block.locator(".source")).toHaveCount(0);
   await block.getByRole("button", { name: /^Accept/ }).click();
   await expect(page.locator('.change[data-state="accepted"]')).toHaveCount(1);
   await page.keyboard.press(
@@ -574,8 +654,8 @@ test("the last undecided change is decided from its own bar, without batch butto
     if (/\(\d+\)/.test(await accept.textContent() || '')) {
       // One PDF block can hold several independent source edits. Use its
       // per-unit action so this test still leaves exactly one undecided unit.
-      if (!await block.locator('.source').isVisible()) await block.getByRole('button', { name: /LaTeX$/ }).click();
-      await block.locator('.unit-actions button.accept').first().click();
+      if (!await block.locator('.edits-panel').isVisible()) await block.locator('.edits-toggle').click();
+      await block.locator('.edits-row-actions button.accept').first().click();
     } else await accept.click();
     await expect(
       page.getByRole("progressbar", { name: `${decided} of ${total} decided`, exact: true }),
@@ -734,11 +814,6 @@ test("change map navigates with pointer and keyboard and follows review layout c
   );
 
   await marks.first().click();
-  await changes
-    .first()
-    .getByRole("button", { name: "LaTeX", exact: true })
-    .click();
-  await expect(changes.first().locator(".source")).toBeVisible();
   await expectMapAligned(page);
   await changes
     .first()
@@ -926,12 +1001,12 @@ test("identical and strip-free changes stay out of inline source until explicitl
   const identicalCard = page.locator(`.change[data-stop="${identicalStop}"]`);
   await expect(identicalCard.locator('.comparison-notice[data-reason="identical"]')).toContainText("No visible change in the PDF.");
   await expect(identicalCard.locator('.side.after.identical')).toBeVisible();
-  const identicalSourceButton = identicalCard.locator('.comparison-notice').getByRole("button", { name: "Show LaTeX source", exact: true });
-  await expect(identicalSourceButton).toBeVisible();
+  // Without a host editor, no source action button is shown.
+  await expect(identicalCard.locator('.comparison-notice button')).toHaveCount(0);
 
   const unmappedCard = page.locator(`.change[data-stop="${unmappedStop}"]`);
   await expect(unmappedCard.locator('.comparison-notice[data-reason="unmapped"]')).toContainText("No PDF preview for this source change.");
-  await expect(unmappedCard.locator('.comparison-notice').getByRole("button", { name: "Show LaTeX source", exact: true })).toBeVisible();
+  await expect(unmappedCard.locator('.comparison-notice button')).toHaveCount(0);
 
   const effectsCard = page.locator(`.change[data-stop="${effectsStop}"]`);
   await expect(effectsCard.locator('.comparison-notice')).toHaveCount(0);
@@ -942,24 +1017,24 @@ test("identical and strip-free changes stay out of inline source until explicitl
   await expect(binaryCard.locator('.comparison-notice[data-reason="binary"]')).toContainText("Binary file changed. No PDF comparison is available.");
   await expect(binaryCard.locator('.comparison-notice button')).toHaveCount(0);
 
-  // Explicit source inspection opens inline source in standalone mode and toggles back cleanly.
-  await identicalSourceButton.click();
-  await expect(identicalCard.locator(".source")).toBeVisible();
-  await expect(identicalCard.locator('.comparison-notice').getByRole("button", { name: "Hide LaTeX source", exact: true })).toBeVisible();
-  await identicalCard.locator('.comparison-notice').getByRole("button", { name: "Hide LaTeX source", exact: true }).click();
-  await expect(identicalCard.locator(".source")).toHaveCount(0);
-
-  // When a host intercepts OPEN_SOURCE_EVENT, explicit requests route there without opening inline source.
+  // When a host advertises source support and intercepts OPEN_SOURCE_EVENT, explicit requests route there without opening inline source.
   await page.evaluate(() => {
+    document.documentElement.dataset.papilotSource = "1";
     (window as unknown as { openedSources?: unknown[] }).openedSources = [];
     window.addEventListener("latex-review:open-source", (event) => {
       event.preventDefault();
       (window as unknown as { openedSources: unknown[] }).openedSources.push((event as CustomEvent).detail);
     });
   });
+  const identicalSourceButton = identicalCard.locator('.comparison-notice').getByRole("button", { name: "Show LaTeX source", exact: true });
+  await expect(identicalSourceButton).toBeVisible();
+  await expect(unmappedCard.locator('.comparison-notice').getByRole("button", { name: "Show LaTeX source", exact: true })).toBeVisible();
+  await expect(binaryCard.locator('.comparison-notice button')).toHaveCount(0);
+  await identicalSourceButton.click();
+  await expect(identicalCard.locator(".source")).toHaveCount(0);
   await unmappedCard.locator('.comparison-notice').getByRole("button", { name: "Show LaTeX source", exact: true }).click();
   await expect(unmappedCard.locator(".source")).toHaveCount(0);
-  expect(await page.evaluate(() => ((window as unknown as { openedSources?: unknown[] }).openedSources ?? []).length)).toBe(1);
+  expect(await page.evaluate(() => ((window as unknown as { openedSources?: unknown[] }).openedSources ?? []).length)).toBe(2);
 
   // Pending decisions remain discoverable and work cleanly with Accept and Undo.
   const total = await totalUnits(page);
@@ -980,7 +1055,7 @@ test("identical and strip-free changes stay out of inline source until explicitl
   }
 });
 
-for (const width of [1440, 390]) test(`inline source selects its change before keyboard decisions at ${width}px`, async ({ page }) => {
+for (const width of [1440, 390]) test(`source action selects its change before keyboard decisions at ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 1200 });
   await page.route("**/rounds/1", async route => {
     const response = await route.fetch(), detail = await response.json();
@@ -988,10 +1063,19 @@ for (const width of [1440, 390]) test(`inline source selects its change before k
     await route.fulfill({ response, json: { ...detail, units, sections: [], loose: units.map((unit: { id: string }) => ({ kind: "change", units: [unit.id], before: [], after: [], identical: true })) } });
   });
   await page.reload();
+  await page.evaluate(() => {
+    document.documentElement.dataset.papilotSource = "1";
+    (window as unknown as { __opened?: unknown[] }).__opened = [];
+    window.addEventListener("latex-review:open-source", (event) => {
+      event.preventDefault();
+      (window as unknown as { __opened: unknown[] }).__opened.push((event as CustomEvent).detail);
+    });
+  });
   const first = page.locator('.change[data-stop="0"]'), second = page.locator('.change[data-stop="1"]');
   await expect(first).toHaveClass(/current/);
   await second.locator('.source-toggle').click();
-  await expect(second.locator('.source')).toBeVisible();
+  await expect(second.locator('.source')).toHaveCount(0);
+  expect(await page.evaluate(() => ((window as unknown as { __opened?: unknown[] }).__opened ?? []).length)).toBe(1);
   await expect(second).toHaveClass(/current/);
   await expect(first).not.toHaveClass(/current/);
   const chosen = (await second.getAttribute('data-units'))!.split(' ');
@@ -1083,6 +1167,14 @@ test("baseline-failed sourceOnly and failed-comparison states show recovery acti
 
   // 1. Baseline-failed sourceOnly round: no auto source card, clear banner + card notice + actions.
   await page.reload();
+  await page.evaluate(() => {
+    document.documentElement.dataset.papilotSource = "1";
+    (window as unknown as { __opened?: unknown[] }).__opened = [];
+    window.addEventListener("latex-review:open-source", (event) => {
+      event.preventDefault();
+      (window as unknown as { __opened: unknown[] }).__opened.push((event as CustomEvent).detail);
+    });
+  });
   await expect(page.locator(".change").first()).toBeVisible();
   await expect(page.locator(".change .source")).toHaveCount(0);
   await expect(page.locator("summary").filter({ hasText: "No PDF comparison: the text before these changes could not be compiled." })).toBeVisible();
@@ -1117,20 +1209,186 @@ test("baseline-failed sourceOnly and failed-comparison states show recovery acti
   await expect(page.locator('.change[data-stop="0"]')).toHaveClass(/reviewed-change/);
   await expect(page.locator('.change[data-stop="0"] .comparison-waiting')).toBeHidden();
 
-  // 4. Comparison failed -> explicit Show LaTeX source works on demand, and Retry comparison recovers to full PDF strips.
+  // 4. Comparison failed -> explicit Show LaTeX source routes to host, and Retry comparison recovers to full PDF strips.
   mode = "failed";
   await page.reload();
+  await page.evaluate(() => {
+    document.documentElement.dataset.papilotSource = "1";
+    (window as unknown as { __opened?: unknown[] }).__opened = [];
+    window.addEventListener("latex-review:open-source", (event) => {
+      event.preventDefault();
+      (window as unknown as { __opened: unknown[] }).__opened.push((event as CustomEvent).detail);
+    });
+  });
   const failed = page.locator('.comparison-waiting[data-state="failed"]');
   await expect(failed).toContainText("PDF comparison failed");
   await expect(page.locator(".change .source")).toHaveCount(0);
   await failed.getByRole("button", { name: "Show LaTeX source", exact: true }).click();
-  await expect(page.locator('.change[data-stop="0"] .source')).toBeVisible();
-  await failed.getByRole("button", { name: "Hide LaTeX source", exact: true }).click();
   await expect(page.locator('.change[data-stop="0"] .source')).toHaveCount(0);
+  expect(await page.evaluate(() => ((window as unknown as { __opened?: unknown[] }).__opened ?? []).length)).toBe(1);
   await failed.getByRole("button", { name: "Retry comparison", exact: true }).click();
   await expect.poll(() => publishRequests).toBe(2);
   await expect(page.locator(".pdf-strip img").first()).toBeVisible({ timeout: 10000 });
   await expect(page.locator(".change .source")).toHaveCount(0);
+});
+
+test("pending comparison list groups waiting changes with inline previews and a single progress strip", async ({ page }) => {
+  const sampleUnits = [
+    { id: "w01", file: "abstract.tex", status: "modified", kind: "text", whole_file: false, ops: [], old_start: 35, old_end: 36, new_start: 35, new_end: 36, old_text: "We evaluate our framework on three standard benchmarks.", new_text: "We evaluate our framework on five challenging benchmarks.", truncated: false, waiting: true },
+    { id: "w02", file: "abstract.tex", status: "modified", kind: "text", whole_file: false, ops: [], old_start: 39, old_end: 40, new_start: 39, new_end: 40, old_text: "Existing approaches rely on hand-crafted heuristics for alignment.", new_text: "Prior methods depend on brittle heuristics for cross-modal alignment.", truncated: false, waiting: true },
+    { id: "w03", file: "abstract.tex", status: "modified", kind: "text", whole_file: false, ops: [], old_start: 40, old_end: 40, new_start: 40, new_end: 40, old_text: "Our model achieves 94.2% accuracy under zero-shot transfer.", new_text: "Our model reaches 95.1% accuracy under zero-shot transfer.", truncated: false, waiting: true },
+    { id: "w04", file: "abstract.tex", status: "modified", kind: "text", whole_file: false, ops: [], old_start: 43, old_end: 49, new_start: 43, new_end: 49, old_text: "", new_text: "Furthermore, ablations confirm that each stage contributes measurably to calibration.", truncated: false, waiting: true },
+    { id: "w05", file: "abstract.tex", status: "modified", kind: "text", whole_file: false, ops: [], old_start: 49, old_end: 49, new_start: 49, new_end: 49, old_text: "We omit preliminary synthetic runs from the main table.", new_text: "", truncated: false, waiting: true },
+    { id: "w06", file: "abstract.tex", status: "modified", kind: "text", whole_file: false, ops: [], old_start: 50, old_end: 50, new_start: 50, new_end: 50, old_text: "Training converges within twelve hours on a single GPU.", new_text: "Training converges within eight hours on a single A100 GPU.", truncated: false, waiting: true },
+    { id: "w07", file: "abstract.tex", status: "modified", kind: "text", whole_file: false, ops: [], old_start: 50, old_end: 52, new_start: 50, new_end: 52, old_text: "Memory overhead stays below 4 GB across all batch sizes.", new_text: "Peak memory remains under 3.2 GB across all tested batch sizes.", truncated: false, waiting: true },
+    { id: "w08", file: "abstract.tex", status: "modified", kind: "text", whole_file: false, ops: [], old_start: 55, old_end: 56, new_start: 55, new_end: 56, old_text: `${"前".repeat(21)}，${"甲".repeat(180)}`, new_text: `${"前".repeat(21)}，乙`, truncated: false, waiting: true },
+    { id: "w09", file: "abstract.tex", status: "modified", kind: "text", whole_file: false, ops: [], old_start: 56, old_end: 56, new_start: 56, new_end: 56, old_text: "甲".repeat(180), new_text: "乙", truncated: false, waiting: true },
+    { id: "w10", file: "figures/overview.png", status: "modified", kind: "binary", whole_file: true, ops: [], old_start: 1, old_end: 1, new_start: 1, new_end: 1, old_text: "", new_text: "", truncated: false, waiting: true },
+  ];
+  const decisions = Object.fromEntries(sampleUnits.map((unit) => [unit.id, "pending"]));
+
+  await page.route("**/api/tasks/tighten-design/state*", async route => {
+    const response = await route.fetch({ url: route.request().url().replace(/([?&]round=)\d+/, "$11") });
+    const state = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...state,
+        round: 1,
+        latest: 1,
+        state: "building",
+        rendering: "pending",
+        job: { id: "job-1", task: "tighten-design", status: "running", phase: "build", result: {}, created: Math.floor(Date.now() / 1000) },
+        decisions,
+        waiting: sampleUnits.map((unit) => unit.id),
+      },
+    });
+  });
+  await page.route("**/api/tasks/tighten-design/rounds/*", async route => {
+    const response = await route.fetch({ url: route.request().url().replace(/\/rounds\/\d+$/, "/rounds/1") });
+    const detail = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...detail,
+        round: 1,
+        rendering: "pending",
+        units: sampleUnits,
+        sections: [],
+        loose: sampleUnits.map((unit) => ({ kind: "change", units: [unit.id], identical: false, before: [], after: [], waiting: true })),
+        pdf: undefined,
+      },
+    });
+  });
+
+  const assertCardControlsInBounds = async (stopIndex: number) => {
+    const outOfBounds = await page.evaluate((idx) => {
+      const card = document.querySelector<HTMLElement>(`.change[data-stop="${idx}"]`);
+      if (!card) return ["missing card"];
+      const cardBox = card.getBoundingClientRect();
+      const head = card.querySelector<HTMLElement>(".change-head");
+      if (!head) return ["missing header"];
+      const issues: string[] = [];
+      for (const el of head.querySelectorAll<HTMLElement>("button")) {
+        if (el.closest(".dock") && getComputedStyle(el.closest(".dock")!).position === "fixed") continue;
+        const box = el.getBoundingClientRect();
+        if (!box.width || !box.height) continue;
+        if (box.left < cardBox.left - 1 || box.right > cardBox.right + 1 || box.bottom > cardBox.bottom + 1) {
+          issues.push(`${el.className}:${Math.round(box.left)}-${Math.round(box.right)} vs ${Math.round(cardBox.left)}-${Math.round(cardBox.right)}`);
+        }
+      }
+      return issues;
+    }, stopIndex);
+    expect(outOfBounds).toEqual([]);
+  };
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`${page.url().split("?")[0]}?task=tighten-design&lang=zh-CN`);
+  await page.evaluate(() => { document.documentElement.dataset.papilotSource = "1"; });
+  await expect(page.locator(".comparison-progress-banner")).toBeVisible();
+  await expect(page.locator("progress.comparison-progress-bar")).toBeVisible();
+  await expect(page.locator('.change[data-stop="2"]')).toBeVisible();
+  await page.locator('.change[data-stop="2"]').click();
+  await expect(page.locator('.change[data-stop="2"]')).toHaveClass(/\bcurrent\b/);
+  // No duplicate "PDF comparison in progress" pill in the selected waiting card's header.
+  await expect(page.locator('.change[data-stop="2"] .change-head .comparison-pending')).toHaveCount(0);
+  // Text edits show inline diff preview (including long CJK replacements keeping both sides); binary edit keeps visible waiting message.
+  await expect(page.locator('.change[data-stop="2"] .comparison-waiting-preview')).toContainText("95.1%");
+  await expect(page.locator('.change[data-stop="8"] .comparison-waiting-preview ins')).toHaveText("乙");
+  await expect(page.locator('.change[data-stop="9"] .comparison-waiting-message')).not.toHaveClass(/comparison-waiting-sr/);
+  // Contiguous waiting cards share hairline borders with zero gap between them.
+  const gap = await page.evaluate(() => {
+    const a = document.querySelector('.change[data-stop="1"]')?.getBoundingClientRect();
+    const b = document.querySelector('.change[data-stop="2"]')?.getBoundingClientRect();
+    return a && b ? Math.round(b.top - a.bottom) : 99;
+  });
+  expect(gap).toBeLessThanOrEqual(0);
+  await assertCardControlsInBounds(2);
+  const desktopOverflow = await page.locator("#paper").evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(desktopOverflow).toBeLessThanOrEqual(1);
+
+  // Standalone mobile viewport check (controls remain within card bounds, and long replacements—with or without leading context—show both sides).
+  await page.setViewportSize({ width: 390, height: 844 });
+  await assertCardControlsInBounds(2);
+  for (const stopIndex of [7, 8]) {
+    const replacementVisible = await page.evaluate((idx) => {
+      const preview = document.querySelector<HTMLElement>(`.change[data-stop="${idx}"] .comparison-waiting-preview`);
+      const del = preview?.querySelector<HTMLElement>("del");
+      const ins = preview?.querySelector<HTMLElement>("ins");
+      if (!preview || !del || !ins) return null;
+      const p = preview.getBoundingClientRect(), d = del.getBoundingClientRect(), i = ins.getBoundingClientRect();
+      return {
+        delVisible: d.width > 0 && d.left >= p.left - 1 && d.right <= p.right + 1,
+        insVisible: i.width > 0 && i.left >= p.left - 1 && i.right <= p.right + 1,
+      };
+    }, stopIndex);
+    expect(replacementVisible).toEqual({ delVisible: true, insVisible: true });
+  }
+  const mobileOverflow = await page.locator("#paper").evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(mobileOverflow).toBeLessThanOrEqual(1);
+
+  // Embedded phone mode (real host stylesheet + data-papilot-phone): detached fixed dock stays inside viewport.
+  const reviewFrameSource = readFileSync(new URL("../../../src/web/review-frame.tsx", import.meta.url), "utf8");
+  const embedCssMatch = reviewFrameSource.match(/style\.textContent\s*=\s*themeStyles\s*\+\s*`([\s\S]*?)`;/);
+  expect(embedCssMatch).toBeTruthy();
+  const themeCss = readFileSync(new URL("../../../src/web/theme.css", import.meta.url), "utf8");
+  await page.evaluate(({ css }) => {
+    const style = document.createElement("style");
+    style.id = "papilot-embed-style";
+    style.textContent = css;
+    document.head.append(style);
+    document.documentElement.toggleAttribute("data-papilot-phone", true);
+  }, { css: `${themeCss}\n${embedCssMatch![1]}` });
+  const dock = page.locator('.change[data-stop="2"] .dock');
+  await expect(dock.locator(".comparison-pending")).toBeVisible();
+  await expect(dock.locator(".position")).toHaveText("3 / 10");
+  await expect(dock.locator("button.comment")).toBeVisible();
+  const dockMetrics = await dock.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const pos = getComputedStyle(el).position;
+    const issues: string[] = [];
+    if (box.left < -1 || box.right > window.innerWidth + 1 || box.bottom > window.innerHeight + 1 || box.top < 0) {
+      issues.push(`dock:${Math.round(box.left)},${Math.round(box.top)}-${Math.round(box.right)},${Math.round(box.bottom)}`);
+    }
+    for (const child of el.querySelectorAll<HTMLElement>("button, .position, .comparison-pending")) {
+      const c = child.getBoundingClientRect();
+      if (
+        c.width <= 0 ||
+        c.height <= 0 ||
+        c.left < box.left - 1 ||
+        c.right > box.right + 1 ||
+        c.top < box.top - 1 ||
+        c.bottom > box.bottom + 1
+      ) {
+        issues.push(`${child.className}:${Math.round(c.left)},${Math.round(c.top)}-${Math.round(c.right)},${Math.round(c.bottom)} vs ${Math.round(box.left)},${Math.round(box.top)}-${Math.round(box.right)},${Math.round(box.bottom)}`);
+      }
+    }
+    return { pos, issues };
+  });
+  expect(dockMetrics).toEqual({ pos: "fixed", issues: [] });
+  await assertCardControlsInBounds(2);
+  const phoneOverflow = await page.locator("#paper").evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(phoneOverflow).toBeLessThanOrEqual(1);
 });
 
 test("top-bar change navigator steps between changes and re-centers the current one", async ({ page }) => {
@@ -1382,7 +1640,7 @@ test("clicking individual highlights in a multi-unit card lets you accept one ed
   // Accept ONLY u1; chip 1 turns accepted and focus advances to chip 2.
   await group.getByRole("button", { name: "Accept", exact: true }).click();
   await expect.poll(() => decideCalls.length).toBe(1);
-  expect(decideCalls[0]).toEqual({ action: "accept", changes: ["u1"] });
+  expect(decideCalls[0]).toMatchObject({ action: "accept", changes: ["u1"] });
   expect(mixedCalls).toHaveLength(0);
   await expect(chips.nth(0)).toHaveAttribute("data-state", "accepted");
   await expect(chips.nth(1)).toHaveAttribute("data-state", "pending");
@@ -1540,6 +1798,9 @@ test("overflowing per-unit chips show a position count and sync active unit to s
     });
     window.addEventListener("papilot:review:current", (event) => {
       win.__currentEvents.push((event as CustomEvent).detail);
+    });
+    document.addEventListener("DOMContentLoaded", () => {
+      document.documentElement.dataset.papilotSource = "1";
     });
     window.addEventListener("latex-review:open-source", (event) => {
       event.preventDefault();
@@ -1778,4 +2039,673 @@ test("unannotated multi-unit blocks decide as one change and annotations group t
   await card.locator(".unit-focus-group").getByRole("button", { name: "Accept", exact: true }).click();
   await expect.poll(() => decideCalls.length).toBe(1);
   expect(decideCalls[0]).toEqual({ action: "accept", changes: ["u2", "u3"] });
+});
+
+test("ordinary multi-file grouped edits support independent decisions and secondary file source access", async ({
+  page,
+}) => {
+  const decisions: Record<string, "pending" | "accepted" | "rejected"> = { u1: "pending", u2: "pending" };
+  const decideCalls: { action: string; changes: string[] }[] = [];
+  const statePayload = () => ({
+    csrf: "test-token",
+    task: "multi-file-edits",
+    title: "Multi-file edits",
+    closed: false,
+    state: "reviewing",
+    latest: 1,
+    round: 1,
+    revision: "rev-1",
+    decisions: { ...decisions },
+    comments: {},
+    undo: null,
+    history: [{ number: 1, created: 1700000000 }],
+  });
+  await page.route("**/api/tasks/multi-file-edits/state*", (route) => route.fulfill({ json: statePayload() }));
+  await page.route("**/api/tasks/multi-file-edits/rounds/1", (route) =>
+    route.fulfill({
+      json: {
+        task: "multi-file-edits",
+        round: 1,
+        before: "before",
+        after: "after",
+        warnings: [],
+        files: "/files/multi-file-edits/1/",
+        sections: [
+          {
+            node: "intro",
+            title: "Introduction",
+            number: "1",
+            blocks: [{ kind: "change", units: ["u1", "u2"], identical: false, before: [], after: [] }],
+          },
+        ],
+        loose: [],
+        units: [
+          {
+            id: "u1",
+            file: "main.tex",
+            status: "modified",
+            kind: "text",
+            whole_file: false,
+            ops: [["replace", 4, 5, 4, 5]],
+            old_start: 5,
+            old_end: 5,
+            new_start: 5,
+            new_end: 5,
+            old_text: "Old intro",
+            new_text: "New intro",
+            truncated: false,
+          },
+          {
+            id: "u2",
+            file: "figures/table.tex",
+            status: "modified",
+            kind: "figure",
+            whole_file: true,
+            ops: [],
+            old_start: 1,
+            old_end: 12,
+            new_start: 1,
+            new_end: 14,
+            old_text: "Old table",
+            new_text: "New table",
+            truncated: false,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/tasks/multi-file-edits/decide", async (route) => {
+    const body = route.request().postDataJSON() as { action: "accept" | "reject"; changes: string[] };
+    decideCalls.push(body);
+    for (const id of body.changes) decisions[id] = body.action === "accept" ? "accepted" : "rejected";
+    await route.fulfill({ json: statePayload() });
+  });
+
+  await page.goto("/?task=multi-file-edits");
+  await page.evaluate(() => {
+    document.documentElement.dataset.papilotSource = "1";
+    (window as unknown as { __sources: unknown[] }).__sources = [];
+    window.addEventListener("latex-review:open-source", (event) => {
+      event.preventDefault();
+      (window as unknown as { __sources: unknown[] }).__sources.push((event as CustomEvent).detail);
+    });
+  });
+
+  const card = page.locator('.change[data-stop="0"]');
+  await expect(card.locator(".edits-toggle")).toBeVisible();
+  await card.locator(".edits-toggle").click();
+  await expect(card.locator(".edits-panel")).toBeVisible();
+  await expect(card.locator(".edits-row")).toHaveCount(2);
+
+  // Escape closes the disclosure and restores focus to its toggle.
+  await page.keyboard.press("Escape");
+  await expect(card.locator(".edits-panel")).toHaveCount(0);
+  await expect(card.locator(".edits-toggle")).toBeFocused();
+
+  // Reopen, open the secondary figure file directly, and decide u1 independently.
+  await card.locator(".edits-toggle").click();
+  await card.locator('.edits-row[data-unit="u2"] .edits-row-source').click();
+  await expect(card.locator(".edits-panel")).toHaveCount(0);
+  const sources = await page.evaluate(() => (window as unknown as { __sources: { file: string; change: string; lines: number[] }[] }).__sources);
+  expect(sources).toHaveLength(1);
+  expect(sources[0]).toMatchObject({ file: "figures/table.tex", change: "u2", lines: [0, 14] });
+
+  await card.locator(".edits-toggle").click();
+  await card.locator('.edits-row[data-unit="u1"] button.accept').click();
+  await expect.poll(() => decideCalls.length).toBe(1);
+  expect(decideCalls[0]).toMatchObject({ action: "accept", changes: ["u1"] });
+  await expect(card.locator('.edits-row[data-unit="u1"]')).toHaveAttribute("data-state", "accepted");
+  await expect(card.locator('.edits-row[data-unit="u2"]')).toHaveAttribute("data-state", "pending");
+});
+
+test("source availability respects focused group eligibility, reverted additions, closed tasks, and dynamic host changes", async ({
+  page,
+}) => {
+  let closed = false;
+  let decisions: Record<string, "pending" | "accepted" | "rejected"> = {
+    uText: "pending",
+    uDeleted: "pending",
+    uAdded: "pending",
+  };
+  const statePayload = () => ({
+    csrf: "test-token",
+    task: "source-eligibility",
+    title: "Source eligibility",
+    closed,
+    state: closed ? "done" : "reviewing",
+    latest: 1,
+    round: 1,
+    revision: "rev-1",
+    decisions: { ...decisions },
+    comments: {},
+    undo: null,
+    history: [{ number: 1, created: 1700000000 }],
+  });
+  await page.route("**/api/tasks/source-eligibility/state*", (route) => route.fulfill({ json: statePayload() }));
+  await page.route("**/api/tasks/source-eligibility/rounds/1", (route) =>
+    route.fulfill({
+      json: {
+        task: "source-eligibility",
+        round: 1,
+        before: "before",
+        after: "after",
+        warnings: [],
+        files: "/files/source-eligibility/1/",
+        sections: [
+          {
+            node: "intro",
+            title: "Introduction",
+            number: "1",
+            blocks: [
+              {
+                kind: "change",
+                units: ["uText", "uDeleted"],
+                identical: false,
+                before: [],
+                after: [
+                  {
+                    src: "a.png",
+                    clean: "a.png",
+                    width: 400,
+                    height: 40,
+                    page: 0,
+                    label: "1",
+                    marks: [
+                      { unit: "uText", kind: "ins", rect: [10, 10, 80, 28] },
+                      { unit: "uDeleted", kind: "del", rect: [100, 10, 180, 28] },
+                    ],
+                  },
+                ],
+              },
+              { kind: "change", units: ["uAdded"], identical: false, before: [], after: [] },
+            ],
+          },
+        ],
+        loose: [],
+        units: [
+          {
+            id: "uText",
+            file: "main.tex",
+            status: "modified",
+            kind: "text",
+            whole_file: false,
+            ops: [["replace", 0, 1, 0, 1]],
+            old_start: 1,
+            old_end: 1,
+            new_start: 1,
+            new_end: 1,
+            old_text: "Before",
+            new_text: "After",
+            truncated: false,
+          },
+          {
+            id: "uDeleted",
+            file: "removed.tex",
+            status: "deleted",
+            kind: "text",
+            whole_file: true,
+            ops: [],
+            old_start: 1,
+            old_end: 5,
+            new_start: 0,
+            new_end: 0,
+            old_text: "Gone",
+            new_text: "",
+            truncated: false,
+          },
+          {
+            id: "uAdded",
+            file: "added.tex",
+            status: "added",
+            kind: "text",
+            whole_file: true,
+            ops: [],
+            old_start: 0,
+            old_end: 0,
+            new_start: 1,
+            new_end: 3,
+            old_text: "",
+            new_text: "Fresh",
+            truncated: false,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/files/source-eligibility/1/a.png", (route) =>
+    route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="40"></svg>' }),
+  );
+  await page.route("**/api/tasks/source-eligibility/decide", async (route) => {
+    const body = route.request().postDataJSON() as { action: "accept" | "reject"; changes: string[] };
+    for (const id of body.changes) decisions[id] = body.action === "accept" ? "accepted" : "rejected";
+    await route.fulfill({ json: statePayload() });
+  });
+
+  await page.goto("/?task=source-eligibility");
+  const first = page.locator('.change[data-stop="0"]');
+  const second = page.locator('.change[data-stop="1"]');
+  await expect(first).toBeVisible();
+
+  // Standalone mode: no source button, and pressing S does not call preventDefault().
+  await expect(first.locator(".source-toggle")).toHaveCount(0);
+  const standalonePrevented = await page.evaluate(() => {
+    let prevented = false;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "s") prevented = event.defaultPrevented;
+    };
+    window.addEventListener("keydown", onKey);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "s", bubbles: true, cancelable: true }));
+    window.removeEventListener("keydown", onKey);
+    return prevented;
+  });
+  expect(standalonePrevented).toBe(false);
+
+  // Dynamically enabling data-papilot-source updates both button visibility and S shortcut.
+  await page.evaluate(() => {
+    (window as unknown as { __opened: unknown[] }).__opened = [];
+    window.addEventListener("latex-review:open-source", (event) => {
+      event.preventDefault();
+      (window as unknown as { __opened: unknown[] }).__opened.push((event as CustomEvent).detail);
+    });
+    document.documentElement.dataset.papilotSource = "1";
+  });
+  await expect(first.locator(".source-toggle")).toBeVisible();
+  await page.keyboard.press("s");
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __opened: unknown[] }).__opened.length)).toBe(1);
+
+  // Focusing a deleted-only group hides the header source button even though uText is eligible.
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent("papilot:note-groups", {
+        detail: {
+          round: 1,
+          groups: [
+            { key: "n1", units: ["uText"] },
+            { key: "n2", units: ["uDeleted"] },
+          ],
+        },
+      }),
+    );
+  });
+  await expect(first.locator(".unit-chip")).toHaveCount(2);
+  await first.locator('.unit-chip[data-unit="uDeleted"]').click();
+  await expect(first.locator(".source-toggle")).toHaveCount(0);
+  await page.keyboard.press("s");
+  expect(await page.evaluate(() => (window as unknown as { __opened: unknown[] }).__opened.length)).toBe(1);
+
+  // Rejecting an added file removes it from the worktree, hiding its source button and disabling S.
+  await second.click();
+  await expect(second.locator(".source-toggle")).toBeVisible();
+  await second.locator(".dock button.reject").click();
+  await expect(second).toHaveAttribute("data-state", "rejected");
+  await expect(second.locator(".source-toggle")).toHaveCount(0);
+  await page.goto("/?task=source-eligibility&history=1");
+  await page.evaluate(() => {
+    (window as unknown as { __opened: unknown[] }).__opened = [];
+    window.addEventListener("latex-review:open-source", (event) => {
+      event.preventDefault();
+      (window as unknown as { __opened: unknown[] }).__opened.push((event as CustomEvent).detail);
+    });
+    document.documentElement.dataset.papilotSource = "1";
+  });
+  await expect(second).toBeVisible();
+  await expect(second.locator(".source-toggle")).toHaveCount(0);
+  await second.click();
+  await page.keyboard.press("s");
+  expect(await page.evaluate(() => (window as unknown as { __opened: unknown[] }).__opened.length)).toBe(0);
+
+  // Closing the task hides every source button.
+  closed = true;
+  await page.reload();
+  await page.evaluate(() => {
+    document.documentElement.dataset.papilotSource = "1";
+  });
+  await expect(first).toBeVisible();
+  await expect(page.locator(".source-toggle")).toHaveCount(0);
+});
+
+test("same-line grouped edits show distinct snippets and accessible names, option previews suppress source, and confirmation modals own Escape", async ({
+  page,
+}) => {
+  const decisions: Record<string, "pending" | "accepted" | "rejected"> = { uA: "pending", uB: "pending", uBib: "pending" };
+  const statePayload = () => ({
+    csrf: "test-token",
+    task: "same-line-edits",
+    title: "Same-line edits",
+    closed: false,
+    state: "reviewing",
+    latest: 1,
+    round: 1,
+    revision: "rev-1",
+    decisions: { ...decisions },
+    comments: {},
+    undo: null,
+  });
+  const roundDetail = {
+    task: "same-line-edits",
+    round: 1,
+    before: "before",
+    after: "after",
+    warnings: [],
+    files: "/files/same-line-edits/1/",
+    sections: [
+      {
+        node: "intro",
+        title: "Introduction",
+        number: "1",
+        blocks: [
+          { kind: "change", units: ["uA", "uB"], identical: false, before: [], after: [] },
+          { kind: "change", units: ["uBib", "uA"], identical: false, before: [], after: [] },
+        ],
+      },
+    ],
+    loose: [],
+    references: {
+      entries: [
+        {
+          id: "refs.bib#unverified2026",
+          key: "unverified2026",
+          type: "article",
+          status: "added",
+          unit: "uBib",
+          file: "refs.bib",
+          lines: [1, 4],
+          problems: [],
+          fields: [{ name: "title", after: "Unverified Paper", status: "added" }],
+          cited: [],
+        },
+      ],
+      missing: [],
+    },
+    units: [
+      {
+        id: "uA",
+        file: "main.tex",
+        status: "modified",
+        kind: "text",
+        whole_file: false,
+        ops: [["replace", 4, 5, 4, 5]],
+        old_start: 5,
+        old_end: 5,
+        new_start: 5,
+        new_end: 5,
+        old_text: "Our method achieves fast convergence and strong accuracy on every benchmark.",
+        new_text: "Our method achieves rapid convergence and strong accuracy on every benchmark.",
+        truncated: false,
+      },
+      {
+        id: "uB",
+        file: "main.tex",
+        status: "modified",
+        kind: "text",
+        whole_file: false,
+        ops: [["replace", 4, 5, 4, 5]],
+        old_start: 5,
+        old_end: 5,
+        new_start: 5,
+        new_end: 5,
+        old_text: "Our method achieves fast convergence and strong accuracy on every benchmark.",
+        new_text: "Our method achieves fast convergence and high accuracy on every benchmark.",
+        truncated: false,
+      },
+      {
+        id: "uBib",
+        file: "refs.bib",
+        status: "added",
+        kind: "text",
+        whole_file: false,
+        ops: [["insert", 0, 0, 0, 4]],
+        old_start: 0,
+        old_end: 0,
+        new_start: 1,
+        new_end: 4,
+        old_text: "",
+        new_text: "@article{unverified2026, title={Unverified Paper}}",
+        truncated: false,
+      },
+    ],
+  };
+  await page.route("**/api/tasks/same-line-edits/state*", (route) => route.fulfill({ json: statePayload() }));
+  await page.route("**/api/tasks/same-line-edits/rounds/1", (route) => route.fulfill({ json: roundDetail }));
+  await page.route("**/api/tasks/same-line-edits/rounds/1/references*", (route) =>
+    route.fulfill({
+      json: {
+        pending: 0,
+        checks: {
+          "refs.bib#unverified2026": { status: "unverified", via: "title", reason: "no-match", differences: [], unavailable: ["DBLP"], checked: 1 },
+        },
+      },
+    }),
+  );
+  await page.route("**/api/tasks/same-line-edits/decide", async (route) => {
+    const body = route.request().postDataJSON() as { action: "accept" | "reject"; changes: string[] };
+    for (const id of body.changes) decisions[id] = body.action === "accept" ? "accepted" : "rejected";
+    await route.fulfill({ json: statePayload() });
+  });
+
+  await page.goto("/?task=same-line-edits");
+  await page.evaluate(() => {
+    document.documentElement.dataset.papilotSource = "1";
+    (window as unknown as { __sources: unknown[] }).__sources = [];
+    window.addEventListener("latex-review:open-source", (event) => {
+      event.preventDefault();
+      (window as unknown as { __sources: unknown[] }).__sources.push((event as CustomEvent).detail);
+    });
+  });
+
+  const first = page.locator('.change[data-stop="0"]');
+  await expect(first.locator(".edits-toggle")).toBeVisible();
+  await first.locator(".edits-toggle").click();
+  await expect(first.locator('.edits-row[data-unit="uA"] .edits-row-snippet')).toContainText("fast → rapid");
+  await expect(first.locator('.edits-row[data-unit="uB"] .edits-row-snippet')).toContainText("strong → high");
+  await expect(first.getByRole("button", { name: /Accept:.*fast → rapid/ })).toBeVisible();
+  await expect(first.getByRole("button", { name: /Accept:.*strong → high/ })).toBeVisible();
+
+  // Option preview suppresses source actions and S shortcut so unrelated editable source cannot open.
+  await page.evaluate((detail) => {
+    window.dispatchEvent(new CustomEvent("papilot:option-preview", { detail: { round: 1, units: ["uA"], detail } }));
+  }, roundDetail);
+  await expect(first.locator(".source-toggle")).toHaveCount(0);
+  await page.keyboard.press("s");
+  expect(await page.evaluate(() => (window as unknown as { __sources: unknown[] }).__sources.length)).toBe(0);
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent("papilot:option-preview", { detail: null }));
+  });
+  await expect(first.locator(".source-toggle")).toBeVisible();
+
+  // Accepting an unverified bibliography edit from the disclosure closes the disclosure
+  // and lets Escape dismiss the confirmation dialog directly.
+  const second = page.locator('.change[data-stop="1"]');
+  await second.locator(".edits-toggle").click();
+  await expect(second.locator(".edits-panel")).toBeVisible();
+  await second.locator('.edits-row[data-unit="uBib"] button.accept').click();
+  await expect(second.locator(".edits-panel")).toHaveCount(0);
+  const dialog = page.locator(".references-confirm");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+});
+
+test("accepted option preview retains matching blocks for all linked changes sharing the option key", async ({ page }) => {
+  const svgBody = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 60" width="200" height="60"><rect width="200" height="60" fill="#fff"/></svg>`;
+  const makeStrip = (src: string, pageNum: number, top: number) => ({
+    src,
+    clean: src,
+    width: 200,
+    height: 60,
+    page: pageNum,
+    label: String(pageNum),
+    top,
+    marks: [],
+    text: [],
+  });
+  const makeUnit = (id: string, line: number, oldText: string, newText: string) => ({
+    id,
+    file: "main.tex",
+    status: "modified",
+    kind: "text",
+    whole_file: false,
+    ops: [["replace", line - 1, line, line - 1, line]],
+    old_start: line,
+    old_end: line,
+    new_start: line,
+    new_end: line,
+    old_text: oldText,
+    new_text: newText,
+    truncated: false,
+  });
+  const unitA = makeUnit("uA", 1, "original-A", "revised-A");
+  const unitB = makeUnit("uB", 2, "old-B", "new-B");
+  const unitC = makeUnit("uC", 3, "old-C", "new-C");
+  const roundDetail = {
+    task: "linked-opt",
+    round: 1,
+    before: "aaa",
+    after: "bbb",
+    warnings: [],
+    files: "/orig/",
+    sections: [
+      {
+        node: "intro",
+        title: "Intro",
+        number: "1",
+        blocks: [
+          {
+            kind: "change",
+            units: ["uA", "uB"],
+            identical: false,
+            before: [makeStrip("before-AB.svg", 1, 20)],
+            after: [makeStrip("AB.svg", 1, 20)],
+          },
+          {
+            kind: "change",
+            units: ["uA", "uC"],
+            identical: false,
+            before: [makeStrip("before-AC.svg", 2, 20)],
+            after: [makeStrip("AC.svg", 2, 20)],
+          },
+        ],
+      },
+    ],
+    loose: [],
+    units: [unitA, unitB, unitC],
+  };
+  const optionDetail = {
+    task: "linked-opt",
+    round: 1,
+    before: "aaa",
+    after: "ccc",
+    warnings: [],
+    files: "/opt/",
+    sections: [
+      {
+        node: "intro",
+        title: "Intro",
+        number: "1",
+        blocks: [
+          {
+            kind: "change",
+            units: ["uB"],
+            identical: false,
+            before: [makeStrip("before-B.svg", 1, 20)],
+            after: [makeStrip("B.svg", 1, 20)],
+          },
+          {
+            kind: "change",
+            units: ["uC"],
+            identical: false,
+            before: [makeStrip("before-C.svg", 2, 20)],
+            after: [makeStrip("C.svg", 2, 20)],
+          },
+        ],
+      },
+    ],
+    loose: [],
+    units: [unitB, unitC],
+  };
+
+  const optionDetailAC = {
+    task: "linked-opt",
+    round: 1,
+    before: "aaa",
+    after: "ddd",
+    warnings: [],
+    files: "/opt-ac/",
+    sections: [
+      {
+        node: "intro",
+        title: "Intro",
+        number: "1",
+        blocks: [
+          {
+            kind: "change",
+            units: ["uC"],
+            identical: false,
+            before: [makeStrip("before-C.svg", 2, 20)],
+            after: [makeStrip("C-alt.svg", 2, 20)],
+          },
+        ],
+      },
+    ],
+    loose: [],
+    units: [unitC],
+  };
+
+  let cAccepted = true;
+  let stateRevision = "rev-1";
+  let previewRequestsForA = 0;
+
+  const statePayload = () => ({
+    csrf: "tok",
+    task: "linked-opt",
+    title: "Linked option preview",
+    closed: false,
+    state: "reviewing",
+    latest: 1,
+    round: 1,
+    revision: stateRevision,
+    decisions: { uA: "accepted", uB: "pending", uC: cAccepted ? "accepted" : "pending" },
+    variants: cAccepted ? { uA: "original-A", uC: "alt-C" } : { uA: "original-A" },
+    variantSpans: {},
+    comments: {},
+    undo: cAccepted ? { id: "d-1", kind: "accept", changes: ["uC"] } : null,
+    history: [{ number: 1, created: 1700000000 }],
+  });
+
+  const pageErrors: Error[] = [];
+  page.on("pageerror", (err) => pageErrors.push(err));
+  await page.route("**/orig/*", (route) => route.fulfill({ contentType: "image/svg+xml", body: svgBody }));
+  await page.route("**/opt/*", (route) => route.fulfill({ contentType: "image/svg+xml", body: svgBody }));
+  await page.route("**/opt-ac/*", (route) => route.fulfill({ contentType: "image/svg+xml", body: svgBody }));
+  await page.route("**/api/tasks/linked-opt/state*", (route) => route.fulfill({ json: statePayload() }));
+  await page.route("**/api/tasks/linked-opt/undo", (route) => {
+    cAccepted = false;
+    stateRevision = "rev-2";
+    return route.fulfill({ json: { ...statePayload(), restored: ["uC"] } });
+  });
+  await page.route("**/api/tasks/linked-opt/rounds/1", (route) => route.fulfill({ json: roundDetail }));
+  await page.route("**/api/tasks/linked-opt/rounds/1/references*", (route) => route.fulfill({ json: { pending: 0, checks: {} } }));
+  await page.route("**/api/tasks/linked-opt/source/options/preview", (route) => {
+    const body = route.request().postDataJSON() as { edits: { unit: string }[] };
+    const units = body.edits.map((e) => e.unit).sort().join(",");
+    if (units === "uA") {
+      previewRequestsForA++;
+      return route.fulfill({ json: optionDetail });
+    }
+    return route.fulfill({ json: optionDetailAC });
+  });
+
+  await page.goto("/?task=linked-opt");
+  // Initially uA and uC are both accepted: stop 0 uses key [uA], stop 1 uses key [uA, uC].
+  await expect(page.locator('.change[data-stop="0"] .side.after .pdf-strip')).toHaveAttribute("data-strip-src", "/opt/B.svg");
+  await expect(page.locator('.change[data-stop="1"] .side.after .pdf-strip')).toHaveAttribute("data-strip-src", "/opt-ac/C-alt.svg");
+  expect(previewRequestsForA).toBe(1);
+
+  // Undoing uC moves stop 1 onto key [uA]; stop 1 must immediately show /opt/C.svg
+  // from the already-cached [uA] preview rather than reverting to /orig/AC.svg.
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+  await expect(page.locator('.change[data-stop="0"] .side.after .pdf-strip')).toHaveAttribute("data-strip-src", "/opt/B.svg");
+  await expect(page.locator('.change[data-stop="1"] .side.after .pdf-strip')).toHaveAttribute("data-strip-src", "/opt/C.svg");
+  expect(previewRequestsForA).toBe(1);
+  expect(pageErrors).toEqual([]);
 });

@@ -168,12 +168,12 @@ try {
     await expect(taskNotesPanel).toBeVisible();
     assert.ok(await taskNotesPanel.evaluate(el => el.scrollHeight > el.clientHeight), 'Notes in this task should overflow in the compact viewport');
     const taskNoteText = taskNotesPanel.locator('[data-note="n1"] .pdf-note-text');
-    await wheelScrollerFrom(taskNotesPanel, taskNoteText, 120);
+    await wheelScrollerFrom(taskNotesPanel, taskNoteText);
     await taskNoteText.click();
     const taskNoteEditor = taskNotesPanel.locator('[data-note="n1"] .pdf-note-input');
     await expect(taskNoteEditor).toBeFocused();
     await taskNotesPanel.evaluate(el => { el.scrollTop = 0; });
-    await wheelScrollerFrom(taskNotesPanel, taskNoteEditor, 120);
+    await wheelScrollerFrom(taskNotesPanel, taskNoteEditor);
     await taskNoteEditor.press('Escape');
     await expect(taskNoteEditor).toHaveCount(0);
     await setSelection(check('n5'), false);
@@ -781,6 +781,7 @@ try {
   await expect(instruction('Yellow')).toHaveValue('Explain the reasoning step by step.');
   await expect(instruction('Purple')).toHaveValue('Shorten this wording.');
   await page.locator('.new-task-panel').getByRole('button', { name: 'Agent settings', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Agent settings', exact: true }).getByRole('tab', { name: 'Claude', exact: true }).click();
   await page.getByRole('option', { name: / · Claude$/ }).first().click();
   await page.keyboard.press('Escape');
   await expect(prompt()).toHaveValue('');

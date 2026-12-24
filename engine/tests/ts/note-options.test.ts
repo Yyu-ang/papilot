@@ -232,7 +232,7 @@ it('reuses the published chapter scope, baseline and frozen date, compiling only
   expect(detail.build?.targets).toEqual(targets);
   expect(completed.mock.calls).toEqual([[keys[0]], [keys[1]]]);
   expect(seed).not.toHaveBeenCalled();
-  expect(build).toHaveBeenCalledExactlyOnceWith(detail.after, targets, info(keys[0]), { date, priority: expect.any(Function) });
+  expect(build).toHaveBeenCalledExactlyOnceWith(detail.after, targets, info(keys[0]), { date, priority: expect.any(Function), signal: expect.any(AbortSignal) });
 });
 
 for (const phase of ['compilation', 'rendering']) it(`promotes a background comparison in place during ${phase}`, async () => {

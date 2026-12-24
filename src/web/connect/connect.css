@@ -45,7 +45,7 @@
 }
 
 .connect-account-identity strong {
-  font-size: 15px;
+  font-size: var(--text-md);
   font-weight: 600;
   letter-spacing: -0.015em;
   color: var(--text);
@@ -54,7 +54,7 @@
 
 .connect-account-identity p {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--text-3);
   overflow-wrap: anywhere;
 }
@@ -65,33 +65,51 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 28px;
+  height: var(--control-height);
   padding: 0 11px;
-  border-radius: 7px;
-  border: 0;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-strong);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
+}
+
+.connect-subtle-btn:active:not(:disabled),
+.connect-ghost-danger-btn:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .connect-subtle-btn {
-  background: color-mix(in srgb, var(--text) 6%, transparent);
+  background: var(--raised);
   color: var(--text);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 4%), inset 0 -1px 0 rgb(0 0 0 / 4%);
+}
+
+:root[data-theme="dark"] .connect-subtle-btn {
+  background: rgb(255 255 255 / 4%);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 28%), inset 0 1px 0 rgb(255 255 255 / 6%);
 }
 
 .connect-subtle-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--text) 11%, transparent);
+  background: var(--bg-muted);
+  border-color: var(--line-hover);
+}
+
+:root[data-theme="dark"] .connect-subtle-btn:hover:not(:disabled) {
+  background: rgb(255 255 255 / 8%);
 }
 
 .connect-ghost-danger-btn {
+  border-color: transparent;
   background: transparent;
   color: var(--text-2);
 }
 
 .connect-ghost-danger-btn:hover:not(:disabled),
 .connect-ghost-danger-btn.is-confirming {
+  border-color: transparent;
   background: color-mix(in srgb, var(--red) 11%, transparent);
   color: var(--red);
 }
@@ -103,10 +121,17 @@
 }
 
 .connect-group {
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--text) 7%, transparent);
-  background: color-mix(in srgb, var(--text) 2.2%, transparent);
+  border-radius: var(--settings-card-radius, var(--r-lg));
+  border: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  background: color-mix(in srgb, var(--raised) 55%, transparent);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 2%);
   overflow: hidden;
+}
+
+:root[data-theme="dark"] .connect-group {
+  border-color: color-mix(in srgb, var(--line) 60%, transparent);
+  background: color-mix(in srgb, var(--raised) 40%, transparent);
+  box-shadow: none;
 }
 
 .connect-group-row {
@@ -140,7 +165,7 @@
 }
 
 .connect-row-title {
-  font-size: 13.5px;
+  font-size: var(--text-base);
   font-weight: 500;
   color: var(--text);
   letter-spacing: -0.008em;
@@ -167,8 +192,11 @@
 }
 
 .connect-status-pill.is-connected {
-  background: color-mix(in srgb, var(--green) 13%, transparent);
-  color: var(--green);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-3);
+  font-weight: 400;
 }
 
 .connect-status-pill .connect-dot {
@@ -411,7 +439,7 @@
 }
 
 .connect-tunnel-usage-label.is-full {
-  color: var(--amber-text);
+  color: var(--text-2);
   font-weight: 500;
 }
 
@@ -428,12 +456,9 @@
   transition: background-color 0.16s ease;
 }
 
-.connect-tunnel-segment.is-filled {
-  background: color-mix(in srgb, var(--text) 76%, transparent);
-}
-
+.connect-tunnel-segment.is-filled,
 .connect-tunnel-segment.is-full {
-  background: var(--amber-text);
+  background: color-mix(in srgb, var(--text) 76%, transparent);
 }
 
 .connect-tunnel-track {
@@ -452,7 +477,7 @@
 }
 
 .connect-tunnel-fill.is-full {
-  background: var(--amber-text);
+  background: color-mix(in srgb, var(--text) 76%, transparent);
 }
 
 .connect-tunnel-skeleton-label {
@@ -1132,14 +1157,14 @@
   font-weight: 500;
   line-height: 1.2;
   padding: 2px 6px;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   background: color-mix(in srgb, var(--text) 7%, transparent);
   color: var(--text-2);
 }
 
 .connect-self-badge.is-active {
-  background: color-mix(in srgb, var(--green) 14%, transparent);
-  color: var(--green);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .connect-muted {
@@ -1225,6 +1250,7 @@
 }
 
 .connect-env-bar {
+  flex-shrink: 0;
   margin: 0 -8px;
   padding: 6px 8px 0;
   border-top: 1px solid var(--line);
@@ -1324,5 +1350,12 @@
     min-height: 32px;
     display: inline-flex;
     align-items: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .connect-subtle-btn:active:not(:disabled),
+  .connect-ghost-danger-btn:active:not(:disabled) {
+    transform: none;
   }
 }

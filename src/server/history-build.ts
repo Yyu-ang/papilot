@@ -9,7 +9,7 @@ import { ENGINE } from './paths.ts';
  * older commit never executes historical Perl rules or project-local helpers. */
 export async function buildHistoryPair(root: string, version: string, tree: string, document?: string, signal?: AbortSignal) {
   const module = (name: string) => pathToFileURL(path.join(ENGINE, 'src/core', name)).href;
-  const [{ Builder, BuildError, buildInputTree, freezeBuildInputs }, { Repo }, config] = await Promise.all([
+  const [{ Builder, BuildError }, { Repo }, config] = await Promise.all([
     import(module('build.ts')) as Promise<typeof import('../../engine/src/core/build.ts')>,
     import(module('git.ts')) as Promise<typeof import('../../engine/src/core/git.ts')>,
     import(module('config.ts')) as Promise<typeof import('../../engine/src/core/config.ts')>,
@@ -18,11 +18,10 @@ export async function buildHistoryPair(root: string, version: string, tree: stri
   const entries = await repo.runAsync(['--literal-pathspecs', 'ls-tree', '-z', '--name-only', version, '--', project.main]);
   const files = new Set(entries.toString().split('\0'));
   if (!files.has(project.main)) throw new Error('The selected version does not contain the current root document.');
-  const inputs = await freezeBuildInputs(project, repo, [version, tree]);
-  const [savedTree, currentTree] = inputs ? await Promise.all([
-    buildInputTree(project, repo, version, inputs), buildInputTree(project, repo, tree, inputs),
-  ]) : [version, tree];
-  const [savedSourceTree, currentSourceTree] = await Promise.all([repo.treeIdAsync(savedTree, project.source_dir), repo.treeIdAsync(currentTree, project.source_dir)]);
+  const [savedSourceTree, currentSourceTree] = await Promise.all([
+    repo.treeIdAsync(version, project.source_dir),
+    repo.treeIdAsync(tree, project.source_dir),
+  ]);
   const historical = { ...project, latexmkrc: null };
   const pair = new AbortController();
   const forwardAbort = () => pair.abort(signal!.reason);
@@ -31,7 +30,7 @@ export async function buildHistoryPair(root: string, version: string, tree: stri
     else signal.addEventListener('abort', forwardAbort, { once: true });
   }
   async function build(saved: boolean) {
-    try { return await new Builder(saved ? historical : project, repo).build(saved ? savedTree : currentTree, ['full'], null, { priority: 'foreground', signal: pair.signal }); }
+    try { return await new Builder(saved ? historical : project, repo).build(saved ? version : tree, ['full'], null, { priority: 'foreground', signal: pair.signal }); }
     catch (error) {
       if (!(error instanceof BuildError)) throw error;
       const failure = saved ? new Error('Could not compile the saved version. {reason}') : new Error('Could not compile the current draft. {reason}');
@@ -41,7 +40,7 @@ export async function buildHistoryPair(root: string, version: string, tree: stri
   try {
     if (savedSourceTree === currentSourceTree) {
       const current = await build(false);
-      return { project, old: current, current, currentTree };
+      return { project, old: current, current };
     }
     let firstFailure: unknown;
     let failed = false;
@@ -56,7 +55,7 @@ export async function buildHistoryPair(root: string, version: string, tree: stri
     if (failed) throw firstFailure;
     if (oldResult.status === 'rejected') throw oldResult.reason;
     if (currentResult.status === 'rejected') throw currentResult.reason;
-    return { project, old: oldResult.value, current: currentResult.value, currentTree };
+    return { project, old: oldResult.value, current: currentResult.value };
   } finally {
     signal?.removeEventListener('abort', forwardAbort);
   }

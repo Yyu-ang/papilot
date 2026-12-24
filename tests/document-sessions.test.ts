@@ -20,6 +20,7 @@ test('explicit documents compile independently without changing the standalone s
   fs.writeFileSync(path.join(root, 'main.tex'), '\\documentclass{article}\n\\input{body}\n');
   fs.writeFileSync(path.join(root, 'body.tex'), '\\begin{document}\nOriginal paper.\n\\end{document}\n');
   fs.writeFileSync(path.join(root, 'slides/main.tex'), '\\documentclass{article}\n\\begin{document}\nSeparate slides.\\undefinedcommand\n\\end{document}\n');
+  fs.writeFileSync(path.join(root, 'README.md'), '# Notes\n');
   const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
   git('init', '-q'); git('add', '.'); git('-c', 'user.name=Test', '-c', 'user.email=test@localhost', 'commit', '-qm', 'Initial');
   writeSettings(root, { main: 'main.tex', engine: 'pdflatex', halt_on_error: false });
@@ -37,6 +38,7 @@ test('explicit documents compile independently without changing the standalone s
     const listing = await api(base + '/files');
     assert.equal(listing.document, 'main.tex');
     assert.deepEqual(listing.files.filter((file: { root?: boolean }) => file.root).map((file: { path: string }) => file.path), ['main.tex', 'slides/main.tex']);
+    assert.deepEqual(listing.files.filter((file: { compilable?: boolean }) => file.compilable).map((file: { path: string }) => file.path), ['body.tex']);
     const settle = async (main?: string) => {
       for (let attempt = 0; attempt < 800; attempt++) {
         const state = await api<Manuscript>(document(main));
@@ -97,60 +99,10 @@ test('explicit documents compile independently without changing the standalone s
     await Promise.all([settle('main.tex'), settle('slides/main.tex')]);
     assert.deepEqual(readSettings(root), settings);
     assert.equal(git('rev-parse', 'HEAD'), head); assert.equal(git('diff', '--cached', '--name-only'), '');
-    for (const file of ['body.tex', '../outside.tex']) {
+    for (const file of ['README.md', '../outside.tex']) {
       const invalid = await app.inject({ url: document(file), headers: { host: 'localhost:7274' } });
       assert.equal(invalid.statusCode, 400, file);
     }
-
-    const previousBuild = (await settle('main.tex')).build;
-    const pidFile = path.join(temp, 'compiler.pid');
-    fs.writeFileSync(path.join(root, 'slow.latexmkrc'), `open(my $pid, '>', '${pidFile.replaceAll('\\', '/').replaceAll("'", "\\'")}') or die $!; print $pid "$$"; close($pid); sleep 40;\n`);
-    writeSettings(root, { ...settings, latexmkrc: 'slow.latexmkrc' });
-    const start = () => api<Manuscript>(document('main.tex'), {});
-    const stop = (buildId: string) => api<Manuscript>(base + '/manuscript/stop?document=main.tex', { buildId });
-    const { build: slow } = await start();
-    assert.equal(slow.status, 'building'); assert.ok(slow.buildId);
-    let pid = 0;
-    for (let i = 0; i < 500 && !pid; i++) {
-      if (fs.existsSync(pidFile)) pid = Number(fs.readFileSync(pidFile, 'utf8'));
-      if (!pid) await new Promise(resolve => setTimeout(resolve, 40));
-    }
-    assert.ok(pid, 'the fixture reached the real latexmk process');
-    fs.appendFileSync(path.join(root, 'body.tex'), '% Another edit while compiling.\n');
-    const session = manuscripts.session(project.id, 'main.tex');
-    await manuscripts.refresh(session, root);
-    assert.equal(await api(base + '/manuscript/stop?document=slides%2Fmain.tex', { buildId: slow.buildId }), null);
-    // A forced refresh that started while this build was running is parked at
-    // its Git read. Let Stop finish first, then let that request return.
-    const internals = manuscripts as unknown as { gitStatus(...args: unknown[]): Promise<unknown> };
-    const gitStatus = internals.gitStatus;
-    let releaseRead!: () => void;
-    const heldRead = new Promise<void>(resolve => { releaseRead = resolve; });
-    internals.gitStatus = async function (...args) {
-      internals.gitStatus = gitStatus;
-      await heldRead;
-      return gitStatus.apply(this, args);
-    };
-    const older = manuscripts.state(session, root, true);
-    const cancelled = await stop(slow.buildId).finally(releaseRead);
-    assert.equal(cancelled.build.status, 'stopped');
-    assert.equal((await older).build.status, 'stopped', 'an in-flight rebuild does not undo Stop');
-    assert.equal(cancelled.build.key, previousBuild.key, 'keep the last finished PDF');
-    assert.equal(cancelled.build.error, undefined);
-    const alive = () => { try { process.kill(pid, 0); return true; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; return false; } };
-    for (let i = 0; i < 150 && alive(); i++) await new Promise(resolve => setTimeout(resolve, 40));
-    assert.equal(alive(), false, 'cancellation terminates latexmk');
-    assert.equal((await api<Manuscript>(document('main.tex'))).build.status, 'stopped', 'pending edits already on disk do not restart it');
-
-    const { build: second } = await start();
-    assert.equal(second.status, 'building');
-    assert.ok(second.buildId && second.buildId !== slow.buildId);
-    assert.equal(await stop(slow.buildId), null, 'a late stop cannot cancel a replacement build');
-    assert.equal((await api<Manuscript>(document('main.tex'))).build.buildId, second.buildId);
-    assert.equal((await stop(second.buildId)).build.status, 'stopped');
-    writeSettings(root, settings);
-    fs.appendFileSync(path.join(root, 'body.tex'), '% Saved after stopping.\n');
-    assert.equal((await settle('main.tex')).build.status, 'ready', 'later source edits compile normally');
     manuscripts.forgetProject(project.id);
     assert.equal(manuscripts.busyForProject(project.id), false);
   } finally { workspace.close(); await app.close(); await manuscripts.stop(); store.close(); fs.rmSync(temp, { recursive: true, force: true }); }

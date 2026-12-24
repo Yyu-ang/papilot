@@ -253,6 +253,83 @@ test('staging, unstaging, reverting and undoing a UTF-8 BOM file preserves the B
   }
 });
 
+test('a CRLF file under core.autocrlf is staged, reverted and restored in its own line endings', async () => {
+  // Git stores the file with LF, so the comparison's snapshot has LF while
+  // the file on disk keeps CRLF.
+  const { root, git, commit } = repository();
+  git('config', 'core.autocrlf', 'true');
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-changes-crlf-state-'));
+  const changes = new Changes(state, 'paper.md');
+  const file = path.join(root, 'paper.md');
+  const crlf = (text: string) => text.replace(/\n/g, '\r\n');
+  const indexBytes = () => execFileSync('git', ['show', ':paper.md'], { cwd: root }).toString();
+  try {
+    fs.writeFileSync(file, crlf('# Title\n\nThe first paragraph is short.\n\nThe second paragraph is long.\n'));
+    git('add', '.'); commit('Initial');
+    fs.writeFileSync(file, crlf('# Title\n\nThe first paragraph is brief.\n\nThe second paragraph is lengthy.\n'));
+    let page: any;
+    for (let tries = 0; tries < 240; tries++) {
+      page = await changes.state('p', root, 'token');
+      if (page.state !== 'building') break;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.equal(page.state, 'reviewing', JSON.stringify(page.job));
+    const units = changes.detail('p', page.latest).units;
+    assert.deepEqual(units.map((u: any) => [u.old_text, u.new_text]), [['short', 'brief'], ['long', 'lengthy']], 'only the words changed');
+    const [first, second] = units;
+
+    page = await changes.act('p', root, 'token', 'stage', page.latest, [first.id]);
+    assert.equal(indexBytes(), '# Title\n\nThe first paragraph is brief.\n\nThe second paragraph is long.\n', 'Git stores the staged text with LF');
+    assert.equal(page.decisions[first.id], 'accepted');
+
+    page = await changes.act('p', root, 'token', 'revert', page.latest, [second.id]);
+    assert.equal(fs.readFileSync(file, 'utf8'), crlf('# Title\n\nThe first paragraph is brief.\n\nThe second paragraph is long.\n'), 'the revert keeps CRLF on disk');
+    page = await changes.undo('p', root, 'token', page.undo.id);
+    assert.equal(fs.readFileSync(file, 'utf8'), crlf('# Title\n\nThe first paragraph is brief.\n\nThe second paragraph is lengthy.\n'));
+  } finally {
+    for (let tries = 0; changes.busyForUpdate && tries < 240; tries++) await new Promise(resolve => setTimeout(resolve, 50));
+    fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(state, { recursive: true, force: true });
+  }
+});
+
+test('without line-ending rules, reverting a file saved with CRLF restores the committed LF text', async () => {
+  const { root, git, commit } = repository();
+  git('config', 'core.autocrlf', 'false');
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-changes-lf-state-'));
+  const changes = new Changes(state, 'paper.md');
+  const file = path.join(root, 'paper.md'), head = '# Title\n\nThe first paragraph is short.\n';
+  try {
+    fs.writeFileSync(file, head); git('add', '.'); commit('Initial');
+    fs.writeFileSync(file, head.replace('short', 'brief').replace(/\n/g, '\r\n'));
+    let page: any;
+    for (let tries = 0; tries < 240; tries++) {
+      page = await changes.state('p', root, 'token');
+      if (page.state !== 'building') break;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    const units = changes.detail('p', page.latest).units;
+    await changes.act('p', root, 'token', 'revert', page.latest, units.map((u: any) => u.id));
+    assert.equal(fs.readFileSync(file, 'utf8'), head);
+
+    // Line endings changed after the comparison are a change Git sees, not a conversion.
+    fs.writeFileSync(file, head.replace('short', 'brief'));
+    let edited: any[] = [];
+    for (let tries = 0; tries < 240 && !edited.length; tries++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+      page = await changes.state('p', root, 'token');
+      if (page.state === 'reviewing') edited = changes.detail('p', page.latest).units.filter((u: any) => u.new_text === 'brief');
+    }
+    assert.equal(edited.length, 1);
+    const saved = head.replace('short', 'brief').replace(/\n/g, '\r\n');
+    fs.writeFileSync(file, saved);
+    await assert.rejects(changes.act('p', root, 'token', 'revert', page.latest, edited.map((u: any) => u.id)), /changed/);
+    assert.equal(fs.readFileSync(file, 'utf8'), saved);
+  } finally {
+    for (let tries = 0; changes.busyForUpdate && tries < 240; tries++) await new Promise(resolve => setTimeout(resolve, 50));
+    fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(state, { recursive: true, force: true });
+  }
+});
+
 test('reverting multiple files validates all targets before mutating disk and rolls back on mid-apply errors', async t => {
   const { root, git, commit } = repository();
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-changes-atomic-state-'));

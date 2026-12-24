@@ -29,6 +29,8 @@ Repository guidelines for coding agents working in Papilot. See [CONTRIBUTING](.
 
 ## Web platform code
 
+For visual design decisions (color tokens, monochrome primary buttons vs signal accents, switches, translucent hairlines, radii, themes, and motivated-UI anti-slop rules—no self-narrating empty banners, no resting green `Ready` badges, no nested resting status cards, and no redundant or leaky copy), follow [Papilot Design Language](docs/design-language.md) and run `npm run test:tokens` after token or CSS updates.
+
 For HTML, CSS and client-side JavaScript or TypeScript in `src/web/`, `engine/src/web/`, `desktop/` windows and `site/`, follow [Modern Web Guidance](https://github.com/GoogleChrome/modern-web-guidance) before writing ad hoc solutions or adding dependencies. Skip it for server, CLI, build, CI, test-only and copy-only changes.
 
 Run the CLI pinned to an exact release, `npx -y modern-web-guidance@1.0.0 <command>`, never `@latest`: published npm versions are immutable, so a later compromised release cannot run in the checkout. Bump the version in a reviewed change.

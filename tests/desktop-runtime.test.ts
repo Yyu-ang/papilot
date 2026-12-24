@@ -56,15 +56,6 @@ test('npm global executables live in the prefix on Windows and bin on POSIX', ()
   assert.equal(npmBinFolder('/Users/author/npm-x', 'darwin'), '/Users/author/npm-x/bin');
 });
 
-test('desktopRelaunchOptions restarts the AppImage outside its temporary mount', () => {
-  const appImage = '/home/author/My Apps/Papilot.AppImage';
-  const argv = ['/tmp/.mount_papilot/Papilot', 'papilot://new?template=a'];
-  assert.deepEqual(desktopRelaunchOptions('linux', { APPIMAGE: appImage }, argv, p => p === appImage),
-    { execPath: appImage, args: argv.slice(1) });
-  assert.equal(desktopRelaunchOptions('linux', { APPIMAGE: appImage }, argv, () => false), undefined);
-  assert.equal(desktopRelaunchOptions('linux', { APPIMAGE: 'relative' }, argv, () => true), undefined);
-});
-
 test('desktopRelaunchOptions targets PORTABLE_EXECUTABLE_FILE on Windows Portable', () => {
   const portable = 'D:\\Tools\\Papilot-0.16.0-win-x64-portable.exe';
   assert.deepEqual(

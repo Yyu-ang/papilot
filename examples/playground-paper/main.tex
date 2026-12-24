@@ -1,8 +1,13 @@
 \documentclass[11pt]{article}
-\usepackage[margin=0.72in]{geometry}
+\usepackage[letterpaper,margin=0.72in]{geometry}
 \usepackage[T1]{fontenc}
 \usepackage{amsmath,booktabs,xcolor,graphicx}
-\usepackage{newpxtext,newpxmath}
+\IfFileExists{newpxtext.sty}{%
+  \usepackage{newpxtext,newpxmath}%
+}{%
+  \geometry{margin=0.68in}%
+  \usepackage{tgpagella,mathpazo}%
+}
 \usepackage[hidelinks,pdftitle={Meet Papilot: the page comes first},pdfauthor={Papilot}]{hyperref}
 \setlength{\parindent}{0pt}
 \setlength{\parskip}{4pt}
@@ -23,7 +28,7 @@ Point to a phrase, equation, or figure. Your agent finds the source, edits the L
 and returns a comparison you can read on the page.
 
 \begin{center}
-\includegraphics[width=\linewidth]{assets/review.png}\par
+\includegraphics[width=0.84\linewidth,height=205pt,keepaspectratio]{assets/review.png}\par
 {\small\color{ink}Figure 1. A proposed edit, shown as a typeset before-and-after.}
 \end{center}
 
@@ -68,10 +73,10 @@ A note keeps its page and bounding box; an agent can use that location to find t
 Normalized coordinates let the same box follow the page as you zoom or resize.
 \end{minipage}\hfill
 \begin{minipage}[c]{0.45\linewidth}
-\includegraphics[width=\linewidth]{assets/notes.png}\par
+\includegraphics[width=\linewidth,height=118pt,keepaspectratio]{assets/notes.png}\par
 {\scriptsize\color{ink}Figure 2. Notes retain the selected text or region.}
 \end{minipage}\par
-\vspace{5pt}
+\vspace{11pt}
 For an origin at $(0,0)$, let $W,H$ be page width and height and $b=(x_0,y_0,x_1,y_1)$ a selected box.
 Its normalized coordinates are
 \begin{equation}

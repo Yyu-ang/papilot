@@ -1,8 +1,9 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawnCommand } from '../../bin/agent-paths.mjs';
-import type { LatexInstallation } from '../shared.ts';
+import type { LatexInstallation, TypstInstallation } from '../shared.ts';
 
 type Probe = (file: string, args: string[], env: NodeJS.ProcessEnv) => Promise<string | null>;
 const command: Probe = (file, args, env) => new Promise(resolve => {
@@ -12,6 +13,15 @@ const command: Probe = (file, args, env) => new Promise(resolve => {
   child.on('error', () => resolve(null));
   child.on('close', code => resolve(code === 0 ? stdout.trim() : null));
   child.stdin?.end();
+});
+// Typst compilation and preview spawn `typst` directly without a shell, so
+// probing must match direct process execution and never accept .cmd/.bat shims.
+const directCommand: Probe = (file, args, env) => new Promise(resolve => {
+  const child = spawn(file, args, { env, cwd: os.homedir(), timeout: 5000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'ignore'] });
+  let stdout = '';
+  child.stdout?.on('data', (data) => { stdout += data; });
+  child.on('error', () => resolve(null));
+  child.on('close', code => resolve(code === 0 ? stdout.trim() : null));
 });
 
 // MiKTeX and TeX Live install here on Windows, often without being on PATH.
@@ -32,6 +42,38 @@ export async function detectPhitex(env: NodeJS.ProcessEnv = process.env, platfor
   });
   const banner = file ? await probe(file, ['--version'], env) : null;
   return banner?.match(/^phitex (\S+)/m)?.[1] ?? null;
+}
+
+// Typst's version and resolved executable path when `typst` is directly runnable on PATH.
+export async function detectTypst(env: NodeJS.ProcessEnv = process.env, platform = process.platform, probe: Probe = directCommand): Promise<TypstInstallation | null> {
+  const isWin = platform === 'win32';
+  const pathEntries = isWin
+    ? Object.keys(env).filter(key => key.toLowerCase() === 'path').flatMap(key => (env[key] || '').split(';'))
+    : (env.PATH || '').split(path.delimiter);
+  const directories = pathEntries.map(dir => (isWin ? dir.trim().replace(/^"|"$/g, '') : dir)).filter(Boolean);
+  // Typst preview spawns `typst` directly without a shell; on Windows libuv
+  // ignores PATHEXT and checks .com before .exe, never executing batch shims.
+  const extensions = isWin ? ['.com', '.exe'] : [''];
+  let file: string | null = null;
+  for (const directory of directories) {
+    for (const extension of extensions) {
+      const candidate = path.resolve(directory, 'typst' + extension);
+      try {
+        if (!fs.statSync(candidate).isFile()) continue;
+        fs.accessSync(candidate, isWin ? fs.constants.F_OK : fs.constants.X_OK);
+        file = candidate;
+        break;
+      } catch { /* try next */ }
+    }
+    if (file) break;
+  }
+  if (!file) return null;
+  const banner = await probe(file, ['--version'], env);
+  if (banner === null) return null;
+  const version = banner.match(/^typst\s+(\S+)/im)?.[1] ?? null;
+  let resolved = file;
+  try { resolved = fs.realpathSync(file); } catch { /* keep candidate path */ }
+  return { version, path: resolved };
 }
 
 // Identify the installation actually found on the server's PATH. In particular,

@@ -2,8 +2,6 @@
 
 Open **Manuscript** to read your compiled paper. Papilot extracts exact word geometry from the PDF and pairs it with **SyncTeX**, so dragging over printed text selects whole words cleanly and maps every note back to the exact `.tex` file and line range — even in multi-file theses or equations where raw PDF text would be garbled.
 
-While the manuscript is compiling, use **Stop** in the PDF toolbar to cancel the build and keep the last successful PDF on screen. Click **Recompile PDF** when you are ready to try again.
-
 ![Annotating text and equations directly on the compiled PDF](../assets/readme-showcase/notes-app.png)
 
 ### Marking tools and shortcuts
@@ -24,11 +22,14 @@ The **Marking tools** rail sits beside the PDF on desktop and floats along the b
 
 - **Shared `My notes` list**: all saved annotations are stored on your Papilot host, shared across devices on the same server, and listed in **My notes** with their mapped LaTeX source. Sort them by **Original order**, **PDF position** or **Newest first**.
 - **Quote single notes or whole sections**: click the right arrow on any note to quote it into **New task**, or use **Add to task** in the **My notes** header to select all notes in a specific paper section (and its subsections) at once.
+- **Export PDF with notes** writes your highlights, strikeouts, regions, sticky notes and comments as standard PDF annotations without changing page dimensions, so coauthors can read and reply in macOS Preview, Adobe Acrobat, Zotero, GoodNotes, PDF Expert and other PDF viewers that support standard annotations (including Unicode, CJK and emoji).
+- **Import notes from PDF…** (in **My notes**) imports standard PDF annotations (highlights, underlines, strikeouts, regions, sticky notes, free text and threaded replies) from annotated PDFs — including round-tripped Papilot exports — back onto your manuscript with automatic quote extraction, SyncTeX source anchoring, reply updates and duplicate detection.
 - **Clear safely**: **Clear all annotations…** (trash icon) clears unsent annotations on the active document with confirmation and one-click **Undo**.
 
 ## Reading helpers
 
-- **Peek at references**: hover over an internal link (citation, equation, figure or section from `hyperref`) for 400 ms, Option-click (Alt-click), or focus it with the keyboard to preview the referenced target in place without losing your scroll position.
+- **Peek at references** by hovering over an internal PDF link for 400 ms, Option-clicking (Alt-clicking), or focusing the link with the keyboard. Hovering over the author or year highlights the whole linked citation, even across a line break. For a single-column `hyperref` bibliography, Papilot shows the cited entry when the PDF identifies its boundaries. Other links show the area around the destination. Click **Context** in the preview header to scroll around the destination on that page. Click the header again to collapse it. From a focused link, press Tab and then Enter to expand. Hover over another link to switch previews, or press Escape to close without losing your place.
+- **Return after a jump.** Click the left arrow in the PDF toolbar to go back, even after a short jump to a rule on the same page. The right arrow appears when you can go forward. The reader remembers the last 50 stops across links, Contents, notes, anchors, page entries and search matches. You can also use `⌘[` / `⌘]` (macOS), `Alt+←` / `Alt+→`, or the side buttons on your mouse.
 - **Reading anchors**: click **+** at the end of the tool rail (or press `Shift+B`) to bookmark a passage; jump with numbered buttons or `[` and `]`. Anchors follow their `.tex` source even when edits move the passage to another page.
 - **Crop margins**: trim white page margins per device so two-column or wide margins fill narrow laptop or phone screens without altering your `.tex` geometry.
 

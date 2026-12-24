@@ -14,7 +14,7 @@ export function NoteOptionSettings() {
   return <div className="settings-row settings-note-options">
     <div className="settings-text">
       <label className="settings-name" htmlFor="settings-note-alternatives">{t('Prepare alternatives for PDF notes')}</label>
-      <p id="settings-note-alternatives-detail">{t('Prepared with edits. Counts exclude the main proposal and are approximate. Applies to future requests.')}</p>
+      <p id="settings-note-alternatives-detail">{t('Draft extra phrasing choices alongside each edit.')}</p>
     </div>
     <div className="agent-effort settings-note-count" data-effort="custom" style={style} title={help}>
       <div className="note-count-value">{preference.enabled ? range : null}</div>

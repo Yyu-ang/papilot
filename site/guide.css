@@ -35,7 +35,7 @@
 dialog.guide-search-dialog{width:min(640px,calc(100vw - 24px));max-height:min(76svh,640px);margin:min(10vh,76px) auto auto;padding:0;border:1px solid var(--line-strong);border-radius:14px;background:var(--bg);color:var(--text);box-shadow:0 24px 64px rgb(0 0 0/.22);overflow:hidden}
 dialog.guide-search-dialog[open]{display:flex;flex-direction:column}
 dialog.guide-search-dialog:modal{overscroll-behavior:contain}
-dialog.guide-search-dialog::backdrop{background:rgb(15 23 42/.48);backdrop-filter:blur(3px);overflow:hidden;overscroll-behavior:contain}
+dialog.guide-search-dialog::backdrop{background:rgb(15 23 42/.48);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);overflow:hidden;overscroll-behavior:contain}
 .guide-search-head{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line)}
 .guide-search-form{flex:1;display:flex;align-items:center;gap:10px;min-width:0}
 .guide-search-form svg{flex:none;color:var(--text-3)}

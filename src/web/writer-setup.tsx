@@ -8,7 +8,7 @@ import './writer-setup.css';
 
 function ProviderMark({ id }: { id: string }) {
   const brands: Record<string, Brand> = { 'openai-codex': 'openai', 'github-copilot': 'copilot', anthropic: 'claude', openai: 'openai', google: 'gemini', openrouter: 'openrouter', mistral: 'mistral', minimax: 'minimax', 'minimax-cn': 'minimax', deepseek: 'deepseek', xai: 'grok', moonshotai: 'kimi', zai: 'glm' };
-  return <span className="writer-provider-mark" aria-hidden="true">{brands[id] ? <BrandIcon name={brands[id]} size={23}/> : <Icon name="globe" size={23}/>}</span>;
+  return <span className="writer-provider-mark" aria-hidden="true">{brands[id] ? <BrandIcon name={brands[id]} size={16}/> : <Icon name="globe" size={16}/>}</span>;
 }
 
 // Provider credentials remain local to Papilot. Only the selected key editor is
@@ -24,11 +24,11 @@ export function WriterSetup({ writer, online, runtime }: {
   const editorId = useId();
   const editor = useRef<HTMLDivElement>(null), providerButtons = useRef<Record<string, HTMLButtonElement | null>>({});
   const returnFocus = useRef<string | null>(null);
-  const selectedProvider = auth?.providers.find(provider => provider.id === selected);
-  const waiting = auth?.logins.some(login => login.status === 'waiting');
+  const selectedProvider = Array.isArray(auth?.providers) ? auth.providers.find(provider => provider.id === selected) : undefined;
+  const waiting = Array.isArray(auth?.logins) && auth.logins.some(login => login.status === 'waiting');
   useEffect(() => {
     let stopped = false;
-    const load = () => writer('/auth').then(value => { if (!stopped) { setAuth(value); setError(null); } }, e => { if (!stopped) setError(e instanceof Error ? e.message : String(e)); });
+    const load = () => writer('/auth').then(value => { if (!stopped) { setAuth(value && Array.isArray(value.providers) ? value : null); setError(null); } }, e => { if (!stopped) setError(e instanceof Error ? e.message : String(e)); });
     void load();
     const timer = waiting ? setInterval(load, 1500) : undefined;
     return () => { stopped = true; if (timer) clearInterval(timer); };
@@ -57,67 +57,68 @@ export function WriterSetup({ writer, online, runtime }: {
     setSelected(null);
     setError(null);
   }
-  if (!auth) return error ? <p className="runtime-agent-error" role="alert">{errorText(error)}</p> : <p className="runtime-agent-note" role="status">{t('Checking…')}</p>;
+  if (!auth || !Array.isArray(auth.providers)) return error ? <p className="runtime-agent-error" role="alert">{errorText(error)}</p> : <p className="runtime-agent-note" role="status">{t('Checking…')}</p>;
   const gatewayFailed = Boolean(auth.gatewayOnly && runtime && (!runtime.authenticated || runtime.error));
-  const connected = auth.providers.filter(provider => provider.configured && !(provider.kind === 'gateway' && gatewayFailed)).length;
   const loginProviders = auth.providers.filter(provider => provider.kind === 'login');
   const gatewayProviders = auth.providers.filter(provider => provider.kind === 'gateway');
   const keyProviders = auth.providers.filter(provider => provider.kind !== 'login' && provider.kind !== 'gateway');
   const unavailable = !online || Boolean(busy);
-  const status = (provider: WriterProvider) => provider.configured ? provider.kind === 'login' ? t('Signed in') : provider.source === 'environment' ? t('Environment variable') : t('Saved') : t('API key');
+  const status = (provider: WriterProvider) => provider.configured ? provider.kind === 'login' ? t('Signed in') : provider.source === 'environment' ? t('Environment variable') : t('Saved') : '';
   const providerName = (provider: WriterProvider) => provider.kind === 'custom' ? t('Custom API') : provider.name;
+  const renderEditor = (provider: WriterProvider) => <div className={'writer-key-editor' + (provider.kind === 'custom' ? ' is-custom' : '')} id={editorId} ref={editor}>
+    <h6 id={`${editorId}-title`} tabIndex={-1} className="sr-only">{providerName(provider)}</h6>
+    {provider.kind === 'custom' ? <CustomApiEditor config={auth.customApi} title={`${editorId}-title`} disabled={unavailable} error={error}
+      writer={writer} save={body => void act(provider.id, '/custom-api', body).then(ok => { if (ok) closeEditor(); })}
+      remove={() => void act(provider.id, `/providers/${provider.id}/remove`).then(ok => { if (ok) closeEditor(); })}/>
+    : provider.configured ? <div className="writer-key-connected">
+      <p><Icon name={provider.kind === 'gateway' && gatewayFailed ? 'info' : 'check'} size={14}/>{provider.source === 'environment' ? t('From {variable}', { variable: provider.env || '' }) : t('Saved')}</p>
+      {provider.source === 'stored' && <button type="button" className="button secondary compact" disabled={unavailable} onClick={() => void act(provider.id, `/providers/${provider.id}/remove`)}>{t('Remove')}</button>}
+    </div> : <form onSubmit={event => { event.preventDefault(); void act(provider.id, '/keys', { provider: provider.id, key: keys[provider.id] || '' }).then(ok => { if (ok) closeEditor(); }); }}>
+      <label htmlFor="writer-api-key" className="sr-only">{t('API key for {provider}', { provider: provider.name })}</label>
+      <div className="writer-key"><input id="writer-api-key" type="password" autoComplete="off" spellCheck={false} placeholder={provider.env} value={keys[provider.id] || ''} onChange={event => setKeys(current => ({ ...current, [provider.id]: event.target.value }))}/><button type="submit" className="button primary compact" disabled={unavailable || !keys[provider.id]?.trim()}>{busy === provider.id && <span className="spinner"/>}{t('Save')}</button></div>
+    </form>}
+    {error && provider.kind !== 'custom' && <p className="runtime-agent-error writer-error" role="alert">{errorText(error)}</p>}
+  </div>;
   const renderProviderTiles = (list: WriterProvider[]) => <ul className="writer-providers">
     {list.map(provider => {
       const ok = provider.configured && !(provider.kind === 'gateway' && gatewayFailed);
-      return <li key={provider.id}>
-        <button type="button" className="writer-provider" disabled={Boolean(busy)} ref={element => { providerButtons.current[provider.id] = element; }} data-configured={ok} aria-expanded={selected === provider.id} aria-controls={selected === provider.id ? editorId : undefined} onClick={() => { if (selected === provider.id) closeEditor(); else { setError(null); setSelected(provider.id); } }}>
+      const badge = status(provider);
+      const open = selected === provider.id;
+      return <li key={provider.id} className="writer-provider-item" data-custom={provider.kind === 'custom' || undefined} data-expanded={open || undefined} onKeyDown={open ? event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); if (!busy) closeEditor(); } } : undefined}>
+        <button type="button" className="writer-provider" disabled={Boolean(busy)} ref={element => { providerButtons.current[provider.id] = element; }} data-configured={ok} aria-expanded={open} aria-controls={open ? editorId : undefined} onClick={() => { if (open) closeEditor(); else { setError(null); setSelected(provider.id); } }}>
           <ProviderMark id={provider.id}/>
-          <span className="writer-provider-copy"><strong>{providerName(provider)}</strong><small className={'writer-provider-status' + (ok ? ' connected' : '')}>{ok && <Icon name="check" size={11}/>}<span>{status(provider)}</span></small></span>
-          <Icon name={selected === provider.id ? 'chevronUp' : 'chevronRight'} size={13}/>
+          <span className="writer-provider-copy"><strong>{providerName(provider)}</strong></span>
+          {badge && <span className={'writer-provider-status' + (ok ? ' connected' : '')}>{ok && <Icon name="check" size={11}/>}<span>{badge}</span></span>}
+          <Icon name="chevronDown" size={13}/>
         </button>
+        {open && renderEditor(provider)}
       </li>;
     })}
   </ul>;
-  const selectedEditor = selectedProvider && <div className="writer-key-editor" id={editorId} ref={editor} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); if (!busy) closeEditor(); } }}>
-    <header><div><ProviderMark id={selectedProvider.id}/><h6 id={`${editorId}-title`} tabIndex={-1}>{providerName(selectedProvider)}</h6></div><button type="button" className="icon-button" aria-label={t('Close')} disabled={Boolean(busy)} onClick={closeEditor}><Icon name="close" size={15}/></button></header>
-    {selectedProvider.kind === 'custom' ? <CustomApiEditor config={auth.customApi} title={`${editorId}-title`} disabled={unavailable} error={error}
-      writer={writer} save={body => void act(selectedProvider.id, '/custom-api', body).then(ok => { if (ok) closeEditor(); })}
-      remove={() => void act(selectedProvider.id, `/providers/${selectedProvider.id}/remove`).then(ok => { if (ok) closeEditor(); })}/>
-    : selectedProvider.configured ? <div className="writer-key-connected">
-      <p><Icon name={selectedProvider.kind === 'gateway' && gatewayFailed ? 'info' : 'check'} size={15}/>{selectedProvider.source === 'environment' ? t('From {variable}', { variable: selectedProvider.env || '' }) : t('Saved')}</p>
-      {selectedProvider.source === 'stored' && <button type="button" className="button secondary compact" disabled={unavailable} onClick={() => void act(selectedProvider.id, `/providers/${selectedProvider.id}/remove`)}>{t('Remove')}</button>}
-    </div> : <form onSubmit={event => { event.preventDefault(); void act(selectedProvider.id, '/keys', { provider: selectedProvider.id, key: keys[selectedProvider.id] || '' }).then(ok => { if (ok) closeEditor(); }); }}>
-      <label htmlFor="writer-api-key">{t('API key for {provider}', { provider: selectedProvider.name })}</label>
-      <div className="writer-key"><input id="writer-api-key" type="password" autoComplete="off" spellCheck={false} placeholder={selectedProvider.env} value={keys[selectedProvider.id] || ''} onChange={event => setKeys(current => ({ ...current, [selectedProvider.id]: event.target.value }))}/><button type="submit" className="button primary compact" disabled={unavailable || !keys[selectedProvider.id]?.trim()}>{busy === selectedProvider.id && <span className="spinner"/>}{t('Save')}</button></div>
-    </form>}
-  </div>;
+  if (auth.gatewayOnly && !gatewayProviders.length && !loginProviders.length && !keyProviders.length && !error) return null;
   return <section className="writer-setup" aria-label={t('Model providers')}>
-    <header className="writer-intro">
-      <span className="writer-intro-mark" aria-hidden="true"><BrandIcon name="papilot" size={32}/><span><Icon name="spark" size={13}/></span></span>
-      <div><h5>{t('Model providers')}</h5>{!auth.gatewayOnly && <p>{t('Sign in with a subscription or add an API key.')}</p>}</div>
-      {connected > 0 && <span className="writer-connected"><span/>{connected} {t('Connected')}</span>}
-    </header>
     {gatewayProviders.length > 0 && <section aria-labelledby="writer-gateway-title">
-      <div className="writer-section-heading"><h5 id="writer-gateway-title">{t('Environment variable')}</h5><Icon name="globe" size={14}/></div>
+      <div className="writer-section-heading"><h5 id="writer-gateway-title">{t('Environment variable')}</h5></div>
       {renderProviderTiles(gatewayProviders)}
-      {selectedProvider?.kind === 'gateway' && selectedEditor}
     </section>}
     {loginProviders.length > 0 && <section aria-labelledby="writer-subscriptions-title">
-      <div className="writer-section-heading"><h5 id="writer-subscriptions-title">{t('Subscriptions')}</h5><Icon name="key" size={14}/></div>
+      <div className="writer-section-heading"><h5 id="writer-subscriptions-title">{t('Subscriptions')}</h5></div>
       <ul className="writer-subscriptions">
         {loginProviders.map(provider => {
           const login = auth.logins.filter(item => item.provider === provider.id).at(-1);
           const live = login?.status === 'waiting';
           return <li key={provider.id} className="writer-subscription" data-configured={provider.configured} data-waiting={live || undefined}>
-            <div className="writer-subscription-heading"><ProviderMark id={provider.id}/><strong>{provider.name}</strong></div>
-            <div className="writer-subscription-footer">
-              <span className={'writer-provider-status' + (provider.configured ? ' connected' : '')}>{provider.configured ? <><Icon name="check" size={13}/>{t('Signed in')}</> : live ? <><span className="spinner"/>{t('Connecting…')}</> : t('Subscriptions')}</span>
-              {!live && <button type="button" className={'button compact ' + (provider.configured ? 'secondary' : 'primary')} disabled={unavailable} onClick={() => void act(provider.id, provider.configured ? `/providers/${provider.id}/remove` : '/logins', provider.configured ? {} : { provider: provider.id })}>{busy === provider.id ? <span className="spinner"/> : null}{provider.configured ? t('Sign out') : t('Sign in')}{!provider.configured && <Icon name="arrowRight" size={14}/>}</button>}
+            <div className="writer-subscription-row">
+              <div className="writer-subscription-heading"><ProviderMark id={provider.id}/><strong>{provider.name}</strong></div>
+              <div className="writer-subscription-footer">
+                {(provider.configured || live) && <span className={'writer-provider-status' + (provider.configured ? ' connected' : '')}>{provider.configured ? <><Icon name="check" size={12}/>{t('Signed in')}</> : <><span className="spinner"/>{t('Connecting…')}</>}</span>}
+                {!live && <button type="button" className="button secondary compact" disabled={unavailable} onClick={() => void act(provider.id, provider.configured ? `/providers/${provider.id}/remove` : '/logins', provider.configured ? {} : { provider: provider.id })}>{busy === provider.id ? <span className="spinner"/> : null}{provider.configured ? t('Sign out') : t('Sign in')}</button>}
+              </div>
             </div>
             {live && <div className="writer-login" role="status">
               {login.instructions && <p className="writer-login-instructions">{login.instructions}</p>}
               <div className="runtime-setup-actions">
-                {login.url && <a className="button compact" href={login.url} target="_blank" rel="noopener noreferrer">{t('Open sign-in page')}<Icon name="external" size={12}/></a>}
+                {login.url && <a className="button primary compact" href={login.url} target="_blank" rel="noopener noreferrer">{t('Open sign-in page')}<Icon name="external" size={12}/></a>}
                 {login.url && <CopyLink url={login.url}/>}
                 <button type="button" className="button secondary compact" disabled={unavailable} onClick={() => void act(login.id, `/logins/${login.id}/cancel`)}>{t('Cancel')}</button>
               </div>
@@ -132,12 +133,10 @@ export function WriterSetup({ writer, online, runtime }: {
       </ul>
     </section>}
     {keyProviders.length > 0 && <section aria-labelledby="writer-keys-title">
-      <div className="writer-section-heading"><h5 id="writer-keys-title">{t('API keys')}</h5><Icon name="key" size={14}/></div>
+      <div className="writer-section-heading"><h5 id="writer-keys-title">{t('API keys')}</h5></div>
       {renderProviderTiles(keyProviders)}
-      {selectedProvider && selectedProvider.kind !== 'gateway' && selectedEditor}
     </section>}
-    {error && selectedProvider?.kind !== 'custom' && <p className="runtime-agent-error writer-error" role="alert">{errorText(error)}</p>}
-    {!auth.gatewayOnly && <details className="writer-storage-note"><summary><Icon name="info" size={13}/>{t('Installation & setup')}<Icon name="chevronDown" size={13}/></summary><p>{t('Claude works with an Anthropic API key only. Papilot keeps these credentials in its own data folder.')}</p></details>}
+    {error && !selectedProvider && <p className="runtime-agent-error writer-error" role="alert">{errorText(error)}</p>}
   </section>;
 }
 
@@ -246,28 +245,38 @@ function CustomApiEditor({ config, title, disabled, error, writer, save, remove 
             {models.map(item => <option key={item.id}>{item.id}</option>)}
           </select>}
     </div>
-    <div className="writer-custom-actions">
-      <button type="button" className="button secondary compact" disabled={locked || !canProbe} onClick={() => void probe('models')}>{checking === 'models' && <span className="spinner"/>}{t('Fetch models')}</button>
-      {!manual && <button type="button" className="button secondary compact" disabled={locked} onClick={() => setManual(true)}>{t('Enter manually')}</button>}
-      <button type="button" className="button secondary compact" disabled={locked || !model.trim() || !canProbe} onClick={event => { if (event.currentTarget.form?.reportValidity()) void probe('test'); }}>{checking === 'test' && <span className="spinner"/>}{t('Test connection')}</button>
-    </div>
     <details className="writer-model-settings" onInvalidCapture={event => { event.currentTarget.open = true; }}>
-      <summary>{t('Model settings')}</summary>
-      <label htmlFor={`${id}-effort`}>{t('Default reasoning effort')}</label>
-      <select id={`${id}-effort`} disabled={locked} value={settings.effort ?? 'off'} onChange={event => updateSettings({ effort: event.target.value as WriterModelSettings['effort'] })}>
-        <option value="off">{t('Off')}</option>
-        {(settings.efforts ?? writerEfforts(api)).map(level => <option key={level} value={level}>{effortName(level)}</option>)}
-      </select>
-      <label htmlFor={`${id}-context`}>{t('Context window (tokens)')}</label>
-      <input id={`${id}-context`} type="number" inputMode="numeric" min="1" step="1" disabled={locked} placeholder={String(CUSTOM_MODEL_DEFAULTS.contextWindow)} value={settings.contextWindow ?? ''} onChange={event => updateSettings({ contextWindow: event.target.value === '' ? undefined : event.target.valueAsNumber })}/>
-      <label htmlFor={`${id}-output`}>{t('Maximum output (tokens)')}</label>
-      <input id={`${id}-output`} type="number" inputMode="numeric" min="1" step="1" max={contextWindow} disabled={locked} placeholder={String(Math.min(contextWindow, CUSTOM_MODEL_DEFAULTS.maxTokens))} value={settings.maxTokens ?? ''} onChange={event => updateSettings({ maxTokens: event.target.value === '' ? undefined : event.target.valueAsNumber })}/>
+      <summary><Icon name="chevronRight" size={13}/><span>{t('Model settings')}</span></summary>
+      <div className="writer-model-settings-grid">
+        <div>
+          <label htmlFor={`${id}-effort`}>{t('Default reasoning effort')}</label>
+          <select id={`${id}-effort`} disabled={locked} value={settings.effort ?? 'off'} onChange={event => updateSettings({ effort: event.target.value as WriterModelSettings['effort'] })}>
+            <option value="off">{t('Off')}</option>
+            {(settings.efforts ?? writerEfforts(api)).map(level => <option key={level} value={level}>{effortName(level)}</option>)}
+          </select>
+        </div>
+        <div>
+          <label htmlFor={`${id}-context`}>{t('Context window (tokens)')}</label>
+          <input id={`${id}-context`} type="number" inputMode="numeric" min="1" step="1" disabled={locked} placeholder={String(CUSTOM_MODEL_DEFAULTS.contextWindow)} value={settings.contextWindow ?? ''} onChange={event => updateSettings({ contextWindow: event.target.value === '' ? undefined : event.target.valueAsNumber })}/>
+        </div>
+        <div>
+          <label htmlFor={`${id}-output`}>{t('Maximum output (tokens)')}</label>
+          <input id={`${id}-output`} type="number" inputMode="numeric" min="1" step="1" max={contextWindow} disabled={locked} placeholder={String(Math.min(contextWindow, CUSTOM_MODEL_DEFAULTS.maxTokens))} value={settings.maxTokens ?? ''} onChange={event => updateSettings({ maxTokens: event.target.value === '' ? undefined : event.target.valueAsNumber })}/>
+        </div>
+      </div>
     </details>
     <p role="status" className="writer-probe-status">{notice}</p>
     {problem && <p ref={errorRef} className="runtime-agent-error writer-error" role="alert" tabIndex={-1}>{errorText(problem)}</p>}
-    <div className="writer-custom-actions">
-      {config && <button type="button" className="button secondary compact" disabled={locked} onClick={remove}>{t('Remove')}</button>}
-      <button type="submit" className="button primary compact" disabled={locked}>{t('Save')}</button>
+    <div className="writer-custom-footer">
+      <div className="writer-custom-probe">
+        <button type="button" className="button secondary compact" disabled={locked || !canProbe} onClick={() => void probe('models')}>{checking === 'models' && <span className="spinner"/>}{t('Fetch models')}</button>
+        {!manual && <button type="button" className="button secondary compact" disabled={locked} onClick={() => setManual(true)}>{t('Enter manually')}</button>}
+        <button type="button" className="button secondary compact" disabled={locked || !model.trim() || !canProbe} onClick={event => { if (event.currentTarget.form?.reportValidity()) void probe('test'); }}>{checking === 'test' && <span className="spinner"/>}{t('Test connection')}</button>
+      </div>
+      <div className="writer-custom-actions">
+        {config && <button type="button" className="button secondary compact" disabled={locked} onClick={remove}>{t('Remove')}</button>}
+        <button type="submit" className="button primary compact" disabled={locked}>{t('Save')}</button>
+      </div>
     </div>
   </form>;
 }

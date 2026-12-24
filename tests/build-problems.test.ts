@@ -276,7 +276,7 @@ First \ref{a}; second \ref{a}; third \ref{b}.
       assert.ok(b.rect && b.rect[0] * page.width + page.bounds[0] < center && b.rect[2] * page.width + page.bounds[0] > center, JSON.stringify(b));
       assert.equal('occurrence' in b, false);
       assert.equal(countProblems(located).warnings, 2);
-    } finally { page.close(); document.close(); }
+    } finally { document.close(); }
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

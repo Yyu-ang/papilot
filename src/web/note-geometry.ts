@@ -1,4 +1,70 @@
 export type Rect = [number, number, number, number];
+export type SliceBox = { left: number; top: number; right: number; bottom: number; width: number; height: number };
+
+const unit = (v: number) => Math.max(0, Math.min(1, v));
+const SLICE_KEY = /^(\d+):slice:(partial:)?(\d+):(-?\d+(?:\.\d+)?):(-?\d+(?:\.\d+)?):(-?\d+(?:\.\d+)?):(-?\d+(?:\.\d+)?)$/;
+
+// Remap persisted slice notes whose original slice key was split or reshaped
+// (e.g. upgrading from full-width slices to per-column slices) onto matching
+// slices of the same round/page using their page-coordinate intersection.
+export function projectSliceNote(
+  note: { strip: string; rects: Rect[]; paper?: { page: number; rects: Rect[] } },
+  layer: { key: string; kind: 'strip' | 'compare' | 'slice'; round: number; partial?: boolean; slicePage?: number; sliceBox?: SliceBox },
+  exactMatchExists: boolean,
+): Rect[] | null {
+  if (note.strip === layer.key) return note.rects;
+  if (exactMatchExists || layer.kind !== 'slice' || !layer.sliceBox) return null;
+  const match = SLICE_KEY.exec(note.strip);
+  if (!match) return null;
+  const oldRound = Number(match[1]),
+    oldPartial = Boolean(match[2]),
+    oldPage = Number(match[3]),
+    oldL = Number(match[4]),
+    oldT = Number(match[5]),
+    oldR = Number(match[6]),
+    oldB = Number(match[7]);
+  if (oldRound !== layer.round || oldPartial !== Boolean(layer.partial) || oldPage !== layer.slicePage) return null;
+  const sb = layer.sliceBox,
+    sw = sb.right - sb.left,
+    sh = sb.bottom - sb.top;
+  if (!(sw > 0 && sh > 0)) return null;
+  const oldW = oldR - oldL,
+    oldH = oldB - oldT;
+  let pageRects: Rect[];
+  if (oldW > 0 && oldH > 0) {
+    pageRects = note.rects.map(([x0, y0, x1, y1]): Rect => [
+      oldL + x0 * oldW,
+      oldT + y0 * oldH,
+      oldL + x1 * oldW,
+      oldT + y1 * oldH,
+    ]);
+  } else if (note.paper && note.paper.page === oldPage && note.paper.rects.length && sb.width > 0 && sb.height > 0) {
+    pageRects = note.paper.rects.map(([x0, y0, x1, y1]): Rect => [
+      x0 * sb.width,
+      y0 * sb.height,
+      x1 * sb.width,
+      y1 * sb.height,
+    ]);
+  } else {
+    return null;
+  }
+  const projected: Rect[] = [];
+  for (const [px0, py0, px1, py1] of pageRects) {
+    const ix0 = Math.max(px0, sb.left),
+      iy0 = Math.max(py0, sb.top),
+      ix1 = Math.min(px1, sb.right),
+      iy1 = Math.min(py1, sb.bottom);
+    if (ix1 > ix0 + 0.01 && iy1 > iy0 + 0.01) {
+      projected.push([
+        unit((ix0 - sb.left) / sw),
+        unit((iy0 - sb.top) / sh),
+        unit((ix1 - sb.left) / sw),
+        unit((iy1 - sb.top) / sh),
+      ]);
+    }
+  }
+  return projected.length ? projected : null;
+}
 
 // Text layers report one rectangle per span; join those on the same line so a
 // selection is stored and highlighted line by line.

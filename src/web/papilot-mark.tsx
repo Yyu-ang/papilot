@@ -11,8 +11,8 @@ const five: readonly Capsule[] = [
 ];
 
 // Decorative: every use sits beside the product name or in a labelled control.
-export function PapilotMark({ size, className }: { size: number; className?: string }) {
-  return <svg className={className ? `papilot-mark ${className}` : 'papilot-mark'} width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
+export function PapilotMark({ size, className, brand }: { size: number; className?: string; brand?: string }) {
+  return <svg className={className ? `papilot-mark ${className}` : 'papilot-mark'} data-brand={brand} width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" focusable="false">
     <g transform="translate(34.4715 29.5285) scale(0.1125) rotate(-45)">
       {five.map(([x, y, width, height, part]) => <rect key={`${x},${y}`} className={`mark-${part}`} x={x} y={y} width={width} height={height} rx={height / 2}/>)}
     </g>

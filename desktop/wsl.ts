@@ -4,9 +4,18 @@ import { createHash } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { terminateTree } from './platform.mjs';
 import { idleCheck } from './runtime.js';
-import { nodeDiscovery } from './posix-node.js';
 
-export { readEnvironment, saveEnvironment, validEnvironment, type Environment } from './environment.js';
+export type Environment = { kind: 'native' } | { kind: 'wsl'; distribution: string };
+export const validEnvironment = (value: any): value is Environment => value?.kind === 'native'
+  || value?.kind === 'wsl' && typeof value.distribution === 'string' && Boolean(value.distribution.trim()) && !/[\r\n\0]/.test(value.distribution) && value.distribution.length <= 128;
+export function readEnvironment(data: string): Environment | null {
+  try { const value = JSON.parse(fs.readFileSync(path.join(data, 'environment.json'), 'utf8')); return validEnvironment(value) ? value : null; } catch { return null; }
+}
+export function saveEnvironment(data: string, value: Environment) {
+  if (!validEnvironment(value)) throw new Error('Invalid environment.');
+  fs.mkdirSync(data, { recursive: true });
+  fs.writeFileSync(path.join(data, 'environment.json'), JSON.stringify(value) + '\n');
+}
 export const decodeWsl = (buffer: Buffer) => (buffer.includes(0) ? buffer.toString('utf16le') : buffer.toString('utf8')).replace(/^\uFEFF/, '').trim();
 const wsl = () => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32/wsl.exe');
 export async function wslCommand(args: string[], timeout = 30000, executable = wsl()) {
@@ -34,7 +43,13 @@ export async function distributions() {
   return (await wslCommand(['--list', '--quiet'])).split(/\r?\n/).map(value => value.trim()).filter(Boolean);
 }
 // Scripts are fixed strings. Names, paths and config are always separate args.
-export const NODE = nodeDiscovery(true);
+export const NODE = `supported_node() { "$1" -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(process.platform==="linux"&&(a>22||a===22&&b>=22)?0:1)' >/dev/null 2>&1; }
+if ! supported_node node; then
+  for candidate in "$HOME"/.nvm/versions/node/*/bin/node "$HOME"/.local/share/fnm/node-versions/*/installation/bin/node; do
+    if supported_node "$candidate"; then export PATH="$(dirname "$candidate"):$PATH"; break; fi
+  done
+fi
+`;
 export const linuxArgs = (distribution: string, script: string, args: string[] = []) => ['--distribution', distribution, '--cd', '~', '--exec', 'bash', '-lc', script, 'papilot', ...args];
 export async function probeWsl(distribution: string) {
   if (!(await distributions()).includes(distribution)) throw new Error('Choose an installed WSL distribution.');

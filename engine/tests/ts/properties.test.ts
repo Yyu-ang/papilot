@@ -9,7 +9,6 @@ import { structuralSource } from "../../src/core/tex-source.ts";
 import { compactRanges, covers } from "../../src/core/outline.ts";
 import { addInterval, subtractInterval, type Intervals } from "../../src/render/locate.ts";
 import { wordDiff } from "../../src/web/model.ts";
-import { latexTokens } from "../../src/web/LatexInput.tsx";
 import type { Op, Span } from "../../src/types.ts";
 
 // CI seeds a commit's run from its SHA: rerunning it repeats the same inputs,
@@ -113,11 +112,6 @@ describe("source views", () => {
       const parts = wordDiff(before, after);
       expect(parts.filter((p) => p.type !== "ins").map((p) => p.text).join("")).toBe(before);
       expect(parts.filter((p) => p.type !== "del").map((p) => p.text).join("")).toBe(after);
-    }));
-  });
-  it("highlighting LaTeX keeps every character", () => {
-    fc.assert(fc.property(text, (value) => {
-      expect(latexTokens(value).map((token) => token.text).join("")).toBe(value);
     }));
   });
   it("the structural view blanks characters in place and keeps line breaks", () => {

@@ -1,3 +1,4 @@
+import { reviewStrip } from './review-strip-fixture.mjs';
 import { readyRequirements } from './required-tools-fixture.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -18,7 +19,7 @@ const prefix = '/review/paper', reviewDist = path.resolve('engine/dist/web');
 const task = { id: 'appearance-task', projectId: 'paper', name: 'colors', title: 'Clarify the experimental results', status: 'reviewing', createdAt: 1, updatedAt: 1, review: { state: 'reviewing', round: 1, counts: { pending: 3 }, unsent: 0 } };
 let decisions = { first: 'pending', second: 'pending', third: 'pending' };
 const snapshot = { version: 'test', csrf: 'fixture', projects: [{ id: 'paper', name: 'Example paper', path: '/tmp/paper' }], tasks: [task], requests: [], runtime: { connected: true, authenticated: true, models: [] } };
-const image = name => ({ src: name + '.svg', clean: name + '.svg', width: 600, height: 110, page: 1, label: '1' });
+const image = name => ({ src: name + '.png', clean: name + '.png', width: 600, height: 110, page: 1, label: '1' });
 const block = (...units) => ({ kind: 'change', units, identical: false, before: [image('before')], after: [image('after')] });
 const detail = { task: 'colors', round: 1, before: 'before', after: 'after', warnings: [], files: prefix + '/files/',
   revisedErrors: ['main.tex:12: Undefined control sequence.'],
@@ -49,7 +50,7 @@ await page.route('**/review/**', async route => {
   const relative = new URL(route.request().url()).pathname.slice(prefix.length);
   if (relative === '/') return route.fulfill({ contentType: 'text/html', body: rewriteReviewHtml(fs.readFileSync(path.join(reviewDist, 'index.html'), 'utf8'), prefix) });
   if (relative.startsWith('/assets/')) return route.fulfill({ path: path.join(reviewDist, relative), contentType: /\.m?js$/.test(relative) ? 'text/javascript' : relative.endsWith('.css') ? 'text/css' : 'font/otf' });
-  if (relative.startsWith('/files/')) return route.fulfill({ contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 110"><rect width="600" height="110" fill="white"/><text x="40" y="60" font-size="21">${relative.includes('after') ? 'Results improve across all evaluated settings.' : 'Results improve.'}</text></svg>` });
+  if (relative.startsWith('/files/')) return route.fulfill(reviewStrip(relative.includes('after') ? 'Results improve across all evaluated settings.' : 'Results improve.', 600, 110, 21, 40));
   if (/\/rounds\/\d+$/.test(relative)) return route.fulfill({ json: detail });
   return route.fulfill({ json: annotateReviewState({ task: 'colors', title: task.title, csrf: 'fixture', closed: false, state: 'reviewing', latest: 1, history: [{ number: 1, created: 1 }], round: 1, revision: 'after', decisions, comments: {}, undo: null, job: null }, [task]) });
 });
@@ -72,40 +73,18 @@ try {
     const darkReview = theme === 'Dark' && (review === 'theme' || (review === 'pdf' && pdf === 'theme'));
     // Review overrides must leave the manuscript PDF and application theme alone.
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme.toLowerCase());
-    assert.equal(await page.locator('html').evaluate(el => getComputedStyle(el).getPropertyValue('--pdf-filter').trim()), darkPaper ? 'invert(.84) hue-rotate(180deg)' : 'none');
+    assert.equal(await page.locator('html').evaluate(el => getComputedStyle(el).getPropertyValue('--pdf-filter').trim()), darkPaper ? 'invert(.92) hue-rotate(180deg)' : 'none');
     await expect(frame.locator('html')).toHaveAttribute('data-review-theme', darkReview ? 'dark' : 'light');
-    await expect(frame.locator('.sheet')).toHaveCSS('background-color', darkReview ? 'rgb(41, 41, 41)' : 'rgb(255, 255, 255)');
+    await expect(frame.locator('.sheet')).toHaveCSS('background-color', darkReview ? 'rgb(20, 20, 20)' : 'rgb(255, 255, 255)');
     await expect(diagnostics).toHaveText(detail.revisedErrors[0]);
     if (pdf === 'theme' && review === 'theme') await diagnostics.locator('..').screenshot({ path: `test-results/revised-errors-${theme.toLowerCase()}.png` });
     for (const kind of ['inline', 'standalone']) {
       const change = frame.locator('.change.' + kind).first();
-      await expect(change.locator('.side.before')).toHaveCSS('background-color', darkReview ? 'rgb(71, 39, 31)' : 'rgb(253, 237, 233)');
-      await expect(change.locator('.side.after')).toHaveCSS('background-color', darkReview ? 'rgb(30, 58, 42)' : 'rgb(230, 246, 236)');
-      await expect(change.locator('.pdf-strip img').first()).toHaveCSS('filter', darkReview ? 'invert(0.84) hue-rotate(180deg)' : 'none');
+      await expect(change.locator('.side.before')).toHaveCSS('background-color', darkReview ? 'rgb(48, 18, 20)' : 'rgb(252, 235, 236)');
+      await expect(change.locator('.side.after')).toHaveCSS('background-color', darkReview ? 'rgb(23, 51, 34)' : 'rgb(230, 246, 236)');
+      await expect(change.locator('.pdf-strip img').first()).toHaveCSS('filter', darkReview ? 'invert(0.92) hue-rotate(180deg)' : 'none');
       const selected = /\bcurrent\b/.test(await change.getAttribute('class'));
-      await expect(change.locator('.change-head')).toHaveCSS('background-color', darkReview ? (selected ? 'rgb(28, 58, 87)' : 'rgb(44, 44, 44)') : (selected ? 'rgb(229, 243, 255)' : 'rgb(255, 255, 255)'));
-      const sourceToggle = change.getByRole('button', { name: /LaTeX$/ });
-      await sourceToggle.click();
-      await expect(change.locator('.source-code').first()).toHaveCSS('background-color', darkReview ? 'rgb(44, 44, 44)' : 'rgb(255, 255, 255)');
-      await expect(change.locator('.source-code').first()).toHaveCSS('color', darkReview ? 'rgb(240, 240, 240)' : 'rgb(30, 30, 30)');
-      // Grouped changes expose per-edit actions. Their hover background must
-      // follow the review surface even when the surrounding workspace is dark.
-      if (kind === 'inline') {
-        for (const [action, light, dark, lightBackground, darkBackground] of [
-          ['accept', 'rgb(20, 163, 90)', 'rgb(63, 196, 124)', 'rgb(230, 246, 236)', 'rgb(30, 58, 42)'],
-          ['reject', 'rgb(229, 72, 45)', 'rgb(255, 119, 89)', 'rgb(253, 237, 233)', 'rgb(71, 39, 31)'],
-          ['comment', 'rgb(11, 138, 240)', 'rgb(58, 166, 255)', 'rgb(229, 243, 255)', 'rgb(28, 58, 87)'],
-        ]) {
-          const button = change.locator('.unit-actions .' + action).first();
-          await button.hover();
-          await expect(button).toHaveCSS('background-color', darkReview ? darkBackground : lightBackground);
-          await expect(button).toHaveCSS('color', darkReview ? 'rgb(240, 240, 240)' : 'rgb(30, 30, 30)');
-          await expect(button).toHaveCSS('font-size', '0px');
-          await expect.poll(() => button.evaluate(el => getComputedStyle(el, '::before').backgroundColor)).toBe(darkReview ? dark : light);
-          assert.notEqual(await button.evaluate(el => getComputedStyle(el, '::before').maskImage), 'none', 'Per-edit actions retain their visible icons');
-        }
-      }
-      await sourceToggle.click();
+      await expect(change.locator('.change-head')).toHaveCSS('background-color', darkReview ? (selected ? 'rgba(52, 107, 241, 0.16)' : 'rgb(0, 0, 0)') : (selected ? 'rgba(27, 78, 216, 0.1)' : 'rgb(252, 252, 252)'));
     }
     if (theme === 'Dark') await page.screenshot({ path: `test-results/review-appearance-pdf-${pdf}-review-${review}.png` });
   }

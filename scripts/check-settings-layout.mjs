@@ -43,6 +43,7 @@ try {
       if (pathname === '/api/runtime/latex') return route.fulfill({ json: { distribution: 'MiKTeX', version: '26.10', path: 'C:\\Users\\Researcher.with.a.very.long.university.username\\AppData\\Local\\Programs\\MiKTeX\\miktex\\bin\\x64' } });
       if (pathname === '/api/library/zotero') return route.fulfill({ json: { local: { chosen: 'C:\\Users\\Researcher.with.a.very.long.university.username\\OneDrive - Example University\\Zotero', state: 'ready', dataDir: 'C:\\Users\\Researcher.with.a.very.long.university.username\\OneDrive - Example University\\Zotero', items: 12408, withPdf: 9876, citationKeys: 12408 },
         account: { username: 'researcher.with.a.long.zotero.username', libraries: [{ name: null, items: 12408, withPdf: 9876, citationKeys: 12408 }, { name: 'Programming Languages and Formal Methods Reading Group', items: 2210, withPdf: 1980, citationKeys: 0 }], syncing: false, synced: 1, problem: 'unreachable' }, use: true } });
+      if (pathname === '/api/library/openalex') return route.fulfill({ json: { configured: true, savedAt: 1, budget: { dailyBudgetUsd: 1, dailyUsedUsd: 0.25, dailyRemainingUsd: 0.75, prepaidRemainingUsd: 0, resetsAt: '2026-12-17T00:00:00.000Z' }, problem: null } });
       if (pathname === '/api/diagnostics') return route.fulfill({ json: { version: '0.9.4', checkedAt: 1, platform: 'win32', arch: 'x64', node: '24.22.2', ok: true, checks: [] } });
       if (pathname.startsWith('/api/updates')) return route.fulfill({ json: update });
       if (pathname === '/api/quick-notes') return route.fulfill({ json: { quickNotes: [
@@ -129,7 +130,8 @@ try {
           await page.screenshot({ animations: 'disabled', path: `test-results/settings-navigation-${width}.png` });
         }
         await category.click();
-        if (name === 'latex' || name === 'zotero') await page.locator('.settings-facts').last().waitFor();
+        if (name === 'latex') await page.locator('.settings-facts').last().waitFor();
+        if (name === 'library') await page.locator('.library-metrics').last().waitFor();
         if (name === 'experiments') await expect(page.locator('.phitex-experiment').getByRole('switch')).toBeChecked();
         if (name === 'updates') await page.locator('.settings-content-updates [role=alert]').waitFor();
         if (name === 'skills') await expect(page.locator('.skill-library-new')).toBeEnabled();
@@ -141,8 +143,8 @@ try {
         await page.evaluate(() => document.fonts.ready);
         if (width > 760) {
           const sidebar = await page.locator('.settings-sidebar').boundingBox();
-          const title = await page.locator('.settings-sidebar-title').boundingBox();
-          assert.ok(Math.abs(title.y - sidebar.y) <= 1, `${language}/${width}/${name}: scrolling to a category keeps the sidebar heading in place`);
+          const search = await page.locator('.settings-search').boundingBox();
+          assert.ok(search.y - sidebar.y <= 16, `${language}/${width}/${name}: scrolling to a category keeps the sidebar search pinned at top`);
         }
         const content = page.locator('.settings-content');
         const overflow = await content.evaluate(root => {
@@ -169,7 +171,7 @@ try {
           for (const colorScheme of ['light', 'dark']) {
             await page.emulateMedia({ colorScheme });
             await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme);
-            await expect(choice).toHaveCSS('background-color', colorScheme === 'dark' ? 'rgb(56, 56, 56)' : 'rgb(245, 245, 245)');
+            await expect(choice).toHaveCSS('background-color', colorScheme === 'dark' ? 'rgba(255, 255, 255, 0.04)' : 'rgb(255, 255, 255)');
             await page.screenshot({ animations: 'disabled', path: `test-results/settings-commit-language-${language}-${width}-${colorScheme}.png` });
           }
           await choice.click();
@@ -178,8 +180,8 @@ try {
           await expect(choice).toHaveAttribute('data-value', 'auto');
           await page.emulateMedia({ colorScheme: 'light' });
         }
-        if (language === 'en' && name === 'general' && [320, 1280].includes(width)) {
-          const slider = page.locator('.settings-effort input[type="range"]');
+        if (language === 'en' && name === 'review' && [320, 1280].includes(width)) {
+          const slider = page.locator('.settings-note-options input[type="range"]');
           for (const colorScheme of ['light', 'dark']) {
             await page.emulateMedia({ colorScheme });
             await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme);

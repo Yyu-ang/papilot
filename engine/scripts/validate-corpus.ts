@@ -5,6 +5,7 @@ import { prepareFixture, RAFT } from "./prepare-fixture.ts";
 import { App } from "../src/server.ts";
 import { PdfDocument } from "../src/render/pdf.ts";
 import { writeJson } from "../src/core/files.ts";
+import { decodeLineChars } from "../src/text-lines.ts";
 import type { ChangeBlock, RoundDetail } from "../src/types.ts";
 const root = await prepareFixture(),
   app = new App(root),
@@ -59,7 +60,7 @@ async function publish() {
     );
     assert(strip.text?.length, `Missing selectable text in ${strip.src}`);
     for (const line of strip.text)
-      assert.equal(line.text, line.chars.map((c) => c.text).join(""));
+      assert.equal(line.text, decodeLineChars(line).map((c) => c.text).join(""));
   }
   report.rounds.push({
     round: detail.round,

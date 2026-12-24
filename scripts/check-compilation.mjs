@@ -19,8 +19,7 @@ const snapshot = { version: 'test', csrf: 'fixture', projects: [{ id: 'paper', n
 const git = { branch: 'main', files: [] };
 const build = { status: 'building', pages: [[612, 792], [612, 792]], current: false };
 const annotations = [];
-let posts = 0, reads = 0, releaseBuild, heldBuild, failRequest = false, holdRead = false, releaseRead, nextBuildId, documentName;
-const stops = [];
+let posts = 0, reads = 0, releaseBuild, heldBuild, failRequest = false, holdRead = false, releaseRead;
 function holdNextBuild() { heldBuild = new Promise(resolve => { releaseBuild = resolve; }); }
 await page.route('**/api/**', async route => {
   const url = new URL(route.request().url()), json = value => route.fulfill({ json: value });
@@ -35,18 +34,12 @@ await page.route('**/api/**', async route => {
   if (url.pathname.endsWith('/items')) return json({ items: [] });
   if (url.pathname.endsWith('/note-results')) return json({ notes: [] });
   if (url.pathname.endsWith('/git')) return json(git);
-  if (url.pathname.endsWith('/manuscript/stop')) {
-    stops.push(route.request().postDataJSON());
-    assert.deepEqual(stops.at(-1), { buildId: build.buildId });
-    Object.assign(build, { status: 'stopped', buildId: undefined, current: false });
-    return json({ ...(documentName ? { document: documentName } : {}), git, build, annotations });
-  }
   if (url.pathname.endsWith('/manuscript')) {
     if (route.request().method() === 'POST') {
       posts++;
       if (heldBuild) { const hold = heldBuild; heldBuild = null; await hold; }
       if (failRequest) return route.fulfill({ status: 503, json: { error: 'Host unavailable.' } });
-      Object.assign(build, { status: 'building', buildId: nextBuildId, current: false, error: undefined });
+      Object.assign(build, { status: 'building', current: false, error: undefined });
     } else {
       reads++;
       if (holdRead) {
@@ -55,7 +48,7 @@ await page.route('**/api/**', async route => {
         return json({ git, build: previous, annotations });
       }
     }
-    return json({ ...(documentName ? { document: documentName } : {}), git, build, annotations });
+    return json({ git, build, annotations });
   }
   if (url.pathname.endsWith('/manuscript.pdf')) return route.fulfill({ contentType: 'application/pdf', body: fs.readFileSync('tests/fixtures/outline.pdf') });
   if (url.pathname.endsWith('/manuscript/words')) return json(JSON.parse(fs.readFileSync('tests/fixtures/outline-words.json', 'utf8'))[Number(url.searchParams.get('page'))]);
@@ -82,7 +75,7 @@ async function check(button, color, busy = false) {
   }
   assert.equal(await button.innerText(), '', 'The toolbar remains icon-only');
 }
-const green = 'rgb(20, 163, 90)', blue = 'rgb(11, 138, 240)', red = 'rgb(229, 72, 45)';
+const green = 'rgb(82, 82, 91)', blue = 'rgb(27, 78, 216)', red = 'rgb(207, 34, 46)';
 try {
   fs.mkdirSync('test-results', { recursive: true });
   await page.goto(`http://127.0.0.1:${server.server.address().port}`);
@@ -94,7 +87,7 @@ try {
     await page.emulateMedia({ colorScheme });
     if (width <= 680) await page.getByRole('group', { name: 'Manuscript view', exact: true }).getByRole('button', { name: 'PDF', exact: true }).click();
     await expect(initialToolbar).toBeVisible();
-    await check(compile, colorScheme === 'dark' ? 'rgb(58, 166, 255)' : blue, true);
+    await check(compile, colorScheme === 'dark' ? 'rgb(52, 107, 241)' : blue, true);
     const spacing = await initialToolbar.evaluate(toolbar => {
       const boxes = [...toolbar.querySelectorAll(':scope > button, :scope > .problems-anchor > button')].map(button => button.getBoundingClientRect());
       const modes = toolbar.querySelector('.pdf-modes').getBoundingClientRect();
@@ -120,10 +113,6 @@ try {
   await check(compile, red);
   await expect(initialToolbar).toBeVisible();
   await expect(page.getByText('The document did not compile.', { exact: true })).toBeVisible();
-  Object.assign(build, { status: 'failed', error: 'Typst failed to compile.\nmain.typ:3:1: error: unknown variable: foo' });
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(page.getByText('The document did not compile.', { exact: true })).toBeVisible();
-  await expect(page.locator('.manuscript-note.error pre')).toHaveText('main.typ:3:1: error: unknown variable: foo');
   Object.assign(build, { status: 'ready', key: 'pdf', current: true, error: undefined });
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(initialToolbar).toHaveCount(0);
@@ -169,31 +158,9 @@ try {
 
   // Transport errors leave the action available instead of claiming success.
   failRequest = true; await compile.click();
-  await check(compile, 'rgb(143, 143, 143)');
+  await check(compile, 'rgb(113, 113, 123)');
   await expect(compile).toHaveAttribute('title', /status unavailable/);
   failRequest = false; await compile.click();
-  await check(compile, blue, true);
-  Object.assign(build, { status: 'ready', current: true });
-  await page.clock.runFor(1600);
-  await check(compile, green);
-
-  // A real backend identifies the build, which turns the same icon into Stop.
-  nextBuildId = 'cancellable-build';
-  await compile.click();
-  const stop = page.getByRole('button', { name: 'Stop', exact: true }).and(page.locator('.compile-button'));
-  await expect(stop).toBeEnabled();
-  await expect(stop).toHaveCSS('color', red);
-  await expect(stop.locator('svg')).toBeVisible();
-  await page.locator('.pdf-toolbar').screenshot({ path: 'test-results/compile-stop.png' });
-  await stop.press('Enter');
-  await check(compile, 'rgb(143, 143, 143)');
-  await expect(compile).toHaveAttribute('title', /Stopped/);
-  await expect(page.locator('.pdfViewer .page').first()).toBeVisible();
-  await page.clock.runFor(5500);
-  assert.deepEqual(stops, [{ buildId: 'cancellable-build' }]);
-  await expect(compile).toHaveAttribute('data-state', 'stopped');
-  nextBuildId = undefined;
-  await compile.click();
   await check(compile, blue, true);
   Object.assign(build, { status: 'ready', current: true });
   await page.clock.runFor(1600);
@@ -225,16 +192,16 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.clock.runFor(300);
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
-  await check(compile, 'rgb(63, 196, 124)');
-  assert.equal((await compile.boundingBox()).width, 44);
+  await check(compile, 'rgb(163, 163, 163)');
+  assert.equal((await compile.boundingBox()).width, 40);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   await page.locator('.workspace-navigation').screenshot({ path: 'test-results/compile-mobile-dark.png' });
   await compile.click();
-  await check(compile, 'rgb(58, 166, 255)', true);
+  await check(compile, 'rgb(52, 107, 241)', true);
   await expect(compile.locator('.spinner')).toHaveCSS('animation-name', 'none');
   Object.assign(build, { status: 'failed', error: 'Compile failed.' });
   await page.clock.runFor(1600);
-  await check(compile, 'rgb(255, 119, 89)');
+  await check(compile, 'rgb(251, 65, 74)');
 
   // Comparison generation uses the task's actual build status, too.
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -251,17 +218,9 @@ try {
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await check(compare, red);
   task.status = 'reviewing'; task.review.job = { status: 'done', phase: 'building' };
+  await page.mouse.move(0, 0);
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await check(compare, green);
-
-  // A folder-based Markdown project identifies its document before the first build has a key.
-  // It must show Loading… instead of PDF compilation or a Stop button.
-  documentName = 'notes.md';
-  Object.assign(build, { status: 'building', buildId: 'md-initial', key: undefined, document: undefined, current: false, error: undefined });
-  await page.getByRole('button', { name: 'Manuscript' }).click();
-  await expect(page.locator('.review-placeholder h2')).toHaveText('Loading…');
-  await expect(page.locator('.compile-button')).toHaveCount(0);
-
   assert.deepEqual(errors, []);
   console.log('PASS: Compile actions show real build states, block duplicate requests, retry failures, poll promptly, and work on mobile, in dark mode, and with reduced motion');
 } finally { releaseBuild?.(); releaseRead?.(); await browser.close(); await server.close(); }

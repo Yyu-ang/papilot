@@ -1,4 +1,7 @@
-import { PaperTools, searchPaper } from './paper-tools.ts';
+import { PaperTools, searchPaper, type LibraryAccess } from './paper-tools.ts';
+import type { ExtractedAnnotation } from './annotated-pdf.ts';
+import { agentToolError } from './agent-tool-bridge.ts';
+import { desktopBrowserConfig, isDesktopBrowserAvailable, readDesktopBrowserDownload } from './writer/browser-client.ts';
 import { buildActivityReport, type ActivityEventRow } from './activity.ts';
 import { canonicalGroup, isNoteGroup, regroupAnnotation, sameAnnotationGroup } from '../note-groups.ts';
 import { isCommitMessageLanguage, type CommitMessageLanguage } from '../commit.ts';
@@ -22,10 +25,10 @@ import type { Store } from './store.ts';
 import type { TaskNoteContext, Workspace } from './workspace.ts';
 import { WriterAgent } from './writer/agent.ts';
 import { AGENT_TURN, reviewClient, retryReviewRead, allowedReviewRoute, rewriteReviewHtml, rewriteReviewJson, confirmedReviewResponse, annotateReviewState, taskRoute } from './review.ts';
-import { fullPaperPdf, fullPaperSource, nextPaperPass, paperBuildPdf, paperPassPdf, retainedPaperBuild, retainedPaperPdf } from './pdf.ts';
+import { cancelProjectSpeculations, cancelSpeculativePapers, cancelTaskSpeculations, fullPaperPdf, fullPaperSource, invalidateRoundInfo, nextPaperPass, paperBuildPdf, paperPassPdf, releaseRoundSpeculation, rememberRoundInfo, reserveRoundSpeculation, retainedPaperBuild, retainedPaperPdf, speculateRound, speculateRoundPapers } from './pdf.ts';
 import { withNotePages } from './note-pages.ts';
 import { type ChangeAction, Changes } from './changes.ts';
-import { citationChecks, citationSuggestions, citations, currentSuggestions, confirmEntry, forgetFinding, library, libraryInputs, libraryReport, recordFinding, stopLibrary } from './references.ts';
+import { citationChecks, citationSuggestions, citations, currentSuggestions, confirmEntry, forgetFinding, library, libraryInputs, libraryReport, recordFinding, stopLibrary, type ReferenceCheckerLike } from './references.ts';
 import { QuickCitationChecks } from './citation-check.ts';
 import { evidenceMarks, pdfText, suggestionMarks } from './evidence-marks.ts';
 import type { ReviewSnapshot } from './ai-review.ts';
@@ -33,7 +36,9 @@ import type { Library } from './library.ts';
 import { plain } from '../../engine/src/core/verify.ts';
 import { type Manuscripts, gitAbortMerge, gitCommit, gitDiff, gitDiscard, gitFinishMerge, gitIgnore, gitRemote, gitStage, gitStatus, gitSync } from './manuscript.ts';
 import { gitHistory, gitVersion, gitVersionDiff, gitRestoreVersion, versionHash } from './git-history.ts';
+import { ServerInputHistory } from './input-history.ts';
 import { locateSource, placeCompiledSource, placeSource, readFile, saveSource } from './manuscript-source.ts';
+import { sourceCompletions } from './manuscript-completions.ts';
 import { compileTypstPreview } from './typst-preview.ts';
 import { captureAnchor, resolveAnchors, isSourceAnchor } from './manuscript-anchors.ts';
 import { gitOverview } from './git-overview.ts';
@@ -42,16 +47,18 @@ import { documentFormat } from './paper-format.ts';
 import { registerSkillRoutes } from './skill-routes.ts';
 import { SkillLibrary } from './skill-library.ts';
 import { registerMemoryRoutes } from './memory-routes.ts';
+import { registerThemeRoutes } from './themes.ts';
 import { type Listener, equals, getTunnelSession, guard } from './access.ts';
-import { isTaskReviewNote, isAgentId, isMarkKind, PRESET_QUICK_NOTES, QUICK_NOTE_LIMIT, validateQuickNotes, type AgentId, type Annotation, type EvidenceMark, type LibraryReport, type AnnotationBatch, type AnnotationBatchResult, type NoteReturnState, type NoteSummary, type QuickNote, type SourceFile, type Task } from '../shared.ts';
+import { isTaskReviewNote, isAgentId, isMarkKind, normalizeFavoriteModels, PRESET_QUICK_NOTES, QUICK_NOTE_LIMIT, validateQuickNotes, type AgentId, type Annotation, type EvidenceMark, type FollowUpBehavior, type LibraryReport, type AnnotationBatch, type AnnotationBatchResult, type NoteReturnState, type NoteSummary, type PdfAnnotationImportResult, type QuickNote, type SourceFile, type Task } from '../shared.ts';
 import type { SourceFileRead } from '../../engine/src/types.ts';
 import { parseGroupInstructions } from '../note-groups.ts';
 import { noteOptionContext, noteOptionsKey, replacesProposal } from './note-options.ts';
 import { notesForRejection, taskNoteResults } from './note-results.ts';
-import { noteOptionsSummary } from './prepared-note-options.ts';
+import { assistantSummary } from './note-links.ts';
 import type { Updates } from './updates.ts';
 import { Diagnostics } from './diagnostics.ts';
 import { attachmentIds } from './attachments.ts';
+import { parseBrowserResources } from './browser-resources.ts';
 import { PaperImports, openFolder } from './imports.ts';
 import { DocumentSync, MARKDOWN_FILE, documentAssetPath } from './documents.ts';
 import { checkDocument, chooseDocument, createRepositoryFolder, deleteRepositoryEntry, noteDocumentFilter, readRepositoryRawFile, renameRepositoryEntry, repositoryFiles, repositoryFolders, revealRepositoryPath, uploadRepositoryFiles } from './repository-files.ts';
@@ -60,9 +67,10 @@ import { Universe } from './universe.ts';
 import { DATA, pageViewDir } from './paths.ts';
 import { registerAiReviewRoutes } from './ai-review-routes.ts';
 import { resolveReviewPdf } from './ai-review.ts';
-import { detectLatex, detectPhitex } from './latex-installation.ts';
+import { detectLatex, detectPhitex, detectTypst } from './latex-installation.ts';
 import { readCompiler, writeCompiler } from '../../engine/src/core/config.ts';
-import { systemRequirements } from './system-requirements.ts';
+import { clearSystemRequirementsCache, systemRequirements } from './system-requirements.ts';
+import { ManagedGitInstaller, type ManagedGitInstallResult } from './managed-git.ts';
 import { findExecutable } from '../../bin/agent-paths.mjs';
 import { OverleafService } from './overleaf/service.ts';
 import { registerOverleafRoutes } from './overleaf/routes.ts';
@@ -74,6 +82,7 @@ import { isConnectTunnelRequest } from './security.ts';
 const importsByWorkspace = new WeakMap<Workspace, PaperImports>();
 const overleafByWorkspace = new WeakMap<Workspace, OverleafService>();
 const creationsByWorkspace = new WeakMap<Workspace, PaperCreations>();
+const inputHistoryByStore = new WeakMap<Store, ServerInputHistory>();
 function commitMessageLanguage(value: unknown): CommitMessageLanguage {
   if (value === undefined) return 'auto';
   if (!isCommitMessageLanguage(value)) throw new Error('Choose a supported commit message language.');
@@ -127,9 +136,26 @@ function notePaper(value: unknown, rounds: number): NonNullable<NoteSummary['pap
     return rect as [number, number, number, number];
   });
   if (paper.round !== undefined && (!Number.isSafeInteger(paper.round) || (paper.round as number) < 1 || (paper.round as number) > rounds)) throw invalid();
+  if (paper.side !== undefined && paper.side !== 'before' && paper.side !== 'after') throw invalid();
   if (paper.key !== undefined && (typeof paper.key !== 'string' || !/^[0-9a-f]{16,64}$/.test(paper.key))) throw invalid();
   if (paper.build !== undefined && (typeof paper.build !== 'string' || !/^[0-9a-f]{32}$/.test(paper.build))) throw invalid();
-  return { page: paper.page as number, rects, ...(paper.round ? { round: paper.round as number } : paper.key ? { key: paper.key as string } : paper.build ? { build: paper.build as string } : {}) };
+  if (paper.noImage !== undefined && typeof paper.noImage !== 'boolean') throw invalid();
+  return { page: paper.page as number, rects, ...(paper.round ? { round: paper.round as number } : paper.key ? { key: paper.key as string } : paper.build ? { build: paper.build as string } : {}), ...(paper.side ? { side: paper.side as 'before' | 'after' } : {}), ...(paper.noImage ? { noImage: true } : {}) };
+}
+function noteChat(value: unknown): NonNullable<NoteSummary['chat']> {
+  const chat = value as Record<string, unknown> | null, invalid = () => new Error('Invalid note location.');
+  if (!chat || typeof chat !== 'object') throw invalid();
+  const itemId = typeof chat.itemId === 'string' ? chat.itemId.trim() : '';
+  const speaker = typeof chat.speaker === 'string' ? chat.speaker.trim() : '';
+  if (!itemId || itemId.length > 200 || !speaker || speaker.length > 120) throw invalid();
+  if (!Number.isSafeInteger(chat.createdAt) || (chat.createdAt as number) < 0) throw invalid();
+  let offsets: { startOffset: number; endOffset: number } | undefined;
+  if (chat.startOffset !== undefined || chat.endOffset !== undefined) {
+    if (!Number.isSafeInteger(chat.startOffset) || !Number.isSafeInteger(chat.endOffset)
+      || (chat.startOffset as number) < 0 || (chat.endOffset as number) <= (chat.startOffset as number)) throw invalid();
+    offsets = { startOffset: chat.startOffset as number, endOffset: chat.endOffset as number };
+  }
+  return { itemId, speaker, createdAt: chat.createdAt as number, ...offsets };
 }
 function readQuickNotes(value: unknown): QuickNote[] {
   const valid = validateQuickNotes(value);
@@ -207,19 +233,28 @@ export interface AppOptions {
   prepareDemo?: () => Promise<void>;
   diagnostics?: Diagnostics;
   latexInstallation?: typeof detectLatex;
+  typstInstallation?: typeof detectTypst;
   phitexVersion?: typeof detectPhitex;
   systemRequirements?: typeof systemRequirements;
+  gitInstaller?: Pick<ManagedGitInstaller, 'supported' | 'installing' | 'install'> & Partial<Pick<ManagedGitInstaller, 'status' | 'progress' | 'inspect' | 'switchSource' | 'remove' | 'cancel'>>;
   overleaf?: OverleafService;
   library?: Library;
+  referenceChecker?: ReferenceCheckerLike;
   singlePaper?: boolean;
   hostChrome?: HostChromeConfig | null;
   connect?: ConnectService;
+  /** Base retry backoff for transient review warm-up failures (default 15 s). */
+  warmRetryMs?: number;
+  /** Exposes wired server capabilities to the dedicated local CLI RPC server. */
+  onCliReady?: (cli: { paperTools: PaperTools; library: LibraryAccess; syncDocument: (projectId: string) => void }) => void;
 }
 
 // Serve the local workspace, including authenticated personal Tailscale access.
 export async function buildApp(options: AppOptions) {
   const { listener, store, workspace, manuscripts, serialGit } = options, connectReview = options.connectReview || reviewClient;
   const changes = options.changes || new Changes(fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-changes-')));
+  let inputHistory = inputHistoryByStore.get(store);
+  if (!inputHistory) { inputHistory = new ServerInputHistory(store.file); inputHistoryByStore.set(store, inputHistory); }
   const diagnostics = options.diagnostics || new Diagnostics();
   let imports = importsByWorkspace.get(workspace);
   if (!imports) { imports = new PaperImports(manuscripts, DATA, root => Boolean(workspace.projectByPath(root))); importsByWorkspace.set(workspace, imports); }
@@ -256,14 +291,14 @@ export async function buildApp(options: AppOptions) {
   // One literature library serves every paper; agents read the PDFs of the
   // works their paper cites.
   const papers = () => options.library ?? library();
-  const paperTools = new PaperTools(store, manuscripts, id => workspace.annotationSending(id), {
+  const paperLibraryAccess: LibraryAccess = {
     works: async projectId => {
       const { entries } = await libraryInputs(store.project(projectId).path, false), shelf = papers();
       return entries.map(input => {
         const found = shelf.pdfOf(input), field = (name: string) => plain(input.fields[name] ?? '');
         const names = field('author').split(/\s+and\s+/).filter(Boolean);
         return { key: input.key, title: field('title'), authors: names.length > 3 ? `${names.slice(0, 3).join('; ')} et al.` : names.join('; '), year: field('year') || field('date').slice(0, 4),
-          pdf: Boolean(found), pages: found?.pdf.pages ?? null, lines: () => found ? shelf.text(found.hash) : Promise.resolve(null) };
+          pdf: Boolean(found), pdfHash: found?.hash ?? null, pages: found?.pdf.pages ?? null, lines: () => found ? shelf.text(found.hash) : Promise.resolve(null) };
       });
     },
     // A PDF an agent found goes to the entry, checked like any copy found by DOI or title.
@@ -274,9 +309,20 @@ export async function buildApp(options: AppOptions) {
       const { pages } = await papers().addFrom(url, input);
       return { pages };
     },
+    addBrowserDownload: async (projectId, key, downloadId) => {
+      const browserCfg = desktopBrowserConfig();
+      if (!browserCfg) throw agentToolError('Importing PDFs from the built-in browser requires native Papilot Desktop with the browser bridge enabled.');
+      const { entries } = await libraryInputs(store.project(projectId).path, false);
+      const input = entries.find(entry => entry.key === key);
+      if (!input) throw agentToolError(`No bibliography entry has the key ${key}. Use library_list.`);
+      const downloaded = await readDesktopBrowserDownload(browserCfg, projectId, downloadId);
+      const { pages } = await papers().addFromBytes(downloaded.bytes, input, downloaded.url);
+      return { pages };
+    },
     citations: async projectId => (await citations(store.project(projectId).path, papers())).sentences,
     record: (projectId, record, taskId) => recordFinding(store.project(projectId).path, record, papers(), taskId),
-  }, { memory: () => workspace.memory, changed: projectId => refreshManuscript(projectId) });
+  };
+  const paperTools = new PaperTools(store, manuscripts, id => workspace.annotationSending(id), paperLibraryAccess, { memory: () => workspace.memory, changed: projectId => refreshManuscript(projectId) });
   workspace.paperTools = async (...args) => {
     const result = await paperTools.call(...args);
     if (['annotation_create', 'annotation_update', 'annotation_delete', 'annotation_restore'].includes(args[1])) manuscripts.emit('change');
@@ -318,6 +364,7 @@ export async function buildApp(options: AppOptions) {
   const documentSync = new DocumentSync(refreshManuscript, id => serialGit.busyFor(id) || workspace.writingPaper(id));
   for (const paper of store.projects()) documentSync.watch(paper);
   app.addHook('onClose', async () => documentSync.stop());
+  options.onCliReady?.({ paperTools, library: paperLibraryAccess, syncDocument: projectId => { documentSync.syncNow(projectId); } });
   const withDocumentSync = async <T>(projectId: string, work: () => Promise<T>, options?: { abortOnExternal?: boolean }): Promise<T> => {
     if (documentSync.syncNow(projectId) && options?.abortOnExternal) {
       throw Object.assign(new Error('The current version changed. Refresh the history and try again.'), { statusCode: 409 });
@@ -339,15 +386,16 @@ export async function buildApp(options: AppOptions) {
   app.addHook('onError', async request => { projectRequests.get(request)?.(); });
   await app.register(compress);
   app.setErrorHandler((error, _request, reply) => {
-    const { message, statusCode, errorValues } = error as Error & { statusCode?: number; errorValues?: Record<string, string | number> };
-    reply.code(statusCode || 400).send({ error: message, ...(errorValues && { errorValues }) });
+    const { message, statusCode, code, errorValues } = error as Error & { statusCode?: number; code?: string; errorValues?: Record<string, string | number> };
+    reply.code(statusCode || 400).send({ error: message, ...(typeof code === 'string' && code ? { code } : {}), ...(errorValues && { errorValues }) });
   });
   const skillLibrary = new SkillLibrary();
   registerSkillRoutes(app, store, skillLibrary);
   registerMemoryRoutes(app, store, () => workspace.memory, refreshManuscript);
   registerAiReviewRoutes(app, store, manuscripts);
+  registerThemeRoutes(app);
   const project = (param = 'id') => ({ config: { resource: { project: param } } }), task = { config: { resource: { task: 'id' } } };
-  registerOverleafRoutes(app, overleaf, () => project(), request => !listener.ssh && isLocalRequest(request.headers, listener.port));
+  registerOverleafRoutes(app, overleaf, () => project(), request => isLocalRequest(request.headers, listener.port));
   if (options.connect) {
     options.connect.bindSettingsSources({
       store,
@@ -463,15 +511,92 @@ export async function buildApp(options: AppOptions) {
       ...(status ? { busy: { computing: status.computing || manuscripts.busyForUpdate || changes.busyForUpdate || serialGit.busy || updating, waitingForUser: status.waitingForUser } } : {}),
     };
   });
-  app.get('/api/runtime/requirements', () => (options.systemRequirements || systemRequirements)());
+  const gitInstaller = options.gitInstaller ?? new ManagedGitInstaller(DATA);
+  const gitInstallStatus = () => (gitInstaller.status ? gitInstaller.status() : {
+    supported: gitInstaller.supported,
+    installing: gitInstaller.installing,
+    progress: gitInstaller.progress ?? null,
+  });
+  const readRequirements = async () => {
+    const [report, inspected] = await Promise.all([
+      (options.systemRequirements || systemRequirements)(),
+      gitInstaller.inspect ? gitInstaller.inspect() : Promise.resolve(null),
+    ]);
+    const status = gitInstallStatus();
+    return {
+      ...report,
+      gitInstall: {
+        ...report.gitInstall,
+        supported: status.supported,
+        ...(inspected || {}),
+        installing: status.installing,
+        ...(status.progress ? { progress: status.progress } : {}),
+      },
+    };
+  };
+  app.get('/api/runtime/requirements', () => readRequirements());
+  app.get('/api/runtime/git/status', () => gitInstallStatus());
+  app.post('/api/runtime/git/install', async (request, reply) => {
+    if (!isLocalRequest(request.headers, listener.port)) {
+      return reply.code(403).send({ error: 'Git can only be installed from this computer.' });
+    }
+    const force = Boolean((request.body as { force?: unknown } | null)?.force);
+    try {
+      const result: ManagedGitInstallResult = await gitInstaller.install({ force });
+      clearSystemRequirementsCache();
+      return { ...result, requirements: await readRequirements() };
+    } catch (error) {
+      if ((error as { code?: string } | null)?.code === 'GIT_DOWNLOAD_CANCELED') {
+        return reply.code(409).send({ error: 'Git download was canceled.', code: 'GIT_DOWNLOAD_CANCELED' });
+      }
+      throw error;
+    }
+  });
+  app.post('/api/runtime/git/source', async (request, reply) => {
+    if (!isLocalRequest(request.headers, listener.port)) {
+      return reply.code(403).send({ error: 'Git can only be installed from this computer.' });
+    }
+    const source = (request.body as { source?: unknown } | null)?.source;
+    if (source !== 'system' && source !== 'managed') {
+      return reply.code(400).send({ error: 'Choose system or managed Git.' });
+    }
+    if (!gitInstaller.switchSource) {
+      return reply.code(400).send({ error: 'Switching Git is not supported on this host.' });
+    }
+    const result = await gitInstaller.switchSource(source);
+    clearSystemRequirementsCache();
+    return { ...result, requirements: await readRequirements() };
+  });
+  app.post('/api/runtime/git/cancel', async (request, reply) => {
+    if (!isLocalRequest(request.headers, listener.port)) {
+      return reply.code(403).send({ error: 'Git can only be installed from this computer.' });
+    }
+    return { ok: true, canceled: Boolean(gitInstaller.cancel?.()) };
+  });
+  app.post('/api/runtime/git/remove', async (request, reply) => {
+    if (!isLocalRequest(request.headers, listener.port)) {
+      return reply.code(403).send({ error: 'Git can only be installed from this computer.' });
+    }
+    if (!gitInstaller.remove) {
+      return reply.code(400).send({ error: 'Removing lightweight Git is not supported on this host.' });
+    }
+    const result = await gitInstaller.remove();
+    clearSystemRequirementsCache();
+    return { ...result, requirements: await readRequirements() };
+  });
   // Detection starts host processes. All tabs and personal remote connections
   // share one budget and one in-flight probe; polling other routes is unaffected.
   await app.register(async latex => {
-    await latex.register(rateLimit, { max: 5, timeWindow: 10000, keyGenerator: () => 'latex-installation' });
+    await latex.register(rateLimit, { max: 5, timeWindow: 10000, keyGenerator: request => request.routeOptions.url || 'latex-installation' });
     let probe: ReturnType<typeof detectLatex> | undefined;
     latex.get('/api/runtime/latex', () => {
       probe ??= (options.latexInstallation || detectLatex)().finally(() => { probe = undefined; });
       return probe;
+    });
+    let typstProbe: ReturnType<typeof detectTypst> | undefined;
+    latex.get('/api/runtime/typst', () => {
+      typstProbe ??= (options.typstInstallation || detectTypst)().finally(() => { typstProbe = undefined; });
+      return typstProbe;
     });
     // The experimental PhiTeX compiler, for every paper on this host.
     let phitex: ReturnType<typeof detectPhitex> | undefined;
@@ -516,10 +641,12 @@ export async function buildApp(options: AppOptions) {
     } : undefined;
     const body = JSON.stringify({
       ...workspace.snapshot(),
+      inputHistory: inputHistory.entries(),
       ...(options.singlePaper ? { singlePaper: true as const } : {}),
       ...(host ? { host } : {}),
       ...(connectState ? { connect: connectState } : {}),
       gitAvailable: Boolean(findExecutable('git')),
+      browserBridge: isDesktopBrowserAvailable(),
       overleaf: overleaf.state(),
       csrf: options.csrf,
     });
@@ -615,8 +742,25 @@ export async function buildApp(options: AppOptions) {
     return quickModelState();
   });
   app.post('/api/agent-settings', (request, reply) => {
-    const { agent, enabled, hiddenModels, reset } = (request.body as any) || {};
-    if (reset === true) { workspace.resetAgentSettings(); return { ok: true }; }
+    const { agent, enabled, hiddenModels, favoriteModels, reset } = (request.body as any) || {};
+    if (reset !== undefined) {
+      if (reset !== true || agent !== undefined || enabled !== undefined || hiddenModels !== undefined || favoriteModels !== undefined) {
+        return reply.code(400).send({ error: 'Unknown agent.' });
+      }
+      workspace.resetAgentSettings();
+      return { ok: true };
+    }
+    if (favoriteModels !== undefined) {
+      if (agent !== undefined || enabled !== undefined || hiddenModels !== undefined
+        || !Array.isArray(favoriteModels) || !favoriteModels.every(item => item && typeof item === 'object'
+        && isAgentId((item as any).agent)
+        && typeof (item as any).model === 'string' && Boolean((item as any).model.trim()) && !(item as any).model.includes('\0') && (item as any).model.length <= 300
+        && ((item as any).providerId === undefined || (typeof (item as any).providerId === 'string' && !(item as any).providerId.includes('\0') && (item as any).providerId.length <= 120)))) {
+        return reply.code(400).send({ error: 'Send favoriteModels as a list of model entries.' });
+      }
+      workspace.setFavoriteModels(normalizeFavoriteModels(favoriteModels, null));
+      return { ok: true };
+    }
     if (!isAgentId(agent) || agent === 'collaboration' || agent === 'chatgpt') return reply.code(400).send({ error: 'Unknown agent.' });
     if (enabled === undefined && hiddenModels === undefined) return reply.code(400).send({ error: 'Send enabled or hiddenModels.' });
     if (enabled !== undefined && typeof enabled !== 'boolean') return reply.code(400).send({ error: 'Send enabled as true or false.' });
@@ -797,7 +941,7 @@ export async function buildApp(options: AppOptions) {
   app.post('/api/folders', request => listFolders((request.body || {}) as any));
   // The system picker appears on this computer's screen, so only a browser here may open it.
   app.post<{ Body: { path?: unknown; title?: unknown } }>('/api/folders/choose', async (request, reply) => {
-    if (listener.ssh || !isLocalRequest(request.headers, listener.port)) return { unavailable: true };
+    if (!isLocalRequest(request.headers, listener.port)) return { unavailable: true };
     const body = request.body || {}, title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 200) : 'Choose a folder';
     const start = await nearestFolder(body.path), controller = new AbortController();
     const closed = () => { if (!reply.raw.writableFinished) controller.abort(); };
@@ -815,17 +959,182 @@ export async function buildApp(options: AppOptions) {
   app.post<{ Params: { id: string } }>('/api/imports/:id/finish', request => { requireMultiPaper(); return imports!.finish(request.params.id, (root, name) => workspace.addProject(root, name)); });
   app.post<{ Params: { id: string } }>('/api/projects/:id/rename', project(), request => workspace.renameProject(request.params.id, string((request.body as any).name, 'Paper name', 120)));
   const paperIdle = (id: string) => { if (manuscripts.busyForProject(id) || changes.busyForProject(id)) throw Object.assign(new Error('Wait for this paper’s PDF build to finish before changing its path or removing it.'), { statusCode: 409 }); };
-  const forgetPaper = (id: string) => { manuscripts.forgetProject(id); changes.forgetProject(id); documentSync.unwatch(id); };
+  const warmProjects = new Set<string>();
+  const warmedRounds = new Set<string>();
+  const warmRetries = new Map<string, { attempts: number; retryAt: number }>();
+  const roundInvalidatedAt = new Map<string, number>();
+  const taskInvalidatedAt = new Map<string, number>();
+  const projectInvalidatedAt = new Map<string, number>();
+  const lastManuscriptSeen = new Map<string, number>();
+  const WARM_REVIEW_TASKS = 12;
+  const MAX_WARM_PROJECTS = 32;
+  const WARM_RETRY_MS = Math.max(10, options.warmRetryMs ?? 15_000);
+  const WARM_REVISIT_GAP_MS = Math.max(20, Math.round(WARM_RETRY_MS * 1.5));
+  const MAX_WARM_ATTEMPTS = 3;
+  let warmInvalidationSeq = 0;
+  let warming = false;
+  let warmAgain = false;
+  let appClosed = false;
+  let warmTimer: ReturnType<typeof setTimeout> | null = null;
+  let warmTimerAt = Infinity;
+  const warmRoundKey = (projectId: string, taskName: string, round: number) => JSON.stringify([projectId, taskName, round]);
+  const warmTaskKey = (projectId: string, taskName: string) => JSON.stringify([projectId, taskName]);
+  const setBoundedEpoch = (map: Map<string, number>, key: string) => {
+    map.delete(key);
+    map.set(key, ++warmInvalidationSeq);
+    if (map.size > 512) map.delete(map.keys().next().value!);
+  };
+  const isWarmStale = (projectId: string, taskName: string, key: string, epoch: number) =>
+    (projectInvalidatedAt.get(projectId) ?? 0) > epoch
+    || (taskInvalidatedAt.get(warmTaskKey(projectId, taskName)) ?? 0) > epoch
+    || (roundInvalidatedAt.get(key) ?? 0) > epoch;
+  const registerWarmProject = (projectId: string, prioritize = false) => {
+    if (prioritize) warmProjects.delete(projectId);
+    if (!warmProjects.has(projectId)) {
+      warmProjects.add(projectId);
+      if (warmProjects.size > MAX_WARM_PROJECTS) warmProjects.delete(warmProjects.keys().next().value!);
+    }
+  };
+  const markRoundWarmed = (key: string) => {
+    warmedRounds.delete(key);
+    warmedRounds.add(key);
+    if (warmedRounds.size > 512) warmedRounds.delete(warmedRounds.keys().next().value!);
+    warmRetries.delete(key);
+  };
+  const invalidateWarmRound = (key: string) => {
+    warmedRounds.delete(key);
+    warmRetries.delete(key);
+    setBoundedEpoch(roundInvalidatedAt, key);
+  };
+  const forgetTaskWarmup = (projectId: string, taskName: string) => {
+    setBoundedEpoch(taskInvalidatedAt, warmTaskKey(projectId, taskName));
+    const prefix = JSON.stringify([projectId, taskName]).slice(0, -1) + ',';
+    for (const key of [...warmedRounds]) if (key.startsWith(prefix)) warmedRounds.delete(key);
+    for (const key of [...warmRetries.keys()]) if (key.startsWith(prefix)) warmRetries.delete(key);
+  };
+  const forgetProjectWarmup = (projectId: string) => {
+    setBoundedEpoch(projectInvalidatedAt, projectId);
+    warmProjects.delete(projectId);
+    lastManuscriptSeen.delete(projectId);
+    const prefix = JSON.stringify([projectId]).slice(0, -1) + ',';
+    for (const key of [...warmedRounds]) if (key.startsWith(prefix)) warmedRounds.delete(key);
+    for (const key of [...warmRetries.keys()]) if (key.startsWith(prefix)) warmRetries.delete(key);
+  };
+  const recordWarmRetry = (key: string) => {
+    const attempts = (warmRetries.get(key)?.attempts ?? 0) + 1;
+    const retryAt = Date.now() + WARM_RETRY_MS * attempts;
+    warmRetries.set(key, { attempts, retryAt });
+    return { attempts, retryAt };
+  };
+  const scheduleWarmDrain = (delayMs: number) => {
+    if (appClosed) return;
+    const delay = Math.max(10, delayMs), targetAt = Date.now() + delay;
+    if (warmTimer && warmTimerAt <= targetAt) return;
+    if (warmTimer) clearTimeout(warmTimer);
+    warmTimerAt = targetAt;
+    warmTimer = setTimeout(() => {
+      warmTimer = null;
+      warmTimerAt = Infinity;
+      warmAgain = true;
+      void drainWarmup();
+    }, delay);
+    warmTimer.unref?.();
+  };
+  const eligibleWarmTasks = (projectId: string) => store.tasks()
+    .filter(entry => entry.projectId === projectId && entry.status === 'reviewing' && !entry.archivedAt
+      && entry.mode !== 'review' && entry.mode !== 'citations' && !taskFinished(entry)
+      && Number.isSafeInteger(entry.review?.round) && (entry.review?.round ?? 0) >= 1)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, WARM_REVIEW_TASKS);
+  const drainWarmup = async () => {
+    if (warming || appClosed) return;
+    warming = true;
+    try {
+      do {
+        warmAgain = false;
+        const attemptedInPass = new Set<string>();
+        let nextRetryAt = Infinity;
+        while (!appClosed) {
+          const now = Date.now();
+          let picked: { project: { id: string; path: string }; task: { name: string }; round: number; key: string } | undefined;
+          // Prioritize the most recently opened paper first, warming one task at
+          // a time in exact `updatedAt` descending order so metadata fetches stay
+          // bounded and newly published rounds never wait behind a large backlog.
+          for (const projectId of [...warmProjects].reverse()) {
+            const currentProject = store.findProject(projectId);
+            if (!currentProject || !fs.existsSync(currentProject.path)) continue;
+            for (const candidate of eligibleWarmTasks(projectId)) {
+              const round = candidate.review!.round!, key = warmRoundKey(projectId, candidate.name, round);
+              if (warmedRounds.has(key) || attemptedInPass.has(key)) continue;
+              const retry = warmRetries.get(key);
+              if (retry) {
+                if (retry.attempts >= MAX_WARM_ATTEMPTS) continue;
+                if (retry.retryAt > now) { nextRetryAt = Math.min(nextRetryAt, retry.retryAt); continue; }
+              }
+              picked = { project: currentProject, task: candidate, round, key };
+              break;
+            }
+            if (picked) break;
+          }
+          if (!picked) break;
+          attemptedInPass.add(picked.key);
+          const epoch = warmInvalidationSeq;
+          const outcome = await speculateRound(connectReview, picked.project.path, picked.task.name, picked.round, ['after', 'before'], app, { ifIdle: true, priority: 'warmup' });
+          if (appClosed) break;
+          if (isWarmStale(picked.project.id, picked.task.name, picked.key, epoch)) { warmAgain = true; continue; }
+          if (outcome === 'done') markRoundWarmed(picked.key);
+          else if (outcome !== 'busy') {
+            const retry = recordWarmRetry(picked.key);
+            if (retry.attempts < MAX_WARM_ATTEMPTS) nextRetryAt = Math.min(nextRetryAt, retry.retryAt);
+          }
+        }
+        if (!appClosed && nextRetryAt < Infinity) scheduleWarmDrain(nextRetryAt - Date.now());
+      } while (warmAgain && !appClosed);
+    } finally {
+      warming = false;
+    }
+  };
+  const warmProjectReviews = (projectId: string) => {
+    const currentProject = store.findProject(projectId);
+    if (!currentProject || !fs.existsSync(currentProject.path)) return;
+    const now = Date.now(), lastSeen = lastManuscriptSeen.get(projectId) ?? 0;
+    // Use per-project inactivity rather than a server-wide active project so
+    // multiple tabs polling different papers every 5 s cannot reopen exhausted
+    // retries, while returning to a paper after an idle gap can recover.
+    const revisited = (now - lastSeen) >= WARM_REVISIT_GAP_MS;
+    lastManuscriptSeen.set(projectId, now);
+    registerWarmProject(projectId, true);
+    if (revisited) {
+      const prefix = JSON.stringify([projectId]).slice(0, -1) + ',';
+      for (const [key, retry] of [...warmRetries]) {
+        if (key.startsWith(prefix) && retry.attempts >= MAX_WARM_ATTEMPTS && retry.retryAt <= now) warmRetries.delete(key);
+      }
+    }
+    warmAgain = true;
+    void drainWarmup();
+  };
+  const forgetPaper = (id: string, previousPath?: string) => {
+    forgetProjectWarmup(id);
+    if (previousPath) cancelProjectSpeculations(app, previousPath);
+    manuscripts.forgetProject(id);
+    changes.forgetProject(id);
+    documentSync.unwatch(id);
+  };
   app.post<{ Params: { id: string } }>('/api/projects/:id/path', async request => {
     requireMultiPaper();
-    const id = request.params.id, body = request.body as any;
+    const id = request.params.id, body = request.body as any, previousPath = store.findProject(id)?.path;
     const result = await workspace.changeProjectPath(id, string(body?.path, 'Repository path', 4000), () => paperIdle(id), body?.name === undefined ? undefined : string(body.name, 'Paper name', 120));
-    forgetPaper(id); documentSync.watch(store.project(id)); overleaf.moved(id); return result;
+    const updatedPath = store.findProject(id)?.path;
+    if (previousPath && updatedPath && updatedPath !== previousPath) {
+      forgetPaper(id, previousPath); documentSync.watch(store.project(id)); overleaf.moved(id);
+    }
+    return result;
   });
   app.post<{ Params: { id: string } }>('/api/projects/:id/remove', request => {
     requireMultiPaper();
-    const id = request.params.id, result = workspace.removeProject(id, () => paperIdle(id));
-    forgetPaper(id); overleaf.removed(id); return result;
+    const id = request.params.id, previousPath = store.findProject(id)?.path;
+    const result = workspace.removeProject(id, () => paperIdle(id));
+    forgetPaper(id, previousPath); overleaf.removed(id); return result;
   });
   // A skill's name: what the author typed after "/".
   const skillName = (value: unknown) => typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,47}$/.test(value) ? value : undefined;
@@ -839,7 +1148,7 @@ export async function buildApp(options: AppOptions) {
     return { skills: loadSkills(root).filter(skill => (!skill.formats || skill.formats.includes(format)) && !(format === 'markdown' && skill.output === 'annotations')).map(listedSkill) };
   });
   app.post('/api/tasks', { config: { resource: { project: 'projectId', from: 'body' } }, bodyLimit: 64 * 1024 * 1024 }, async request => {
-    const b = request.body as any, skill = skillName(b.skill), attachments = attachmentIds(b.attachments);
+    const b = request.body as any, skill = skillName(b.skill), attachments = attachmentIds(b.attachments), browserResources = parseBrowserResources(b.browserResources);
     if (b.annotations !== undefined && (!Array.isArray(b.annotations) || b.annotations.some((id: unknown) => typeof id !== 'string' || !id || id.length > 64))) throw new Error('Select valid PDF notes for this task.');
     const annotations: string[] | undefined = b.annotations, groupInstructions = parseGroupInstructions(b.groupInstructions);
     // A note written seconds ago may still be finding its source.
@@ -863,11 +1172,23 @@ export async function buildApp(options: AppOptions) {
       }
     }
     const document = b.document === undefined ? undefined : await checkDocument(store.project(projectId).path, b.document);
-    return workspace.createTask({ id, projectId, document, noteContexts, ...(reviewing ? { prepareReview: (worktree: string, document?: string) => manuscripts.captureReview(store.project(projectId).path, worktree, id, document) } : {}), title: string(b.title, 'Task title', 120), permissions: b.permissions, instructions: skill || annotations?.length || attachments.length ? optional(b.instructions, 'Instructions') : string(b.instructions, 'Instructions'), skill, annotations, groupInstructions, attachments, agent: agent(b.agent), model: typeof b.model === 'string' ? b.model : undefined, effort: effort(b.effort), serviceTier: b.serviceTier === undefined ? undefined : string(b.serviceTier, 'Service tier', 64) });
+    const instructions = skill || annotations?.length || attachments.length || browserResources.length ? optional(b.instructions, 'Instructions') : string(b.instructions, 'Instructions');
+    const created = await workspace.createTask({ id, projectId, document, noteContexts, ...(reviewing ? { prepareReview: (worktree: string, document?: string) => manuscripts.captureReview(store.project(projectId).path, worktree, id, document) } : {}), title: string(b.title, 'Task title', 120), permissions: b.permissions, instructions, skill, annotations, groupInstructions, attachments, browserResources, agent: agent(b.agent), model: typeof b.model === 'string' ? b.model : undefined, effort: effort(b.effort), serviceTier: b.serviceTier === undefined ? undefined : string(b.serviceTier, 'Service tier', 64) });
+    if (instructions.trim()) inputHistory.record(instructions);
+    return created;
   });
   // Retry for a task whose preparation failed; it answers at once as well.
   app.post<{ Params: { id: string } }>('/api/tasks/:id/prepare', task, request => workspace.retryTask(request.params.id));
   app.post<{ Params: { id: string } }>('/api/tasks/:id/retry', task, request => workspace.retryTurn(request.params.id));
+  app.post<{ Params: { id: string } }>('/api/tasks/:id/fork', task, async request => {
+    const b = (request.body || {}) as any;
+    const itemId = b.itemId === undefined ? undefined : string(b.itemId, 'Message ID', 256);
+    const beforeItemId = b.beforeItemId === undefined ? undefined : string(b.beforeItemId, 'Message ID', 256);
+    if (itemId && beforeItemId) throw Object.assign(new Error('Specify either itemId or beforeItemId, not both.'), { statusCode: 400 });
+    const title = b.title === undefined ? undefined : optional(b.title, 'Task title', 120);
+    const id = b.id === undefined ? undefined : string(b.id, 'Task ID', 64);
+    return workspace.forkTask(request.params.id, { itemId, beforeItemId, title, id });
+  });
   app.post<{ Params: { id: string } }>('/api/tasks/:id/agent', task, request => {
     const body = (request.body || {}) as any;
     if (!isAgentId(body.agent)) throw new Error('Choose a valid destination agent.');
@@ -881,7 +1202,7 @@ export async function buildApp(options: AppOptions) {
     const result = store.itemsSince(request.params.id, typeof request.query.since === 'string' ? request.query.since : undefined);
     return { ...result, items: result.items.map(({ rawText: _, ...item }) =>
       item.type === 'assistant' || item.type === 'reviewOutput'
-        ? { ...item, text: noteOptionsSummary(item.text, item.status === 'inProgress') }
+        ? { ...item, text: assistantSummary(item.text, item.status === 'inProgress', { noteLinks: false }) }
         : item) };
   });
   const returnedAnnotationId = (task: string, note: string) => 'returned-' + createHash('sha256').update(JSON.stringify([task, note])).digest('hex').slice(0, 40);
@@ -964,11 +1285,15 @@ export async function buildApp(options: AppOptions) {
   // it from the task's worktree and reviews a save in a new round; a save
   // waits like any review action that writes the task's files. The editor
   // works on \n line breaks, so a CRLF file shows no changes in its text.
-  const taskSource = (read: SourceFileRead): SourceFile => ({ file: read.file, revision: read.revision, text: read.text, base: read.base, round: read.round, before: read.before, reviewed: read.reviewed && !read.text.includes('\r'), reverted: read.reverted, ...(read.worded ? { worded: read.worded } : {}), passage: [0, 0], focus: [0, 0], drifted: false });
-  app.get<{ Params: { id: string }; Querystring: { file?: string } }>('/api/tasks/:id/source', task, async request => {
+  const taskSource = (read: SourceFileRead): SourceFile => ({ file: read.file, revision: read.revision, text: read.text, base: read.base, round: read.round, before: read.before, reviewed: read.reviewed && !read.text.includes('\r'), reverted: read.reverted, ...(read.worded ? { worded: read.worded } : {}), ...(read.readOnly ? { readOnly: true } : {}), passage: [0, 0], focus: [0, 0], drifted: false });
+  app.get<{ Params: { id: string }; Querystring: { file?: string; round?: number } }>('/api/tasks/:id/source', {
+    ...task,
+    schema: { querystring: { type: 'object', properties: { file: { type: 'string' }, round: { type: 'integer', minimum: 1 } } } },
+  }, async request => {
     const current = store.task(request.params.id), file = string(request.query.file, 'Source file', 1024);
+    const round = request.query.round;
     return retryReviewRead(connectReview, store.project(current.projectId).path, async client =>
-      taskSource(await client.get<SourceFileRead>(`${taskRoute(current.name)}/source/file?file=${encodeURIComponent(file)}`)));
+      taskSource(await client.get<SourceFileRead>(`${taskRoute(current.name)}/source/file?file=${encodeURIComponent(file)}${round !== undefined ? `&round=${round}` : ''}`)));
   });
   app.post<{ Params: { id: string } }>('/api/tasks/:id/source', { ...task, bodyLimit: 64 * 1024 * 1024 }, async request => {
     const current = store.task(request.params.id), project = store.project(current.projectId), b = (request.body || {}) as any;
@@ -1066,8 +1391,63 @@ export async function buildApp(options: AppOptions) {
   };
   // A task's final selection: predict what applying it writes.
   const decided = (taskId: string) => { if (store.findTask(taskId)) predict(taskId); };
+  // Once a review round finishes publishing (or settles back into reviewing
+  // after a queued follow-up or reconciliation), pre-compile its full PDFs at
+  // `publish` priority ahead of historical warm-up so side-by-side opens are ready.
+  const published = (taskId: string, round: number, info?: { settled?: boolean }) => {
+    const current = store.findTask(taskId);
+    if (!current || !Number.isSafeInteger(round) || round < 1) return;
+    const key = warmRoundKey(current.projectId, current.name, round);
+    // A genuine republication can repair a round in place (e.g. source-only
+    // -> compiled). Invalidate prior warm state and round metadata before
+    // checking whether the task can speculate immediately so a later settle
+    // or restore does not deduplicate against stale state.
+    const eligible = !current.archivedAt && current.mode !== 'review' && current.mode !== 'citations' && current.status === 'reviewing' && !taskFinished(current);
+    if (!info?.settled) {
+      invalidateWarmRound(key);
+      const currentProject = store.findProject(current.projectId);
+      if (currentProject) {
+        invalidateRoundInfo(currentProject.path, current.name, round);
+        // Cancel any obsolete in-flight warm-up when the task cannot speculate
+        // immediately (e.g. queued follow-up) so a subsequent settlement is not
+        // blocked by stale reservations.
+        if (!eligible) cancelTaskSpeculations(app, currentProject.path, current.name);
+      }
+    }
+    if (!eligible) return;
+    if (info?.settled && warmedRounds.has(key)) return;
+    try {
+      const project = store.project(current.projectId);
+      if (!fs.existsSync(project.path)) return;
+      warmRetries.delete(key);
+      const epoch = warmInvalidationSeq;
+      void speculateRound(connectReview, project.path, current.name, round, ['after', 'before'], app, {
+        priority: 'publish',
+        ...(info?.settled ? { ifIdle: true } : {}),
+      }).then(outcome => {
+        if (appClosed || isWarmStale(current.projectId, current.name, key, epoch)) return;
+        if (outcome === 'done') markRoundWarmed(key);
+        else if (outcome === 'busy') {
+          registerWarmProject(current.projectId);
+          warmAgain = true;
+          void drainWarmup();
+        } else {
+          const retry = recordWarmRetry(key);
+          registerWarmProject(current.projectId);
+          if (retry.attempts < MAX_WARM_ATTEMPTS) scheduleWarmDrain(retry.retryAt - Date.now());
+        }
+      });
+    } catch { /* The project is gone. */ }
+  };
   workspace.on('decided', decided);
-  app.addHook('onClose', async () => { workspace.off('decided', decided); });
+  workspace.on('published', published);
+  app.addHook('onClose', async () => {
+    appClosed = true;
+    if (warmTimer) { clearTimeout(warmTimer); warmTimer = null; }
+    workspace.off('decided', decided);
+    workspace.off('published', published);
+    cancelSpeculativePapers(app, true);
+  });
   app.post<{ Params: { id: string } }>('/api/tasks/:id/predict', task, request => {
     predict(store.task(request.params.id).id);
     return { ok: true };
@@ -1100,20 +1480,27 @@ export async function buildApp(options: AppOptions) {
   });
   app.post<{ Params: { id: string } }>('/api/tasks/:id/messages', { ...task, bodyLimit: 64 * 1024 * 1024 }, async request => {
     const b = request.body as any, task = store.task(request.params.id), feedback = b.feedback === true, name = skillName(b.skill);
-    const attachments = attachmentIds(b.attachments);
-    if (feedback && attachments.length) throw new Error('Send attachments with a message, separately from review feedback.');
+    const attachments = attachmentIds(b.attachments), browserResources = parseBrowserResources(b.browserResources);
+    if (feedback && (attachments.length || browserResources.length)) throw new Error('Send attachments or browser resources with a message, separately from review feedback.');
     const skill = name ? findSkill(store.project(task.projectId).path, name) : undefined;
     let reviewNotes: NoteSummary[] | undefined;
     const returnedNotes = new Map<string, number>();
     if (b.notes !== undefined) {
       if (!Array.isArray(b.notes) || !b.notes.length || feedback) throw new Error('Select valid review notes.');
+      const hasChatReplyContext = Boolean(skill || (typeof b.text === 'string' && b.text.trim()));
       reviewNotes = b.notes.map((note: any) => {
         if (!note || typeof note !== 'object') throw new Error('Select valid review notes.');
         if (note.group !== undefined && !isNoteGroup(note.group)) throw new Error('Invalid annotation group.');
         if (note.kind !== undefined && !isMarkKind(note.kind)) throw new Error('Invalid kind of mark.');
         // Review marks carry the same actions and quick-note labels as manuscript annotations.
         const stamp = note.stamp === undefined ? '' : string(note.stamp, 'Quick note name', 40).replace(/[·\n]/g, ' ').trim();
-        const comment = note.group || note.kind === 'delete' ? optional(note.comment, 'Note') : string(note.comment, 'Note');
+        const paper = note.paper === undefined ? undefined : notePaper(note.paper, task.review?.round || 0);
+        const chat = note.chat === undefined ? undefined : noteChat(note.chat);
+        if (paper && chat) throw new Error('Invalid note location.');
+        const quote = chat ? string(note.quote, 'Chat excerpt') : optional(note.quote, 'PDF text');
+        const comment = chat
+          ? (hasChatReplyContext ? optional(note.comment, 'Note') : string(note.comment, 'Note'))
+          : (note.group || note.kind === 'delete' ? optional(note.comment, 'Note') : string(note.comment, 'Note'));
         let noteId = note.id, groupInstruction: string | undefined;
         if (note.returnedFrom) {
           const original = string(note.returnedFrom.original, 'Note ID', 100);
@@ -1130,19 +1517,26 @@ export async function buildApp(options: AppOptions) {
           if (!source || !Array.isArray(source.lines) || source.lines.length !== 2 || !source.lines.every((line: unknown) => Number.isSafeInteger(line) && Number(line) >= 1) || source.lines[1] < source.lines[0]) throw new Error('Invalid note location.');
           return { file: string(source.file, 'Source file', 4096), lines: source.lines as [number, number] };
         });
-        const paper = note.paper === undefined ? undefined : notePaper(note.paper, task.review?.round || 0);
-        return { ...(groupInstruction ? { context: ['Color group instruction: ' + groupInstruction] } : {}), ...(paper ? { paper } : {}), ...(noteId ? { id: string(noteId, 'Note ID', 100) } : {}), where: string(note.where, 'Note location'), quote: optional(note.quote, 'PDF text'), comment, ...(note.group ? { group: note.group } : {}), ...(note.kind ? { kind: note.kind } : {}), ...(stamp ? { stamp } : {}), ...(anchor ? { anchor: { sources, ...(anchor.round ? { round: anchor.round } : {}) } } : {}) };
+        return { ...(groupInstruction ? { context: ['Color group instruction: ' + groupInstruction] } : {}), ...(paper ? { paper } : {}), ...(chat ? { chat } : {}), ...(noteId ? { id: string(noteId, 'Note ID', 100) } : {}), where: string(note.where, 'Note location'), quote, comment, ...(note.group ? { group: note.group } : {}), ...(note.kind ? { kind: note.kind } : {}), ...(stamp ? { stamp } : {}), ...(anchor ? { anchor: { sources, ...(anchor.round ? { round: anchor.round } : {}) } } : {}) };
       });
     }
-    const text = feedback || skill || reviewNotes || attachments.length ? optional(b.text, 'Revision instructions') : string(b.text, 'Revision instructions');
+    const enqueueOrigin = workspace.enqueueContext(task.id);
+    const text = feedback || skill || reviewNotes || attachments.length || browserResources.length ? optional(b.text, 'Revision instructions') : string(b.text, 'Revision instructions');
     // A comment on the task's PDF brings its page as an image, and its source lines.
     if (reviewNotes?.some(note => note.paper)) {
       const project = store.project(task.projectId);
       const pages = await withNotePages(reviewNotes, {
-        pdf: async paper => paper.round ? retainedPaperPdf(connectReview, project.path, task.name, paper.round) : paper.key ? manuscripts.compiled(task.projectId, paper.key).pdf : paper.build ? manuscripts.buildPdf(project.path, paper.build) : null,
+        pdf: async paper => paper.round ? (paper.side === 'before' ? fullPaperPdf(connectReview, project.path, task.name, paper.round, 'before') : retainedPaperPdf(connectReview, project.path, task.name, paper.round)) : paper.key ? manuscripts.compiled(task.projectId, paper.key).pdf : paper.build ? manuscripts.buildPdf(project.path, paper.build) : null,
         locate: async (paper, quote) => {
-          if (!paper.key || !task.worktree) return null;
           const rect: [number, number, number, number] = [Math.min(...paper.rects.map(r => r[0])), Math.min(...paper.rects.map(r => r[1])), Math.max(...paper.rects.map(r => r[2])), Math.max(...paper.rects.map(r => r[3]))];
+          if (paper.round) {
+            const build = await fullPaperSource(connectReview, project.path, task.name, paper.round, paper.side ?? 'after');
+            const located = await manuscripts.locateBuild(build, paper.page, rect, paper.rects, quote, task.worktree ?? undefined);
+            if (located?.source) return { file: located.source.file, lines: located.source.lines };
+            if (located?.compiled) return { compiled: { file: located.compiled.file, lines: located.compiled.lines } };
+            return null;
+          }
+          if (!paper.key || !task.worktree) return null;
           const located = await manuscripts.locateShown(task.projectId, paper.key, paper.page, rect, paper.rects, quote, task.worktree);
           return located?.source ? { file: located.source.file, lines: located.source.lines } : null;
         },
@@ -1151,7 +1545,47 @@ export async function buildApp(options: AppOptions) {
       }, Infinity);
       reviewNotes = pages.notes; attachments.push(...pages.attachments);
     }
-    return workspace.enqueue(task.id, text, string(b.requestKey, 'Request ID', 100), true, { skill, feedback, reviewNotes, attachments, returnedNotes });
+    let dispatch: FollowUpBehavior | undefined;
+    if (b.dispatch !== undefined) {
+      if (b.dispatch !== 'queue' && b.dispatch !== 'steer') throw new Error('Invalid dispatch mode.');
+      dispatch = b.dispatch;
+    }
+    const requestKey = string(b.requestKey, 'Request ID', 100);
+    const existingRun = Boolean(store.runByKey(requestKey));
+    const result = await workspace.enqueue(task.id, text, requestKey, true, { skill, feedback, reviewNotes, attachments, browserResources, returnedNotes, dispatch, origin: enqueueOrigin });
+    if (!existingRun && !feedback && text.trim()) inputHistory.record(text);
+    return result;
+  });
+  app.patch<{ Params: { id: string; runId: string } }>('/api/tasks/:id/queue/:runId', task, request => {
+    if (!request.body || typeof request.body !== 'object' || Array.isArray(request.body)) {
+      throw new Error('Enter revision instructions.');
+    }
+    const b = request.body as Record<string, unknown>;
+    if (typeof b.text !== 'string' || b.text.length > 200_000 || b.text.includes('\0')) {
+      throw new Error('Enter revision instructions.');
+    }
+    const run = workspace.editQueuedRun(request.params.id, request.params.runId, b.text);
+    return { ok: true, run };
+  });
+  app.post<{ Params: { id: string; runId: string } }>('/api/tasks/:id/queue/:runId/reorder', task, request => {
+    const b = request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+      ? (request.body as Record<string, unknown>)
+      : {};
+    if (b.direction !== undefined) {
+      if (b.direction !== 'up' && b.direction !== 'down') throw new Error('Choose a valid reorder direction.');
+      return { ok: true, queuedRuns: workspace.reorderQueuedRun(request.params.id, request.params.runId, { direction: b.direction }) };
+    }
+    if ('beforeRunId' in b) {
+      if (b.beforeRunId !== null && typeof b.beforeRunId !== 'string') throw new Error('Choose a valid target queued message.');
+      return { ok: true, queuedRuns: workspace.reorderQueuedRun(request.params.id, request.params.runId, { beforeRunId: b.beforeRunId }) };
+    }
+    throw new Error('Specify how to reorder this queued message.');
+  });
+  app.post<{ Params: { id: string; runId: string } }>('/api/tasks/:id/queue/:runId/promote', task, request => {
+    return workspace.promoteQueuedRun(request.params.id, request.params.runId);
+  });
+  app.delete<{ Params: { id: string; runId: string } }>('/api/tasks/:id/queue/:runId', task, request => {
+    return workspace.deleteQueuedRun(request.params.id, request.params.runId);
   });
   app.get<{ Params: { id: string } }>('/api/tasks/:id/manual-prompt', task, request => workspace.manualPrompt(request.params.id));
   app.post<{ Params: { id: string } }>('/api/tasks/:id/manual-github-sync', task, request => {
@@ -1224,7 +1658,40 @@ export async function buildApp(options: AppOptions) {
     store.setTaskPinned(request.params.id, pinned);
     return { pinned };
   });
-  app.post<{ Params: { id: string } }>('/api/tasks/:id/archive', task, request => workspace.archiveTask(request.params.id, (request.body as any)?.archived, (request.body as any)?.finished === true));
+  app.post<{ Params: { id: string } }>('/api/tasks/:id/archive', task, request => {
+    const current = store.findTask(request.params.id), wasArchived = Boolean(current?.archivedAt);
+    const archived = (request.body as any)?.archived;
+    const result = workspace.archiveTask(request.params.id, archived, (request.body as any)?.finished === true);
+    if (current) {
+      const nowArchived = Boolean(result?.archivedAt);
+      try {
+        const projectPath = store.project(current.projectId).path;
+        if (!wasArchived && nowArchived) {
+          forgetTaskWarmup(current.projectId, current.name);
+          cancelTaskSpeculations(app, projectPath, current.name);
+        } else if (wasArchived && !nowArchived && result.status === 'reviewing' && result.mode !== 'review' && result.mode !== 'citations'
+          && !taskFinished(result) && Number.isSafeInteger(result.review?.round) && (result.review?.round ?? 0) >= 1 && fs.existsSync(projectPath)) {
+          forgetTaskWarmup(current.projectId, result.name);
+          const round = result.review!.round!, key = warmRoundKey(current.projectId, result.name, round);
+          const epoch = warmInvalidationSeq;
+          void speculateRound(connectReview, projectPath, result.name, round, ['after', 'before'], app, { ifIdle: true, priority: 'warmup' }).then(outcome => {
+            if (appClosed || isWarmStale(current.projectId, result.name, key, epoch)) return;
+            if (outcome === 'done') markRoundWarmed(key);
+            else if (outcome === 'busy') {
+              registerWarmProject(current.projectId);
+              warmAgain = true;
+              void drainWarmup();
+            } else {
+              const retry = recordWarmRetry(key);
+              registerWarmProject(current.projectId);
+              if (retry.attempts < MAX_WARM_ATTEMPTS) scheduleWarmDrain(retry.retryAt - Date.now());
+            }
+          });
+        }
+      } catch { /* The project is gone. */ }
+    }
+    return result;
+  });
   app.post<{ Params: { id: string } }>('/api/tasks/:id/interrupt', task, request => workspace.interrupt(request.params.id).then(() => ({ ok: true })));
   app.post<{ Params: { id: string } }>('/api/tasks/:id/workers/stop', task, request => { workspace.stopWorker(request.params.id, string((request.body as any)?.item, 'Worker')); return { ok: true }; });
   // Deleting a task that is already gone succeeds, so a lost response can be retried; a hidden one answers the same.
@@ -1234,9 +1701,17 @@ export async function buildApp(options: AppOptions) {
     if (!/^[\w-]{1,100}-\d\.png$/.test(file) || !fs.existsSync(path.join(dir, file))) return reply.code(404).send({ error: 'This page is no longer available.' });
     return reply.type('image/png').header('Cache-Control', 'private, max-age=31536000, immutable').sendFile(file, dir, { cacheControl: false });
   });
-  app.post<{ Params: { id: string } }>('/api/tasks/:id/delete', { config: { resource: { task: 'id' } } }, request => {
+  app.post<{ Params: { id: string } }>('/api/tasks/:id/delete', { config: { resource: { task: 'id' } } }, async request => {
     if ((request.body as any)?.confirm !== true) throw new Error('Confirm permanent task deletion before continuing.');
-    return workspace.deleteTask(request.params.id);
+    const current = store.findTask(request.params.id);
+    let projectPath: string | undefined;
+    if (current) {
+      try { projectPath = store.project(current.projectId).path; } catch { /* The project is gone. */ }
+    }
+    const result = await workspace.deleteTask(request.params.id);
+    if (current) forgetTaskWarmup(current.projectId, current.name);
+    if (current && projectPath) cancelTaskSpeculations(app, projectPath, current.name);
+    return result;
   });
   app.post<{ Params: { id: string } }>('/api/tasks/:id/reconcile', task, async request => {
     const task = store.task(request.params.id), pending = task.pendingReview;
@@ -1252,13 +1727,16 @@ export async function buildApp(options: AppOptions) {
     void workspace.publish(task.id); return { ok: true };
   });
   // The manuscript preview compiles each paper's working tree and reports its Git status.
-  app.get<{ Params: { id: string } }>('/api/projects/:id/manuscript', project(), async request => manuscript(request.params.id, false, await requestedDocument(request)));
+  app.get<{ Params: { id: string } }>('/api/projects/:id/manuscript', project(), async request => {
+    warmProjectReviews(request.params.id);
+    return manuscript(request.params.id, false, await requestedDocument(request));
+  });
   app.get<{ Params: { id: string } }>('/api/projects/:id/git', project(), request => gitStatus(store.project(request.params.id).path));
   // The paper's library: every bibliography entry, its problems, its online
   // check and its PDF. Online, missing PDFs are looked for; Zotero's are
   // used unless the author turned that off in Settings.
   type LibraryQuery = { online?: string; retry?: string; poll?: string };
-  const libraryOptions = (query: LibraryQuery) => ({ online: query.online === '1', zotero: papers().useZotero(), retry: query.retry === '1', poll: query.poll === '1' });
+  const libraryOptions = (query: LibraryQuery) => ({ online: query.online === '1', zotero: papers().useZotero(), start: false, retry: query.retry === '1', poll: query.poll === '1', checker: options.referenceChecker });
   // The Zotero libraries PDFs come from, for every paper: the one on this
   // host and the author's account, whose API key never leaves the server.
   app.get<{ Querystring: { sync?: string } }>('/api/library/zotero', request => papers().zoteroStatus(request.query.sync === '1'));
@@ -1281,6 +1759,15 @@ export async function buildApp(options: AppOptions) {
     papers().setUseZotero(use);
     return papers().zoteroStatus();
   });
+  // OpenAlex API key and daily budget, kept on the server for higher lookup
+  // limits and OpenAlex Content API cached open-access PDFs.
+  app.get<{ Querystring: { refresh?: string } }>('/api/library/openalex', request => papers().openalexStatus(request.query.refresh === '1'));
+  app.post('/api/library/openalex/key', async request => {
+    const key = (request.body as { key?: unknown } | null)?.key;
+    if (typeof key !== 'string') throw Object.assign(new Error('OpenAlex does not accept this key. Check it and try again.'), { statusCode: 400 });
+    return papers().connectOpenAlex(key);
+  });
+  app.post('/api/library/openalex/key/remove', () => papers().disconnectOpenAlex());
   // Citation checks are tasks of their own (Workspace.createCitationCheck):
   // each runs the model the author chose over the paper's citations, or its
   // uncited sentences, records what it finds as its own, and shows it in the
@@ -1325,6 +1812,30 @@ export async function buildApp(options: AppOptions) {
   app.get<{ Params: { id: string }; Querystring: LibraryQuery }>('/api/projects/:id/library', project(), async request => {
     const root = store.project(request.params.id).path;
     return libraryReport(root, libraryOptions(request.query), papers());
+  });
+  app.post<{ Params: { id: string } }>('/api/projects/:id/library/find', project(), async request => {
+    const raw = request.body;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw Object.assign(new Error('Invalid library lookup request.'), { statusCode: 400 });
+    }
+    const body = raw as { entry?: unknown; retry?: unknown; online?: unknown };
+    let entry: string | undefined;
+    if (body.entry !== undefined) {
+      if (typeof body.entry !== 'string' || !body.entry.trim()) {
+        throw Object.assign(new Error('Invalid library lookup request.'), { statusCode: 400 });
+      }
+      entry = body.entry.trim();
+    }
+    if (body.retry !== undefined && typeof body.retry !== 'boolean') {
+      throw Object.assign(new Error('Invalid library lookup request.'), { statusCode: 400 });
+    }
+    if (body.online !== undefined && typeof body.online !== 'boolean') {
+      throw Object.assign(new Error('Invalid library lookup request.'), { statusCode: 400 });
+    }
+    const retry = body.retry === true;
+    const online = body.online ?? true;
+    const root = store.project(request.params.id).path;
+    return libraryReport(root, { online, zotero: papers().useZotero(), start: true, entry, retry, checker: options.referenceChecker }, papers());
   });
   // The checked citations of the paper's PDF named by key, as marks beside
   // their sentences. The PDF's lines are read once per build and kept; the
@@ -1545,13 +2056,6 @@ export async function buildApp(options: AppOptions) {
     return action === 'fetch' ? work() : serialGit(project.id, work);
   });
   app.post<{ Params: { id: string } }>('/api/projects/:id/manuscript', project(), async request => manuscript(request.params.id, true, await requestedDocument(request)));
-  app.post<{ Params: { id: string }; Body: { buildId: string } }>('/api/projects/:id/manuscript/stop', {
-    ...project(), schema: { body: { type: 'object', required: ['buildId'], properties: { buildId: { type: 'string' } } } },
-  }, async request => {
-    const { id } = request.params, document = await requestedDocument(request);
-    const stopped = await manuscripts.stopBuild(manuscripts.session(id, document), store.project(id).path, request.body.buildId);
-    return stopped ? manuscript(id, false, document) : null;
-  });
   // The file browser: the repository's files, and the root document the
   // paper compiles, which can be any of its root documents.
   const listProjectFiles = async (id: string) => {
@@ -1616,7 +2120,7 @@ export async function buildApp(options: AppOptions) {
     return reply.send(fs.createReadStream(file.abs));
   });
   app.post<{ Params: { id: string } }>('/api/projects/:id/files/reveal', project(), async request => {
-    if (listener.ssh || !isLocalRequest(request.headers, listener.port)) return { unavailable: true };
+    if (!isLocalRequest(request.headers, listener.port)) return { unavailable: true };
     const current = store.project(request.params.id), b = (request.body || {}) as { path?: unknown };
     await revealRepositoryPath(current.path, b.path);
     return { ok: true };
@@ -1691,6 +2195,25 @@ export async function buildApp(options: AppOptions) {
     const project = store.project(request.params.id), q = request.query;
     return placeSource(manuscripts, project.id, String(q.key || ''), q.file, q.start, q.end, q.near);
   });
+  app.get<{ Params: { id: string }; Querystring: { taskId?: string; document?: string } }>('/api/projects/:id/manuscript/completions', project(), async request => {
+    const current = store.project(request.params.id);
+    let root = current.path;
+    let taskDoc: string | undefined;
+    const taskId = request.query.taskId;
+    if (taskId) {
+      const found = store.task(taskId);
+      if (found.projectId !== current.id) throw Object.assign(new Error('Invalid task ID.'), { statusCode: 403 });
+      if (!found.worktree || !fs.statSync(found.worktree, { throwIfNoEntry: false })?.isDirectory()) {
+        return { bibliography: [], labels: [], macros: [], figures: [], texFiles: [] };
+      }
+      root = found.worktree;
+      taskDoc = found.document;
+    }
+    const requestedDoc = typeof request.query.document === 'string' && request.query.document.trim()
+      ? request.query.document.trim()
+      : (taskId ? taskDoc : await manuscripts.document(current.id, root));
+    return sourceCompletions(root, requestedDoc ? { document: requestedDoc } : undefined);
+  });
   // Notes are not automatically included in prompts. Explicit annotation-management
   // requests can also use the task-scoped paper tools to access manuscript notes.
   const isLines = (value: unknown): value is [number, number] => Array.isArray(value) && value.length === 2 && value.every(v => Number.isInteger(v) && v >= 1) && value[1] >= value[0];
@@ -1751,6 +2274,11 @@ export async function buildApp(options: AppOptions) {
     if (note.deletedAt !== undefined) throw new Error('This note has been deleted. Undo the deletion first.');
     return note;
   }
+  const clearResolution = (note: Annotation): Annotation => {
+    if (!note.resolution) return note;
+    const { resolution: _, ...reopened } = note;
+    return reopened;
+  };
   app.post<{ Params: { id: string } }>('/api/projects/:id/annotations/regroup', project(), request => {
     const changes = request.body;
     if (!Array.isArray(changes) || !changes.length) throw new Error('Select at least one note.');
@@ -1761,7 +2289,8 @@ export async function buildApp(options: AppOptions) {
       ids.add(edit.id);
       const note = editableAnnotation(request.params.id, edit.id);
       const instruction = optional(edit.groupInstruction, 'Group instruction');
-      const next = regroupAnnotation(note, edit.group, instruction);
+      let next = regroupAnnotation(note, edit.group, instruction);
+      if (next.groupInstruction !== note.groupInstruction) next = clearResolution(next);
       const target = { group: edit.group, groupInstruction: instruction };
       if (note.createdAt !== edit.createdAt || (!sameAnnotationGroup(note, edit.from) && !sameAnnotationGroup(note, target)))
         throw new Error('A selected PDF note is no longer available. Refresh the manuscript and try again.');
@@ -1772,11 +2301,33 @@ export async function buildApp(options: AppOptions) {
   app.post<{ Params: { id: string; note: string } }>('/api/projects/:id/annotations/:note', project(), request => {
     const note = editableAnnotation(request.params.id, request.params.note);
     const edit = request.body as { comment?: string; group?: unknown; groupInstruction?: string } | undefined;
-    const next = edit?.group === undefined ? note : regroupAnnotation(note, edit.group, optional(edit.groupInstruction, 'Group instruction'));
+    let next = edit?.group === undefined ? note : regroupAnnotation(note, edit.group, optional(edit.groupInstruction, 'Group instruction'));
+    if (next.groupInstruction !== note.groupInstruction) next = clearResolution(next);
     if (edit?.group !== undefined && edit.comment === undefined) return store.saveAnnotation(next);
     const readComment = typeof edit?.comment === 'string' && (next.group || next.kind === 'delete' || edit.group === null) ? optional : string;
     const comment = readComment(edit?.comment, 'Note');
+    if (comment !== note.comment) next = clearResolution(next);
     return store.saveAnnotation({ ...next, comment });
+  });
+  app.post<{ Params: { id: string; note: string } }>('/api/projects/:id/annotations/:note/resolve', project(), request => {
+    const note = editableAnnotation(request.params.id, request.params.note);
+    const body = (request.body || {}) as { note?: unknown; commit?: unknown };
+    const summary = typeof body.note === 'string' && body.note.trim() ? body.note.trim().slice(0, 1000) : undefined;
+    const commit = typeof body.commit === 'string' && body.commit.trim() ? body.commit.trim().slice(0, 64) : undefined;
+    const cached = manuscripts.cachedBuild(request.params.id, note.document);
+    const buildKey = cached?.status === 'ready' ? cached.key : null;
+    const saved = store.saveAnnotation({
+      ...note,
+      resolution: { actor: 'user', at: Date.now(), buildKey, ...(commit ? { commit } : {}), ...(summary ? { note: summary } : {}) },
+    });
+    manuscripts.emit('change');
+    return saved;
+  });
+  app.post<{ Params: { id: string; note: string } }>('/api/projects/:id/annotations/:note/unresolve', project(), request => {
+    const note = editableAnnotation(request.params.id, request.params.note);
+    const saved = note.resolution ? store.saveAnnotation(clearResolution(note)) : note;
+    manuscripts.emit('change');
+    return saved;
   });
   app.post<{ Params: { id: string; note: string } }>('/api/projects/:id/annotations/:note/delete', project(), request => {
     const note = store.annotation(request.params.id, request.params.note);
@@ -1923,15 +2474,476 @@ export async function buildApp(options: AppOptions) {
   // Local images beside a Markdown document (or inside the project document's folder).
   app.get<{ Params: { id: string }; Querystring: { path?: string; doc?: string } }>('/api/projects/:id/manuscript/asset', project(), (request, reply) =>
     sendDocumentAsset(request.params.id, String(request.query.path || ''), reply, typeof request.query.doc === 'string' ? request.query.doc : undefined));
-  // The same build with the notes on it, as they are now.
-  app.get<{ Params: { id: string }; Querystring: { key?: string } }>('/api/projects/:id/manuscript/annotated.pdf', project(), async (request, reply) => {
+  // The same build with standard PDF annotations for its current notes.
+  app.get<{ Params: { id: string }; Querystring: { key?: string; includeResolved?: string } }>('/api/projects/:id/manuscript/annotated.pdf', project(), async (request, reply) => {
     const project = store.project(request.params.id), key = String(request.query.key || '');
+    const includeResolved = request.query.includeResolved === '1';
     if (MARKDOWN_FILE.test(manuscripts.pdf(project.id, key))) throw Object.assign(new Error('This file is not a PDF.'), { statusCode: 404 });
-    const notes = store.annotations(project.id).filter(note => !note.taskId && !isTaskReviewNote(note) && note.key === key)
-      // A deletion's card, if any, gives its replacement.
-      .map(note => ({ page: note.page, rect: note.rect, rects: note.rects, comment: note.kind === 'delete' && note.comment.trim() ? `→ ${note.comment}` : note.comment, group: note.group, review: Boolean(note.aiReview), author: note.author?.name, ...(note.kind === 'delete' ? { strike: true } : {}) }));
+    const notes = store.annotations(project.id).filter(note => !note.taskId && !isTaskReviewNote(note) && note.key === key && (includeResolved || !note.resolution))
+      .map(note => ({
+        id: note.id,
+        page: note.page,
+        rect: note.rect,
+        rects: note.rects,
+        comment: note.comment,
+        group: note.group,
+        kind: note.kind,
+        stamp: note.stamp,
+        review: Boolean(note.aiReview),
+        author: note.author?.name,
+        ...(note.kind === 'delete' ? { strike: true } : {}),
+        ...(note.pdfImport?.replyTo ? { replyTo: note.pdfImport.replyTo } : {}),
+      }));
     const pdf = await manuscripts.annotatedPdf(project.id, key, notes);
     return reply.type('application/pdf').header('Content-Disposition', `attachment; filename="${pdfName(project.name, '-annotated')}"`).header('Cache-Control', 'no-store').send(Buffer.from(pdf.buffer, pdf.byteOffset, pdf.byteLength));
+  });
+  // Import standard ISO 32000 PDF annotations from an external or round-tripped PDF.
+  const MAX_IMPORT_PDF_BYTES = 50 * 1024 * 1024;
+  const normalizeComment = (text: string) => text.replace(/\r\n?/g, '\n').trim();
+  const sameRect = (a: [number, number, number, number], b: [number, number, number, number], tol = 0.005) =>
+    Math.abs(a[0] - b[0]) <= tol && Math.abs(a[1] - b[1]) <= tol && Math.abs(a[2] - b[2]) <= tol && Math.abs(a[3] - b[3]) <= tol;
+  const sameExternalFallback = (candidate: ExtractedAnnotation, existing: Annotation): boolean => {
+    if (existing.pdfImport?.id || existing.pdfImport?.replyTo) return false;
+    if (candidate.page !== existing.page) return false;
+    if ((candidate.kind ?? '') !== (existing.kind ?? '')) return false;
+    if ((candidate.group ?? '') !== (existing.group ?? '')) return false;
+    if ((candidate.author?.trim() ?? '') !== (existing.author?.name?.trim() ?? '')) return false;
+    if (Boolean(candidate.rects.length) !== Boolean(existing.rects?.length)) return false;
+    if (existing.pdfImport?.subtype && existing.pdfImport.subtype !== candidate.subtype) return false;
+    if (normalizeComment(candidate.comment) !== normalizeComment(existing.comment)) return false;
+    if (candidate.kind === 'point') {
+      const cxA = (candidate.rect[0] + candidate.rect[2]) / 2, cyA = (candidate.rect[1] + candidate.rect[3]) / 2;
+      const cxB = (existing.rect[0] + existing.rect[2]) / 2, cyB = (existing.rect[1] + existing.rect[3]) / 2;
+      return Math.abs(cxA - cxB) <= 0.015 && Math.abs(cyA - cyB) <= 0.015;
+    }
+    if (candidate.rects.length) {
+      const existRects = existing.rects!;
+      return candidate.rects.length === existRects.length && candidate.rects.every((rect, index) => sameRect(rect, existRects[index]));
+    }
+    return sameRect(candidate.rect, existing.rect);
+  };
+  const readBoundedStream = async (stream: NodeJS.ReadableStream, maxBytes: number): Promise<Buffer> => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let exceeded = false;
+    for await (const chunk of stream) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (exceeded) continue;
+      if (total > maxBytes) {
+        exceeded = true;
+        chunks.length = 0;
+        continue;
+      }
+      chunks.push(buf);
+    }
+    if (exceeded) throw Object.assign(new Error('This PDF file is too large to import.'), { statusCode: 413 });
+    return Buffer.concat(chunks, total);
+  };
+  app.register(async uploads => {
+    await uploads.register(multipart, { limits: { fileSize: MAX_IMPORT_PDF_BYTES, files: 1, parts: 4, fields: 2 } });
+    uploads.addContentTypeParser(['application/octet-stream', 'application/pdf'], (_request, payload, done) => done(null, payload));
+    uploads.setErrorHandler((error, _request, reply) => {
+      const err = error as Error & { code?: string; statusCode?: number; errorValues?: Record<string, string | number> };
+      if (err.code === 'FST_ERR_CTP_BODY_TOO_LARGE' || err.code === 'FST_REQ_FILE_TOO_LARGE') {
+        return reply.code(413).send({ error: 'This PDF file is too large to import.' });
+      }
+      return reply.code(err.statusCode || 400).send({ error: err.message, ...(err.errorValues && { errorValues: err.errorValues }) });
+    });
+    uploads.post<{ Params: { id: string }; Querystring: { key?: string } }>('/api/projects/:id/manuscript/annotations/import', project(), async (request): Promise<PdfAnnotationImportResult> => {
+      const current = store.project(request.params.id);
+      const queryKey = typeof request.query.key === 'string' && request.query.key.trim() ? request.query.key.trim() : '';
+      if (queryKey) {
+        if (MARKDOWN_FILE.test(manuscripts.pdf(current.id, queryKey))) throw Object.assign(new Error('This file is not a PDF.'), { statusCode: 400 });
+      }
+      let fieldKey = '';
+      let pdfBytes: Buffer | null = null;
+      if (request.isMultipart()) {
+        try {
+          for await (const part of request.parts()) {
+            if (part.type === 'field') {
+              if (part.fieldname === 'key' && typeof part.value === 'string') fieldKey = part.value.trim();
+              continue;
+            }
+            if (pdfBytes) {
+              part.file.resume();
+              continue;
+            }
+            const buf = await readBoundedStream(part.file, MAX_IMPORT_PDF_BYTES);
+            if (part.file.truncated) throw Object.assign(new Error('This PDF file is too large to import.'), { statusCode: 413 });
+            pdfBytes = buf;
+          }
+        } catch (error: any) {
+          if (error?.statusCode) throw error;
+          if (error?.code === 'FST_REQ_FILE_TOO_LARGE') throw Object.assign(new Error('This PDF file is too large to import.'), { statusCode: 413 });
+          throw Object.assign(new Error('Upload a PDF file to import annotations.'), { statusCode: 400 });
+        }
+      } else if (request.body && typeof (request.body as NodeJS.ReadableStream).pipe === 'function') {
+        pdfBytes = await readBoundedStream(request.body as NodeJS.ReadableStream, MAX_IMPORT_PDF_BYTES);
+      } else {
+        throw Object.assign(new Error('Upload a PDF file to import annotations.'), { statusCode: 400 });
+      }
+      const key = string(queryKey || fieldKey || manuscripts.currentKey(current.id) || '', 'Preview key', 64);
+      const manuscriptPdf = manuscripts.pdf(current.id, key);
+      if (MARKDOWN_FILE.test(manuscriptPdf)) throw Object.assign(new Error('This file is not a PDF.'), { statusCode: 400 });
+      if (!pdfBytes || pdfBytes.length < 5 || pdfBytes.subarray(0, 5).toString('latin1') !== '%PDF-') {
+        throw Object.assign(new Error('This file is not a PDF.'), { statusCode: 400 });
+      }
+      let extracted: ExtractedAnnotation[];
+      try {
+        extracted = await manuscripts.extractPdfAnnotations(pdfBytes);
+      } catch {
+        throw Object.assign(new Error('Could not read annotations from this PDF.'), { statusCode: 400 });
+      }
+      const pages = await manuscripts.pageCount(current.id, key);
+      const sameKind = (a?: Annotation['kind'], b?: Annotation['kind']) => (a ?? '') === (b ?? '');
+      const unnamedBucketKey = (
+        page: number,
+        kind: Annotation['kind'],
+        group: Annotation['group'],
+        author: string | undefined,
+        hasRects: boolean,
+        comment: string,
+      ) => `${page}\0${kind ?? ''}\0${group ?? ''}\0${author?.trim() ?? ''}\0${hasRects ? 1 : 0}\0${normalizeComment(comment)}`;
+      interface ActiveIndex {
+        byId: Map<string, Annotation>;
+        byImportId: Map<string, Annotation[]>;
+        byReplyTo: Map<string, Annotation>;
+        unnamedByKey: Map<string, Annotation[]>;
+      }
+      const addToIndex = (index: ActiveIndex, note: Annotation) => {
+        index.byId.set(note.id, note);
+        if (note.pdfImport?.replyTo) {
+          if (note.kind !== 'delete') index.byReplyTo.set(note.pdfImport.replyTo, note);
+          return;
+        }
+        if (note.pdfImport?.id) {
+          const bucketKey = `${note.page}:${note.pdfImport.id}`;
+          const list = index.byImportId.get(bucketKey);
+          if (list) list.push(note);
+          else index.byImportId.set(bucketKey, [note]);
+          return;
+        }
+        const bucketKey = unnamedBucketKey(
+          note.page,
+          note.kind,
+          note.group,
+          note.author?.name,
+          Boolean(note.rects?.length),
+          note.comment,
+        );
+        const list = index.unnamedByKey.get(bucketKey);
+        if (list) list.push(note);
+        else index.unnamedByKey.set(bucketKey, [note]);
+      };
+      const buildIndex = (list: Annotation[]): ActiveIndex => {
+        const index: ActiveIndex = {
+          byId: new Map(),
+          byImportId: new Map(),
+          byReplyTo: new Map(),
+          unnamedByKey: new Map(),
+        };
+        for (const note of list) addToIndex(index, note);
+        return index;
+      };
+      const loadActiveIndex = () => buildIndex(
+        store.annotations(current.id).filter(note => note.deletedAt === undefined && !note.taskId && !isTaskReviewNote(note) && note.key === key),
+      );
+      const updateIndexedNote = (index: ActiveIndex, saved: Annotation) => {
+        const prev = index.byId.get(saved.id);
+        index.byId.set(saved.id, saved);
+        if (saved.pdfImport?.replyTo) {
+          if (saved.kind !== 'delete') index.byReplyTo.set(saved.pdfImport.replyTo, saved);
+          return;
+        }
+        if (saved.pdfImport?.id) {
+          const list = index.byImportId.get(`${saved.page}:${saved.pdfImport.id}`);
+          if (list) {
+            const idx = list.findIndex(entry => entry.id === saved.id);
+            if (idx >= 0) list[idx] = saved;
+            else list.push(saved);
+          } else {
+            index.byImportId.set(`${saved.page}:${saved.pdfImport.id}`, [saved]);
+          }
+          return;
+        }
+        const bucketKey = unnamedBucketKey(
+          saved.page,
+          saved.kind,
+          saved.group,
+          saved.author?.name,
+          Boolean(saved.rects?.length),
+          saved.comment,
+        );
+        if (prev && !prev.pdfImport?.id && !prev.pdfImport?.replyTo) {
+          const prevKey = unnamedBucketKey(
+            prev.page,
+            prev.kind,
+            prev.group,
+            prev.author?.name,
+            Boolean(prev.rects?.length),
+            prev.comment,
+          );
+          if (prevKey !== bucketKey) {
+            const oldList = index.unnamedByKey.get(prevKey);
+            if (oldList) {
+              const oldIdx = oldList.findIndex(entry => entry.id === prev.id);
+              if (oldIdx >= 0) oldList.splice(oldIdx, 1);
+              if (!oldList.length) index.unnamedByKey.delete(prevKey);
+            }
+          }
+        }
+        const list = index.unnamedByKey.get(bucketKey);
+        if (list) {
+          const idx = list.findIndex(entry => entry.id === saved.id);
+          if (idx >= 0) list[idx] = saved;
+          else list.push(saved);
+        } else {
+          index.unnamedByKey.set(bucketKey, [saved]);
+        }
+      };
+      const findIdentityMatch = (index: ActiveIndex, item: ExtractedAnnotation): Annotation | undefined => {
+        if (item.sourceId) {
+          // Match by exact Papilot note ID (including orphaned strikeout reply notes
+          // exported as standalone highlights), while enforcing compatible kind.
+          const direct = index.byId.get(item.sourceId);
+          if (direct && sameKind(item.kind, direct.kind)) return direct;
+          const foreign = index.byImportId.get(`${item.page}:papilot:${item.sourceId}`);
+          return foreign?.find(existing => sameKind(item.kind, existing.kind));
+        }
+        if (item.externalId) {
+          const list = index.byImportId.get(`${item.page}:${item.externalId}`);
+          return list?.find(existing => !existing.pdfImport?.replyTo && sameKind(item.kind, existing.kind));
+        }
+        return undefined;
+      };
+      const findFallbackMatch = (index: ActiveIndex, item: ExtractedAnnotation): Annotation | undefined => {
+        if (item.sourceId || item.externalId) return undefined;
+        const bucketKey = unnamedBucketKey(
+          item.page,
+          item.kind,
+          item.group,
+          item.author,
+          Boolean(item.rects.length),
+          item.comment,
+        );
+        const candidates = index.unnamedByKey.get(bucketKey);
+        return candidates?.find(existing => sameExternalFallback(item, existing));
+      };
+      const recheckEditable = (noteId: string): Annotation | null => {
+        let live: Annotation;
+        try { live = store.annotation(current.id, noteId); } catch { return null; }
+        if (live.deletedAt !== undefined || live.taskId || isTaskReviewNote(live) || workspace.annotationSending(live.id, live) || live.key !== key) {
+          return null;
+        }
+        return live;
+      };
+      const recordCreated = (note: Annotation) => {
+        store.recordActivity({
+          key: `note:${note.id}`,
+          at: note.createdAt,
+          kind: 'annotation_created',
+          projectId: current.id,
+          data: { source: 'author', ...(note.group ? { group: note.group } : {}), ...(note.kind ? { markKind: note.kind } : {}), projectName: current.name },
+        });
+      };
+
+      const initialIndex = loadActiveIndex();
+      let currentIndex: ActiveIndex = {
+        byId: new Map(initialIndex.byId),
+        byImportId: new Map([...initialIndex.byImportId].map(([k, v]) => [k, [...v]])),
+        byReplyTo: new Map(initialIndex.byReplyTo),
+        unnamedByKey: new Map([...initialIndex.unnamedByKey].map(([k, v]) => [k, [...v]])),
+      };
+      const document = manuscripts.documentOf(current.id, key);
+      const imported: Annotation[] = [];
+      const updated: Annotation[] = [];
+      let skippedDuplicates = 0;
+      let skippedOutOfRange = 0;
+      let totalFound = 0;
+      for (const item of extracted) {
+        totalFound++;
+        if (item.strikeoutReplies) totalFound++;
+        if (item.page < 0 || item.page >= pages) {
+          skippedOutOfRange++;
+          if (item.strikeoutReplies) skippedOutOfRange++;
+          continue;
+        }
+        const initialIdentity = findIdentityMatch(initialIndex, item);
+        const initialFallback = initialIdentity ? undefined : findFallbackMatch(initialIndex, item);
+        const initialMatch = initialIdentity ?? initialFallback;
+        let parentNote: Annotation | null = null;
+        let resolvedFromInitial = false;
+        if (initialMatch) {
+          // Single targeted live-state check: if a note matched at import start
+          // (named or unnamed) was deleted or started sending concurrently while
+          // locating an earlier item, never resurrect or recreate it.
+          const live = recheckEditable(initialMatch.id);
+          if (!live) {
+            skippedDuplicates++;
+            if (item.strikeoutReplies) skippedDuplicates++;
+            continue;
+          }
+          if (initialIdentity) {
+            resolvedFromInitial = true;
+            parentNote = live;
+            const nextComment = normalizeComment(item.comment);
+            const prevComment = normalizeComment(live.comment);
+            if (nextComment === prevComment || (!nextComment && live.kind !== 'delete' && Boolean(prevComment))) {
+              skippedDuplicates++;
+            } else {
+              const saved = store.saveAnnotation(clearResolution({ ...live, comment: item.comment }));
+              updateIndexedNote(currentIndex, saved);
+              parentNote = saved;
+              updated.push(saved);
+            }
+          } else if (sameExternalFallback(item, live)) {
+            // Live note still matches all fallback attributes -> true duplicate.
+            resolvedFromInitial = true;
+            parentNote = live;
+            skippedDuplicates++;
+          }
+        }
+        if (!resolvedFromInitial) {
+          const identityMatch = findIdentityMatch(currentIndex, item);
+          const fallbackMatch = identityMatch ? undefined : findFallbackMatch(currentIndex, item);
+          if (identityMatch) {
+            const live = recheckEditable(identityMatch.id);
+            if (!live) {
+              skippedDuplicates++;
+              if (item.strikeoutReplies) skippedDuplicates++;
+              continue;
+            }
+            parentNote = live;
+            const nextComment = normalizeComment(item.comment);
+            const prevComment = normalizeComment(live.comment);
+            if (nextComment === prevComment || (!nextComment && live.kind !== 'delete' && Boolean(prevComment))) {
+              skippedDuplicates++;
+            } else {
+              const saved = store.saveAnnotation(clearResolution({ ...live, comment: item.comment }));
+              updateIndexedNote(currentIndex, saved);
+              parentNote = saved;
+              updated.push(saved);
+            }
+          } else if (fallbackMatch) {
+            const live = recheckEditable(fallbackMatch.id);
+            if (!live) {
+              skippedDuplicates++;
+              if (item.strikeoutReplies) skippedDuplicates++;
+              continue;
+            }
+            parentNote = live;
+            skippedDuplicates++;
+          } else {
+            let quote = '';
+            let source: Annotation['source'] = null;
+            try {
+              const located = await manuscripts.locate(current.id, key, item.page, item.rect, item.rects, '', undefined, { point: item.kind === 'point' });
+              quote = located.quote || '';
+              source = located.source ?? null;
+            } catch {
+              // Keep the imported annotation even if text/SyncTeX lookup fails on an edge-case page.
+            }
+            // Refresh live index after async locate() so concurrent creates/deletes are observed.
+            currentIndex = loadActiveIndex();
+            const lateIdentity = findIdentityMatch(currentIndex, item);
+            const lateFallback = lateIdentity ? undefined : findFallbackMatch(currentIndex, item);
+            if (lateIdentity) {
+              const live = recheckEditable(lateIdentity.id);
+              if (!live) {
+                skippedDuplicates++;
+                if (item.strikeoutReplies) skippedDuplicates++;
+                continue;
+              }
+              parentNote = live;
+              const nextComment = normalizeComment(item.comment);
+              const prevComment = normalizeComment(live.comment);
+              if (nextComment === prevComment || (!nextComment && live.kind !== 'delete' && Boolean(prevComment))) {
+                skippedDuplicates++;
+              } else {
+                const saved = store.saveAnnotation({ ...live, comment: item.comment });
+                updateIndexedNote(currentIndex, saved);
+                parentNote = saved;
+                updated.push(saved);
+              }
+            } else if (lateFallback) {
+              const live = recheckEditable(lateFallback.id);
+              if (!live) {
+                skippedDuplicates++;
+                if (item.strikeoutReplies) skippedDuplicates++;
+                continue;
+              }
+              parentNote = live;
+              skippedDuplicates++;
+            } else {
+              const pdfImportId = item.externalId || (item.sourceId ? `papilot:${item.sourceId}` : undefined);
+              const note = store.saveAnnotation({
+                id: randomUUID(),
+                projectId: current.id,
+                ...(document ? { document } : {}),
+                key,
+                page: item.page,
+                rect: item.rect,
+                ...(item.rects.length ? { rects: item.rects } : {}),
+                ...(item.group ? { group: item.group } : {}),
+                ...(item.kind ? { kind: item.kind } : {}),
+                ...(item.stamp ? { stamp: item.stamp } : {}),
+                ...(item.author ? { author: { id: 'pdf-import', name: item.author } } : {}),
+                pdfImport: { ...(pdfImportId ? { id: pdfImportId } : {}), subtype: item.subtype },
+                comment: item.comment,
+                quote,
+                source,
+                createdAt: Date.now(),
+              });
+              recordCreated(note);
+              addToIndex(currentIndex, note);
+              parentNote = note;
+              imported.push(note);
+            }
+          }
+        }
+
+        // Handle any /IRT discussion replies attached to a /StrikeOut as a separate
+        // non-delete comment note linked structurally via `pdfImport.replyTo`.
+        if (item.strikeoutReplies && parentNote) {
+          const replyText = item.strikeoutReplies;
+          const initialReply = initialIndex.byReplyTo.get(parentNote.id);
+          const existingReply = initialReply ?? currentIndex.byReplyTo.get(parentNote.id);
+          if (existingReply) {
+            const liveReply = recheckEditable(existingReply.id);
+            if (!liveReply) {
+              skippedDuplicates++;
+            } else if (normalizeComment(replyText) === normalizeComment(liveReply.comment)) {
+              skippedDuplicates++;
+            } else {
+              const savedReply = store.saveAnnotation({ ...liveReply, comment: replyText });
+              updateIndexedNote(currentIndex, savedReply);
+              updated.push(savedReply);
+            }
+          } else {
+            const replyNote = store.saveAnnotation({
+              id: randomUUID(),
+              projectId: current.id,
+              ...(document ? { document } : {}),
+              key,
+              page: item.page,
+              rect: item.rect,
+              ...(item.rects.length ? { rects: item.rects } : {}),
+              ...(item.group ? { group: item.group } : {}),
+              pdfImport: { subtype: 'StrikeOutReply', replyTo: parentNote.id },
+              comment: replyText,
+              quote: parentNote.quote,
+              source: parentNote.source,
+              createdAt: Date.now(),
+            });
+            recordCreated(replyNote);
+            addToIndex(currentIndex, replyNote);
+            imported.push(replyNote);
+          }
+        }
+      }
+      return { imported, updated, skippedDuplicates, skippedOutOfRange, totalFound };
+    });
   });
   app.post<{ Params: { id: string } }>('/api/requests/:id', { config: { resource: { request: 'id' } } }, request => { workspace.answer(request.params.id, request.body as any); return { ok: true }; });
 
@@ -2045,6 +3057,31 @@ export async function buildApp(options: AppOptions) {
       : pass === null ? await fullPaperPdf(connectReview, project.path, name, round, 'after') : await paperPassPdf(connectReview, project.path, name, round, pass);
     return reply.type('application/pdf').sendFile(path.basename(pdf), path.dirname(pdf), { cacheControl: false });
   });
+  app.get<{ Params: { projectId: string; name: string; round: string; page: string }; Querystring: { pass?: string; build?: string; version?: string } }>('/review/:projectId/pdf/:name/:round/page/:page', { config: { resource: { project: 'projectId' } } }, async (request, reply) => {
+    const project = store.project(request.params.projectId), name = request.params.name, round = Number(request.params.round);
+    const pageMatch = /^(\d+)\.svg$/.exec(request.params.page);
+    const page = pageMatch ? Number(pageMatch[1]) : -1;
+    const pass = request.query.pass === undefined ? null : Number(request.query.pass), before = request.query.version === 'before';
+    if (!/^[a-z0-9-]+$/.test(name) || !Number.isSafeInteger(round) || round < 1 || !Number.isSafeInteger(page) || page < 0
+      || (pass !== null && (!Number.isSafeInteger(pass) || pass < 1 || request.query.build !== undefined))
+      || (request.query.version !== undefined && (!before || pass !== null || request.query.build !== undefined))) return reply.code(404).send({ error: 'Review resource not found.' });
+    const pdf = before ? await fullPaperPdf(connectReview, project.path, name, round, 'before')
+      : request.query.build !== undefined ? await paperBuildPdf(connectReview, project.path, name, round, request.query.build)
+      : pass === null ? await fullPaperPdf(connectReview, project.path, name, round, 'after') : await paperPassPdf(connectReview, project.path, name, round, pass);
+    const svg = await manuscripts.pageSvg(pdf, page);
+    if (!svg) return reply.code(404).send({ error: 'Review resource not found.' });
+    reply.header('X-Content-Type-Options', 'nosniff').header('Content-Security-Policy', "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox");
+    if (request.query.build === undefined && pass === null) {
+      const stat = await fs.promises.stat(pdf).catch(() => null);
+      if (stat) {
+        const etag = `"${stat.size.toString(16)}-${Math.trunc(stat.mtimeMs).toString(16)}-${page}"`;
+        reply.header('ETag', etag).header('Cache-Control', 'private, no-cache');
+        const inm = request.headers['if-none-match'];
+        if (typeof inm === 'string' && inm.split(',').some(tag => { const clean = tag.trim().replace(/^W\//i, ''); return clean === '*' || clean === etag; })) return reply.code(304).send();
+      } else reply.header('Cache-Control', 'no-store');
+    } else reply.header('Cache-Control', request.query.build !== undefined ? 'private, max-age=31536000, immutable' : 'no-store');
+    return reply.type('image/svg+xml; charset=utf-8').send(svg);
+  });
   app.get<{ Params: { projectId: string; name: string; round: string }; Querystring: { after?: string } }>('/review/:projectId/pdf/:name/:round/passes', { config: { resource: { project: 'projectId' } } }, async (request, reply) => {
     const project = store.project(request.params.projectId), name = request.params.name, round = Number(request.params.round), after = Number(request.query.after ?? 0);
     if (!/^[a-z0-9-]+$/.test(name) || !Number.isSafeInteger(round) || round < 1 || !Number.isSafeInteger(after) || after < 0) return reply.code(404).send({ error: 'Review resource not found.' });
@@ -2056,7 +3093,14 @@ export async function buildApp(options: AppOptions) {
       const project = store.project(request.params.projectId);
       const route = '/' + request.params['*'];
       if (route.includes('..') || !allowedReviewRoute(route, request.method)) return reply.code(404).send({ error: 'Review resource not found.' });
-      const client = await connectReview(project.path);
+      // Reserve the navigation's speculation generation before awaiting upstream
+      // so a slower earlier round response cannot cancel a newer round's build
+      // of the same task.
+      const roundRoute = request.method === 'GET' ? /^\/api\/tasks\/([a-z0-9-]+)\/rounds\/(\d+)$/.exec(route) : null;
+      const roundGenerations = roundRoute ? reserveRoundSpeculation(project.path, ['before'], app, roundRoute[1]) : undefined;
+      let navSpeculation: Promise<unknown> | undefined;
+      try {
+        const client = await connectReview(project.path);
       if (request.method === 'POST') {
         if (!equals(String(request.headers['x-review-token'] || ''), client.token)) return reply.code(403).send({ error: 'This review page has expired. Refresh it and try again.' });
       }
@@ -2127,9 +3171,19 @@ export async function buildApp(options: AppOptions) {
           }
           // A round's new version as one complete PDF, which Papilot compiles,
           // lets the review show the changes in the whole paper.
-          const round = request.method === 'GET' && response.ok ? /^\/api\/tasks\/([a-z0-9-]+)\/rounds\/(\d+)$/.exec(route) : null;
-          if (round && !(value as { rendering?: string }).rendering && !(value as { sourceOnly?: boolean }).sourceOnly && !(value as { markdown?: unknown }).markdown)
-            Object.assign(value as object, { pdf: `${prefix}/pdf/${round[1]}/${round[2]}`, pdfBefore: `${prefix}/pdf/${round[1]}/${round[2]}?version=before`, passes: `${prefix}/pdf/${round[1]}/${round[2]}/passes` });
+          if (roundRoute && response.ok) rememberRoundInfo(project.path, roundRoute[1], Number(roundRoute[2]), value, app, roundGenerations);
+          if (roundRoute && response.ok && !(value as { rendering?: string }).rendering && !(value as { sourceOnly?: boolean }).sourceOnly && !(value as { markdown?: unknown }).markdown) {
+            Object.assign(value as object, {
+              pdf: `${prefix}/pdf/${roundRoute[1]}/${roundRoute[2]}`,
+              pdfBefore: `${prefix}/pdf/${roundRoute[1]}/${roundRoute[2]}?version=before`,
+              pdfSvg: `${prefix}/pdf/${roundRoute[1]}/${roundRoute[2]}/page/{page}.svg`,
+              pdfBeforeSvg: `${prefix}/pdf/${roundRoute[1]}/${roundRoute[2]}/page/{page}.svg?version=before`,
+              passes: `${prefix}/pdf/${roundRoute[1]}/${roundRoute[2]}/passes`,
+            });
+            // Pre-compile the round's old version at navigation priority so
+            // switching to side-by-side jumps ahead of background builds.
+            navSpeculation = speculateRoundPapers(project.path, value, ['before'], app, roundGenerations, { task: roundRoute[1], priority: 'navigation' });
+          }
           return rewriteReviewJson(value, prefix);
         }
         if (reviewTask && writesFiles) throw new Error('The review engine returned an unexpected response. Select Check status before continuing.');
@@ -2163,7 +3217,20 @@ export async function buildApp(options: AppOptions) {
           data: { action: 'comment', count, source: 'task', projectName: project.name },
         });
       }
-      return annotateReviewState(result, store.tasks().filter(task => task.projectId === project.id));
+        return annotateReviewState(result, store.tasks().filter(task => task.projectId === project.id));
+      } finally {
+        if (roundRoute && roundGenerations) {
+          releaseRoundSpeculation(project.path, roundGenerations, app, roundRoute[1]);
+          const wake = () => {
+            if (!appClosed && warmProjects.has(project.id)) {
+              warmAgain = true;
+              void drainWarmup();
+            }
+          };
+          if (navSpeculation) void navSpeculation.finally(wake);
+          else wake();
+        }
+      }
     },
   });
 

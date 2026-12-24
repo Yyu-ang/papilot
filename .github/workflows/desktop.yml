@@ -8,9 +8,13 @@ on:
   workflow_dispatch:
     inputs:
       quick:
-        description: Check only the unpacked app on Apple silicon, Linux and Windows
+        description: Check only the unpacked app on macOS, Linux and Windows
         type: boolean
         default: false
+      mac_arm64:
+        description: Include Apple silicon (macos-26); when false, quick checks use mac-x64 instead
+        type: boolean
+        default: true
   workflow_call:
     outputs:
       verified:
@@ -18,9 +22,13 @@ on:
         value: ${{ jobs.verified.outputs.result }}
     inputs:
       quick:
-        description: Check only the unpacked app on Apple silicon, Linux and Windows
+        description: Check only the unpacked app on macOS, Linux and Windows
         type: boolean
         default: false
+      mac_arm64:
+        description: Include Apple silicon (macos-26); when false, quick checks use mac-x64 instead
+        type: boolean
+        default: true
       dev:
         description: Report VERSION-dev.COMMIT, for the Dev channel
         type: boolean
@@ -32,7 +40,7 @@ permissions:
 jobs:
   build:
     name: ${{ matrix.target }}
-    runs-on: ${{ fromJSON('{"mac-arm64":"macos-15","mac-x64":"macos-15-intel","linux-x64":"ubuntu-22.04","win-x64":"windows-2022","win-arm64":"windows-11-arm"}')[matrix.target] }}
+    runs-on: ${{ fromJSON('{"mac-arm64":"macos-26","mac-x64":"macos-15-intel","linux-x64":"ubuntu-22.04","win-x64":"windows-2022","win-arm64":"windows-11-arm"}')[matrix.target] }}
     timeout-minutes: 45
     env:
       # Dev builds: their server and update layer report the commit.
@@ -41,8 +49,11 @@ jobs:
       fail-fast: false
       matrix:
         # Intel Macs and Windows ARM64 run the same code on secondary runners,
-        # so quick checks leave them to full builds.
-        target: ${{ fromJSON(inputs.quick && '["mac-arm64","linux-x64","win-x64"]' || '["mac-arm64","mac-x64","linux-x64","win-x64","win-arm64"]') }}
+        # so quick checks normally leave them to full builds. When mac_arm64 is
+        # false (PR and main CI, avoiding GitHub's macOS arm64 runner queue
+        # cancellations), mac-x64 still covers macOS while Desktop Dev, Release
+        # and manual runs verify mac-arm64 on macos-26.
+        target: ${{ fromJSON(inputs.quick && (inputs.mac_arm64 && '["mac-arm64","linux-x64","win-x64"]' || '["mac-x64","linux-x64","win-x64"]') || (inputs.mac_arm64 && '["mac-arm64","mac-x64","linux-x64","win-x64","win-arm64"]' || '["mac-x64","linux-x64","win-x64","win-arm64"]')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

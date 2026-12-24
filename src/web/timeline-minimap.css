@@ -1,0 +1,232 @@
+/* T3-inspired conversation timeline minimap rail: quiet resting ticks on the left
+   edge of .conversation-history, fisheye hover expansion, and a flat elevated preview card. */
+
+.timeline-minimap {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.timeline-minimap-rail {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  width: 28px;
+  transform: translateY(-50%);
+  pointer-events: auto;
+}
+
+.timeline-minimap-rail[data-passthrough="true"] {
+  pointer-events: none;
+}
+
+.timeline-minimap-track {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  cursor: pointer;
+}
+
+/* Generous vertical hit cushion at top and bottom endpoints without shifting ticks. */
+.timeline-minimap-track::before {
+  content: "";
+  position: absolute;
+  inset: -6px -4px;
+}
+
+.timeline-minimap-track:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Compositor-only strip animation (transform + opacity) so scrolling never triggers layout. */
+.timeline-minimap-strip {
+  position: absolute;
+  left: 0;
+  width: 24px;
+  height: 2px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--text-3) 26%, transparent);
+  transform-origin: left center;
+  transform: translateY(-50%) scaleX(0.333);
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease;
+  pointer-events: none;
+}
+
+.timeline-minimap-strip::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--text) 62%, transparent);
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+:root[data-theme="dark"] .timeline-minimap-strip {
+  background: color-mix(in srgb, var(--text-3) 34%, transparent);
+}
+
+:root[data-theme="dark"] .timeline-minimap-strip::after {
+  background: color-mix(in srgb, var(--text) 72%, transparent);
+}
+
+.timeline-minimap-strip[data-in-view="true"]::after {
+  opacity: 1;
+}
+
+.timeline-minimap-strip[data-distance="2"] {
+  transform: translateY(-50%) scaleX(0.417);
+}
+
+.timeline-minimap-strip[data-distance="1"] {
+  transform: translateY(-50%) scaleX(0.667);
+}
+
+.timeline-minimap-strip[data-distance="0"] {
+  background: color-mix(in srgb, var(--text-3) 60%, transparent);
+  transform: translateY(-50%) scaleX(1);
+}
+
+/* Previous / Next message micro controls stay completely hidden at rest (even when disabled)
+   and reveal smoothly on rail hover or keyboard focus. */
+.timeline-minimap-rail .timeline-minimap-nav,
+.timeline-minimap-rail .timeline-minimap-nav:disabled {
+  position: absolute;
+  left: 4px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 24px;
+  min-block-size: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--text-2);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 150ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.timeline-minimap-rail .timeline-minimap-nav:disabled {
+  cursor: default;
+}
+
+.timeline-minimap-rail[data-passthrough="true"] .timeline-minimap-nav,
+.timeline-minimap-rail[data-passthrough="true"] .timeline-minimap-nav:disabled {
+  pointer-events: none;
+}
+
+.timeline-minimap-nav[data-direction="previous"] {
+  bottom: calc(100% + 8px);
+}
+
+.timeline-minimap-nav[data-direction="next"] {
+  top: calc(100% + 8px);
+}
+
+.timeline-minimap-rail:is(:hover, :focus-within) .timeline-minimap-nav {
+  opacity: 1;
+}
+
+.timeline-minimap-rail:is(:hover, :focus-within) .timeline-minimap-nav:disabled {
+  opacity: 0.3;
+}
+
+.timeline-minimap-rail .timeline-minimap-nav:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.timeline-minimap-rail .timeline-minimap-nav:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  opacity: 1;
+}
+
+/* Hover / keyboard preview card: flat elevated Papilot surface, never intercepts clicks. */
+.timeline-minimap-preview {
+  position: absolute;
+  left: 42px;
+  width: min(300px, calc(100% - 56px));
+  transform: translateY(-50%);
+  padding: 10px 12px;
+  border: 1px solid var(--menu-line);
+  border-radius: var(--r-lg);
+  background: var(--menu-bg);
+  color: var(--menu-text);
+  box-shadow: var(--menu-shadow);
+  text-align: left;
+  pointer-events: none;
+}
+
+.timeline-minimap-preview-user {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--menu-text);
+}
+
+.timeline-minimap-preview-assistant {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--menu-text-2);
+}
+
+/* Desktop fine-pointer gutter so the minimap sits cleanly beside messages even in split pane. */
+@media (min-width: 681px) and (pointer: fine) {
+  .conversation-history.has-minimap .messages {
+    padding-left: 40px;
+  }
+}
+
+/* Hide on narrow mobile or coarse touch viewports to keep full reading width. */
+@media (max-width: 680px), (pointer: coarse) {
+  .timeline-minimap {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .timeline-minimap-strip,
+  .timeline-minimap-strip::after,
+  .timeline-minimap-nav {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .timeline-minimap-strip {
+    background: GrayText;
+  }
+
+  .timeline-minimap-strip::after {
+    background: CanvasText;
+  }
+
+  .timeline-minimap-strip[data-distance="0"] {
+    background: Highlight;
+  }
+
+  .timeline-minimap-preview {
+    border-color: CanvasText;
+  }
+}

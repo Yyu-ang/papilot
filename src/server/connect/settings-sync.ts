@@ -11,8 +11,11 @@ import { parseSkill, SKILL_NAME } from '../skills.ts';
 
 export const SYNCED_CLIENT_PREFERENCE_KEYS = [
   'papilot:language',
+  'papilot:send-key',
+  'papilot:follow-up-behavior',
   'papilot:theme',
   'papilot:appearance',
+  'papilot:custom-themes',
   'papilot:editor-font-size',
   'papilot:notifications',
   'papilot:review:references',
@@ -38,6 +41,7 @@ export const SYNCED_SERVER_PREFERENCE_KEYS = [
   'quick-model',
   'agents-off',
   'hidden-models',
+  'favorite-models',
   'collaboration',
   'collaboration-settings',
   CHATGPT_PRO_ENABLED,

@@ -88,6 +88,7 @@ test('review proxy only exposes review routes and keeps assets on the remote ori
   assert.ok(allowedReviewRoute('/api/tasks/p-test/source/options/preview', 'POST'));
   assert.equal(allowedReviewRoute('/api/tasks/p-test/source/options', 'POST'), false);
   const mixedKey = 'a'.repeat(64);
+  assert.ok(allowedReviewRoute(`/mixed-files/p-test/1/${mixedKey}/strip.png`, 'GET'));
   assert.ok(allowedReviewRoute(`/mixed-files/p-test/1/${mixedKey}/strip.svg`, 'GET'));
   assert.equal(allowedReviewRoute(`/mixed-files/p-test/1/${mixedKey}/strip.svg`, 'POST'), false);
   assert.equal(allowedReviewRoute('/mixed-files/p-test/1/abc123def456/strip.svg', 'GET'), false);

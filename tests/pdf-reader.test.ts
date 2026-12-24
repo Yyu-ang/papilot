@@ -1,3 +1,4 @@
+import { PDFDocument } from 'pdf-lib';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -7,21 +8,18 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { performance } from 'node:perf_hooks';
 import { PdfReader } from '../src/server/pdf-reader.ts';
 import { AnnotationPages, placeAnnotation } from '../src/server/annotation-placement.ts';
-import { PdfDocument, mupdf } from '../engine/src/render/pdf.ts';
+import { PdfDocument } from '../engine/src/render/pdf.ts';
 import type { Annotation } from '../src/shared.ts';
 
 type Rect = Annotation['rect'];
 const paper = path.resolve('examples/papilot-paper/preview/main.pdf');
 
 // The paper with a blank page in front, so that every page moves one on.
-function shifted(folder: string) {
+async function shifted(folder: string) {
   const file = path.join(folder, 'shifted.pdf');
-  const source = mupdf.Document.openDocument(fs.readFileSync(paper), 'application/pdf') as mupdf.PDFDocument;
-  try {
-    source.insertPage(0, source.addPage([0, 0, 612, 792], 0, {}, ''));
-    const buffer = source.saveToBuffer('');
-    try { fs.writeFileSync(file, buffer.asUint8Array()); } finally { buffer.destroy(); }
-  } finally { source.destroy(); }
+  const source = await PDFDocument.load(fs.readFileSync(paper));
+  source.insertPage(0, [612, 792]);
+  fs.writeFileSync(file, await source.save());
   return file;
 }
 // A line of the paper's text that a note marks, in page fractions.
@@ -45,7 +43,7 @@ async function inProcess(note: Annotation, previous: string, current: string) {
 test('notes are placed on a newer PDF in the worker, as on the event loop, which stays free', { timeout: 120000 }, async () => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-pdf-reader-')), reader = new PdfReader();
   try {
-    const moved = shifted(folder), { rect, text } = markedLine(3);
+    const moved = await shifted(folder), { rect, text } = markedLine(3);
     const note = (extra: Partial<Annotation>): Annotation => ({ id: 'note', projectId: 'paper', key: 'old', page: 3, rect, quote: text, comment: 'Keep this.', source: null, createdAt: 1, ...extra });
     // A marked region finds its whole page; a text selection finds its words.
     const notes = [note({}), note({ rects: [rect] })];
@@ -102,7 +100,7 @@ test('a click and its passage are read from one build in the worker, and a PDF r
     assert.equal(await reader.placePassage({ pdf, input: path.join(folder, 'unprinted.tex'), lines: [1], near: 5, root: folder, cwd: folder }), null);
 
     // A build that writes its PDF to the same path is read again.
-    fs.copyFileSync(shifted(folder), pdf);
+    fs.copyFileSync(await shifted(folder), pdf);
     const document = new PdfDocument(pdf);
     let moved: string;
     try {
@@ -126,4 +124,18 @@ test('a stopped reader refuses work, and an idle worker ends without keeping the
   assert.ok(await reader.locate({ pdf: paper, page: 0, rect, rects: [], selected: '' }));
   await reader.stop();
   await assert.rejects(reader.locate({ pdf: paper, page: 0, rect, rects: [], selected: '' }), /shutting down/);
+});
+
+test('svgPage renders crisp vector SVG off the event loop and returns null out of range', { timeout: 120000 }, async () => {
+  const reader = new PdfReader();
+  try {
+    const svg = await reader.svgPage(paper, 0);
+    assert.ok(svg && svg.startsWith('<svg') && svg.includes('viewBox='), 'returns valid vector SVG');
+    // Cached repeat call returns the exact same SVG string.
+    assert.equal(await reader.svgPage(paper, 0), svg);
+    assert.equal(await reader.svgPage(paper, 999), null);
+    assert.equal(await reader.svgPage(path.resolve('tests/fixtures/does-not-exist.pdf'), 0), null);
+  } finally {
+    await reader.stop();
+  }
 });

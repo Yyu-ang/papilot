@@ -4,7 +4,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { argument, buildOutline } from "../core/outline.ts";
 import {
-  bodyFiles,
   sourceInputKey,
   sourceInputs,
   structuralSource,
@@ -100,13 +99,48 @@ function frameEnvironments(
   }
   return { names, parents };
 }
+// Prefer TeX's own class trace (<job>.papilot) when present so wrapper entry
+// files and custom classes that \LoadClass{beamer} are recognized directly;
+// fall back to walking inputs from the entry file when no trace exists.
+export function isSlidesBuild(
+  pdf: string,
+  read: (name: string) => string | null,
+  main: string,
+): boolean {
+  if (formatOf(main) !== "latex") return false;
+  try {
+    const trace = fs.readFileSync(pdf.replace(/\.pdf$/i, "") + ".papilot", "latin1");
+    if (/^C\|/m.test(trace)) return /^C\|beamer\.cls\r?$/m.test(trace);
+  } catch {
+    // No compiler trace (e.g. older LaTeX or non-LaTeX build); inspect sources.
+  }
+  const seen = new Set<string>();
+  const walk = (file: string, importDirs: readonly string[] = []): boolean => {
+    const key = sourceInputKey(file, importDirs);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    const text = read(file);
+    if (text == null) return false;
+    const source = structuralSource(text);
+    const opening = /\\begin\s*\{document\}/.exec(source);
+    const preamble = opening ? source.slice(0, opening.index) : source;
+    if (/\\documentclass\s*(?:\[[^\]]*\]\s*)?\{beamer\}/.test(preamble)) return true;
+    for (const input of sourceInputs(preamble, main, read, importDirs))
+      if (walk(input.file, input.importDirs)) return true;
+    return false;
+  };
+  return walk(main);
+}
 export class Build {
   document: PdfDocument;
   locator: Locator;
   margins: Margins;
   figures: FigureLocator;
   outline: Heading[];
-  bodyFiles: string[];
+  /** Reachable prose files for non-LaTeX builds (Typst/Markdown), which rely
+   *  on heuristic text-map alignment rather than compiler SyncTeX. Null for
+   *  LaTeX so SyncTeX itself is the sole authority. */
+  markupFiles: string[] | null;
   slides: boolean;
   frameEnvironments: Set<string>;
   inputParents: Map<string, { file: string; line: number }[]>;
@@ -120,10 +154,8 @@ export class Build {
     this.locator = new Locator(this);
     const outline = buildOutline((n) => this.read(n), main, sourceDir);
     this.outline = outline.nodes;
-    this.bodyFiles = markupBodyFiles((name) => this.read(name), main, sourceDir) ?? bodyFiles((name) => this.read(name), main);
-    this.slides = /\\documentclass\s*(?:\[[^\]]*\]\s*)?\{beamer\}/.test(
-      structuralSource(this.read(main) ?? ""),
-    );
+    this.markupFiles = markupBodyFiles((name) => this.read(name), main, sourceDir);
+    this.slides = isSlidesBuild(info.pdf, (name) => this.read(name), main);
     const frames = this.slides
       ? frameEnvironments((name) => this.read(name), main)
       : null;

@@ -20,14 +20,13 @@ export function AboutSettings({ onLicenses }: { onLicenses: () => void }) {
       <PapilotMark size={52}/>
       <div><div className="settings-product-name">Papilot <span className="settings-version" title={info.version}>v{versionLabel(info.version)}</span></div><p>{t('A workspace for your documents.')}</p></div>
     </div>
-    <p className="settings-intro">{t('Read, annotate, and revise your documents with AI, all in one place.')}</p>
     </section>
     <section className="settings-card settings-resources">
       <SettingsLink href={info.repository} icon="github" title={t('GitHub repository')} detail={new URL(info.repository).pathname.slice(1)}/>
-      <SettingsLink href={info.issues} icon="chat" title={t('Feedback & issues')} detail={t('Report a bug or suggest an improvement.')}/>
-      <SettingsLink href={`${info.repository}/blob/main/docs/guide.md`} icon="paper" title={t('User guide')} detail={t('Get started and make Papilot your own.')}/>
-      <SettingsLink href={`${info.repository}/blob/main/CHANGELOG.md`} icon="restore" title={t('Changelog')} detail={t('See what changed in each release.')}/>
-      <SettingsLink href={`${info.repository}/blob/main/.github/CONTRIBUTING.md`} icon="people" title={t('Contribute')} detail={t('Help improve Papilot with code, docs, and ideas.')}/>
+      <SettingsLink href={info.issues} icon="chat" title={t('Feedback & issues')}/>
+      <SettingsLink href={`${info.repository}/blob/main/docs/guide.md`} icon="paper" title={t('User guide')}/>
+      <SettingsLink href={`${info.repository}/blob/main/CHANGELOG.md`} icon="restore" title={t('Changelog')}/>
+      <SettingsLink href={`${info.repository}/blob/main/.github/CONTRIBUTING.md`} icon="people" title={t('Contribute')}/>
     </section>
     <section>
     <h3 className="settings-section-title">{t('Licenses & acknowledgments')}</h3>

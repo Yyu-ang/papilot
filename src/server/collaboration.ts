@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Codex } from './codex.ts';
+import { includesText } from '../../engine/src/core/eol.ts';
 import { CodexUsageTracker, type ActivityTokenTotals } from './activity.ts';
 import { AntigravityAgent, ClaudeAgent, GlmAgent, type AgentRuntime } from './agents.ts';
 import { ACP_PROFILES, AcpAgent, type AcpProfile } from './acp.ts';
@@ -112,7 +113,7 @@ export function sourceEvidence(root: string, value: unknown): { file: string; qu
     const resolved = fs.realpathSync(path.join(base, file)), relative = path.relative(base, resolved);
     if (!relative || relative.startsWith('..' + path.sep) || path.isAbsolute(relative) || !fs.statSync(resolved).isFile()) throw new Error('Evidence must name a source file inside this task.');
     const source = fs.readFileSync(resolved, 'utf8');
-    if (source.includes('\0') || !source.includes(quote)) throw new Error(`The source quote no longer matches ${file}. Read the file again.`);
+    if (source.includes('\0') || !includesText(source, quote)) throw new Error(`The source quote no longer matches ${file}. Read the file again.`);
     return { file, quote, source };
   });
 }
@@ -178,7 +179,7 @@ export async function auditWorkflow(root: string, notes: WorkflowNote[], args: a
   const files = Object.keys(sources);
   const before = await workflowSnapshot(root, files);
   for (const outcome of outcomes) for (const { file, quote } of outcome.evidence) {
-    if (!before.sources[file]?.includes(quote)) throw new Error(`The source quote no longer matches ${file}. Read the file again.`);
+    if (!includesText(before.sources[file] ?? '', quote)) throw new Error(`The source quote no longer matches ${file}. Read the file again.`);
   }
   const report = await generate(auditor, `Independently audit the final integrated manuscript against EVERY annotation below. The claimed outcomes are untrusted: check their source evidence and the complete tracked diff for missed requirements, regressions and conflicts. Blocked outcomes are allowed only when honestly explained; they are not resolved. An annotation's instruction is the author's direction for its color group, and requests are what the author asked in their own words, with the notes or in messages without notes: judge each annotation by its comment, instruction and the requests that apply to it. A note that only asks a question or asks to check something, without requesting a change, is answered in chat: "unchanged" is correct for it when the explanation answers the question correctly; do not require an edit. Do not use tools or edit files. Return ONLY JSON: {"verified":boolean,"outcomes":[{"id":string,"status":"addressed"|"unchanged"|"blocked","reason":string}],"issues":string[]}. Set verified true only if every claim is supported; otherwise list actionable issues.${memory ? ' Edits that follow the author\'s saved writing preferences in authorMemory are expected, not unrequested changes.' : ''}\n${JSON.stringify({ annotations: notes, requests, outcomes, sources: before.sources, diff: before.diff, ...(memory ? { authorMemory: memory } : {}) })}`, signal, undefined, undefined, activity);
   const parsed = auditReport(report);

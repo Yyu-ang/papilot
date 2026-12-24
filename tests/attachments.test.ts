@@ -151,3 +151,81 @@ test('readInlineImage skips oversized images gracefully and rejects non-images',
     await assert.rejects(() => readInlineImage(text), /image format/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('browserResources validate images, avoid duplicate generic chips, and deliver multimodal localImage input', async () => {
+  const f = await fixture();
+  try {
+    const figPng = await f.workspace.attachments.upload('paper', 'fig-3.png', PNG);
+    const otherPng = await f.workspace.attachments.upload('other', 'foreign.png', PNG);
+    const notImage = await f.workspace.attachments.upload('paper', 'notes.txt', Buffer.from('plain text'));
+
+    // Reject non-image, cross-project image, and overlap with plain attachments.
+    await assert.rejects(
+      () => f.workspace.enqueue(f.task.id, 'Use figure', 'br-bad-mime', false, {
+        browserResources: [{
+          id: 'br-bad-mime-1', kind: 'figure', title: 'Fig', url: 'https://arxiv.org/abs/2401.12345', host: 'arxiv.org', imageAttachmentId: notImage.id, capturedAt: 1,
+        }],
+      }),
+      /valid image files/,
+    );
+    await assert.rejects(
+      () => f.workspace.enqueue(f.task.id, 'Use figure', 'br-bad-proj', false, {
+        browserResources: [{
+          id: 'br-bad-proj-1', kind: 'figure', title: 'Fig', url: 'https://arxiv.org/abs/2401.12345', host: 'arxiv.org', imageAttachmentId: otherPng.id, capturedAt: 1,
+        }],
+      }),
+      /Attachment not found/,
+    );
+    await assert.rejects(
+      () => f.workspace.enqueue(f.task.id, 'Use figure', 'br-dup-att', false, {
+        attachments: [figPng.id],
+        browserResources: [{
+          id: 'br-dup-att-1', kind: 'figure', title: 'Fig', url: 'https://arxiv.org/abs/2401.12345', host: 'arxiv.org', imageAttachmentId: figPng.id, capturedAt: 1,
+        }],
+      }),
+      /duplicate plain file attachments/,
+    );
+
+    // Valid submission via HTTP route (even with empty text) claims image, hydrates meta.browserResources,
+    // keeps meta.attachments clean, and forwards the captured PNG as a native localImage!
+    f.agent.ready = true;
+    f.workspace.runtime.authenticated = true;
+    const response = await f.app.inject({
+      method: 'POST',
+      url: `/api/tasks/${f.task.id}/messages`,
+      headers: { ...headers, 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        text: '',
+        requestKey: 'br-ok-1',
+        browserResources: [{
+          id: 'br-fig-ok-1',
+          kind: 'figure',
+          title: 'Figure 3: Sparse routing diagram',
+          url: 'https://arxiv.org/html/2401.12345',
+          host: 'arxiv.org',
+          tabId: 'tab-1',
+          imageAttachmentId: figPng.id,
+          content: 'Caption: Figure 3: Sparse routing diagram',
+          meta: { arxiv: '2401.12345', dimensions: { width: 640, height: 380 } },
+          capturedAt: 1700000000000,
+        }],
+      }),
+    });
+    assert.equal(response.statusCode, 200, response.body);
+
+    const userItem = f.store.items(f.task.id).find(item => item.type === 'user');
+    assert.equal(userItem?.meta?.attachments, undefined, 'browser resource PNG must not duplicate in generic attachments');
+    assert.equal(userItem?.meta?.browserResources?.length, 1);
+    assert.equal(userItem?.meta?.browserResources?.[0]?.image?.id, figPng.id);
+    assert.equal(userItem?.meta?.browserResources?.[0]?.image?.mime, 'image/png');
+
+    for (let i = 0; i < 500 && !f.agent.calls.some(call => call.method === 'turn/start'); i++) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    const input = f.agent.calls.find(call => call.method === 'turn/start')?.params.input;
+    assert.ok(input, 'agent turn should start');
+    assert.match(input[0].text, /Browser resources captured by the author/);
+    assert.match(input[0].text, /Figure 3: Sparse routing diagram/);
+    assert.deepEqual(input[1], { type: 'localImage', path: f.workspace.attachments.path(figPng) });
+  } finally { await f.close(); }
+});

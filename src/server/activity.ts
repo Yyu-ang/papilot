@@ -432,15 +432,15 @@ export function backfillActivity(store: Store) {
         });
         continue;
       }
-      const source = isTaskReviewNote(note) ? 'ai-review' : note.agentAnnotation ? 'agent' : 'author';
-      const linkedTask = note.aiReview ? tasksById.get(note.aiReview.taskId) : note.agentAnnotation ? tasksById.get(note.agentAnnotation.taskId) : undefined;
+      const source = isTaskReviewNote(note) ? 'ai-review' : note.agentAnnotation?.source === 'cli' ? 'cli' : note.agentAnnotation ? 'agent' : 'author';
+      const linkedTask = note.aiReview ? tasksById.get(note.aiReview.taskId) : note.agentAnnotation?.taskId ? tasksById.get(note.agentAnnotation.taskId) : undefined;
       store.recordActivity({
         key: `note:${note.id}`,
         at: note.createdAt || Date.now(),
         kind: 'annotation_created',
         projectId,
         taskId: linkedTask?.id ?? note.aiReview?.taskId ?? note.agentAnnotation?.taskId,
-        agent: note.aiReview?.agent ?? linkedTask?.agent,
+        agent: note.aiReview?.agent ?? linkedTask?.agent ?? (note.agentAnnotation?.source === 'cli' ? 'cli' : undefined),
         model: linkedTask?.model,
         data: { source, ...(note.group ? { group: note.group } : {}), ...(note.kind ? { markKind: note.kind } : {}), projectName },
       });

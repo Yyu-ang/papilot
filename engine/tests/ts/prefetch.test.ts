@@ -40,8 +40,8 @@ it.skipIf(!latexmk || !which("pdflatex"))("agent writes compile and render the r
     expect(app.publisher.job(job.id)).toMatchObject({ status: "done", result: { prefetch: "hit", outcome: "published" } });
     expect(fs.readFileSync(calls, "utf8").trim().split("\n")).toEqual(before);
     expect(app.review.latestRound(task.name)?.summary.targets).toEqual(["chapters/two"]);
-    // The round shows the comparison rendered ahead, rendering nothing again.
-    expect(fs.readdirSync(renders)).toEqual(ahead);
+    // The round shows the comparison rendered ahead, and the consumed staging folder is cleaned up.
+    expect(fs.readdirSync(renders)).toEqual([]);
     expect(fs.readFileSync(path.join(app.state, "rounds", task.name, "001", "round.json"), "utf8")).toBe(comparison);
   } finally {
     await f.close();

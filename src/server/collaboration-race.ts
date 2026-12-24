@@ -4,6 +4,7 @@ import { AGENT_NAMES, type CollaborationRole, type CollaborationRoute, type Note
 import type { NoteCluster } from './collaboration-plan.ts';
 import { extractJsonObject } from './collaboration-plan.ts';
 import { routeKey } from './collaboration-auto.ts';
+import { eolMatch } from '../../engine/src/core/eol.ts';
 
 export interface PatchEdit { file: string; find: string; replace: string }
 
@@ -73,16 +74,10 @@ export function applyPatchesToBase(base: Record<string, string>, edits: PatchEdi
   for (const edit of edits) {
     if (!Object.hasOwn(next, edit.file)) throw new Error(`Unknown source file: ${edit.file}`);
     const current = next[edit.file];
-    let find = edit.find, replace = edit.replace;
-    let first = current.indexOf(find);
-    // Support CRLF `.tex` files when a model emits LF line endings in JSON strings.
-    if (first < 0 && current.includes('\r\n') && !find.includes('\r\n') && find.includes('\n')) {
-      find = find.replaceAll('\n', '\r\n');
-      replace = replace.replaceAll('\n', '\r\n');
-      first = current.indexOf(find);
-    }
-    if (first < 0) throw new Error(`Patch find text not found in ${edit.file}.`);
-    if (current.indexOf(find, first + 1) >= 0) throw new Error(`Patch find text is ambiguous in ${edit.file}.`);
+    // A model may emit other line endings than the file's (see eol.ts).
+    const { find, replace, at } = eolMatch(current, edit.find, edit.replace), first = at[0];
+    if (!at.length) throw new Error(`Patch find text not found in ${edit.file}.`);
+    if (at.length > 1) throw new Error(`Patch find text is ambiguous in ${edit.file}.`);
     next[edit.file] = current.slice(0, first) + replace + current.slice(first + find.length);
   }
   return next;

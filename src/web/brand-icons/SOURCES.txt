@@ -1,6 +1,6 @@
 Agent icons, including Qoder, CodeBuddy and WorkBuddy: @lobehub/icons-static-svg 1.101.0 (MIT), https://github.com/lobehub/lobe-icons. GLM uses the ChatGLM mark; Copilot uses the GithubCopilot mark; Grok uses the Grok mark.
 Git and LaTeX icons: simple-icons 16.36.0 (CC0-1.0), https://github.com/simple-icons/simple-icons.
-arXiv, Overleaf and GitHub icons: simple-icons 16.36.0 (CC0-1.0), https://github.com/simple-icons/simple-icons. Used to identify supported paper sources. Brand references: https://info.arxiv.org/brand/brand-guidelines.html and https://www.overleaf.com/for/partners/logos.
+arXiv, Overleaf, GitHub, Google Scholar, Semantic Scholar, IEEE and ACM icons: simple-icons 16.36.0 (CC0-1.0), https://github.com/simple-icons/simple-icons. Used to identify supported paper sources and built-in browser academic shortcuts. Brand references: https://info.arxiv.org/brand/brand-guidelines.html and https://www.overleaf.com/for/partners/logos.
 Zotero icon: simple-icons 16.36.0 (CC0-1.0), https://github.com/simple-icons/simple-icons. Used to identify the reference manager PDFs are read from.
 Linux icon: Simple Icons (CC0-1.0), https://github.com/simple-icons/simple-icons/blob/develop/icons/linux.svg.
 Unmodified SVG artwork; rendered locally with CSS masks. Brand marks belong to their respective owners.

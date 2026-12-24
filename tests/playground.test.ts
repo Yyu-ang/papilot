@@ -1,15 +1,35 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { parseLatexLog, sortProblems, unwrapLog } from '../src/latex-log.ts';
+import { gzipSync } from 'node:zlib';
+import { projectNote, readPdf, type TextSpan } from '../src/web/playground/compiler.ts';
+import { parseSyncTeX } from '../src/web/playground/synctex.ts';
 import { createPlaygroundData, PlaygroundDownloadRequired, projectId } from '../src/web/playground/data.ts';
-import type { Annotation, Manuscript, Snapshot, Task, TimelineItem, NoteResult, NoteOptions, GitStatus, GitHistory, GitDiff, GitOverview } from '../src/shared.ts';
+import type { SourceSave, SourceFile, RepositoryFiles, Annotation, Manuscript, Snapshot, Task, TimelineItem, NoteResult, NoteOptions, GitStatus, GitHistory, GitDiff, GitOverview } from '../src/shared.ts';
 import { AGENT_IDS } from '../src/shared.ts';
 import { replayDuration } from '../src/web/playground/replay.ts';
 const base = `/projects/${projectId}`;
 const pages: [number, number][] = [[612, 792], [612, 792]];
-function setup(now?: () => number) {
+function setup(now?: () => number, pending?: Promise<void>) {
+  const text: TextSpan[][] = [[
+    { str: 'one', rect: [0.1, 0.1, 0.15, 0.12] },
+    { str: 'workspace', rect: [0.155, 0.1, 0.25, 0.12] },
+    { str: '.', rect: [0.25, 0.1, 0.26, 0.12] },
+    { str: 'one', rect: [0.6, 0.2, 0.65, 0.22] },
+    { str: 'workspace', rect: [0.66, 0.2, 0.75, 0.22] },
+    { str: '.', rect: [0.75, 0.2, 0.76, 0.22] },
+    { str: 'your', rect: [0.8, 0.2, 0.85, 0.22] },
+    { str: 'own', rect: [0.1, 0.3, 0.15, 0.32] },
+    { str: 'project', rect: [0.16, 0.3, 0.25, 0.32] },
+  ]];
+  let cancelled = 0;
   const values = new Map<string, string>();
-  const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); }, removeItem: (key: string) => { values.delete(key); } };
-  return { storage, api: createPlaygroundData(storage, 'test', 'paper-hash', pages, now) };
+  const storage = { keys: () => [...values.keys()], getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); }, removeItem: (key: string) => { values.delete(key); } };
+  return { storage, cancelled: () => cancelled, api: createPlaygroundData(storage, 'test', 'paper-hash', pages, now, () => ({
+    async compile() { if (pending) await pending; return { document: { key: 'compiled', text, blob: new Blob(), pages: pages.slice(0, 1), sync: null }, log: '', error: undefined }; },
+    async warmup() {}, cancel() { cancelled++; }, dispose() {},
+  })) };
 }
 const note = { key: 'paper-hash', page: 0, rect: [0.1, 0.2, 0.4, 0.3], comment: 'Clarify this claim.', quote: 'Example text', kind: 'point' };
 test('example annotations select short phrases, a single symbol and a table cell', async () => {
@@ -58,7 +78,7 @@ test('unsupported actions cannot create, delete, or run the sample tasks', async
       assert.ok(blocks.every(block => block.before.length || block.after.length || !block.units.every(id => visible.has(id))), 'no empty duplicate source cards');
     }
   }
-  for (const route of ['/tasks', `/tasks/${before.tasks[0].id}/messages`, `/tasks/${before.tasks[0].id}/delete`, `${base}/manuscript`, '/projects/open', '/unknown-future-route']) {
+  for (const route of ['/tasks', `/tasks/${before.tasks[0].id}/messages`, `/tasks/${before.tasks[0].id}/delete`, '/projects/open', '/unknown-future-route']) {
     await assert.rejects(api(route, { instructions: 'Run this' }), PlaygroundDownloadRequired);
   }
   await assert.rejects(api('/unknown-future-route'), PlaygroundDownloadRequired);
@@ -272,15 +292,264 @@ test('custom or edited notes cannot silently receive an unrelated prepared edit'
   await assert.rejects(api('/playground/tasks', { preset: 'made-up' }), PlaygroundDownloadRequired);
   assert.equal((await api<Snapshot>('/state')).tasks.length, 3);
 });
+test('the editable tour upgrades the old sample repository without losing notes', async () => {
+  const { api, storage } = setup();
+  const created = await api<Annotation>(base + '/annotations', note);
+  const [key] = storage.keys();
+  const old = JSON.parse(storage.getItem(key)!);
+  old.repository.versions.at(-1).files['main.tex'] = old.repository.working['main.tex'] = 'old sample';
+  storage.setItem(key, JSON.stringify(old));
+  const reload = createPlaygroundData(storage, 'test', 'paper-hash', pages);
+  const manuscript = await reload<Manuscript>(base + '/manuscript');
+  assert.ok(manuscript.annotations.some(note => note.id === created.id));
+  assert.deepEqual(manuscript.git.files, []);
+  assert.equal((await reload<SourceFile>(base + '/manuscript/source')).text, readFileSync('examples/playground-paper/main.tex', 'utf8'));
+});
+
+test('the editable tour starts clean, saves against HEAD and resets drafts and PDF state', async () => {
+  const { api, storage } = setup(), route = base + '/manuscript', edit = route + '/source';
+  const before = await api<Manuscript>(route);
+  assert.deepEqual(before.git.files, []);
+  const listing = await api<RepositoryFiles>(base + '/files');
+  assert.equal(listing.document, 'main.tex');
+  assert.deepEqual(listing.files.map(file => file.path), ['main.tex', 'assets/agents.tex', 'references.bib', 'README.md']);
+  assert.deepEqual(listing.folders, ['assets']);
+  const original = await api<SourceFile>(edit + '?file=main.tex');
+  assert.equal(original.text, readFileSync('examples/playground-paper/main.tex', 'utf8'));
+  assert.equal(original.base, original.text);
+  assert.deepEqual(await api(edit + '/locate', note), { source: null });
+  assert.deepEqual(await api(edit + '/place?key=paper-hash&file=main.tex&start=0&end=1'), { place: null });
+  const text = original.text.replace('The author decides.', 'The author chooses.');
+  const line = text.split('\n').indexOf('The author chooses.');
+  const saved = await api<SourceSave>(edit, { ...original, text });
+  assert.deepEqual(saved.changed, [line, line + 1]);
+  assert.equal(saved.source.base, original.text);
+  assert.notEqual(saved.source.revision, original.revision);
+  assert.notEqual(saved.tree, before.build.tree);
+  await assert.rejects(api(edit, original), /changed/);
+  const built = await api<Manuscript>(route);
+  assert.equal(built.build.tree, saved.tree);
+  assert.equal(built.build.current, true);
+  assert.equal(built.build.key, 'compiled');
+  assert.deepEqual(built.annotations.find(note => note.id === 'note-claim'), before.annotations.find(note => note.id === 'note-claim'));
+  const reloaded = createPlaygroundData(storage, 'test', 'paper-hash', pages);
+  assert.equal((await reloaded<SourceFile>(edit + '?file=main.tex')).text, text);
+  assert.equal((await reloaded<Manuscript>(route)).build.current, false);
+  assert.deepEqual((await reloaded<Manuscript>(route)).annotations, before.annotations);
+  const draft = 'papilot:source-draft:playground-paper:main.tex';
+  storage.setItem(draft, 'unfinished');
+  await api('/playground/reset', {});
+  assert.equal(storage.getItem(draft), null);
+  assert.deepEqual(await api(route), before);
+  assert.deepEqual(await api(edit + '?file=main.tex'), original);
+});
+
+test('the initial PDF locates printed text in main.tex without compiling', async () => {
+  const { api } = setup(), route = base + '/manuscript/source';
+  const { source } = await api<{ source: SourceFile }>(route + '/locate', { ...note, quote: 'The author ‸ decides.' });
+  assert.equal(source.file, 'main.tex');
+  const line = source.text.split('\n').indexOf('The author decides.');
+  assert.deepEqual(source.focus, [line, line + 1]);
+  const { source: clicked } = await api<{ source: SourceFile }>(route + '/locate', {
+    ...note, quote: 'The author decides. Your manuscript stays, of course, under your',
+    word: { text: 'manuscript', context: 'The author decides. Your' },
+  });
+  assert.deepEqual(clicked.focus, [line + 1, line + 2]);
+  assert.deepEqual(await api(route + '/locate', { ...note, key: 'stale', quote: 'The author decides.' }), { source: null });
+});
+
+test('a shorter PDF projects nearby and wrapped quotes without moving the stored anchors', async () => {
+  const { api, storage } = setup(), route = base + '/manuscript';
+  await api(base + '/annotations', { ...note, page: 1, quote: '' });
+  const before = await api<Manuscript>(route);
+  await editExample(api, 'main.tex', text => text + '% shorter');
+  const { annotations } = await api<Manuscript>(route);
+  const opening = annotations.find(note => note.id === 'note-opening')!;
+  assert.equal(opening.key, 'compiled');
+  assert.deepEqual(opening.rect, [0.6, 0.2, 0.76, 0.22]);
+  assert.deepEqual(opening.rects, [opening.rect]);
+  const ending = annotations.find(note => note.id === 'note-ending')!;
+  assert.equal(ending.page, 0);
+  assert.deepEqual(ending.rects, [[0.8, 0.2, 0.85, 0.22], [0.1, 0.3, 0.25, 0.32]]);
+  assert.deepEqual(ending.rect, [0.1, 0.2, 0.85, 0.32]);
+  for (const original of before.annotations.filter(note => note.id !== opening.id && note.id !== ending.id))
+    assert.deepEqual(annotations.find(note => note.id === original.id), original);
+  const saved = await api<Annotation>(base + '/annotations/' + opening.id, { comment: opening.comment });
+  assert.deepEqual(saved, opening);
+  const reload = createPlaygroundData(storage, 'test', 'paper-hash', pages);
+  assert.deepEqual((await reload<Manuscript>(route)).annotations, before.annotations);
+});
+
+test('a note created on the previous PDF while recompiling saves and projects onto the new PDF', async () => {
+  const { api } = setup(), route = base + '/manuscript';
+  await editExample(api, 'main.tex', text => text + '% recompiled');
+  assert.equal((await api<Manuscript>(route)).build.key, 'compiled');
+  // The viewer can hold the previous PDF open while a note card is being edited.
+  const created = await api<Annotation>(base + '/annotations', {
+    ...note, kind: undefined, key: 'paper-hash', page: 0, rect: [0.62, 0.18, 0.75, 0.2], quote: 'one workspace.', comment: 'Keep tight',
+  });
+  assert.equal(created.key, 'compiled');
+  assert.deepEqual(created.rect, [0.6, 0.2, 0.76, 0.22]);
+  await assert.rejects(api(base + '/annotations', { ...note, key: 'unknown-pdf' }), /Invalid note location/);
+});
+
+test('point annotations preserve caret position instead of collapsing to the line midpoint', () => {
+  const line: TextSpan[][] = [[
+    { str: 'alpha', rect: [0.05, 0.2, 0.14, 0.22] },
+    { str: 'beta', rect: [0.45, 0.2, 0.55, 0.22] },
+    { str: 'gamma', rect: [0.85, 0.2, 0.95, 0.22] },
+  ]];
+  const basePoint: Annotation = {
+    id: 'p', projectId, key: 'old', page: 0, kind: 'point',
+    rect: [0.1, 0.21, 0.1, 0.21], quote: '', comment: '', source: null, createdAt: 1,
+  };
+  const left = projectNote({ ...basePoint, rect: [0.09, 0.21, 0.09, 0.21], quote: 'alpha‸ beta gamma' }, 'new', line);
+  const right = projectNote({ ...basePoint, rect: [0.88, 0.21, 0.88, 0.21], quote: 'alpha beta ‸gamma' }, 'new', line);
+  const midWord = projectNote({ ...basePoint, rect: [0.5, 0.21, 0.5, 0.21], quote: 'be‸ta' }, 'new', line);
+  const word = projectNote({ ...basePoint, rect: [0.5, 0.21, 0.5, 0.21], quote: 'beta' }, 'new', line);
+  assert.equal(left.key, 'new');
+  assert.equal(left.rects, undefined);
+  assert.ok(left.rect[0] < 0.35 && left.rect[0] === left.rect[2], `left caret stays left: ${left.rect}`);
+  assert.ok(right.rect[0] > 0.65 && right.rect[0] === right.rect[2], `right caret stays right: ${right.rect}`);
+  assert.ok(Math.abs(midWord.rect[0] - 0.5) < 0.001 && midWord.rect[0] === midWord.rect[2]);
+  assert.ok(Math.abs(word.rect[0] - 0.5) < 0.001 && word.rects === undefined);
+});
+
+test('warmup reuses the compiler and disposes a failed warmup before the next compile', async () => {
+  const values = new Map<string, string>();
+  const storage = { getItem: (k: string) => values.get(k) ?? null, setItem: (k: string, v: string) => { values.set(k, v); } };
+  let created = 0, disposed = 0, failWarmup = true;
+  const api = createPlaygroundData(storage, 'test', 'paper-hash', pages, Date.now, () => {
+    created++;
+    return {
+      async warmup() { if (failWarmup) throw new Error('offline'); },
+      async compile() { return { document: { key: 'compiled', text: [], blob: new Blob(), pages, sync: null }, log: '', error: undefined }; },
+      cancel() {}, dispose() { disposed++; },
+    };
+  });
+  await api('/playground/warmup');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(created, 1);
+  assert.equal(disposed, 1);
+  failWarmup = false;
+  await api('/playground/warmup');
+  await api(`${base}/manuscript`, {});
+  assert.equal(created, 2);
+  assert.equal(disposed, 1);
+});
+
+for (const action of ['reset in another tab', 'discard'] as const) {
+  test(action + ' during compilation prevents a late result from restoring discarded edits', async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    const { api, storage, cancelled } = setup(undefined, pending), route = base + '/manuscript';
+    const before = await api<Manuscript>(route);
+    await editExample(api, 'main.tex', text => text + '% discarded');
+    assert.equal((await api<Manuscript>(route)).build.status, 'building');
+    const other = createPlaygroundData(storage, 'test', 'paper-hash', pages);
+    if (action === 'discard') {
+      await api(base + '/git/discard', { paths: ['main.tex'] });
+      assert.equal(cancelled(), 1);
+    } else await other('/playground/reset', {});
+    finish();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(await api(route), before);
+    assert.deepEqual(await other(route), before);
+    assert.equal((await other<SourceFile>(route + '/source')).text, readFileSync('examples/playground-paper/main.tex', 'utf8'));
+  });
+}
+
+test('discard and restore refresh the working revision and leave a different compiled PDF stale', async () => {
+  const { api } = setup(), route = base + '/manuscript';
+  const before = await api<Manuscript>(route);
+  await editExample(api, 'main.tex', text => text + '% edited');
+  const built = await api<Manuscript>(route);
+  assert.equal(built.build.current, true);
+  await api(base + '/git/discard', { paths: ['main.tex'] });
+  const discarded = await api<Manuscript>(route);
+  assert.equal(discarded.build.current, false);
+  assert.equal(discarded.build.key, built.build.key);
+  assert.equal(discarded.build.workingTree, before.build.workingTree);
+  assert.notEqual(discarded.build.workingTree, built.build.workingTree);
+  const { versions } = await api<GitHistory>(base + '/git/history');
+  await api(base + '/git/restore', { head: versions[0].hash, hash: versions[1].hash });
+  const restored = await api<Manuscript>(route);
+  assert.equal(restored.build.current, false);
+  assert.notEqual(restored.build.workingTree, discarded.build.workingTree);
+});
+
+test('empty, corrupt or malformed SyncTeX leaves the compiled PDF readable', async () => {
+  // Install PDF.js's Node canvas globals before loading the browser build.
+  await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const pdf = readFileSync('examples/playground-paper/preview/main.pdf');
+  for (const input of [Buffer.alloc(0), Buffer.from('not gzip'), gzipSync('Input:broken\n')]) {
+    const document = await readPdf(Uint8Array.from(pdf).buffer, Uint8Array.from(input).buffer);
+    assert.deepEqual(document.pages, pages);
+    assert.equal(document.blob.size, pdf.length);
+    assert.equal(document.sync, null);
+    assert.ok(document.text[0].some(span => span.str === 'workspace'));
+  }
+});
+
+test('the browser parser unwraps UTF-8 across byte boundaries and prioritizes line errors', () => {
+  const prefix = 'a'.repeat(78);
+  const bytes = new TextEncoder().encode(prefix + '文.tex');
+  assert.deepEqual(unwrapLog(new Uint8Array([...bytes.slice(0, 79), 10, ...bytes.slice(79)])), [prefix + '文.tex']);
+  const log = '(./main.tex\nLaTeX Warning: Reference `missing\' on page 1 undefined on input line 3.\n\n! Undefined control sequence.\nl.18 \\bad\n)';
+  const problems = sortProblems(parseLatexLog(log));
+  assert.deepEqual(problems.map(p => [p.kind, p.line]), [['error', 18], ['reference', 3]]);
+});
+
+test('SyncTeX separates source lines on one baseline and chooses the nearest page', () => {
+  const sync = parseSyncTeX(`SyncTeX Version:1
+Input:1:/home/web_user/project_dir/./main.tex
+Input:2:./assets/agents.tex
+Magnification:1000
+Unit:1
+X Offset:0
+Y Offset:0
+{1
+(1,9:657818,6578180:13156360,657818,0
+x1,7:6578180,6578180
+k1,8:7235998,6578180:657818
+x1,8:13156360,6578180
+)
+}
+{2
+(1,8:657818,6578180:13156360,657818,0
+x1,8:6578180,6578180
+x2,4:13156360,6578180
+)
+}`, pages);
+  assert.ok(sync);
+  assert.equal(sync.locate(0, [0.1, 0.12, 0.1, 0.12])?.line, 6);
+  assert.equal(sync.locate(0, [0.25, 0.12, 0.25, 0.12])?.line, 7);
+  assert.equal(sync.locate(1, [0.25, 0.12, 0.25, 0.12])?.file, 'assets/agents.tex');
+  assert.equal(sync.place('main.tex', 7, 8, 1)?.page, 1);
+  const placed = sync.place('main.tex', 6, 7, 0)!;
+  assert.deepEqual(placed.rect.map((n, i) => Math.round(n * pages[0][i % 2])), [10, 90, 100, 100]);
+  assert.equal(sync.place('main.tex', 8, 9, 0), null);
+});
+
+async function editExample(api: ReturnType<typeof createPlaygroundData>, file: string, change: (text: string) => string) {
+  const route = base + '/manuscript/source';
+  const source = await api<SourceFile>(route + '?file=' + file);
+  await api(route, { file, revision: source.revision, text: change(source.text) });
+}
+
 test('mock Git stages, commits and syncs locally while preserving uncommitted files', async () => {
   const { api, storage } = setup();
   const route = `${base}/git`;
+  await editExample(api, 'main.tex', text => text.replace('Papilot brings PDF notes', 'Papilot connects your manuscript'));
+  await editExample(api, 'README.md', text => text + 'Read the tour.\n');
+  await editExample(api, 'references.bib', text => text + '% citation\n');
+  await api(route + '/stage', { paths: ['README.md'], stage: true });
   const before = await api<GitStatus>(route);
   assert.equal(before.files.length, 3);
   assert.deepEqual(before.files.filter(file => file.staged).map(file => file.path), ['README.md']);
   const diff = await api<GitDiff>(route + '/diff?path=main.tex&scope=unstaged');
-  assert.match(diff.diff, /-Papilot connects your manuscript/);
-  assert.match(diff.diff, /\+Papilot brings PDF notes/);
+  assert.match(diff.diff, /-Papilot brings PDF notes/);
+  assert.match(diff.diff, /\+Papilot connects your manuscript/);
   await api(route + '/stage', { paths: ['main.tex'], stage: true });
   assert.equal((await api<GitDiff>(route + '/diff?path=main.tex&scope=unstaged')).diff, '');
   assert.equal((await api<GitDiff>(route + '/diff?path=main.tex&scope=staged')).diff, diff.diff);
@@ -300,6 +569,8 @@ test('mock Git restores as a new version and refuses to discard unsaved changes'
   const { api } = setup(), route = `${base}/git`;
   const history = await api<GitHistory>(route + '/history');
   const body = { hash: history.versions[1].hash, head: history.versions[0].hash };
+  await editExample(api, 'README.md', text => text + 'Draft');
+  await api(route + '/stage', { paths: ['README.md'], stage: true });
   await assert.rejects(api(route + '/restore', body), /Commit or discard/);
   await api(route + '/stage', { paths: ['README.md'], stage: false });
   await api(route + '/discard', { paths: ['main.tex', 'README.md', 'references.bib'] });
@@ -310,4 +581,68 @@ test('mock Git restores as a new version and refuses to discard unsaved changes'
   assert.match(restored.versions[0].message, /^Restore:/);
   assert.deepEqual(restored.versions.slice(1), history.versions);
   await assert.rejects(api(route + '/restore', body), /Refresh/);
+});
+test('example task source reconstructs exact proposed files across all tasks, reflects reject/undo, stays stable after Git commits, and clears task drafts on reset', async () => {
+  const { api, storage } = setup();
+  const exampleIds = [
+    'example-clarity', 'example-math', 'example-note-opening', 'example-note-choice',
+    'example-note-filler', 'example-note-quick', 'example-note-math', 'example-note-ending',
+  ];
+
+  // Every prepared task's source file must replace its exact old_text with new_text
+  // without clobbering surrounding lines, and expose aligned round line spans.
+  for (const id of exampleIds) {
+    const round = await api<{ units: { id: string; file: string; old_text: string; new_text: string; new_start: number; new_end: number }[] }>(`/playground-reviews/${id}/rounds/1`);
+    const files = [...new Set(round.units.map(unit => unit.file))];
+    for (const file of files) {
+      const source = await api<SourceFile>(`/tasks/${id}/source?file=${encodeURIComponent(file)}`);
+      assert.equal(source.file, file);
+      assert.equal(source.readOnly, true);
+      assert.equal(source.reviewed, false);
+      const lines = source.text.split('\n');
+      for (const unit of round.units.filter(item => item.file === file)) {
+        const expected = unit.new_text.replace(/\n$/, '');
+        const original = unit.old_text.replace(/\n$/, '');
+        assert.ok(source.text.includes(expected), `${id}/${unit.id} includes proposed text`);
+        if (original && !expected.includes(original)) {
+          assert.ok(!source.text.includes(original), `${id}/${unit.id} removes replaced original text`);
+        }
+        const span = lines.slice(unit.new_start - 1, unit.new_end).join('\n');
+        assert.equal(span, expected, `${id}/${unit.id} aligned round lines match proposed text`);
+      }
+    }
+  }
+
+  // Committing mock manuscript edits must not shift or corrupt prepared task sources.
+  const clarityBeforeCommit = await api<SourceFile>('/tasks/example-clarity/source?file=main.tex');
+  await editExample(api, 'main.tex', text => '% Prepended manuscript line\n' + text);
+  await api(`${base}/git/stage`, { paths: ['main.tex'], stage: true });
+  await api(`${base}/git/commit`, { message: 'Prepend comment', staged: true });
+  const clarityAfterCommit = await api<SourceFile>('/tasks/example-clarity/source?file=main.tex');
+  assert.equal(clarityAfterCommit.text, clarityBeforeCommit.text);
+  assert.equal(clarityAfterCommit.before, clarityBeforeCommit.before);
+  assert.ok(clarityAfterCommit.text.includes('\\includegraphics'), 'unrelated lines stay intact');
+
+  // Rejecting and undoing updates the reconstructed task source accurately.
+  await api('/playground-reviews/example-clarity/decide', { id: 'rej-1', round: 1, action: 'reject', changes: ['c001'] });
+  const afterReject = await api<SourceFile>('/tasks/example-clarity/source?file=main.tex');
+  assert.match(afterReject.text, /Papilot brings PDF notes/);
+  assert.doesNotMatch(afterReject.text, /Mark the PDF\. Let your agent edit the LaTeX\./);
+  assert.match(afterReject.text, /Accept, reject, or request another pass/);
+  await api('/playground-reviews/example-clarity/undo', { id: 'rej-1' });
+  const afterUndo = await api<SourceFile>('/tasks/example-clarity/source?file=main.tex');
+  assert.equal(afterUndo.text, clarityBeforeCommit.text);
+
+  // Saving a prepared task source still requires downloading the desktop app.
+  await assert.rejects(
+    api('/tasks/example-clarity/source', { id: 'save-1', round: 1, file: 'main.tex', revision: afterUndo.revision, text: afterUndo.text }),
+    PlaygroundDownloadRequired,
+  );
+
+  // Resetting the playground clears both manuscript and task source draft keys.
+  storage.setItem('papilot:source-draft:task:example-clarity:main.tex', JSON.stringify({ revision: afterUndo.revision, text: 'stale draft' }));
+  storage.setItem('papilot:source-draft:playground-paper:main.tex', JSON.stringify({ revision: 'r', text: 'stale paper draft' }));
+  await api('/playground/reset', {});
+  assert.equal(storage.getItem('papilot:source-draft:task:example-clarity:main.tex'), null);
+  assert.equal(storage.getItem('papilot:source-draft:playground-paper:main.tex'), null);
 });

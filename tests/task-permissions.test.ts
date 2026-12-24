@@ -31,15 +31,16 @@ for (const id of ['en', 'zh-Hans'] as const) test(`native Windows Claude permiss
       const nodes = elements(parseFragment(renderToStaticMarkup(createElement(PermissionOptions, {
         runtime: { ...runtime, permissionOptions: agent.permissionOptions() }, value: 'workspace', onChange: () => {},
       }))));
-      const detail = nodes.find(node => attr(node, 'class') === 'task-permission-detail')!;
+      const item = nodes.find(node => node.tagName === 'button' && attr(node, 'role') === 'menuitemradio' && attr(node, 'data-mode') === 'workspace')!;
       const expected = `${t('No sandbox')}; ${t(agent === cli ? 'Other requests denied' : 'Native approvals')}`;
-      assert.equal(text(detail), expected);
-      const input = nodes.find(node => node.tagName === 'input' && attr(node, 'value') === 'workspace')!;
-      assert.ok(input.attrs.some(attr => attr.name === 'checked'), 'saved workspace tasks keep their selection');
-      assert.equal(attr(input, 'aria-description'), expected);
-      const label = nodes.find(node => node.tagName === 'label' && elements(node).includes(input))!;
-      assert.equal(text(label), t('Accept edits'));
-      assert.equal(attr(label, 'title'), expected);
+      assert.equal(attr(item, 'aria-checked'), 'true', 'saved workspace tasks keep their selection');
+      assert.equal(attr(item, 'aria-label'), t('Accept edits'));
+      assert.equal(attr(item, 'aria-description'), expected);
+      assert.equal(attr(item, 'title'), expected);
+      const previewTitle = nodes.find(node => attr(node, 'class')?.includes('task-permission-preview-title'))!;
+      const previewDetail = nodes.find(node => attr(node, 'class') === 'task-permission-preview-detail')!;
+      assert.equal(text(previewTitle), t('Accept edits'));
+      assert.equal(text(previewDetail), expected);
       assert.ok(!nodes.some(node => text(node) === t('Sandboxed edits')));
     }
   } finally { setLanguage('system'); }
@@ -53,16 +54,17 @@ for (const id of ['en', 'zh-Hans'] as const) test(`DeepSeek permission explanati
   try {
     for (const value of ['workspace', 'full']) {
       const nodes = elements(parseFragment(renderToStaticMarkup(createElement(PermissionOptions, { runtime, value, onChange: () => {} }))));
-      const detail = nodes.find(node => attr(node, 'class') === 'task-permission-detail')!;
+      const selected = nodes.find(node => node.tagName === 'button' && attr(node, 'role') === 'menuitemradio' && attr(node, 'data-mode') === value)!;
+      const detail = nodes.find(node => attr(node, 'class') === 'task-permission-preview-detail')!;
       const source = value === 'workspace' ? 'Sandboxed; exceptions need approval' : 'Bypass sandbox and approvals';
+      assert.equal(attr(selected, 'aria-checked'), 'true');
       assert.equal(text(detail), t(source));
       if (id !== 'en') assert.notEqual(text(detail), source, 'the explanation is translated');
       for (const option of runtime.permissionOptions!) {
-        const input = nodes.find(node => node.tagName === 'input' && attr(node, 'value') === option.value)!;
-        assert.equal(attr(input, 'aria-description'), t(option.detail));
-        const label = nodes.find(node => node.tagName === 'label' && elements(node).includes(input))!;
-        assert.equal(attr(label, 'title'), t(option.detail));
-        if (id !== 'en') assert.notEqual(attr(input, 'aria-description'), option.detail, 'the description is translated');
+        const item = nodes.find(node => node.tagName === 'button' && attr(node, 'role') === 'menuitemradio' && attr(node, 'data-mode') === option.value)!;
+        assert.equal(attr(item, 'aria-description'), t(option.detail));
+        assert.equal(attr(item, 'title'), t(option.detail));
+        if (id !== 'en') assert.notEqual(attr(item, 'aria-description'), option.detail, 'the description is translated');
       }
     }
   } finally { setLanguage('system'); }

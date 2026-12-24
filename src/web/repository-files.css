@@ -1,16 +1,13 @@
-/* The Manuscript row names the compiled document; it opens the file tree. */
-.manuscript-row{position:relative;display:flex}
-.repo-files-anchor{position:absolute;top:50%;right:4px;transform:translateY(-50%);max-width:calc(100% - 128px)}
-.repo-files-trigger{display:flex;align-items:center;gap:2px;min-width:0;max-width:100%;height:24px;padding:0 4px 0 6px;border-radius:var(--r);font-size:11px;color:var(--text-3);transition:background-color .12s,color .12s}
-.repo-files-trigger:hover,.repo-files-trigger[aria-expanded=true]{background:var(--bg-active);color:var(--text)}
-.repo-files-trigger>svg{flex-shrink:0}
-.repo-files-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The Files icon in the sidebar header opens the paper's file tree. */
+.repo-files-anchor{flex-shrink:0}
+.repo-files-trigger{color:var(--text-2)}
+.repo-files-trigger:hover,.repo-files-trigger[aria-expanded=true]{background:var(--sidebar-hover,var(--bg-muted));color:var(--text)}
 
 /* The tree is a popover: a raised panel with upload controls and 28px rows. */
 .repo-files-panel{position:fixed;inset:auto;margin:0;padding:6px;width:min(320px,calc(100vw - 16px));max-height:min(70vh,560px);border:1px solid transparent;border-radius:var(--r-lg);background:var(--raised);color:var(--text);box-shadow:var(--float);overflow:auto;overscroll-behavior:contain}
 .repo-files-panel:popover-open{display:flex;flex-direction:column;gap:4px;animation:menu-in .14s var(--ease)}
 .repo-files-panel.drop-target{border-color:var(--accent);background:color-mix(in srgb,var(--accent-soft) 40%,var(--raised))}
-.repo-files-toolbar{display:flex;align-items:center;gap:4px;padding:2px 2px 4px;border-bottom:1px solid var(--border-subtle,var(--line))}
+.repo-files-toolbar{display:flex;align-items:center;gap:4px;padding:2px 2px 4px;border-bottom:1px solid var(--line)}
 .repo-toolbar-button{display:inline-flex;align-items:center;gap:5px;flex:1;min-width:0;min-block-size:26px;padding:0 8px;border-radius:var(--r);font-size:12px;font-weight:500;color:var(--text);background:var(--bg-muted);transition:background-color .12s}
 .repo-toolbar-button:hover:not(:disabled){background:var(--bg-active)}
 .repo-toolbar-button:disabled{opacity:.6}
@@ -21,7 +18,7 @@
 .repo-files-list>li>.spinner{margin:8px}
 .repo-files-error{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:6px 8px;font-size:12px;color:var(--text-2)}
 .repo-files-panel ul{list-style:none;margin:0;padding:0}
-.repo-files-hint{margin:2px 0 0;padding:4px 6px 2px;border-top:1px solid var(--border-subtle,var(--line));font-size:11px;color:var(--text-3)}
+.repo-files-hint{margin:2px 0 0;padding:4px 6px 2px;border-top:1px solid var(--line);font-size:11px;color:var(--text-3)}
 .repo-row{position:relative}
 .repo-row-head{position:relative}
 .repo-row.folder.drop-target>.repo-row-head>.repo-entry{background:var(--accent-soft);outline:1px dashed var(--accent);outline-offset:-1px}
@@ -41,10 +38,10 @@
 .repo-row.folder>.repo-row-head>.repo-row-actions,.repo-row.file>.repo-row-head>.repo-row-actions>.repo-hover-action{opacity:0;transition:opacity .12s}
 .repo-row.folder>.repo-row-head:hover>.repo-row-actions,.repo-row.folder>.repo-row-head:focus-within>.repo-row-actions,
 .repo-row.file>.repo-row-head:hover>.repo-row-actions>.repo-hover-action,.repo-row.file>.repo-row-head:focus-within>.repo-row-actions>.repo-hover-action{opacity:1}
-.repo-row-actions>.repo-compile>svg{width:14px;height:14px}
-.repo-row-actions>.repo-compile{color:var(--green)}
-.repo-row-actions>.repo-compile:hover:not(:disabled){background:var(--green-soft);color:var(--green)}
-.repo-row-actions>.repo-compile:disabled{color:var(--text-3)}
+.repo-row-actions>.icon-button.repo-compile>svg{width:14px;height:14px}
+.repo-row-actions>.icon-button.repo-compile{color:var(--green)}
+.repo-row-actions>.icon-button.repo-compile:hover:not(:disabled){background:var(--green-soft);color:var(--green)}
+.repo-row-actions>.icon-button.repo-compile:disabled{color:var(--text-3)}
 .repo-state{color:var(--accent)}
 .repo-state>.spinner{width:12px;height:12px;border-width:1.5px}
 
@@ -55,16 +52,16 @@
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 
 /* Modal preview and delete confirmation dialogs. */
-.repo-preview-dialog,.repo-confirm-dialog{padding:0;border:0;border-radius:var(--r-lg);background:var(--raised);color:var(--text);box-shadow:var(--float);max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px)}
+.repo-preview-dialog,.repo-confirm-dialog{padding:0;border:1px solid color-mix(in srgb,var(--text) 10%,transparent);border-radius:var(--r-2xl);background:var(--raised);color:var(--text);box-shadow:var(--float);max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px)}
 .repo-preview-dialog:modal,.repo-confirm-dialog:modal{overscroll-behavior:contain}
-.repo-preview-dialog::backdrop,.repo-confirm-dialog::backdrop{background:rgba(0,0,0,.48);overflow:hidden;overscroll-behavior:contain}
+.repo-preview-dialog::backdrop,.repo-confirm-dialog::backdrop{background:var(--scrim);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);overflow:hidden;overscroll-behavior:contain}
 .repo-preview-dialog[open]{display:flex;flex-direction:column;width:min(920px,calc(100vw - 32px));height:min(760px,calc(100dvh - 32px))}
 .repo-preview-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line)}
 .repo-preview-header>h2{margin:0;font-size:13px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .repo-preview-actions{display:flex;align-items:center;gap:4px;flex-shrink:0}
 .repo-preview-body{flex:1;min-height:0;display:grid;place-items:center;padding:12px;overflow:auto;background:var(--bg)}
 .repo-preview-image{max-width:100%;max-height:100%;object-fit:contain;border-radius:var(--r)}
-.repo-preview-pdf{width:100%;height:100%;border:0;border-radius:var(--r);background:#fff}
+.repo-preview-pdf{width:100%;height:100%;border:0;border-radius:var(--r);background:var(--pdf-page,#fff)}
 
 .repo-confirm-dialog[open]{display:flex;flex-direction:column;gap:8px;width:min(380px,calc(100vw - 32px));padding:18px}
 .repo-confirm-dialog>h2{margin:0;font-size:15px;font-weight:600}
@@ -72,9 +69,11 @@
 .repo-confirm-note{margin:0;font-size:12px;color:var(--text-2)}
 .repo-confirm-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
 
+@media (hover:none){
+  .repo-row.folder>.repo-row-head>.repo-row-actions,.repo-row.file>.repo-row-head>.repo-row-actions>.repo-hover-action{opacity:1}
+}
 @media (max-width:680px){
   .repo-files-panel{inset:auto 8px calc(8px + env(safe-area-inset-bottom)) 8px;width:auto;max-height:70vh;max-height:70dvh;padding:8px}
-  .repo-files-trigger{height:32px;font-size:13px}
   .repo-entry{min-height:40px;padding-right:108px;font-size:15px}
   .repo-row-actions>.icon-button,.repo-row-actions>.repo-state{width:34px;height:34px}
   .repo-row.folder>.repo-row-head>.repo-row-actions,.repo-row.file>.repo-row-head>.repo-row-actions>.repo-hover-action{opacity:1}

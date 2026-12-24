@@ -9,7 +9,7 @@ import { writeSettings } from '../engine/src/core/config.ts';
 import { sourceRange as paragraph } from '../engine/src/render/locate.ts';
 import { PdfDocument } from '../engine/src/render/pdf.ts';
 import { Manuscripts } from '../src/server/manuscript.ts';
-import { editableRange, followRange, locateSource, placeSource, readFile, revision, saveSource } from '../src/server/manuscript-source.ts';
+import { editableRange, followRange, locateSource, placeCompiledSource, placeSource, readFile, revision, saveSource } from '../src/server/manuscript-source.ts';
 
 const numbered = (count: number, prefix = 'line') => Array.from({ length: count }, (_, index) => `${prefix} ${index}\n`);
 
@@ -204,6 +204,60 @@ test('a click on the PDF opens its source, a save compiles it, and the saved lin
     const again = (await locateSource(manuscripts, 'paper', root, second.key!, 0, shallows, [shallows], 'shallows')).source!;
     assert.match(lines(again, again.passage), /undefinedcommand/);
     assert.equal(again.drifted, true);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a task build is placed in a worktree file whose line endings alone differ from the build copy', async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-place-crlf-'));
+  try {
+    const build = path.join(folder, 'build'), worktree = path.join(folder, 'worktree');
+    fs.mkdirSync(build); fs.mkdirSync(worktree);
+    fs.writeFileSync(path.join(build, 'paper.pdf'), '');
+    fs.writeFileSync(path.join(build, 'main.tex'), 'First line.\nSecond line.\n');
+    const place = { page: 0, rect: [0, 0, 1, 1] as [number, number, number, number] }, reader = { placePassage: async () => place };
+    const compiled = { pdf: path.join(build, 'paper.pdf'), root: build, sourceDir: '' };
+    fs.writeFileSync(path.join(worktree, 'main.tex'), 'First line.\r\nSecond line.\r\n');
+    assert.deepEqual(await placeCompiledSource(reader, compiled, 'main.tex', 1, 2, 0, undefined, worktree), { place });
+    fs.writeFileSync(path.join(worktree, 'main.tex'), 'First line.\r\nAn edited line.\r\n');
+    assert.deepEqual(await placeCompiledSource(reader, compiled, 'main.tex', 1, 2, 0, undefined, worktree), { place: null, stale: true });
+  } finally { fs.rmSync(folder, { recursive: true, force: true }); }
+});
+
+test('a CRLF file compiled from LF stored text is located on its own lines', { skip: !latexmk && 'needs latexmk and pdflatex', timeout: 180000 }, async () => {
+  // Git for Windows stores CRLF files with LF (core.autocrlf), and builds
+  // compile the stored text, so only the line endings differ from the disk.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-source-crlf-'));
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root }).toString().trim();
+  const manuscripts = new Manuscripts(), intro = path.join(root, 'sections/intro.tex');
+  const crlf = (text: string) => text.replace(/\n/g, '\r\n');
+  try {
+    fs.mkdirSync(path.join(root, 'sections'));
+    fs.writeFileSync(path.join(root, 'main.tex'), crlf('\\documentclass{article}\n\\begin{document}\n\\input{sections/intro}\n\\end{document}\n'));
+    fs.writeFileSync(intro, crlf('\\section{Introduction}\nAn opening paragraph that sets the scene.\n\nA separate paragraph about pelicans.\nPelicans glide over the water.\n\nA closing paragraph about gulls.\n'));
+    git('init', '-q'); git('config', 'core.autocrlf', 'true'); git('add', '.');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@localhost', 'commit', '-qm', 'Paper');
+    let build = (await manuscripts.state('paper', root)).build;
+    for (let attempt = 0; build.status === 'building' && attempt < 1200; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      build = (await manuscripts.state('paper', root)).build;
+    }
+    assert.equal(build.status, 'ready', build.error);
+    const document = new PdfDocument(manuscripts.pdf('paper', build.key!)), page = document.page(0);
+    let pelicans: [number, number, number, number];
+    try {
+      const [x0, y0, x1, y1] = page.search('pelicans')[0];
+      pelicans = [x0 / page.width, y0 / page.height, x1 / page.width, y1 / page.height];
+    } finally { document.close(); }
+
+    const located = (await locateSource(manuscripts, 'paper', root, build.key!, 0, pelicans, [pelicans], 'pelicans')).source!;
+    assert.equal(located.drifted, false, 'line endings alone are not a change');
+    assert.equal(located.text, fs.readFileSync(intro, 'utf8'), 'the file keeps its CRLF endings');
+    assert.equal(located.text.split('\r\n').slice(...located.passage).join('\n'), 'A separate paragraph about pelicans.\nPelicans glide over the water.');
+
+    const shown = (await manuscripts.locateShown('paper', build.key!, 0, pelicans, [pelicans], 'pelicans', root))!;
+    assert.ok(!fs.readFileSync(shown.compiled!.input, 'utf8').includes('\r'), 'the build compiles the LF stored text');
+    assert.equal(shown.source?.file, 'sections/intro.tex');
+    assert.deepEqual(shown.source?.lines, shown.compiled?.lines, 'note locations follow the same lines into the CRLF file');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 

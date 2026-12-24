@@ -13,7 +13,7 @@ import { pathIdentity, realPath } from '../real-path.ts';
 export const toolError = (message: string) => new Error(message);
 
 /** paper: the default. full: never ask. read-only: review tasks. */
-export type WriterMode = 'paper' | 'full' | 'read-only';
+export type WriterMode = 'supervised' | 'paper' | 'full' | 'read-only';
 export type Tier = 'safe' | 'ask' | 'refuse';
 export interface Decision { tier: Tier; reason: string }
 export type Action = 'read' | 'edit' | 'create' | 'overwrite' | 'move' | 'delete' | 'command';
@@ -172,6 +172,7 @@ export function decide(mode: WriterMode, action: Action, rel = ''): Decision {
   if (action === 'read') return { tier: 'safe', reason: 'Reading the paper is always allowed.' };
   if (mode === 'read-only') return { tier: 'refuse', reason: 'This task is read-only, so Papilot Writer cannot change files or run commands.' };
   if (mode === 'full') return { tier: 'safe', reason: 'Full access is on for this task.' };
+  if (mode === 'supervised') return { tier: 'ask', reason: 'Supervised mode asks before changing files or running commands.' };
   if (action === 'command') return { tier: 'ask', reason: 'Commands can change anything in the worktree.' };
   if (action === 'delete') return { tier: 'ask', reason: `Deleting ${rel} is easy to miss in a review.` };
   if (action === 'move') return { tier: 'ask', reason: `Moving ${rel} changes where the paper finds it.` };

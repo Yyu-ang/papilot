@@ -56,7 +56,7 @@ import { npmCli } from '../../bin/npm-cli.mjs';
 import { agentSdkFolder, managedInstall } from '../../bin/installation.mjs';
 export { agentDirs, findExecutable };
 
-export interface Thread { permissions?: TaskPermissions; readOnly?: boolean; ephemeral?: boolean; webSearch?: boolean; mcp?: { command: string; args: string[] }; cwd: string; instructions: string; model: string | null; started: boolean }
+export interface Thread { permissions?: TaskPermissions; readOnly?: boolean; ephemeral?: boolean; projectId?: string; webSearch?: boolean; mcp?: { command: string; args: string[] }; cwd: string; instructions: string; model: string | null; started: boolean }
 export interface Turn { id: string; threadId: string; clientId?: string; status: 'inProgress' | 'completed' | 'interrupted' | 'failed'; stop: () => void }
 export interface Item { id: string; type: string; [key: string]: unknown }
 type AiReviewTurn = Pick<ReviewSnapshot, 'pdf'>;
@@ -84,7 +84,8 @@ export abstract class Adapter extends EventEmitter implements AgentRuntime {
       const id = method === 'thread/start' ? randomUUID() : String(params.threadId);
       const known = this.threads.get(id);
       const model = params.model || known?.model || null;
-      this.threads.set(id, { permissions: params.taskPermissions, readOnly: params.sandbox === 'read-only', ephemeral: Boolean(params.ephemeral || known?.ephemeral), webSearch: params.sandbox !== 'read-only' && params.config?.web_search === 'live', ...(params.sandbox !== 'read-only' && params.mcp ? { mcp: params.mcp } : {}), cwd: params.cwd, instructions: params.developerInstructions || '', model, started: method === 'thread/resume' || Boolean(known?.started) });
+      const projectId = typeof params.projectId === 'string' && params.projectId ? params.projectId : known?.projectId;
+      this.threads.set(id, { permissions: params.taskPermissions, readOnly: params.sandbox === 'read-only', ephemeral: Boolean(params.ephemeral || known?.ephemeral), ...(projectId ? { projectId } : {}), webSearch: params.sandbox !== 'read-only' && params.config?.web_search === 'live', ...(params.sandbox !== 'read-only' && params.mcp ? { mcp: params.mcp } : {}), cwd: params.cwd, instructions: params.developerInstructions || '', model, started: method === 'thread/resume' || Boolean(known?.started) });
       return { thread: { id }, model };
     }
     if (method === 'turn/start') {
@@ -212,6 +213,7 @@ const allowed = (thread: Thread) => [...(thread.webSearch ? ['WebSearch', 'WebFe
 export class ClaudeAgent extends Adapter {
   permissionOptions(): TaskPermissionOption[] {
     return [
+      ...(!this.cli ? [{ value: 'supervised', label: 'Supervised', detail: 'Ask before commands and file changes.' }] : []),
       { value: 'workspace', label: this.platform === 'win32' ? 'Accept edits' : 'Sandboxed edits', detail: this.platform === 'win32'
         ? this.cli
           ? 'Automatically approve edits without a command sandbox. Other permission requests are denied in print mode.'
@@ -228,14 +230,15 @@ export class ClaudeAgent extends Adapter {
     return { thread: { taskPermissions: value }, turn: { taskPermissions: value } };
   }
   private nativePermissions(thread: Thread) {
+    const supervised = !thread.readOnly && thread.permissions === 'supervised';
     const full = !thread.readOnly && thread.permissions === 'full';
     const auto = !thread.readOnly && thread.permissions === 'auto';
     // Native Windows has no Claude command sandbox. Keep acceptEdits and its
     // approval rules; requiring an unavailable sandbox prevents even startup.
     // WSL runs the Linux backend and retains the strict sandbox configuration.
-    return { permissionMode: full ? 'bypassPermissions' as const : auto ? 'auto' as const : 'acceptEdits' as const,
+    return { permissionMode: full ? 'bypassPermissions' as const : auto ? 'auto' as const : supervised ? 'default' as const : 'acceptEdits' as const,
       ...(full ? { allowDangerouslySkipPermissions: true } : {}),
-      sandbox: full || auto || this.platform === 'win32' ? { enabled: false } : { enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: true, allowUnsandboxedCommands: false,
+      sandbox: full || auto || this.platform === 'win32' ? { enabled: false } : { enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: !supervised, allowUnsandboxedCommands: false,
         ...(thread.webSearch ? { network: { allowedDomains: ['*'] } } : {}) } };
   }
   protected name = 'Claude';

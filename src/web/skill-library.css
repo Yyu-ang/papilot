@@ -1,26 +1,28 @@
 /* The skill library in Settings: a filled search, the sources as a
    segmented control, rows split by rules, and an editor with filled
    fields and a footer. */
-.skill-library{position:relative;flex:1;display:flex;flex-direction:column;min-height:0}
+.skill-library{position:relative;flex:1;display:flex;flex-direction:column;width:100%;max-width:896px;margin:0 auto;min-height:0}
 .skill-library-layout{display:flex;flex-direction:column;flex:1;min-height:0}
-.skill-library-browse,.skill-library-editor-body{padding-right:12px;overscroll-behavior:contain}
+.skill-library-browse,.skill-library-editor-body{padding-right:0;overscroll-behavior:contain}
 .skill-library-browse{display:flex;flex-direction:column;gap:16px;min-height:0;overflow:auto}
 .skill-library-browse[hidden],.skill-library-detail[hidden]{display:none}
 .skill-library-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;flex-shrink:0}
-.skill-library-tools>.icon-button{width:28px;height:28px;flex-shrink:0}
-.skill-library-search{display:flex;align-items:center;gap:6px;flex:1 1 160px;min-width:0;height:28px;padding:0 8px;color:var(--text-3);background:var(--bg-muted);border:1px solid transparent;border-radius:var(--r);transition:background-color .15s,border-color .15s}
-.skill-library-search:hover{border-color:var(--line)}
-.skill-library-search:focus-within{background:var(--bg);border-color:var(--accent);box-shadow:none}
+.skill-library-tools>.icon-button{width:30px;height:30px;flex-shrink:0}
+.skill-library-search{display:flex;align-items:center;gap:8px;flex:1 1 160px;min-width:0;height:30px;padding:0 10px;color:var(--text-3);background:var(--bg);border:1px solid var(--line-strong);border-radius:var(--r-md);box-shadow:0 1px 2px rgb(0 0 0/.04);transition:background-color .15s,border-color .15s,box-shadow .15s}
+:root[data-theme="dark"] .skill-library-search{background:var(--bg-muted);box-shadow:none}
+.skill-library-search:hover{border-color:var(--line-hover)}
+.skill-library-search:focus-within{background:var(--bg);border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 16%,transparent)}
 .skill-library-search>svg{flex-shrink:0;width:14px;height:14px}
 .skill-library .skill-library-search input,.skill-library .skill-library-search input:hover,.skill-library .skill-library-search input:focus{width:100%;height:26px;min-width:0;margin:0;border:0;border-radius:0;background:transparent;box-shadow:none;padding:0;font:12px var(--sans);outline:none}
 .skill-library-tools .skill-library-new{flex-shrink:0;max-width:100%;white-space:normal}
-/* Sources as a segmented control. */
-.skill-library-filter{display:inline-flex;align-self:flex-start;flex-wrap:wrap;gap:0;margin-top:-4px;padding:2px;border-radius:6px;background:var(--bg-muted);flex-shrink:0}
-.skill-library-filter button{height:24px;padding:0 9px;border-radius:var(--r);font-size:12px;font-weight:500;line-height:24px;color:var(--text-2);white-space:nowrap}
+/* Sources as a unified segmented control. */
+.skill-library-filter{display:inline-flex;align-self:flex-start;flex-wrap:wrap;gap:2px;margin-top:-4px;padding:2px;border-radius:var(--r-md);background:var(--bg-muted);flex-shrink:0}
+.skill-library-filter button{height:var(--control-height-sm);padding:0 9px;border-radius:var(--r);font-size:var(--text-sm);font-weight:500;line-height:var(--control-height-sm);color:var(--text-2);white-space:nowrap;transition:background-color .12s var(--ease),color .12s var(--ease),box-shadow .12s var(--ease)}
 .skill-library-filter button:hover{color:var(--text)}
-.skill-library-filter button[aria-pressed=true]{background:var(--thumb);color:var(--text);box-shadow:0 0 0 1px var(--line)}
+.skill-library-filter button[aria-pressed=true]{background:var(--thumb);color:var(--text);box-shadow:var(--segmented-shadow)}
 .skill-library-list{flex-shrink:0;margin-top:-4px;overflow:hidden}
-.skill-library-item{display:flex;align-items:center;gap:12px;width:100%;min-height:48px;padding:8px 0;text-align:left;color:var(--text-2)}
+.skill-library-item{display:flex;align-items:center;gap:12px;width:100%;min-height:48px;padding:10px 0;text-align:left;color:var(--text-2)}
+.skill-library-item+.skill-library-item{border-top:1px solid var(--line)}
 .skill-library-item>svg{flex-shrink:0;color:var(--text-3);transition:transform .15s,color .15s}
 .skill-library-item-icon{display:flex;align-items:center;justify-content:center;flex:none;width:32px;height:32px;border-radius:var(--r-md);background:var(--bg-muted);color:var(--text-2)}
 .skill-library-item-text{min-width:0;flex:1}
@@ -74,7 +76,7 @@
 .skill-library-edit-tools{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 8px;font-size:11px;font-weight:500;color:var(--text-2);flex-shrink:0}
 .skill-library-edit-tools .segmented button{display:flex;align-items:center;gap:4px;height:24px;padding:0 9px;border-radius:var(--r);font-size:12px;font-weight:500;color:var(--text-2)}
 .skill-library-edit-tools .segmented button:hover{color:var(--text)}
-.skill-library-edit-tools .segmented button[aria-pressed=true]{background:var(--thumb);color:var(--text);box-shadow:0 0 0 1px var(--line)}
+.skill-library-edit-tools .segmented button[aria-pressed=true]{background:var(--thumb);color:var(--text);box-shadow:var(--segmented-shadow)}
 .skill-library-detail textarea.skill-library-content{flex:1;min-height:180px;height:auto;resize:none;padding:12px;margin:0;border-color:transparent;border-radius:var(--r-md);font:12px/20px var(--mono);tab-size:2;box-shadow:none}
 .skill-library-content::placeholder{color:var(--text-3);font:12px/20px var(--sans)}
 .skill-library-preview{flex:1;min-height:160px;overflow:auto;padding:16px;border:1px solid var(--line);border-radius:var(--r-md);font-size:13px;line-height:1.6;overflow-wrap:anywhere}

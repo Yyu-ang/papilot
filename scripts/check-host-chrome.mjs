@@ -82,6 +82,7 @@ try {
       if (pathname === '/api/indirect-changes') return route.fulfill({ json: { indirectChanges: false } });
       if (pathname === '/api/quick-model') return route.fulfill({ json: { choice: null } });
       if (pathname === '/api/library/zotero') return route.fulfill({ json: { local: { state: 'missing' }, account: null, use: true } });
+      if (pathname === '/api/library/openalex') return route.fulfill({ json: { configured: false, savedAt: null, budget: null, problem: null } });
       if (pathname === '/api/memory') return route.fulfill({ json: { learning: true, language: 'auto', shareable: true, files: [{ scope: 'paper', path: '/data/papers/paper/.papilot/memory.md', rules: ['Keep abstracts concise.'], revision: '1' }, { scope: 'shared', path: '/data/papers/paper/PAPILOT.md', rules: [], revision: '1' }, { scope: 'personal', path: '/data/papilot/memory.md', rules: [], revision: '1' }] } });
       if (pathname.startsWith('/api/updates')) return route.fulfill({ json: { currentVersion: '0.15.0', phase: 'idle', canUpdate: false, packageManager: 'managed' } });
       if (pathname.endsWith('/manuscript')) return route.fulfill({ json: { git: { files: [] }, annotations: [], build: { status: 'building', current: false } } });
@@ -176,10 +177,9 @@ try {
     await expect(accountCard).toContainText('42%');
     await expect(accountCard.locator('a[href="https://host.example/usage"]')).toBeVisible();
     await expect(accountCard.locator('a[href="https://host.example/account"]')).toBeVisible();
-    // Single-agent default model hides redundant "Papilot Writer · " prefix.
-    const defaultModelButton = settingsDialog.locator('.settings-model-select').first();
-    await expect(defaultModelButton).toContainText('Writer Pro');
-    assert.equal((await defaultModelButton.textContent()).includes('Papilot Writer'), false);
+    // Default model & effort live in the composer picker rather than Settings → General.
+    await expect(settingsDialog.getByRole('combobox', { name: 'Default model', exact: true })).toHaveCount(0);
+    await expect(settingsDialog.getByRole('slider', { name: 'Default reasoning effort', exact: true })).toHaveCount(0);
 
     // Desktop-only pages and sidebar footer are hidden in managed web mode.
     for (const hiddenPage of ['latex', 'agents', 'updates', 'experiments', 'statistics']) {
@@ -190,14 +190,16 @@ try {
     await page.screenshot({ path: `test-results/host-chrome-settings-general-${label}.png` });
 
     if (width >= 600) {
-      // Zotero hides "Zotero on this computer" and folder browser, showing only Zotero account.
-      await settingsDialog.locator('[data-settings-page="zotero"]').click();
+      // Library hides "Zotero on this computer" and folder browser, showing OpenAlex and Zotero account.
+      await settingsDialog.locator('[data-settings-page="library"]').click();
+      await expect(settingsDialog.getByRole('heading', { name: 'OpenAlex' })).toBeVisible();
+      await expect(settingsDialog.getByRole('button', { name: 'Add key' })).toBeVisible();
       await expect(settingsDialog.getByRole('heading', { name: 'Zotero account' })).toBeVisible();
-      await expect(settingsDialog.getByLabel('API key')).toBeVisible();
+      await expect(settingsDialog.getByRole('button', { name: 'Connect account' })).toBeVisible();
       await expect(settingsDialog.getByText('Zotero on this computer')).toHaveCount(0);
       await expect(settingsDialog.getByText('For a computer without Zotero')).toHaveCount(0);
       if (label === 'desktop-light') {
-        await page.screenshot({ path: `test-results/host-chrome-settings-zotero-${label}.png` });
+        await page.screenshot({ path: `test-results/host-chrome-settings-library-${label}.png` });
       }
 
       // Git hides local tool detection and multi-agent selectors in single-agent managed mode.

@@ -461,6 +461,18 @@ test('extractJsonObject ignores preceding LaTeX fences and balanced braces', asy
   assert.equal(extractJsonObject('[1,2,3]'), null);
 });
 
+test('preparedOptionEdits matches a multi-line patch read from a CRLF file in the round\'s LF text', async () => {
+  const { preparedOptionEdits } = await import('../src/server/prepared-note-options.ts');
+  // Git keeps the round's text with LF while the agent read the CRLF file on disk.
+  const source = 'Intro line.\nThe new method is quick.\nIt is also clear.\nNext line.\n', start = source.indexOf('The new'), end = source.indexOf('Next');
+  const unit = { id: 'u1', file: 'main.tex', kind: 'text' as const, old_start: 2, old_end: 3, new_start: 2, new_end: 3, old_text: 'old', new_text: source.slice(start, end), ops: [['replace', 1, 3, 1, 3]] as any, text_ops: [['replace', start, start + 3, start, end]] as any };
+  const edits = preparedOptionEdits(
+    { label: 'Alternative', reason: 'Shorter', edits: [{ file: 'main.tex', find: 'The new method is quick.\r\nIt is also clear.\r\n', replace: 'The new method is quick\r\nand clear.\r\n' }] },
+    [unit] as any, new Map([['main.tex', source]]), [unit] as any,
+  );
+  assert.deepEqual(edits.map(edit => edit.text), ['The new method is quick\nand clear.\n']);
+});
+
 test('preparedOptionEdits supports multi-unit notes and optionCandidate adjusts newline-boundary old_end cleanly', async () => {
   const { preparedOptionEdits } = await import('../src/server/prepared-note-options.ts');
   const { optionCandidate } = await import('../engine/src/core/option-preview.ts');

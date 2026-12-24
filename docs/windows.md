@@ -36,7 +36,7 @@ The Windows runtime already includes Node.js and npm. Version Management is disa
 
 The folder picker starts in `\\wsl.localhost\DISTRIBUTION\home`. Prefer keeping WSL papers in the Linux filesystem. Windows drive folders are translated using that distribution's `wslpath`; folders in another distribution are rejected. Switching keeps each environment's paper list and tasks, and requires running tasks to finish or stop first. It does not move papers or copy agent credentials between environments.
 
-WSL localhost forwarding must be enabled so the Windows window can reach the Linux backend. WSL uses its own proxy configuration. A packaged Windows app and `npm run desktop` both prepare the required server payload. To connect to a separate Linux or macOS machine, choose [Desktop Remote SSH](guide/installation.md#desktop-remote-ssh) in the same environment chooser.
+WSL localhost forwarding must be enabled so the Windows window can reach the Linux backend. WSL uses its own proxy configuration. Use a packaged Windows app, including an unpacked `desktop:build -- --dir` build, for this mode; a development checkout needs the generated `.desktop/wsl` payload first.
 
 ## Build and run
 

@@ -1,6 +1,31 @@
+/* Match PDF.js link hover on each part of a wrapped citation. Paint the
+   inter-word space without expanding the links' click targets. */
+@media (forced-colors:none) {
+  .pdf-view .annotationLayer .linkAnnotation:not(.hasBorder)>a.pdf-citation-hover{background-color:rgb(255 255 0);opacity:.2}
+  .pdf-view .annotationLayer .linkAnnotation.hasBorder:has(>a.pdf-citation-hover){background-color:rgb(255 255 0 / .2)}
+  .pdf-citation-hover::before{content:"";position:absolute;inset:0 100% 0 auto;width:var(--citation-gap,0);background:inherit;pointer-events:none}
+}
 /* Popover promotes the panel to the top layer when supported. */
 .pdf-peek{position:fixed;inset:auto;margin:0;padding:0;box-sizing:border-box;z-index:100;overflow:hidden;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--text);box-shadow:0 6px 28px #0003;pointer-events:auto}
 .pdf-peek[hidden]{display:none}
-.pdf-peek-label{height:28px;box-sizing:border-box;padding:5px 10px;border-bottom:1px solid var(--line);font-size:11px;line-height:17px;color:var(--text-2)}
+.pdf-peek:not([hidden]){display:flex;flex-direction:column}
+.pdf-peek[data-above]{flex-direction:column-reverse}
+.pdf-peek-header{display:flex;align-items:center;flex:none;height:34px;box-sizing:border-box;border-bottom:1px solid var(--line);font-size:12px;color:var(--text-2)}
+.pdf-peek[data-above] .pdf-peek-header{border-bottom:0;border-top:1px solid var(--line)}
+.pdf-peek-header button{display:flex;align-items:center;padding:0;background:transparent;color:inherit;border:0;cursor:pointer;font:inherit}
+.pdf-peek-header button:focus-visible{outline-offset:-3px}
+.pdf-peek-label{padding:0 12px}
+.pdf-peek-toggle{flex:1;height:100%}
+.pdf-peek-action{display:flex;align-items:center;gap:3px;padding:2px 5px 2px 8px;border:1px solid var(--line);border-radius:6px;color:var(--text);font-weight:500;font-size:11px;line-height:16px}
+.pdf-peek-close{justify-content:center;width:28px;height:28px;margin:0 4px;border-radius:6px}
+.pdf-peek-toggle:hover .pdf-peek-action,.pdf-peek-close:hover{background:var(--bg-hover);color:var(--text)}
+.pdf-peek[data-above] .pdf-peek-action svg,.pdf-peek-toggle[aria-expanded=true] svg{transform:rotate(180deg)}
+.pdf-peek[data-above] .pdf-peek-toggle[aria-expanded=true] svg{transform:none}
+@media (prefers-reduced-motion:no-preference){
+  .pdf-peek-action svg{transition:transform 150ms ease-out}
+}
+.pdf-peek-content{overflow:hidden}
+.pdf-peek-content[tabindex]{overflow:auto;overscroll-behavior:contain}
+.pdf-peek-content:focus-visible{outline-offset:-2px}
 .pdf-peek canvas{display:block;filter:var(--pdf-filter);background:#fff}
-.pdf-peek-message{display:grid;place-items:center;height:calc(100% - 28px);padding:12px;box-sizing:border-box;font-size:12px;color:var(--text-2)}
+.pdf-peek-message{display:grid;place-items:center;padding:12px;box-sizing:border-box;font-size:12px;color:var(--text-2)}

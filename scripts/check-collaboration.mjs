@@ -4,7 +4,7 @@ import path from 'node:path';
 import Fastify from 'fastify';
 import staticFiles from '@fastify/static';
 import { chromium, expect } from './playwright.mjs';
-import { selectOption, selectedValue } from './select.mjs';
+import { selectOption } from './select.mjs';
 import { readyRequirements } from './required-tools-fixture.mjs';
 
 const server = Fastify();
@@ -21,7 +21,7 @@ try {
     const gemini = { ...runtime, models: [{ id: 'gemini-test', name: 'Gemini Test', isDefault: true, efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' }] };
     const opencode = { ...runtime, models: [{ id: 'provider/flash-test', name: 'Flash Test', isDefault: false, efforts: ['low', 'high', 'max'], defaultEffort: null }] };
     const collabRuntime = { connected: true, authenticated: true, installed: true, account: 'Papilot Collaboration Mode', error: null, hidden: true, models: [{ id: 'balanced', name: 'Balanced · Auto route & race', isDefault: true, efforts: [], defaultEffort: null }, { id: 'fast', name: 'Fast · Route only', isDefault: false, efforts: [], defaultEffort: null }, { id: 'thorough', name: 'Thorough · Race & verify', isDefault: false, efforts: [], defaultEffort: null }] };
-    const state = { version: 'test', csrf: 'fixture', projects: [], tasks: [], requests: [], runtime, runtimes: { codex: runtime, collaboration: collabRuntime, antigravity: gemini, opencode } };
+    const state = { version: 'test', csrf: 'fixture', projects: [{ id: 'paper', name: 'Paper', path: '/tmp/paper', createdAt: 1 }], tasks: [], requests: [], runtime, runtimes: { codex: runtime, collaboration: collabRuntime, antigravity: gemini, opencode } };
     let fail = false, saves = 0, hold = null;
     let config = { router: null, judge: null, routes: { quick: null, polish: null, rigorous: null }, racers: [], lanes: [] };
     const defaultLanes = [
@@ -52,7 +52,7 @@ try {
       };
     };
     const settingsReply = () => ({ enabled: !state.runtimes.collaboration.hidden, ...config, resolved: resolved(), readOnlyAgents: { codex: true, antigravity: true, opencode: true } });
-    await context.addInitScript(language => { localStorage.setItem('papilot:language', language); localStorage.setItem('papilot:setup-seen', '1'); }, language);
+    await context.addInitScript(language => { localStorage.setItem('papilot:language', language); localStorage.setItem('papilot:setup-seen', '1'); localStorage.setItem('papilot:project', 'paper'); }, language);
     await context.route('**/api/**', async route => {
       const url = new URL(route.request().url());
       if (url.pathname === '/api/state') return route.fulfill({ json: state });
@@ -74,6 +74,10 @@ try {
       if (url.pathname === '/api/diagnostics') return route.fulfill({ json: { checks: [], checkedAt: Date.now() } });
       if (url.pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
       if (url.pathname === '/api/runtime/requirements') return route.fulfill({ json: readyRequirements });
+      if (url.pathname.endsWith('/manuscript')) return route.fulfill({ json: { git: { files: [] }, annotations: [], build: { status: 'building', current: false } } });
+      if (url.pathname.endsWith('/files')) return route.fulfill({ json: { document: null, files: [] } });
+      if (url.pathname.endsWith('/skills')) return route.fulfill({ json: { skills: [] } });
+      if (url.pathname.endsWith('/git')) return route.fulfill({ json: { files: [], branch: 'main', ahead: 0, behind: 0 } });
       return route.fulfill({ json: {} });
     });
     const page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
@@ -119,7 +123,9 @@ try {
       await expect(inspector).toBeVisible();
     }
     // Pressing Escape inside the inspector closes ONLY the inspector, keeping Settings dialog open.
-    await inspector.locator('.collaboration-speed [type="radio"]').first().focus();
+    const speedRadio = inspector.locator('.collaboration-speed [type="radio"]').first();
+    await expect(speedRadio).toBeEnabled();
+    await speedRadio.focus();
     await page.keyboard.press('Escape');
     await expect(inspector).toHaveCount(0);
     await expect(disclosure).toBeVisible();
@@ -173,22 +179,26 @@ try {
     await expect(polishLane).not.toHaveAttribute('data-racing', 'true');
     await expect(polishLane.locator('.collab-lane-node')).toHaveCount(1);
 
-    await page.locator('.modal-close').click(); await page.reload(); if (width < 600) await page.locator('.sidebar-toggle').click(); await page.locator('.settings-link').click();
-    if (width < 600) await page.locator('[data-settings-page="general"]').click();
-    // General settings' second combobox is the default agent/model, after language.
-    const model = page.locator('.settings-content-general [role="combobox"]').nth(1);
-    await selectOption(model, JSON.stringify(['collaboration', 'balanced']));
-    assert.equal(await selectedValue(model), JSON.stringify(['collaboration', 'balanced']));
-    await expect(model).toContainText(language === 'zh-CN' ? '协作模式' : 'Collaboration mode');
-    if (width < 600) await page.locator('.settings-mobile-back').click();
+    await page.locator('.modal-close').click(); await page.reload();
+    if (width < 600) await page.locator('.manuscript-view-selector [data-task-home]').click();
+    // Selecting Collaboration mode happens in the composer agent picker, and disabling it falls back to Codex.
+    const picker = page.locator('.new-task-panel .agent-picker-trigger');
+    const pickerMenu = page.locator('.agent-picker-panel');
+    await picker.click();
+    await pickerMenu.locator('[data-rail="collaboration"]').click();
+    await pickerMenu.getByRole('option').first().click();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => localStorage.getItem('papilot:agent')), 'collaboration');
+    await expect(picker).toHaveAttribute('aria-description', language === 'zh-CN' ? /协作模式/ : /Collaboration mode/);
+    if (width < 600) await page.locator('.sidebar-toggle').click();
+    await page.locator('.settings-link').click();
     await page.locator('[data-settings-page="experiments"]').click();
     await expect(toggle).toBeChecked();
     // Custom lane and Router choice persist after reload.
     await expect(disclosure.locator('[data-lane="custom-1"]')).toContainText('TikZ diagrams');
     await toggle.click(); await expect(toggle).not.toBeChecked(); await expect(disclosure.locator('.collab-board')).toHaveCount(0);
-    if (width < 600) await page.locator('.settings-mobile-back').click();
-    await page.locator('[data-settings-page="general"]').click();
-    await expect(model).toContainText('Codex');
+    await page.locator('.modal-close').click();
+    await expect(picker).toHaveAttribute('aria-description', /Codex/);
     config = { router: null, judge: null, routes: { quick: null, polish: null, rigorous: null }, racers: [], lanes: [] };
     await context.close();
   }

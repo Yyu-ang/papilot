@@ -169,6 +169,7 @@ export class EnvironmentLinks extends Context.Service<
     readonly revokeForUser: (input: {
       readonly userId: string;
       readonly environmentId: string;
+      readonly environmentPublicKey: string;
     }) => Effect.Effect<boolean, EnvironmentLinkRevokePersistenceError>;
     /** Deletes links revoked before the retention period; returns how many were removed. */
     readonly pruneRevoked: Effect.Effect<number, EnvironmentLinkPrunePersistenceError>;
@@ -533,6 +534,7 @@ const make = Effect.gen(function* () {
           and(
             eq(relayEnvironmentLinks.userId, input.userId),
             eq(relayEnvironmentLinks.environmentId, input.environmentId),
+            eq(relayEnvironmentLinks.environmentPublicKey, input.environmentPublicKey),
             isNull(relayEnvironmentLinks.revokedAt),
           ),
         )

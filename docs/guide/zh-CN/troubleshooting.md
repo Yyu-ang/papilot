@@ -2,6 +2,12 @@
 
 以下恢复操作都不会删除你的论文源文件、任务工作树或尚未发送的对话草稿。
 
+### 启动时卡住，或恢复任务后点击没有反应
+
+0.17.0 恢复文稿或任务时会提前加载文件列表。如果项目里有大量文件或文件夹，工作区可能已经显示，却暂时无法点击。启动时检查 Papilot Connect 辅助程序也可能让工作区卡住几秒，即使你从未登录过。
+
+请在 **设置 → 版本更新** 中升级到 0.17.1 或更高版本。如果打不开设置，请退出 Papilot，下载并安装适合你系统的[最新桌面版](https://github.com/PapilotAI/papilot/releases/latest)。请保留原有数据目录。
+
 ### 提示缺少 Git、latexmk 或 SyncTeX
 
 1. 打开 **Settings → Git** 点击 **Check again**，或打开 **Settings → LaTeX** 点击 **Detect again**。

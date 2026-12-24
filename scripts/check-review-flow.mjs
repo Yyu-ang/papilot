@@ -1,3 +1,4 @@
+import { reviewStrip } from './review-strip-fixture.mjs';
 import { readyRequirements } from './required-tools-fixture.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -19,6 +20,7 @@ const prefix = '/review/paper';
 const task = { id: 'review-flow-fixture', projectId: 'paper', name: 'flow', title: 'Review the new wording', status: 'reviewing', createdAt: 1, updatedAt: 1, review: { state: 'reviewing', round: 1, counts: {}, unsent: 0 } };
 const snapshot = { version: 'test', csrf: 'fixture', projects: [{ id: 'paper', name: 'Paper', path: '/tmp/paper' }], tasks: [task], requests: [], runtime: { connected: true, authenticated: true, models: [] } };
 let latest = 1, serial = 0, undo = null;
+let holdUndo = null, holdDecide = null, failDecide = false;
 let effectFixture = true, effectRequests = 0;
 const rounds = { 1: { first: 'pending', second: 'pending', third: 'pending', fourth: 'pending' } };
 const actions = [], writes = [], messageRequests = [], commitRequests = [], applyRequests = [], archiveRequests = [], deleteRequests = [], predictRequests = [];
@@ -32,7 +34,7 @@ function update() {
   task.review.state = values.includes('pending') ? 'reviewing' : values.includes('commented') ? 'revise' : 'done';
 }
 update();
-const image = (name, label) => ({ src: `${name}.svg`, clean: `${name}-clean.svg`, width: 600, height: 130, page: 0, label: '1', text: [{ chars: [{ text: label, rect: [60, 40, 500, 62] }] }] });
+const image = (name, label) => ({ src: `${name}.png`, clean: `${name}.png`, width: 600, height: 130, page: 0, label: '1', text: [{ chars: [{ text: label, rect: [60, 40, 500, 62] }] }] });
 const effectPlace = name => ({ page: '2', section: 'Contents', before: [image(`${name}-old`, 'Section 2')], after: [image(`${name}-new`, 'Section 3')] });
 function detail(round) {
   const ids = Object.keys(rounds[round]);
@@ -108,7 +110,7 @@ const reviewRoutes = async route => {
   const url = new URL(route.request().url()), relative = url.pathname.slice(prefix.length);
   if (relative === '/') return route.fulfill({ contentType: 'text/html', body: rewriteReviewHtml(fs.readFileSync('engine/dist/web/index.html', 'utf8'), prefix) });
   if (relative.startsWith('/assets/')) return route.fulfill({ path: path.resolve('engine/dist/web' + relative), contentType: relative.endsWith('.js') ? 'text/javascript' : relative.endsWith('.css') ? 'text/css' : 'font/otf' });
-  if (relative.startsWith('/files/')) return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 130"><rect width="600" height="130" fill="white"/><text x="60" y="60" font-size="20">A paragraph in the review PDF.</text></svg>' });
+  if (relative.startsWith('/files/')) return route.fulfill(reviewStrip());
   const round = Number(url.searchParams.get('round') || latest);
   if (/\/rounds\/\d+$/.test(relative)) return route.fulfill({ json: detail(Number(relative.split('/').at(-1))) });
   if (relative.endsWith('/effects/first')) { effectRequests++; return route.fulfill({ json: { places: [effectPlace('extra')] } }); }
@@ -118,11 +120,14 @@ const reviewRoutes = async route => {
   if (route.request().method() === 'POST') {
     const body = route.request().postDataJSON(); writes.push(body);
     if (relative.endsWith('/decide')) {
+      if (holdDecide) await holdDecide;
+      if (failDecide) return route.fulfill({ status: 500, json: { error: 'Temporary decision failure' } });
       actions.push({ decisions: structuredClone(rounds[latest]), undo });
       for (const id of body.changes) rounds[latest][id] = { accept: 'accepted', reject: 'rejected', comment: 'commented' }[body.action];
       undo = { id: `action-${++serial}`, kind: body.action, changes: body.changes };
       task.review.unsent++;
     } else if (relative.endsWith('/undo')) {
+      if (holdUndo) await holdUndo;
       restored = undo.changes;
       const previous = actions.pop(); rounds[latest] = previous.decisions; undo = previous.undo;
     }
@@ -372,20 +377,233 @@ try {
   await commentBox.press('b');
   await expect(commentBox).toHaveValue('b');
   assert.equal(writes.length, beforeKeys, 'typing does not accept a change');
-  await viewer().locator('.change.current .change-number').click();
+  await viewer().locator('.change[data-stop="0"] .change-number').click();
   await page.keyboard.press('b');
   await expect.poll(() => rounds[1].first).toBe('accepted');
+  await expect(viewer().locator('.change.current[data-stop="1"]')).toBeVisible();
   await expect(viewer().locator('[data-stop="0"] .change-head')).toBeHidden();
   await expect(viewer().locator('.change.current button.accept')).toBeEnabled();
   await viewer().locator('.change.current .change-number').click();
-  // Note history takes precedence; after undoing the draft, the same key
-  // falls through to the review's decision history.
+  // Focus in the review undoes the review decision, leaving the draft note intact.
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => rounds[1].first).toBe('pending');
+  await expect(viewer().locator('.change.current[data-stop="0"]')).toBeVisible();
+  await expect(viewer().locator('.change[data-stop="0"] button.accept')).toBeEnabled();
+  await expect(commentBox).toHaveValue('b');
+  // An empty review-decision undo stack never falls through to delete draft notes.
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(commentBox).toHaveValue('b');
+  // Redo in the review does not mutate draft notes either.
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(commentBox).toHaveValue('b');
+  // Focusing the annotation rail or Chat panel undoes and redoes the draft note
+  // without touching review decisions.
+  await page.locator('.review-marking-rail').getByRole('button', { name: 'Region', exact: true }).focus();
   await page.keyboard.press('ControlOrMeta+z');
   await expect(commentBox).toHaveCount(0);
+  assert.equal(rounds[1].first, 'pending');
+  // Redo in the review iframe must never resurrect a redoable draft note.
+  await viewer().locator('.change.current .change-number').click();
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(commentBox).toHaveCount(0);
+  // With an empty draft stack and focus on the annotation rail, Accept stays safe.
+  await viewer().locator('.change[data-stop="0"] .change-number').click();
+  await page.keyboard.press('b');
+  await expect.poll(() => rounds[1].first).toBe('accepted');
+  await expect(viewer().locator('.change.current[data-stop="1"]')).toBeVisible();
+  await page.locator('.review-marking-rail').getByRole('button', { name: 'Region', exact: true }).focus();
+  await page.keyboard.press('ControlOrMeta+z');
+  assert.equal(rounds[1].first, 'accepted', 'empty annotation stack on rail must not undo a review decision');
+  // Redo restores the draft note with its text intact, then undo review decision from the review card.
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(commentBox).toHaveValue('b');
   assert.equal(rounds[1].first, 'accepted');
+  await page.locator('.review-marking-rail').getByRole('button', { name: 'Region', exact: true }).focus();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(commentBox).toHaveCount(0);
   await viewer().locator('.change.current .change-number').click();
   await page.keyboard.press('ControlOrMeta+z');
   await expect.poll(() => rounds[1].first).toBe('pending');
+  await expect(viewer().locator('.change.current[data-stop="0"]')).toBeVisible();
+  await expect(viewer().locator('.change[data-stop="0"] button.accept')).toBeEnabled();
+  // Quick-mark on the review PDF switches the review surface to draft undo
+  // immediately, while pressing Accept or clicking another card switches back
+  // to decision undo even while the marking tool stays selected.
+  const deleteTool = page.locator('.review-marking-rail').getByRole('button', { name: 'Delete', exact: true });
+  await deleteTool.click();
+  await expect(deleteTool).toHaveAttribute('aria-pressed', 'true');
+  const markGlyph = viewer().locator('.change[data-stop="0"] .after .pdf-glyph').first();
+  await expect(markGlyph).toBeVisible();
+  await markGlyph.scrollIntoViewIfNeeded();
+  let glyphBox = null, prevBox = '';
+  await expect.poll(async () => {
+    const next = await markGlyph.boundingBox(), serialized = JSON.stringify(next);
+    const stable = Boolean(next) && next.width > 10 && serialized === prevBox;
+    prevBox = serialized; glyphBox = next;
+    return stable;
+  }).toBe(true);
+  await page.mouse.move(glyphBox.x + 2, glyphBox.y + glyphBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(glyphBox.x + Math.max(4, Math.min(glyphBox.width - 2, 120)), glyphBox.y + glyphBox.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await expect(viewer().locator('.review-note-tag[data-kind="delete"]')).toHaveCount(1);
+  // Immediate Cmd/Ctrl+Z undoes the fresh delete mark without touching decisions.
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(viewer().locator('.review-note-tag[data-kind="delete"]')).toHaveCount(0);
+  // Redo restores the delete mark; focusing the note tag then pressing Accept
+  // still routes Cmd/Ctrl+Z to review decisions while keeping the mark intact.
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(viewer().locator('.review-note-tag[data-kind="delete"]')).toHaveCount(1);
+  await viewer().locator('.review-note-tag[data-kind="delete"]').focus();
+  await page.keyboard.press('b');
+  await expect.poll(() => rounds[1].first).toBe('accepted');
+  await expect(viewer().locator('.change.current[data-stop="1"]')).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => rounds[1].first).toBe('pending');
+  await expect(viewer().locator('.change.current[data-stop="0"]')).toBeVisible();
+  await expect(viewer().locator('.change[data-stop="0"] button.accept')).toBeEnabled();
+  await expect(viewer().locator('.review-note-tag[data-kind="delete"]')).toHaveCount(1);
+  // Creating a fresh delete mark after Accept, then navigating via the right-edge
+  // change map (both pointer click and keyboard), switches back to review undo.
+  await page.keyboard.press('b');
+  await expect.poll(() => rounds[1].first).toBe('accepted');
+  await expect(viewer().locator('.change.current[data-stop="1"]')).toBeVisible();
+  const secondGlyph = viewer().locator('.change[data-stop="1"] .after .pdf-glyph').first();
+  await expect(secondGlyph).toBeVisible();
+  await secondGlyph.scrollIntoViewIfNeeded();
+  const secondBox = await secondGlyph.boundingBox();
+  await page.mouse.move(secondBox.x + 2, secondBox.y + secondBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(secondBox.x + Math.max(4, Math.min(secondBox.width - 2, 120)), secondBox.y + secondBox.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await expect(viewer().locator('.review-note-tag[data-kind="delete"]')).toHaveCount(2);
+  await viewer().locator('.change-map-mark[data-stop-index="2"]').click();
+  await expect(viewer().locator('.change.current')).toHaveAttribute('data-stop', '2');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => rounds[1].first).toBe('pending');
+  await expect(viewer().locator('.change.current[data-stop="0"]')).toBeVisible();
+  await expect(viewer().locator('.change[data-stop="0"] button.accept')).toBeEnabled();
+  await expect(viewer().locator('.review-note-tag[data-kind="delete"]')).toHaveCount(2);
+  // Navigating to another change by clicking its PDF glyph while Delete stays
+  // selected also routes Cmd/Ctrl+Z to review decisions, not the delete mark.
+  await page.keyboard.press('b');
+  await expect.poll(() => rounds[1].first).toBe('accepted');
+  await expect(viewer().locator('.change.current[data-stop="1"]')).toBeVisible();
+  await viewer().locator('.change[data-stop="1"] .after .pdf-glyph').first().click();
+  await expect(viewer().locator('.change.current')).toHaveAttribute('data-stop', '1');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => rounds[1].first).toBe('pending');
+  await expect(viewer().locator('.change.current[data-stop="0"]')).toBeVisible();
+  await expect(viewer().locator('.change[data-stop="0"] button.accept')).toBeEnabled();
+  await expect(viewer().locator('.review-note-tag[data-kind="delete"]')).toHaveCount(2);
+  // Clean up both delete marks from the annotation rail before continuing.
+  const railUndo = page.locator('.review-marking-rail').getByRole('button', { name: 'Undo', exact: true });
+  await railUndo.click();
+  await expect(viewer().locator('.review-note-tag[data-kind="delete"]')).toHaveCount(1);
+  await railUndo.click();
+  await expect(viewer().locator('.review-note-tag[data-kind="delete"]')).toHaveCount(0);
+  // Grouped region marking activated via keyboard ('m') keeps draft undo scope
+  // rather than letting the trailing click pick the review card.
+  await viewer().locator('.change[data-stop="0"] .change-number').click();
+  await page.keyboard.press('b');
+  await expect.poll(() => rounds[1].first).toBe('accepted');
+  await expect(viewer().locator('.change.current[data-stop="1"]')).toBeVisible();
+  const noteTool = page.locator('.review-marking-rail').getByRole('button', { name: 'Note', exact: true });
+  await noteTool.click();
+  await noteTool.click();
+  await page.getByRole('menuitemradio', { name: 'Green', exact: true }).click();
+  await viewer().locator('.change[data-stop="1"] .change-number').click();
+  await page.keyboard.press('m');
+  const regionCapture = viewer().locator('.change[data-stop="1"] .after .review-region-capture').first();
+  await expect(regionCapture).toBeVisible();
+  await regionCapture.scrollIntoViewIfNeeded();
+  const regionBox = await regionCapture.boundingBox();
+  await page.mouse.move(regionBox.x + 12, regionBox.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(regionBox.x + 112, regionBox.y + 52, { steps: 4 });
+  await page.mouse.up();
+  await expect(viewer().locator('.review-note-tag[data-group="green"]')).toHaveCount(1);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(viewer().locator('.review-note-tag[data-group="green"]')).toHaveCount(0);
+  assert.equal(rounds[1].first, 'accepted', 'undoing a grouped region mark must not undo Accept');
+  await noteTool.click();
+  await noteTool.click();
+  await page.getByRole('menuitemradio', { name: 'Individual notes', exact: true }).click();
+  await page.locator('.review-marking-rail').getByRole('button', { name: 'Select', exact: true }).click();
+  await viewer().locator('.change[data-stop="1"] .change-number').click();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => rounds[1].first).toBe('pending');
+  await expect(viewer().locator('.change.current[data-stop="0"]')).toBeVisible();
+  await expect(viewer().locator('.change[data-stop="0"] button.accept')).toBeEnabled();
+  // Dismissing an inline comment by clicking a review card preserves review
+  // scope so Cmd/Ctrl+Z undoes Accept rather than deleting the saved comment.
+  await viewer().locator('.change[data-stop="0"] .change-number').click();
+  await page.keyboard.press('b');
+  await expect.poll(() => rounds[1].first).toBe('accepted');
+  await expect(viewer().locator('.change.current[data-stop="1"]')).toBeVisible();
+  await viewer().locator('.change[data-stop="1"] .after .pdf-glyph').first().evaluate(el => {
+    const range = document.createRange(); range.selectNodeContents(el);
+    const selection = document.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+  });
+  await viewer().locator('.review-select-menu button').click();
+  const dismissComment = viewer().getByRole('textbox', { name: 'Comment', exact: true });
+  await expect(dismissComment).toBeFocused();
+  await dismissComment.fill('Keep after outside click');
+  await viewer().locator('.change[data-stop="1"] .change-number').click();
+  await expect(commentBox).toHaveValue('Keep after outside click');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => rounds[1].first).toBe('pending');
+  await expect(viewer().locator('.change.current[data-stop="0"]')).toBeVisible();
+  await expect(viewer().locator('.change[data-stop="0"] button.accept')).toBeEnabled();
+  await expect(commentBox).toHaveValue('Keep after outside click');
+  await page.locator('.review-marking-rail').getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(commentBox).toHaveCount(0);
+  // A slow /undo response must not steal focus from an inline comment opened
+  // inside the same iframe while the undo is in flight.
+  await viewer().locator('.change[data-stop="0"] .change-number').click();
+  await page.keyboard.press('b');
+  await expect.poll(() => rounds[1].first).toBe('accepted');
+  await expect(viewer().locator('.change.current[data-stop="1"]')).toBeVisible();
+  let releaseUndo;
+  holdUndo = new Promise(resolve => { releaseUndo = resolve; });
+  await page.keyboard.press('ControlOrMeta+z');
+  await viewer().locator('.change[data-stop="1"] .after .pdf-glyph').first().evaluate(el => {
+    const range = document.createRange(); range.selectNodeContents(el);
+    const selection = document.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+  });
+  await viewer().locator('.review-select-menu button').click();
+  const slowUndoComment = viewer().getByRole('textbox', { name: 'Comment', exact: true });
+  await expect(slowUndoComment).toBeFocused();
+  releaseUndo(); holdUndo = null;
+  await expect.poll(() => rounds[1].first).toBe('pending');
+  await expect(viewer().locator('.change.current[data-stop="0"]')).toBeVisible();
+  await expect(viewer().locator('.change[data-stop="0"] button.accept')).toBeEnabled();
+  await page.waitForTimeout(100);
+  await expect(slowUndoComment).toBeFocused();
+  await page.keyboard.type('b');
+  await expect(slowUndoComment).toHaveValue('b');
+  assert.equal(rounds[1].first, 'pending', 'typing in an inline comment after a slow undo must not trigger Accept');
+  await page.keyboard.press('Escape');
+  await expect(slowUndoComment).toHaveCount(0);
+  if (await commentBox.count()) {
+    await railUndo.click();
+    await expect(commentBox).toHaveCount(0);
+  }
+  // A slow failed /decide must not steal focus back from Chat when recovering.
+  let releaseDecide;
+  holdDecide = new Promise(resolve => { releaseDecide = resolve; });
+  failDecide = true;
+  await viewer().locator('.change[data-stop="0"] .change-number').click();
+  await page.keyboard.press('b');
+  const chatComposer = page.locator('#conversation-panel textarea').last();
+  await chatComposer.click();
+  await expect(chatComposer).toBeFocused();
+  releaseDecide(); holdDecide = null;
+  await expect(viewer().getByRole('alert')).toContainText('Temporary decision failure');
+  await page.waitForTimeout(100);
+  await expect(chatComposer).toBeFocused();
+  failDecide = false;
+  assert.equal(rounds[1].first, 'pending');
   await viewer().locator('.change.current .change-number').click();
   await page.keyboard.press('?');
   await shortcuts.waitFor();
@@ -530,10 +748,12 @@ try {
   await expect(viewer().locator('.bar .history')).toHaveCount(0);
   await expect(viewer().locator('.change-head:visible')).toHaveCount(1);
   await expect(viewer().locator('.change.current')).toHaveAttribute('data-stop', '2');
-  // Mixed decisions cannot be shown as an entirely accepted or rejected PDF strip.
-  await viewer().locator('.change.current').getByRole('button', { name: /LaTeX$/ }).click();
-  await viewer().locator('.source-unit').filter({ hasText: 'main.tex · lines 3–3' }).getByRole('button', { name: 'Accept', exact: true }).click();
-  await viewer().locator('.source-unit').filter({ hasText: 'main.tex · lines 4–4' }).getByRole('button', { name: 'Reject', exact: true }).click();
+  // Mixed decisions on an ordinary unannotated multi-edit block cannot be shown
+  // as an entirely accepted or rejected PDF strip.
+  await viewer().locator('.change.current .edits-toggle').click();
+  await expect(viewer().locator('.change.current .edits-panel')).toBeVisible();
+  await viewer().locator('.change.current .edits-row[data-unit="third"] button.accept').click();
+  await viewer().locator('.change.current .edits-row[data-unit="fourth"] button.reject').click();
   await expect(viewer().locator('.mixed-reviewed .side:visible')).toHaveCount(0);
   await expect(viewer().getByText('Reviewed changes · View in History', { exact: true })).toBeVisible();
   // A decided task offers both save choices.

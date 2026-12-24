@@ -39,37 +39,6 @@ it("refuses a stale draft without overwriting external edits", async () => {
   expect(f.read(METHOD, task.worktree)).toContain("Changed elsewhere.");
   expect(app.publisher.publish).not.toHaveBeenCalled();
 });
-it("keeps frozen local build inputs when a source edit clears the last proposal", async () => {
-  vi.mocked(app.publisher.publish).mockRestore();
-  const figure = "paper/figure.pdf", original = BODY + "\n\\includegraphics{figure.pdf}\n";
-  f.write(".gitignore", "*.aux\n/paper/figure.pdf\n");
-  f.write(METHOD, original);
-  f.repo.run(["add", ".gitignore", METHOD]);
-  f.repo.run(["commit", "-qm", "reference an ignored figure"]);
-  f.write(figure, "generated figure bytes");
-
-  const draft = app.tasks.create("figure", "Figure wording", [], ["paper"], true);
-  f.edit(draft, METHOD, "Method sentence 2.", "New wording.");
-  const proposal = fakeRound(app, draft.name);
-  const source = app.sourceEdits.readFile(draft.name, METHOD);
-  await app.sourceEdits.saveFile(draft.name, {
-    id: "clear-proposal", round: proposal.number, file: METHOD, revision: source.revision, text: original,
-  });
-  await app.publisher.join();
-  const round = app.review.latestRound(draft.name)!;
-  expect(round).toMatchObject({ number: proposal.number + 1, units: [], visuals: "ready" });
-  expect(round.summary.buildInputs).toBeTruthy();
-  expect(app.repo.blob(round.summary.buildInputs!, figure)?.toString()).toBe("generated figure bytes");
-
-  // Simulate a crash after creating an inputs ref before inserting the round row.
-  const orphanRef = `refs/papilot/${draft.name}/inputs-99`;
-  const keepRef = `refs/papilot/${draft.name}/inputs-${round.number}`;
-  app.repo.updateRef(orphanRef, round.summary.buildInputs!);
-  await app.publisher.recover();
-  const remainingRefs = app.repo.text(["for-each-ref", "--format=%(refname)", `refs/papilot/${draft.name}/`]).split("\n").filter(Boolean);
-  expect(remainingRefs).toContain(keepRef);
-  expect(remainingRefs).not.toContain(orphanRef);
-});
 it("can correct saved source after compilation fails, including inserted lines", async () => {
   vi.mocked(app.publisher.publish).mockRejectedValueOnce(new Error("Compilation failed"));
   await app.sourceEdits.save(task.name, input("Broken first line.\nBroken second line."));
@@ -165,13 +134,18 @@ it("saves a whole file once, reviews it in a new round, and refuses stale drafts
   await app.sourceEdits.saveFile(task.name, { ...edit, id: "late", revision: now.revision, text: "Saved after a newer round.\n" });
   expect(f.read(METHOD, task.worktree)).toBe("Saved after a newer round.\n");
 });
-it("keeps a whole file's line endings and byte order mark", async () => {
+it("keeps a whole file's line endings and byte order mark, and omits review overlays on CRLF files", async () => {
   const target = path.join(task.worktree, METHOD);
   fs.writeFileSync(target, "﻿First line.\r\nSecond line.\r\n");
   const round = fakeRound(app, task.name), file = app.sourceEdits.readFile(task.name, METHOD);
   expect(file.text).toBe("First line.\r\nSecond line.\r\n");
+  expect(file.reviewed).toBe(false);
   await app.sourceEdits.saveFile(task.name, { id: "crlf", round: round.number, file: METHOD, revision: file.revision, text: "First line.\nEdited line.\n" });
   expect(fs.readFileSync(target, "utf8")).toBe("﻿First line.\r\nEdited line.\r\n");
+  // CRLF without BOM also omits reviewed overlays so normalized editor offsets never misalign.
+  fs.writeFileSync(target, "Alpha line.\r\nBeta line.\r\n");
+  fakeRound(app, task.name);
+  expect(app.sourceEdits.readFile(task.name, METHOD).reviewed).toBe(false);
 });
 it("saves and reads back a whole file larger than 2 MB in UTF-8 bytes", async () => {
   const file = app.sourceEdits.readFile(task.name, METHOD), wide = "中".repeat(700_000);
@@ -228,4 +202,59 @@ it("preserves UTF-8 BOM in line-1 excerpt saves and avoids shifted inline overla
   expect(whole.reviewed).toBe(false);
   await app.sourceEdits.saveFile(bomTask.name, { id: "bom-whole", round: next.number, file: METHOD, revision: whole.revision, text: "Updated first sentence.\nSecond sentence.\n" });
   expect(fs.readFileSync(path.join(bomTask.worktree, METHOD))).toEqual(Buffer.from("\uFEFFUpdated first sentence.\nSecond sentence.\n"));
+});
+it("reads earlier rounds as immutable read-only snapshots even after later edits or deletion", async () => {
+  const r1 = app.review.latestRound(task.name)!;
+  const r1Text = f.read(METHOD, task.worktree);
+  f.write("paper/extra.tex", "Added in round 1.\n", task.worktree);
+  const r1b = fakeRound(app, task.name);
+  // Round 3 modifies METHOD and deletes paper/extra.tex.
+  f.write(METHOD, "Completely rewritten in round 3.\n", task.worktree);
+  fs.rmSync(path.join(task.worktree, "paper/extra.tex"));
+  const r3 = fakeRound(app, task.name);
+  expect(r3.number).toBeGreaterThan(r1b.number);
+
+  const histMethod = app.sourceEdits.readFile(task.name, METHOD, r1.number);
+  expect(histMethod).toMatchObject({ round: r1.number, text: r1Text, base: BODY, before: BODY, reviewed: false, readOnly: true });
+
+  const histDeletedLater = app.sourceEdits.readFile(task.name, "paper/extra.tex", r1b.number);
+  expect(histDeletedLater).toMatchObject({ round: r1b.number, text: "Added in round 1.\n", reviewed: false, readOnly: true });
+
+  const server = createServer(app);
+  try {
+    const headers = { host: "127.0.0.1:9", "x-review-token": app.csrf };
+    const ok = await server.inject({ url: `/api/tasks/${task.name}/source/file?file=${encodeURIComponent("paper/extra.tex")}&round=${r1b.number}`, headers });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toMatchObject({ round: r1b.number, text: "Added in round 1.\n", readOnly: true });
+    const missing = await server.inject({ url: `/api/tasks/${task.name}/source/file?file=${encodeURIComponent("paper/extra.tex")}`, headers });
+    expect(missing.statusCode).toBe(404);
+    expect(missing.json()).toMatchObject({ code: "SOURCE_NOT_FOUND" });
+    expect((await server.inject({ url: `/api/tasks/${task.name}/source/file?file=${encodeURIComponent(METHOD)}&round=abc`, headers })).statusCode).toBe(400);
+  } finally {
+    await server.close();
+  }
+});
+it("omits reviewed inline overlays on CRLF files while preserving CRLF line endings on save", async () => {
+  const crlf = "First line.\r\nSecond line.\r\n";
+  f.write(METHOD, crlf);
+  const crlfTask = app.tasks.create("crlf-source", "CRLF source", [], ["paper"], true);
+  f.write(METHOD, "First line.\r\nRevised second line.\r\n", crlfTask.worktree);
+  const round = fakeRound(app, crlfTask.name);
+
+  const file = app.sourceEdits.readFile(crlfTask.name, METHOD);
+  expect(file.reviewed).toBe(false);
+  expect(file.text).toBe("First line.\r\nRevised second line.\r\n");
+  await app.sourceEdits.saveFile(crlfTask.name, { id: "crlf-save", round: round.number, file: METHOD, revision: file.revision, text: "First line.\nSaved second line.\n" });
+  expect(fs.readFileSync(path.join(crlfTask.worktree, METHOD), "utf8")).toBe("First line.\r\nSaved second line.\r\n");
+});
+it("edits a change in a worktree checked out with CRLF over the round's LF text", async () => {
+  // `.gitattributes` `text`/`eol` rules check text out with CRLF on Windows
+  // while Git keeps the round's text with LF.
+  const file = path.join(task.worktree, METHOD), lf = fs.readFileSync(file, "utf8");
+  fs.writeFileSync(file, lf.replace(/\n/g, "\r\n"));
+  const source = app.sourceEdits.read(task.name, 1, "c001");
+  expect(source.text).toBe("Agent wording.\r\n");
+  await app.sourceEdits.save(task.name, { id: "crlf-edit", round: 1, change: "c001", revision: source.revision, text: "My wording.\n" });
+  await app.publisher.join();
+  expect(fs.readFileSync(file, "utf8")).toBe(lf.replace("Agent wording.", "My wording.").replace(/\n/g, "\r\n"));
 });

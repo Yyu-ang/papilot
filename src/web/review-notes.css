@@ -1,35 +1,45 @@
 .review-note-layer{position:absolute;inset:0;z-index:3;pointer-events:none;font-family:var(--sans)}
 .review-note-mark,.review-note-box{position:absolute;pointer-events:none;background:color-mix(in srgb,var(--accent) 20%,transparent);border-radius:2px}
-.review-note-box{border:1.5px solid var(--primary);background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.review-note-box{border:1.5px solid var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent)}
 .review-region-capture{position:absolute;inset:0;pointer-events:auto;cursor:crosshair;touch-action:none}
 /* Numbered pins, as on the manuscript's PDF. */
-.review-note-tag{position:absolute;z-index:1;left:8px;min-width:20px;height:20px;padding:0 6px;border:0;border-radius:999px;background:var(--primary);color:#fff;font:600 11px/20px var(--sans);text-align:center;cursor:pointer;pointer-events:auto;box-shadow:var(--shadow-xs)}
+.review-note-tag{position:absolute;z-index:1;left:calc(var(--papilot-crop-left,0%) + 8px);min-width:20px;height:20px;padding:0 6px;border:0;border-radius:999px;background:var(--accent);color:var(--accent-fg,#fff);font:600 11px/20px var(--sans);text-align:center;cursor:pointer;pointer-events:auto;box-shadow:var(--shadow-xs)}
 .review-note-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.review-select-menu button:focus-visible,.review-note-tag:focus-visible{outline:1px solid var(--accent);outline-offset:2px}
+.review-select-menu button:focus-visible,.review-note-tag:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .review-notes-empty{text-align:center;padding:8px 0;font-size:12px;color:var(--text-3)}
 .review-note-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
 .review-note-actions button{display:flex;flex-direction:column;align-items:center;gap:7px;min-height:68px;padding:10px 6px}
 /* Touch screens select PDF text with Papilot's highlight, handles and menu
    (touch-select.ts), so the system's selection menu never covers it. */
-@media(pointer:coarse){.pdf-strip,.pdf-strip .pdf-text,.pdf-strip .pdf-glyph,.paper-slice .textLayer,.paper-slice .textLayer span{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}}
-.select-handle{position:absolute;width:2px;margin-left:-1px;background:var(--primary);pointer-events:auto;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+@media(pointer:coarse){.pdf-strip,.pdf-strip .pdf-text,.pdf-strip .pdf-glyph,:is(.paper-slice,.compare-page) .textLayer,:is(.paper-slice,.compare-page) .textLayer span{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}}
+.select-handle{position:absolute;width:2px;margin-left:-1px;background:var(--accent);pointer-events:auto;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .select-handle::before{content:"";position:absolute;inset:-16px -15px}
-.select-handle::after{content:"";position:absolute;left:-5px;width:12px;height:12px;border-radius:50%;background:var(--primary)}
+.select-handle::after{content:"";position:absolute;left:-5px;width:12px;height:12px;border-radius:50%;background:var(--accent)}
 .select-handle[data-end=from]::after{top:-11px}.select-handle[data-end=to]::after{bottom:-11px}
 .review-select-menu{position:fixed;z-index:19;transform:translateX(-50%);font-family:var(--sans);-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:manipulation}
-.review-select-menu button{height:40px;padding:0 16px;border:0;border-radius:12px;background:var(--primary);color:#fff;font:500 15px/1 var(--sans);white-space:nowrap;box-shadow:var(--float);cursor:pointer}
+.review-select-menu button{height:40px;padding:0 16px;border:0;border-radius:12px;background:var(--primary);color:var(--primary-fg);font:500 15px/1 var(--sans);white-space:nowrap;box-shadow:var(--float);cursor:pointer}
 /* The review shares the manuscript's marking tools and keeps their geometry
    anchored to the displayed round and strip. */
 .review-note-mark[data-kind=delete]{background:linear-gradient(to bottom,transparent calc(54% - .75px),var(--red) calc(54% - .75px),var(--red) calc(54% + .75px),transparent calc(54% + .75px))}
 .review-note-mark[data-stamp]:not([data-group]){background:color-mix(in srgb,var(--purple) 20%,transparent)}
 .review-note-tag[data-kind=delete]{background:var(--red)}
 .review-note-tag[data-stamp]:not([data-group]){background:var(--purple)}
-.review-note-point{position:absolute;border-left:2px solid var(--primary);min-height:16px;pointer-events:none}
-.review-note-point::before{content:"";position:absolute;left:-5px;top:-5px;width:8px;height:8px;border-radius:50%;background:var(--primary)}
+.review-note-point{position:absolute;border-left:2px solid var(--accent);min-height:16px;pointer-events:none}
+.review-note-point::before{content:"";position:absolute;left:-5px;top:-5px;width:8px;height:8px;border-radius:50%;background:var(--accent)}
+.review-note-point[data-stamp]:not([data-group]){border-left-color:var(--purple)}
+.review-note-point[data-stamp]:not([data-group])::before{background:var(--purple)}
 .review-point-capture{position:absolute;inset:0;pointer-events:auto;cursor:crosshair}
 :root[data-review-tool=hand] #paper{cursor:grab;user-select:none;touch-action:none}
-:root[data-review-tool=hand] .pdf-text,:root[data-review-tool=point] .pdf-text,:root[data-review-tool=hand] .paper-slice .textLayer,:root[data-review-tool=point] .paper-slice .textLayer{pointer-events:none}
-:root[data-review-tool=delete] .pdf-text ::selection{background:color-mix(in srgb,var(--red) 20%,transparent);text-decoration:line-through}
+:root[data-review-tool=hand] .pdf-text,:root[data-review-tool=point] .pdf-text,:root[data-review-tool=hand] :is(.paper-slice,.compare-page) .textLayer,:root[data-review-tool=hand] :is(.paper-slice,.compare-page) .textLayer :is(span,br),:root[data-review-tool=point] :is(.paper-slice,.compare-page) .textLayer,:root[data-review-tool=point] :is(.paper-slice,.compare-page) .textLayer :is(span,br){pointer-events:none}
+:root[data-review-tool=magic] .compare-page,:root[data-review-tool=magic] .paper-slice{cursor:crosshair}
+:root[data-review-tool=magic] :is(.compare-page,.paper-slice) .textLayer span{cursor:text}
+:root[data-review-tool=delete] :is(.pdf-text,.textLayer) ::selection{background:color-mix(in srgb,var(--red) 20%,transparent);text-decoration:line-through;text-decoration-color:var(--red)}
+:root[data-review-tool=magic] :is(.pdf-text,.textLayer) ::selection{background:color-mix(in srgb,var(--purple) 22%,transparent)}
+.review-stamp-lock{position:fixed;z-index:18;top:calc(var(--papilot-review-bar-height,44px) + 12px);left:calc(var(--papilot-rail,0px) + 12px);display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 4px 0 8px;border-radius:8px;background:var(--raised);color:var(--text);box-shadow:var(--float);font:500 12px/1 var(--sans)}
+body:has(.compare-view) .review-stamp-lock{top:calc(var(--papilot-review-bar-height,44px) + 38px)}
+.review-stamp-lock>svg{color:var(--purple)}
+.review-stamp-lock button{display:flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--text-3);cursor:pointer}
+.review-stamp-lock button:hover{background:var(--bg-muted);color:var(--text)}
 /* A comment written beside its passage. */
 .review-select-menu.composing{-webkit-user-select:auto;user-select:auto}
 .review-comment{display:flex;align-items:flex-end;gap:6px;width:min(300px,80vw);padding:6px 6px 6px 12px;border:0;border-radius:12px;background:var(--raised);box-shadow:var(--float)}

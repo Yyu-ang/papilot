@@ -83,7 +83,7 @@ try {
   await selectText('[data-state="accepted"] .pdf-glyph', 'A temporary note.');
   await page.getByRole('button', { name: 'Delete review note 1' }).click();
   await selectText('[data-state="rejected"] .pdf-glyph', 'Keep all the names and make this warmer.', 'Escape');
-  assert.equal(await frame().locator('.sheet').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(41, 41, 41)');
+  assert.equal(await frame().locator('.sheet').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(20, 20, 20)');
   assert.match(await frame().locator('.pdf-strip img').first().evaluate(el => getComputedStyle(el).filter), /invert/);
   await expect(noteInput(1)).toHaveValue('Keep all the names and make this warmer.');
   await frame().locator('.review-note-tag').first().waitFor();
@@ -115,7 +115,10 @@ try {
   assert.equal((await savedDraft()).notes.length, 1);
   await noteInput(1).fill(beforeDelete[2].comment);
   await page.reload();
-  await page.getByRole('button', { name: 'Region', exact: true }).focus();
+  const regionButton = page.getByRole('button', { name: 'Region', exact: true });
+  await expect(regionButton).toBeEnabled();
+  await regionButton.focus();
+  await expect(regionButton).toBeFocused();
   await page.keyboard.press('Meta+z'); await frame().locator('.review-note-tag').nth(1).waitFor();
   await page.keyboard.press('Control+z'); await frame().locator('.review-note-tag').nth(2).waitFor();
   assert.deepEqual((await savedDraft()).notes, beforeDelete);

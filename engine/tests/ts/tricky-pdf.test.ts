@@ -1,3 +1,4 @@
+import { stripHtml } from "../strip.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { it, expect } from "vitest";
@@ -5,6 +6,7 @@ import { Fixture } from "./helpers.ts";
 import { applyUnits, revertUnits } from "../../src/core/changes.ts";
 import { run, which } from "../../src/core/process.ts";
 import { containsCenter, PdfDocument } from "../../src/render/pdf.ts";
+import { decodeLineChars } from "../../src/text-lines.ts";
 import { ROOT } from "../../src/runtime.ts";
 import type { ChangeBlock, Strip, Rect } from "../../src/types.ts";
 const tex = Boolean(which("latexmk") && which("pdflatex"));
@@ -336,15 +338,16 @@ const normalized = (text: string) =>
     .replace(/\s+/g, " ")
     .trim();
 function marked(strip: Strip, folder: string) {
-  const svg = fs.readFileSync(path.join(folder, strip.src), "utf8"),
+  expect(fs.existsSync(path.join(folder, strip.src))).toBe(true);
+  const svg = stripHtml(strip),
     rects = [
       ...svg.matchAll(
-        /<rect x="([^"]+)" y="([^"]+)" width="([^"]+)" height="([^"]+)" fill="[^"]+" fill-opacity=".18"\/>/g,
+        /<rect x="([^"]+)" y="([^"]+)" width="([^"]+)" height="([^"]+)" fill="[^"]+" fill-opacity="\.18">/g,
       ),
     ].map((m) => [+m[1], +m[2], +m[1] + +m[3], +m[2] + +m[4]] as Rect);
   return (strip.text ?? [])
     .map((line) =>
-      line.chars
+      decodeLineChars(line)
         .map((c) =>
           rects.some((r) => containsCenter(r, c.rect)) ? c.text : " ",
         )
@@ -441,8 +444,7 @@ ${scenario.body}
           // It is drawn in blue on both sides, and the block says it moved.
           const blue = (strips: Strip[]) =>
             strips.some((s) =>
-              fs
-                .readFileSync(path.join(folder, s.src), "utf8")
+              stripHtml(s)
                 .includes('fill="#2563c9"'),
             );
           expect(blue(before)).toBe(true);
@@ -561,7 +563,7 @@ ${scenario.body}
           }
         }
         // Independently extract both complete PDFs with Poppler, so an extraction mistake
-        // in our MuPDF text layer cannot make a wrong expected phrase pass unnoticed.
+        // in our PDFium text layer cannot make a wrong expected phrase pass unnoticed.
         if (which("pdftotext")) {
           const builds = app.review.round(task.name, 1).summary.builds;
           for (const [key, expected] of [

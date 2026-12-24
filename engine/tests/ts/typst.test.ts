@@ -140,6 +140,43 @@ it.skipIf(!typst)("reviews an edit to an included Typst file as a text change", 
   }
 }, 120000);
 
+it.skipIf(!typst)("keeps edits to unused multiline bindings in #import'ed Typst templates unmapped", async () => {
+  const template = [
+    "#let paper(body) = body",
+    "#let unused_note = [",
+    "  We measure each stage twice and report the mean.",
+    "]",
+    "",
+  ].join("\n");
+  const { root } = repository({
+    "main.typ": MAIN,
+    "template.typ": template,
+    "chapters/method.typ": METHOD,
+  });
+  const app = new App(root);
+  app.url = "http://127.0.0.1:9";
+  try {
+    const task = app.tasks.create("typst-import-edit"),
+      file = path.join(task.worktree, "template.typ");
+    fs.writeFileSync(
+      file,
+      fs.readFileSync(file, "utf8").replace("report the mean", "report the median"),
+    );
+    const job = app.publisher.submit(task.name, undefined, false);
+    await app.publisher.join();
+    expect(app.publisher.job(job.id).result).toMatchObject({
+      outcome: "published",
+      kinds: { unmapped: 1 },
+    });
+    const review = app.review.roundDetail(task.name, 1);
+    expect(review.units.map((unit) => [unit.file, unit.visual, unit.pages])).toEqual([
+      ["template.typ", "unmapped", []],
+    ]);
+  } finally {
+    await app.close();
+  }
+}, 120000);
+
 it("builds a hierarchical Typst outline across #include files while ignoring comments and raw blocks", () => {
   const files: Record<string, string> = {
     "main.typ": [

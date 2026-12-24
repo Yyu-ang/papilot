@@ -42,7 +42,7 @@ export async function checkPdfAnchors(page, { switchDocument, recompile }) {
     element.dispatchEvent(new TouchEvent('touchend', { bubbles: true, touches: [], changedTouches: [touch(250)] }));
   });
   const checkRail = async () => {
-    await expect(page.getByRole('button', { name: /^(Back|Forward) in PDF$/ })).toHaveCount(0);
+    await expect(page.locator('.pdf-rail').getByRole('button', { name: /^(Back|Forward) in PDF$/ })).toHaveCount(0);
     await expect(page.locator('.rail-tools .rail-separator')).toHaveCount(0);
     await expect(page.locator('.pdf-rail').getByRole('button', { name: 'Anchors', exact: true })).toBeVisible();
     const rail = await page.locator('.pdf-rail').boundingBox();

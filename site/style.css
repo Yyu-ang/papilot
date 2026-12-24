@@ -16,13 +16,13 @@
   --serif:"Paper Serif","TeX Gyre Pagella",Palatino,"Palatino Linotype","Songti SC","Noto Serif CJK SC",Georgia,serif;
   --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI","PingFang SC","Hiragino Sans GB","Noto Sans SC",system-ui,sans-serif;
   --mono:"Paper Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
-  --bg:#ffffff;--bg-subtle:#fafafa;--bg-muted:#f4f4f4;--bg-hover:#efefef;
-  --line:#ebebeb;--line-strong:#d6d6d6;--line-hover:#c4c4c4;
-  --text:#171717;--text-2:#525252;--text-3:#8a8a8a;
-  --accent:#2563eb;--accent-hover:#1d4ed8;--accent-soft:#eff6ff;--accent-line:#bfdbfe;
-  --green:#15803d;--red:#b91c1c;
+  --bg:#fcfcfc;--bg-subtle:#fafafa;--bg-muted:#f4f4f5;--bg-hover:#ececef;
+  --line:#e4e4e7;--line-strong:#d4d4d8;--line-hover:#a1a1aa;
+  --text:#18181b;--text-2:#52525b;--text-3:#71717b;
+  --accent:#1b4ed8;--accent-hover:#1742b8;--accent-soft:rgb(27 78 216/.1);--accent-line:rgb(27 78 216/.3);
+  --green:#15803d;--red:#cf222e;
   --backdrop:linear-gradient(135deg,#e3ebfd 0%,#f7f8fb 50%,#e9e7fd 100%);
-  --glass:rgb(255 255 255/.78);--mark:#dbe6fd;--button:#2563eb;--button-hover:#1d4ed8;
+  --glass:rgb(255 255 255/.8);--mark:rgb(27 78 216/.16);--button:#1b4ed8;--button-hover:#1742b8;
   --leaf:#3f9a38;--sync-backdrop:linear-gradient(120deg,#e6edfd 0%,#f8f9fb 48%,#e4f2e6 100%);
   --r:8px;--r-md:10px;--r-lg:16px;--r-xl:24px;
   --float:0 1px 2px rgb(15 23 42/.04),0 24px 48px -16px rgb(15 23 42/.16);
@@ -33,42 +33,42 @@
 @media(prefers-reduced-motion:reduce){:root{scroll-behavior:auto}}
 /* Dark mode follows the system until the toggle chooses. */
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){
-  --bg:#111214;--bg-subtle:#17181b;--bg-muted:#1f2024;--bg-hover:#26272b;
-  --line:#2a2b30;--line-strong:#3a3b41;--line-hover:#4a4b52;
-  --text:#ececed;--text-2:#a9aaaf;--text-3:#7d7e84;
-  --accent:#5b8cff;--accent-hover:#7ba3ff;--accent-soft:#162139;--accent-line:#2c4170;
-  --green:#4ade80;--red:#f87171;
-  --backdrop:linear-gradient(135deg,#161c2e 0%,#111214 50%,#1b1830 100%);
-  --glass:rgb(17 18 20/.74);--mark:rgb(91 140 255/.3);--button:#3466e8;--button-hover:#4a78ee;
-  --leaf:#5cbf53;--sync-backdrop:linear-gradient(120deg,#151b2c 0%,#111214 48%,#132219 100%);
-  --float:0 1px 2px rgb(0 0 0/.3),0 24px 48px -16px rgb(0 0 0/.6);
+  --bg:#000000;--bg-subtle:#0a0a0a;--bg-muted:#111111;--bg-hover:#1a1a1d;
+  --line:rgb(255 255 255/.08);--line-strong:rgb(255 255 255/.12);--line-hover:rgb(255 255 255/.2);
+  --text:#f5f5f5;--text-2:#a3a3a3;--text-3:#8f8f8f;
+  --accent:#51a2ff;--accent-hover:#7ab8ff;--accent-soft:rgb(81 162 255/.16);--accent-line:rgb(81 162 255/.36);
+  --green:#34d399;--red:#fb414a;
+  --backdrop:linear-gradient(135deg,#091024 0%,#000000 52%,#0f0c1f 100%);
+  --glass:rgb(17 17 17/.78);--mark:rgb(52 107 241/.28);--button:#346bf1;--button-hover:#3061d9;
+  --leaf:#34d399;--sync-backdrop:linear-gradient(120deg,#091224 0%,#000000 48%,#091c14 100%);
+  --float:0 0 0 .5px rgb(255 255 255/.11),0 16px 36px rgb(0 0 0/.72),0 2px 6px rgb(0 0 0/.55);
   color-scheme:dark;
 }}
 :root[data-theme=dark]{
-  --bg:#111214;--bg-subtle:#17181b;--bg-muted:#1f2024;--bg-hover:#26272b;
-  --line:#2a2b30;--line-strong:#3a3b41;--line-hover:#4a4b52;
-  --text:#ececed;--text-2:#a9aaaf;--text-3:#7d7e84;
-  --accent:#5b8cff;--accent-hover:#7ba3ff;--accent-soft:#162139;--accent-line:#2c4170;
-  --green:#4ade80;--red:#f87171;
-  --backdrop:linear-gradient(135deg,#161c2e 0%,#111214 50%,#1b1830 100%);
-  --glass:rgb(17 18 20/.74);--mark:rgb(91 140 255/.3);--button:#3466e8;--button-hover:#4a78ee;
-  --leaf:#5cbf53;--sync-backdrop:linear-gradient(120deg,#151b2c 0%,#111214 48%,#132219 100%);
-  --float:0 1px 2px rgb(0 0 0/.3),0 24px 48px -16px rgb(0 0 0/.6);
+  --bg:#000000;--bg-subtle:#0a0a0a;--bg-muted:#111111;--bg-hover:#1a1a1d;
+  --line:rgb(255 255 255/.08);--line-strong:rgb(255 255 255/.12);--line-hover:rgb(255 255 255/.2);
+  --text:#f5f5f5;--text-2:#a3a3a3;--text-3:#8f8f8f;
+  --accent:#51a2ff;--accent-hover:#7ab8ff;--accent-soft:rgb(81 162 255/.16);--accent-line:rgb(81 162 255/.36);
+  --green:#34d399;--red:#fb414a;
+  --backdrop:linear-gradient(135deg,#091024 0%,#000000 52%,#0f0c1f 100%);
+  --glass:rgb(17 17 17/.78);--mark:rgb(52 107 241/.28);--button:#346bf1;--button-hover:#3061d9;
+  --leaf:#34d399;--sync-backdrop:linear-gradient(120deg,#091224 0%,#000000 48%,#091c14 100%);
+  --float:0 0 0 .5px rgb(255 255 255/.11),0 16px 36px rgb(0 0 0/.72),0 2px 6px rgb(0 0 0/.55);
   color-scheme:dark;
 }
 .app-window,.phone{
   /* Use the workspace palette in the page's resolved color scheme, including
      system changes and the no-script page. PDF ink stays softer in the dark. */
-  --bg:light-dark(#ffffff,#2c2c2c);--bg-subtle:light-dark(#fafafa,#303030);--bg-muted:light-dark(#f5f5f5,#383838);--bg-hover:light-dark(#f0f0f0,#383838);--bg-active:light-dark(#e6e6e6,#444444);
-  --canvas:light-dark(#f5f5f5,#1e1e1e);--raised:light-dark(#ffffff,#333333);--thumb:light-dark(#ffffff,#4d4d4d);
-  --line:light-dark(#e6e6e6,#444444);--line-strong:light-dark(#d9d9d9,#4d4d4d);--line-hover:light-dark(#c4c4c4,#5e5e5e);
-  --text:light-dark(#1e1e1e,#f0f0f0);--text-2:light-dark(#5e5e5e,#b3b3b3);--text-3:light-dark(#8f8f8f,#8c8c8c);
-  --accent:light-dark(#0b8af0,#3aa6ff);--accent-hover:light-dark(#0a76d1,#6bbcff);--accent-soft:light-dark(#e5f3ff,#1c3a57);--accent-line:light-dark(#b3dbff,#2e5f8c);
-  --button:#0b8af0;--button-hover:#0a76d1;
-  --green:light-dark(#14a35a,#3fc47c);--red:light-dark(#e5482d,#ff7759);--green-soft:light-dark(#e6f6ec,#1e3a2a);--red-soft:light-dark(#fdede9,#47271f);
-  --shadow-sm:0 0 .5px light-dark(rgb(0 0 0/.18),rgb(0 0 0/.6)),0 3px 8px light-dark(rgb(0 0 0/.1),rgb(0 0 0/.35)),0 1px 3px light-dark(rgb(0 0 0/.1),rgb(0 0 0/.35));
+  --bg:light-dark(#fcfcfc,#000000);--bg-subtle:light-dark(#fafafa,#0a0a0a);--bg-muted:light-dark(#f4f4f5,rgb(255 255 255/.04));--bg-hover:light-dark(#ececef,rgb(255 255 255/.06));--bg-active:light-dark(#e4e4e7,rgb(255 255 255/.1));
+  --canvas:light-dark(#fcfcfc,#0a0a0a);--raised:light-dark(#ffffff,#111111);--thumb:light-dark(#ffffff,#1d1d1f);
+  --line:light-dark(#e4e4e7,rgb(255 255 255/.08));--line-strong:light-dark(#d4d4d8,rgb(255 255 255/.12));--line-hover:light-dark(#a1a1aa,rgb(255 255 255/.2));
+  --text:light-dark(#18181b,#f5f5f5);--text-2:light-dark(#52525b,#a3a3a3);--text-3:light-dark(#71717b,#8f8f8f);
+  --accent:light-dark(#1b4ed8,#346bf1);--accent-hover:light-dark(#1742b8,#51a2ff);--accent-soft:light-dark(rgb(27 78 216/.1),rgb(52 107 241/.16));--accent-line:light-dark(rgb(27 78 216/.3),rgb(52 107 241/.36));
+  --button:light-dark(#1b4ed8,#346bf1);--button-hover:light-dark(#1742b8,#3061d9);
+  --green:light-dark(#15803d,#34d399);--red:light-dark(#cf222e,#fb414a);--green-soft:light-dark(#e6f6ec,rgb(52 211 153/.15));--red-soft:light-dark(#fcebec,#301214);
+  --shadow-sm:0 0 .5px light-dark(rgb(24 24 27/.1),rgb(255 255 255/.1)),0 3px 10px light-dark(rgb(24 24 27/.07),rgb(0 0 0/.65)),0 1px 3px light-dark(rgb(24 24 27/.05),rgb(0 0 0/.55));
   --page-shadow:0 0 0 1px rgb(0 0 0/.04),0 1px 3px rgb(0 0 0/.08);
-  --pdf-page:light-dark(#ffffff,#292929);--pdf-text:light-dark(#1e1e1e,#d6d6d6);
+  --pdf-page:light-dark(#ffffff,#141414);--pdf-text:light-dark(#18181b,#e5e5e5);
   --before:var(--red-soft);--before-edge:var(--red);--after:var(--green-soft);--after-edge:var(--green);
   --deleted:light-dark(#f8c4b8,#6e3a2d);--inserted:light-dark(#bfe5cc,#2d5a3e);
   --accept:var(--green);--reject:var(--red);--comment:var(--accent);--run:var(--green);
@@ -89,7 +89,7 @@ a:hover{text-decoration:underline;text-underline-offset:3px}
 button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;padding:0}
 button,a{-webkit-tap-highlight-color:transparent}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-::selection{background:rgb(37 99 235/.18)}
+::selection{background:var(--mark)}
 code{font-family:var(--mono);font-variant-ligatures:none}
 p code,li code{font-size:.94em;padding:1px 6px;border-radius:6px;background:var(--bg-muted);white-space:nowrap}
 .wrap{width:min(100% - 32px,var(--wrap));margin-inline:auto}

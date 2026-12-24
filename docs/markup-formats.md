@@ -23,7 +23,7 @@ SyncTeX is the only link between PDF positions and source lines, and Typst does 
 
 For Typst the build writes a `<job>.papilot-map.json` sidecar next to the PDF, made by aligning text:
 
-1. Read every word of the PDF with its box from MuPDF's structured text, joining words hyphenated across lines.
+1. Extract words and their bounding boxes with PDFium, joining words hyphenated across lines.
 2. Read the source files the compile used (Typst's `--deps` list) in reading order from the root document, reading each `#include`d file where it is included. Comments and Typst rule lines (`#set`, `#show`, `#import`, `#let`, `#include`) contribute no words; other markup produces words that simply find no partner.
 3. Align the two word streams with patience alignment (words unique in both ranges as anchors, recursively) and an exact LCS for small gaps, then record one run `{page, box, baseline, file, line}` per printed line and source line.
 

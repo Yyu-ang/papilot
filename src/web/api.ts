@@ -57,6 +57,8 @@ async function parseResponseJson(response: Response): Promise<any> {
   }
 }
 
+export type ApiMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
 async function sendApiRequest<T = any>(
   route: string,
   token: string,
@@ -64,14 +66,17 @@ async function sendApiRequest<T = any>(
   body?: unknown,
   signal?: AbortSignal,
   priority?: RequestPriority,
+  method?: ApiMethod,
 ): Promise<T> {
   const file = body instanceof File, form = body instanceof FormData;
+  const resolvedMethod: ApiMethod = method ?? (body === undefined ? 'GET' : 'POST');
+  const isMutating = resolvedMethod !== 'GET';
   const response = await fetch('/api' + route, {
-    method: body === undefined ? 'GET' : 'POST',
+    method: resolvedMethod,
     headers: {
-      ...(!form ? { 'Content-Type': file ? 'application/octet-stream' : 'application/json' } : {}),
+      ...((body !== undefined || resolvedMethod === 'GET') && !form ? { 'Content-Type': file ? 'application/octet-stream' : 'application/json' } : {}),
       'X-Papilot-Token': token,
-      ...(body !== undefined && environmentId ? { 'X-Papilot-Env': environmentId } : {}),
+      ...(isMutating && environmentId ? { 'X-Papilot-Env': environmentId } : {}),
       ...(file ? { 'X-Papilot-Filename': encodeURIComponent(body.name) } : {}),
     },
     ...(body === undefined ? {} : { body: file || form ? body : JSON.stringify(body) }),
@@ -87,6 +92,7 @@ async function sendApiRequest<T = any>(
     throw Object.assign(
       new Error(value.error ? errorText(value.error, value.errorValues) : t('Request failed. Please try again.')),
       { status: response.status },
+      typeof value.code === 'string' ? { code: value.code } : {},
       typeof value.signIn === 'string' ? { signIn: value.signIn } : {},
       value.environmentMismatch ? { environmentMismatch: true } : {},
     );
@@ -96,12 +102,13 @@ async function sendApiRequest<T = any>(
 
 // Long operations wait for the server. The caller may cancel a request when
 // its view closes or a newer selection replaces it.
-export async function requestApi<T = any>(route: string, token: string, body?: unknown, signal?: AbortSignal, priority?: RequestPriority): Promise<T> {
+export async function requestApi<T = any>(route: string, token: string, body?: unknown, signal?: AbortSignal, priority?: RequestPriority, method?: ApiMethod): Promise<T> {
   const blockedReason = switchingMutationsBlockedReason || offlineMutationsBlockedReason;
-  if (body !== undefined && blockedReason && !route.startsWith('/connect/')) {
+  const isMutating = method ? method !== 'GET' : body !== undefined;
+  if (isMutating && blockedReason && !route.startsWith('/connect/')) {
     throw new Error(blockedReason);
   }
-  return sendApiRequest<T>(route, token, activeEnvironmentId, body, signal, priority);
+  return sendApiRequest<T>(route, token, activeEnvironmentId, body, signal, priority, method);
 }
 
 // Used exclusively by offline-recovery actions (e.g. switching back to the local computer)

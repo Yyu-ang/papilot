@@ -11,8 +11,9 @@ import { Adapter, findExecutable, type Item, type Thread, type Turn } from './ag
 import { readInlineImage } from './attachments.ts';
 import { ROOT, VERSION } from './paths.ts';
 
-interface Choice { value: string; name: string }
-interface ConfigOption { id: string; category?: string; currentValue: string; options: (Choice | { options: Choice[] })[] }
+interface Choice { value: string; name: string; source?: string }
+interface ChoiceGroup { group?: string; name?: string; options: Choice[] }
+interface ConfigOption { id: string; category?: string; currentValue: string; options: (Choice | ChoiceGroup)[] }
 interface Session { sessionId: string; configOptions?: ConfigOption[]; modes?: { availableModes: { id: string }[] }; models?: { currentModelId: string; availableModels: { modelId: string; name: string }[] } }
 interface LiveTurn { turn: Turn; cwd: string; text: string; message: string; tools: Map<string, any>; received: boolean; stopped: boolean }
 // Some agents report every tool as kind "other" (DeepSeek Harness), so shell
@@ -26,7 +27,11 @@ function toolKind(tool: any): string {
   if (names.some(name => EDIT_TOOLS.has(name))) return 'edit';
   return tool.kind || 'other';
 }
-const choices = (option?: ConfigOption): Choice[] => (option?.options || []).flatMap(value => 'options' in value ? value.options : [value]);
+const choices = (option?: ConfigOption): Choice[] => (option?.options || []).flatMap(value => {
+  if (!('options' in value)) return [value];
+  const source = typeof value.name === 'string' && value.name.trim() ? value.name.trim() : undefined;
+  return source ? value.options.map(choice => ({ ...choice, source })) : value.options;
+});
 const sessionModel = (session: Session) => session.configOptions?.find(option => option.category === 'model' || option.id === 'model')?.currentValue || session.models?.currentModelId || null;
 
 async function liveProcessGroup(pid: number): Promise<boolean> {
@@ -139,6 +144,7 @@ export const ACP_PROFILES = {
   // task worktree, while edits in the worktree go ahead for review.
   opencode: { id: 'opencode', name: 'OpenCode', bin: 'opencode', binEnv: 'PAPILOT_OPENCODE_BIN', args: ['acp'], modes: ['papilot-default'], modelEfforts: true,
     permissionModes: {
+      'papilot-supervised': { value: 'supervised', label: 'Supervised', detail: 'Ask before commands and file changes.' },
       'papilot-default': { label: 'Default', detail: 'Ask before commands' },
       'papilot-full': { value: 'full', label: 'Allow all', detail: 'Approve all tools' },
     },
@@ -151,12 +157,14 @@ export function opencodeConfig(own?: string) {
   const permission = config.permission && typeof config.permission === 'object' ? config.permission : {};
   const agent = config.agent && typeof config.agent === 'object' ? config.agent : {};
   // v2 accepts these legacy fields, but a same-named native agent takes priority.
-  // Own just our two entries; preserve all other provider and agent settings.
+  // Own just our three entries; preserve all other provider and agent settings.
   if (config.agents && typeof config.agents === 'object' && !Array.isArray(config.agents)) {
-    config.agents = Object.fromEntries(Object.entries(config.agents).filter(([id]) => !['papilot-default', 'papilot-full'].includes(id)));
+    config.agents = Object.fromEntries(Object.entries(config.agents).filter(([id]) => !['papilot-supervised', 'papilot-default', 'papilot-full'].includes(id)));
   }
+  const supervised = { bash: 'ask', shell: 'ask', edit: 'ask', external_directory: 'ask' };
   const restricted = { bash: 'ask', shell: 'ask', edit: 'allow', external_directory: 'ask' };
   return JSON.stringify({ ...config, permission: { ...permission, ...restricted }, agent: { ...agent,
+    'papilot-supervised': { mode: 'primary', disable: false, permission: supervised },
     'papilot-default': { mode: 'primary', disable: false, permission: restricted },
     'papilot-full': { mode: 'primary', disable: false, permission: 'allow' },
   } });
@@ -430,10 +438,11 @@ export class AcpAgent extends Adapter {
     const levels = choices(thinking).filter(choice => choice.value !== 'default'), level = thinking?.currentValue === 'default' ? null : thinking?.currentValue || null;
     const current = sessionModel(session);
     if (initial) this.defaultModel = current;
-    const available = model ? choices(model) : (session.models?.availableModels || []).map(model => ({ value: model.modelId, name: model.name }));
+    const available: Choice[] = model ? choices(model) : (session.models?.availableModels || []).map(model => ({ value: model.modelId, name: model.name }));
     for (const option of available) {
       const previous = this.catalog.find(entry => entry.model === option.value);
-      const entry = { model: option.value, displayName: option.name, isDefault: option.value === this.defaultModel,
+      const source = option.source || previous?.source;
+      const entry = { model: option.value, displayName: option.name, ...(source ? { source } : {}), isDefault: option.value === this.defaultModel,
         supportedReasoningEfforts: option.value === current ? levels.map(choice => ({ reasoningEffort: choice.value })) : previous?.supportedReasoningEfforts || [],
         // A turn's explicit effort must not become the catalog's default.
         defaultReasoningEffort: previous?.supportedReasoningEfforts.length ? previous.defaultReasoningEffort : option.value === current ? level : null };

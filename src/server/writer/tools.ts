@@ -11,12 +11,20 @@ import type { ToolDefinition } from '@mariozechner/pi-coding-agent';
 import { decide, isProse, isText, resolveInside, resolveReadPath, SKIP_DIRS, toolError, type Action, type WriterMode } from './policy.ts';
 import { documentFiles, parseHayagriva } from '../../../engine/src/core/bib.ts';
 import { detectMain, formatOf, loadProject } from '../../../engine/src/core/config.ts';
+import { eolMatch, textWithEolOf } from '../../../engine/src/core/eol.ts';
 import { TYPST_REF_RE, insideSpan, typstBalanced, typstCallLabelTarget, typstLabels, typstMathSpans, typstScan } from '../../../engine/src/core/markup.ts';
 import { argumentsOf, definitions, documentStart, eachNode, lineAt, literal, parseTex, project, projectTypst, simpleMacros } from './plain-text.ts';
 import { compiledPaper } from './build-map.ts';
 import { outlineLines, paperMap, reader, type BuildNote, type Heading } from './paper-map.ts';
 import { bibKeys, bibtexToHayagriva, checkBibtex, describeCandidate, fetchBibtex, searchReferences } from './references.ts';
 import { fetchWebpage, stripHtml } from './webpage.ts';
+import {
+  BROWSER_OPERATIONS,
+  formatBrowserFailure,
+  formatBrowserSuccess,
+  type BrowserOperationName,
+  type BrowserOperationResult,
+} from './browser-client.ts';
 
 // Papilot Writer's tools. They are about the paper (its outline, sections,
 // labels, citations, build and pages) rather than a code base, and each one
@@ -41,6 +49,8 @@ export interface ToolHost {
   chore(): { reason: string } | null;
   enterChore(reason: string, plan: string, signal?: AbortSignal): Promise<boolean>;
   exitChore(summary: string): void;
+  /** Built-in desktop browser bridge (present only in Papilot Desktop with a project). */
+  browser?: (request: Record<string, unknown>, signal?: AbortSignal) => Promise<BrowserOperationResult>;
   fetch?: Fetch;
 }
 
@@ -194,7 +204,7 @@ export function writerTools(host: ToolHost): ToolDefinition[] {
         const others = spans.slice(1).map(span => `${span.file}:${span.start}-${span.end}`);
         file = spans[0].file; start = params.start_line || spans[0].start; end = params.end_line || spans[0].end;
         if (others.length && !params.start_line) {
-          const lines = fs.readFileSync(resolveInside(cwd, file).abs, 'utf8').split('\n'), last = Math.min(end, start + MAX_LINES - 1);
+          const lines = fs.readFileSync(resolveInside(cwd, file).abs, 'utf8').split(/\r?\n/), last = Math.min(end, start + MAX_LINES - 1);
           return text(`${file}:${start}-${last}\n${numbered(lines.slice(start - 1, last), start)}\n\nThis section continues in ${others.join(', ')}; read those with path, start_line and end_line.`);
         }
       }
@@ -211,7 +221,7 @@ export function writerTools(host: ToolHost): ToolDefinition[] {
         return { content: [{ type: 'text', text: `${rel}:` }, { type: 'image', data: fs.readFileSync(abs).toString('base64'), mimeType: image }], details: { path: rel } };
       }
       if (!isText(rel) && hasNullBytePrefix(abs)) throw toolError(`${rel} is a binary file.`);
-      const lines = fs.readFileSync(abs, 'utf8').split('\n');
+      const lines = fs.readFileSync(abs, 'utf8').split(/\r?\n/);
       const last = Math.min(lines.length, end || lines.length, start + MAX_LINES - 1);
       if (start > lines.length) return text(`${rel} has only ${lines.length} lines.`);
       const more = last < (end || lines.length) ? `\n… continue with start_line ${last + 1} (the file has ${lines.length} lines).` : '';
@@ -391,10 +401,11 @@ export function writerTools(host: ToolHost): ToolDefinition[] {
       const before = fs.readFileSync(abs, 'utf8');
       let after = before;
       for (const [index, change] of edits.entries()) {
-        const at = after.indexOf(change.old_text);
-        if (at < 0) throw toolError(`Edit ${index + 1}: old_text was not found in ${rel}. Read the file again; it may have changed.`);
-        if (after.indexOf(change.old_text, at + 1) >= 0) throw toolError(`Edit ${index + 1}: old_text occurs more than once in ${rel}. Include more surrounding text.`);
-        after = after.slice(0, at) + change.new_text + after.slice(at + change.old_text.length);
+        // read_file shows lines without CR, and the model writes LF: match and write in the file's line endings.
+        const { find, replace, at: places } = eolMatch(after, change.old_text, change.new_text), at = places[0];
+        if (!places.length) throw toolError(`Edit ${index + 1}: old_text was not found in ${rel}. Read the file again; it may have changed.`);
+        if (places.length > 1) throw toolError(`Edit ${index + 1}: old_text occurs more than once in ${rel}. Include more surrounding text.`);
+        after = after.slice(0, at) + replace + after.slice(at + find.length);
       }
       if (after === before) return text(`No change to ${rel}.`);
       await permit(host, 'edit', rel, { kind: 'file', title: `Edit ${rel}`, path: rel }, signal);
@@ -417,9 +428,11 @@ export function writerTools(host: ToolHost): ToolDefinition[] {
       await permit(host, exists ? 'overwrite' : 'create', rel, { kind: 'file', title: `${exists ? 'Replace' : 'Create'} ${rel}`, path: rel }, signal);
       if (resolveInside(cwd, file).abs !== abs) throw toolError(`${rel} changed while waiting for approval. Retry the write.`);
       const before = exists ? fs.readFileSync(abs, 'utf8') : '';
+      // A replaced file keeps its line endings.
+      const written = exists ? textWithEolOf(content, before) : content;
       fs.mkdirSync(path.dirname(abs), { recursive: true });
-      fs.writeFileSync(abs, content);
-      const patch = createTwoFilesPatch(rel, rel, before, content, '', '', { context: 2 }).split('\n').slice(2).join('\n');
+      fs.writeFileSync(abs, written);
+      const patch = createTwoFilesPatch(rel, rel, before, written, '', '', { context: 2 }).split('\n').slice(2).join('\n');
       return text(`${exists ? 'Replaced' : 'Created'} ${rel} (${content.split('\n').length} lines).`, { path: rel, changed: true, diff: patch });
     },
   });
@@ -493,6 +506,9 @@ export function writerTools(host: ToolHost): ToolDefinition[] {
     async execute({ command: line, timeout_seconds = 300 }, signal) {
       if (host.mode() === 'read-only') throw toolError('This task is read-only.');
       if (host.mode() !== 'full' && !host.chore()) throw toolError('Shell commands run only in chore mode. Call enter_chore_mode first.');
+      if (host.mode() === 'supervised') {
+        await permit(host, 'command', '', { kind: 'command', title: 'Run shell command', command: line }, signal);
+      }
       signal?.throwIfAborted();
       const result = await new Promise<{ code: number | null; output: string }>((resolve, reject) => {
         // Node quotes cmd.exe's /c argument so quoted executable paths work too.
@@ -695,6 +711,84 @@ export function writerTools(host: ToolHost): ToolDefinition[] {
     },
   });
 
+  const desktopBrowser = host.browser
+    ? tool({
+      name: 'browser',
+      label: 'Browser',
+      description: 'Control Papilot Desktop\'s built-in browser for this paper. Tabs belong to this document and stay alive in the background even when hidden; sign-in sessions persist globally across papers. Choose one "operation":\n'
+        + '- Tabs & nav: get_state, create_tab (url?, background?), activate_tab (tabId), switch_tab (tabId — also reveals tab to user), close_tab (tabId), release_tab (tabId?), navigate (url — supports direct academic IDs like 10.1145/..., arXiv:2401.12345, openreview:<id>, ieee:<id>, acl:<id>, pmid:<id>, PMC..., s2:<hex>, dblp:conf/..., tabId?), go_back, go_forward, reload, wait_for_load (state?, timeoutMs?), get_downloads (limit?)\n'
+        + '- Reading: academic_snapshot (preferred on academic sites — strips noise and extracts metadata, PDF/BibTeX links, access/paywall status, OpenReview/HotCRP reviews, search cards, and optional full-text sections), text_snapshot (scope?: viewport|document|element, snapshotId?, ref?, cursor?, maxChars?), elements_snapshot (scope?: viewport|document, role?, text?, cursor?, limit?, maxChars?), visual_snapshot, visual_crop (snapshotId, x, y, width, height), wait_for (kind: text|element|url, ...)\n'
+        + '- Interaction: element_click, element_fill (value), element_type (text, replace?), element_select (value?|label?), element_set_checked (checked), element_press_key (keys), element_scroll_into_view, visual_click (snapshotId, x, y), visual_scroll (deltaY, deltaX?, snapshotId?, x?, y?), visual_type (text, replace?), visual_press_key (keys)\n'
+        + '- Dialogs: dialog_get, dialog_respond (dialogId, accept, text?)\n'
+        + 'Start with get_state or create_tab. Most page operations default to the active tab if tabId is omitted. Stop immediately if BROWSER_USER_TAKEOVER is returned.',
+      promptSnippet: 'browser: navigate, read and interact with Papilot Desktop\'s built-in browser tabs',
+      parameters: Type.Object({
+        operation: Type.Unsafe<BrowserOperationName>({
+          type: 'string',
+          enum: [...BROWSER_OPERATIONS],
+          description: 'The browser operation to perform.',
+        }),
+        tabId: Type.Optional(Type.String({ description: 'Target tab ID (defaults to this project\'s active tab when omitted).' })),
+        url: Type.Optional(Type.String({ description: 'URL, search query, or academic identifier (DOI, arXiv, openreview:<id>, ieee:<id>, acm:<id>, acl:<id>, pmid:<id>, PMC..., s2:<hex>, dblp:...) for create_tab, navigate, or wait_for(kind="url").' })),
+        background: Type.Optional(Type.Boolean({ description: 'For create_tab: keep current active tab unchanged.' })),
+        includeFullText: Type.Optional(Type.Boolean({ description: 'For academic_snapshot: include full text of extracted sections (default false returns outline only).' })),
+        includeReviews: Type.Optional(Type.Boolean({ description: 'For academic_snapshot: include OpenReview/HotCRP reviews and discussion (default true).' })),
+        includeReferences: Type.Optional(Type.Boolean({ description: 'For academic_snapshot: include reference list when present on page.' })),
+        sectionQuery: Type.Optional(Type.String({ description: 'For academic_snapshot: heading substring or section id to expand full text for matching sections only.' })),
+        maxResults: Type.Optional(Type.Integer({ minimum: 1, maximum: 40, description: 'For academic_snapshot on search pages: max search results to return.' })),
+        state: Type.Optional(Type.String({ description: 'For wait_for_load (committed|dom_ready|complete) or wait_for (present|absent|visible|hidden|enabled).' })),
+        timeoutMs: Type.Optional(Type.Integer({ minimum: 100, maximum: 120_000 })),
+        limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
+        scope: Type.Optional(Type.String({ description: 'Snapshot scope: viewport, document, or element (text_snapshot only).' })),
+        snapshotId: Type.Optional(Type.String({ description: 'Snapshot ID returned by elements_snapshot or visual_snapshot.' })),
+        ref: Type.Optional(Type.String({ description: 'Element ref (e.g. "e1") from elements_snapshot.' })),
+        cursor: Type.Optional(Type.String({ description: 'Pagination cursor returned as nextCursor by a previous snapshot.' })),
+        maxChars: Type.Optional(Type.Integer({ minimum: 500, maximum: 32_000 })),
+        role: Type.Optional(Type.String({ description: 'ARIA/element role filter for elements_snapshot or wait_for(kind="element").' })),
+        text: Type.Optional(Type.String({ description: 'Text to type, search, match, or enter in a prompt dialog.' })),
+        x: Type.Optional(Type.Number({ minimum: 0 })),
+        y: Type.Optional(Type.Number({ minimum: 0 })),
+        width: Type.Optional(Type.Number({ minimum: 1 })),
+        height: Type.Optional(Type.Number({ minimum: 1 })),
+        kind: Type.Optional(Type.String({ description: 'For wait_for: "text", "element", or "url".' })),
+        match: Type.Optional(Type.String({ description: 'For wait_for: "contains" or "exact".' })),
+        name: Type.Optional(Type.String({ description: 'Accessible name for wait_for(kind="element").' })),
+        exact: Type.Optional(Type.Boolean({ description: 'For wait_for(kind="element"): exact name match (default true).' })),
+        button: Type.Optional(Type.String({ description: 'Mouse button: left, right, or middle.' })),
+        clickCount: Type.Optional(Type.Integer({ minimum: 1, maximum: 2 })),
+        value: Type.Optional(Type.String({ description: 'Field value for element_fill or option value for element_select.' })),
+        replace: Type.Optional(Type.Boolean({ description: 'Replace existing field contents before typing.' })),
+        label: Type.Optional(Type.String({ description: 'Option visible label for element_select.' })),
+        checked: Type.Optional(Type.Boolean({ description: 'Desired checked state for element_set_checked.' })),
+        keys: Type.Optional(Type.Array(Type.String(), { minItems: 1, maxItems: 8, description: 'Key chord such as ["Enter"] or ["ControlOrMeta", "a"].' })),
+        deltaX: Type.Optional(Type.Number()),
+        deltaY: Type.Optional(Type.Number()),
+        dialogId: Type.Optional(Type.String({ description: 'Pending dialog ID from dialog_get.' })),
+        accept: Type.Optional(Type.Boolean({ description: 'Whether to accept (true) or dismiss (false) a dialog.' })),
+      }),
+      async execute(params, signal) {
+        const cleaned = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined));
+        const result = await host.browser!(cleaned, signal);
+        if (!result.ok) throw toolError(formatBrowserFailure(result));
+        const formatted = formatBrowserSuccess(result);
+        const content: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }> = [
+          { type: 'text', text: clip(formatted.text, 40_000) },
+        ];
+        if (formatted.image) {
+          content.push({ type: 'image', data: formatted.image.data, mimeType: formatted.image.mimeType });
+        }
+        return {
+          content,
+          details: {
+            operation: result.operation,
+            ...(result.tabId ? { tabId: result.tabId } : {}),
+            ...(typeof result.data.url === 'string' ? { url: result.data.url } : {}),
+          },
+        };
+      },
+    })
+    : null;
+
   const annotations = PAPER_TOOLS.map(definition => tool({
     name: definition.name, label: definition.name.replaceAll('_', ' '), description: definition.description, promptSnippet: definition.description,
     parameters: Type.Unsafe<Record<string, unknown>>(definition.inputSchema),
@@ -704,7 +798,7 @@ export function writerTools(host: ToolHost): ToolDefinition[] {
       return text(result.text);
     },
   }));
-  const reading = [outline, read, searchText, search, references, list, build, view, lookup, web, ask];
+  const reading = [outline, read, searchText, search, references, list, build, view, lookup, web, ...(desktopBrowser ? [desktopBrowser] : []), ask];
   return host.mode() === 'read-only' ? reading : [...reading, ...annotations, edit, write, copy, add, move, remove, enterChore, exitChore, command];
 }
 

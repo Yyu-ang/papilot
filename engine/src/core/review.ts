@@ -152,11 +152,19 @@ export class Review {
   reviewAgain(name: string, round: Round) {
     if ((round.visuals ?? "ready") !== "ready") return [];
     const result = new Set<string>();
+    let current: RenderedRound | null = null;
+    const seenRounds = new Map<number, RenderedRound>();
     for (const action of this.actions(name, round.number)) {
       if (!LIVE.has(action.status) || !action.detail.seen) continue;
-      const now = rendered(this.app, name, round.number);
-      for (const [id, seen] of Object.entries(action.detail.seen))
-        if (fingerprint(rendered(this.app, name, seen.round), seen.change) !== fingerprint(now, id)) result.add(id);
+      current ??= rendered(this.app, name, round.number);
+      for (const [id, seen] of Object.entries(action.detail.seen)) {
+        let historical = seenRounds.get(seen.round);
+        if (!historical) {
+          historical = rendered(this.app, name, seen.round);
+          seenRounds.set(seen.round, historical);
+        }
+        if (fingerprint(historical, seen.change) !== fingerprint(current, id)) result.add(id);
+      }
     }
     return [...result];
   }
@@ -312,7 +320,15 @@ export class Review {
       ...(round?.summary.job ? { renderJob: round.summary.job } : {}),
       ...(round ? this.shown(name, round) : { decisions: {}, comments: {} }),
       ...(round && (round.visuals ?? "ready") !== "ready" ? { rendering: round.visuals as "pending" | "failed" } : {}),
-      waiting: round ? round.units.filter(unit => !comparable(round, rendered(this.app, name, round.number), unit.id)).map(unit => unit.id) : [],
+      waiting:
+        round && (round.visuals ?? "ready") !== "ready"
+          ? (() => {
+              const current = rendered(this.app, name, round.number);
+              return round.units
+                .filter((unit) => !comparable(round, current, unit.id))
+                .map((unit) => unit.id);
+            })()
+          : [],
       ...(again.length ? { reviewAgain: again } : {}),
       undo: undo
         ? { id: undo.id, kind: undo.kind, changes: undo.changes, ...(undo.republish ? { republish: true as const } : {}), ...(undo.status === "queued" ? { queued: true as const } : {}), ...(undo.detail.edits ? { worktree: true as const } : {}) }
@@ -454,13 +470,13 @@ export class Review {
       ...(rendering ? { rendering } : {}),
       sections: render.sections,
       loose: render.loose,
+      ...(render.pageColumns ? { pageColumns: render.pageColumns } : {}),
       warnings: round.summary.warnings ?? [],
       ...(round.summary.baselineErrors?.length ? { baselineErrors: round.summary.baselineErrors } : {}),
       ...(round.summary.revisedErrors?.length ? { revisedErrors: round.summary.revisedErrors } : {}),
       ...(round.summary.sourceOnly ? { sourceOnly: true } : {}),
       ...(round.summary.markdown ? { markdown: this.markdownSides(round.summary.markdown, round.before, round.after) } : {}),
       builds: round.summary.builds ?? [],
-      ...(round.summary.buildInputs ? { buildInputs: round.summary.buildInputs } : {}),
       files: `/files/${name}/${number}/`,
       ...(round.summary.builds?.length
         ? { build: { key: round.summary.builds.at(-1)!, targets: round.summary.targets ?? ["full"] } }

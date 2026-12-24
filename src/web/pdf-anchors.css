@@ -14,7 +14,7 @@
 .pdf-anchor-name{flex:1;min-width:0;width:0;height:24px;margin-right:2px;padding:0 6px;border:1px solid var(--accent);border-radius:5px;background:var(--anchor-line);font:inherit;font-size:12px;color:inherit;outline:none}
 .pdf-anchor-action{display:flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;border-radius:5px;color:var(--anchor-text-2)}
 .pdf-anchor-action:hover{color:inherit;background:var(--anchor-line)}
-.pdf-anchor-jump:focus-visible,.pdf-anchor-action:focus-visible{outline:1px solid currentColor;outline-offset:-2px;border-radius:4px}
+.pdf-anchor-jump:focus-visible,.pdf-anchor-action:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:var(--r-sm)}
 .pdf-anchors-empty{margin:0;padding:6px 8px 8px;color:var(--anchor-text-3);font-size:12px;line-height:1.45}
 .pdf-anchors-menu>.pdf-anchor-add{position:relative;flex:none;margin-top:13px}
 .pdf-anchors-menu>.pdf-anchor-add::before{content:"";position:absolute;left:0;right:0;top:-7px;border-top:1px solid var(--anchor-line)}
@@ -35,7 +35,7 @@
 .pdf-anchor-slot-remove{position:absolute;top:0;right:0;display:flex;align-items:center;justify-content:center;width:10px;height:12px;border-radius:2px;color:var(--text-3)}
 .pdf-anchor-slot-remove svg{width:8px;height:8px}
 .pdf-anchor-slot-remove:hover{color:var(--red)}
-.pdf-anchor-slot-remove:focus-visible{outline:1px solid var(--accent);outline-offset:-1px}
+.pdf-anchor-slot-remove:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .pdf-anchor-quick-add[aria-disabled=true]{opacity:.35;cursor:default}
 .pdf-anchor-quick-add[aria-disabled=true]:hover{background:transparent}
 @media (min-width:681px){

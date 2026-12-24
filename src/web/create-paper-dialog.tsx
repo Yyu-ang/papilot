@@ -41,15 +41,18 @@ const choiceOf = ({ id, version, name, format, zh, engine, thumbnail, organizati
 const isVenue = (template: PaperTemplate) => Boolean(template.template || template.venue);
 // crypto.randomUUID is unavailable on LAN HTTP. Keep a UUID-shaped random ID.
 const uuid = () => crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
-export function CreatePaperPanel({ api, onDone, preset, tab, active, onBusyChange }: { api: <T>(url: string, body?: unknown) => Promise<T>; onDone: (paper: Project) => Promise<void>; preset?: { id: string; version: string }; tab: 'blank' | 'templates'; active: boolean; onBusyChange: (busy: boolean) => void }) {
+export function CreatePaperPanel({ api, onDone, preset, example: presetExample, tab, active, onBusyChange }: { api: <T>(url: string, body?: unknown) => Promise<T>; onDone: (paper: Project) => Promise<void>; preset?: { id: string; version: string }; example?: boolean; tab: 'blank' | 'templates'; active: boolean; onBusyChange: (busy: boolean) => void }) {
   const dialog = useRef<HTMLDivElement>(null), pending = useRef(false), id = useId();
   const presetPending = useRef(Boolean(preset));
-  const [form, setForm] = useState(initialForm), [operation, setOperation] = useState<'create' | 'browse' | null>(null), [error, setError] = useState('');
+  const [form, setForm] = useState<Form>(() => {
+    const saved = initialForm();
+    return presetExample ? { name: t('Example project'), parent: saved.parent, template: null, example: true } : saved;
+  }), [operation, setOperation] = useState<'create' | 'browse' | null>(null), [error, setError] = useState('');
   const busy = operation !== null;
   // A saved draft starts at the details. A link from the Universe website waits on
   // the template step until its exact version is found, so Create cannot use another.
-  const [step, setStep] = useState<'template' | 'details'>(() => !preset && (initialForm().template || initialForm().example) ? 'details' : 'template');
-  const [format, setFormat] = useState<TemplateFormat>(() => !preset && initialForm().template?.format === 'typst' ? 'typst' : 'latex');
+  const [step, setStep] = useState<'template' | 'details'>(() => presetExample || (!preset && (initialForm().template || initialForm().example)) ? 'details' : 'template');
+  const [format, setFormat] = useState<TemplateFormat>(() => !presetExample && !preset && initialForm().template?.format === 'typst' ? 'typst' : 'latex');
   const [catalogs, setCatalogs] = useState<Record<TemplateFormat, { list: PaperTemplate[]; unavailable: boolean } | null>>({ latex: null, typst: null });
   const [catalogAttempt, setCatalogAttempt] = useState(0);
   const [group, setGroup] = useState<Group>('all'), [query, setQuery] = useState(''), [limit, setLimit] = useState(PAGE_SIZE);
@@ -93,7 +96,7 @@ export function CreatePaperPanel({ api, onDone, preset, tab, active, onBusyChang
     if (active && tab === 'templates') focusStep();
   }, [step]);
   useEffect(() => { onBusyChange(busy); }, [busy, onBusyChange]);
-  useEffect(() => { browserStorage.setItem(draftKey, JSON.stringify(form)); }, [form]);
+  useEffect(() => { if (!presetExample) browserStorage.setItem(draftKey, JSON.stringify(form)); }, [form, presetExample]);
   const chosen = tab === 'templates' ? form.template : null, example = tab === 'templates' && form.example;
   // Show the folder creation will make instead of explaining it in prose.
   const name = form.name.trim(), parent = form.parent.trim();

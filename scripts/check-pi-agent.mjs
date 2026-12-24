@@ -32,6 +32,10 @@ async function fixture(width, dark, language = 'en') {
     if (pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
     if (pathname === '/api/runtime/requirements') return route.fulfill({ json: readyRequirements });
     if (pathname === '/api/diagnostics') return route.fulfill({ json: { checks: [], ok: true } });
+    if (pathname === '/api/quick-model') {
+      const body = route.request().method() === 'POST' ? route.request().postDataJSON() : null;
+      return route.fulfill({ json: { choice: body?.agent ? body : null } });
+    }
     if (pathname.startsWith('/api/updates')) return route.fulfill({ json: { currentVersion: 'test', phase: 'idle', canUpdate: false } });
     return route.fulfill({ json: {} });
   });
@@ -69,16 +73,19 @@ try {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
     await page.locator('.settings-content').evaluate(element => { element.scrollTop = 0; });
     await page.screenshot({ path: `test-results/pi-ready-${width}-${language}.png`, animations: 'disabled' });
-    await panel.locator('.runtime-agent-header button').click();
-    await expect(pi.locator('button')).toBeFocused();
     if (language === 'en') {
       if (width < 600) await page.locator('.settings-mobile-back').click();
       await page.locator('[data-settings-page="general"]').click();
-      const choice = page.getByRole('combobox', { name: 'Default model', exact: true });
-      await selectOption(choice, JSON.stringify(['pi', 'custom/research']));
-      assert.equal(await selectedValue(choice), JSON.stringify(['pi', 'custom/research']));
-      await expect(choice).toContainText('Pi');
-      await expect(page.getByRole('slider', { name: 'Default reasoning effort' })).toBeVisible();
+      await expect(page.getByRole('combobox', { name: 'Default model', exact: true })).toHaveCount(0);
+      const autoQuick = page.getByRole('switch', { name: 'Choose quick model automatically', exact: true });
+      await expect(autoQuick).toBeEnabled();
+      if (await autoQuick.isChecked()) await autoQuick.uncheck();
+      const quickTrigger = page.getByRole('button', { name: /^Quick model/ });
+      await quickTrigger.click();
+      const quickDialog = page.getByRole('dialog', { name: 'Quick model', exact: true });
+      await quickDialog.getByRole('tab', { name: 'Pi', exact: true }).click();
+      await quickDialog.getByRole('option', { name: /Research model/ }).click();
+      await expect(quickTrigger).toContainText('Research model');
     }
     await f.context.close();
   }

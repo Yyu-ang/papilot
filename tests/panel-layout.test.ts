@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  chatTab, closeTab, frontTab, defaultLayout, detachTab, dockGroup, dropZone, fitFloat, groupZone, isPreview, keepTab, mergeGroup, migrateLayout, moveTab, select,
+  browserTab, browserTabId, chatTab, closeTab, frontTab, defaultLayout, detachTab, dockGroup, dropZone, fitFloat, groupZone, isPreview, keepTab, mergeGroup, migrateLayout, moveTab, select,
   NEW_TASK, openTab, parseLayout, resizeFloat, retainTabs, SOURCE, stripPreviews, tabIndex, TASK_SOURCE, type Layout,
 } from '../src/web/panel-layout.ts';
 
@@ -97,6 +97,21 @@ test('chats of deleted tasks are dropped', () => {
   const layout = openTab(openTab(defaultLayout(), chatTab('a')), chatTab('b'));
   assert.deepEqual(tabs(retainTabs(layout, tab => tab !== chatTab('a'))), ['right:new,chat:b>chat:b']);
   assert.equal(retainTabs(layout, () => true), layout);
+});
+
+test('browser tabs open as top-level tabs and later browser tabs join the browser group', () => {
+  assert.equal(browserTab('tab-1'), 'browser:tab-1');
+  assert.equal(browserTabId('browser:tab-1'), 'tab-1');
+  assert.equal(browserTabId('chat:1'), null);
+
+  let layout = openTab(defaultLayout(), browserTab('t1'));
+  assert.deepEqual(tabs(layout), ['right:new,browser:t1>browser:t1']);
+  layout = detachTab(layout, browserTab('t1'), { dock: 'left' });
+  layout = openTab(layout, browserTab('t2'));
+  assert.deepEqual(tabs(layout), ['right:new>new', 'left:browser:t1,browser:t2>browser:t2'], 'later browser tabs join the detached browser group');
+  layout = openTab(layout, browserTab('t3'), false);
+  assert.deepEqual(tabs(layout), ['right:new>new', 'left:browser:t1,browser:t2,browser:t3>browser:t2'], 'background browser tab leaves current tab in front');
+  assert.deepEqual(tabs(closeTab(layout, browserTab('t2'))), ['right:new>new', 'left:browser:t1,browser:t3>browser:t3']);
 });
 
 test('a saved layout is checked, and the panel saved before tab groups keeps its place', () => {

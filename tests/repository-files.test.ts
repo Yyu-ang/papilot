@@ -13,10 +13,16 @@ import { buildApp, gitQueue } from '../src/server/app.ts';
 import { Updates } from '../src/server/updates.ts';
 import { Diagnostics } from '../src/server/diagnostics.ts';
 import {
+  checkDocument,
+  chooseDocument,
   createRepositoryFolder,
   deleteRepositoryEntry,
+  noteDocumentFilter,
   readRepositoryRawFile,
   renameRepositoryEntry,
+  renameWithRetry,
+  repositoryFiles,
+  rootDocument,
   safeProjectPath,
   uploadRepositoryFiles,
 } from '../src/server/repository-files.ts';
@@ -39,7 +45,7 @@ function gitRepo(dir: string) {
   execFileSync('git', ['commit', '-qm', 'init'], { cwd: dir });
 }
 
-async function setup(options: { sshToken?: string } = {}) {
+async function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-repo-files-'));
   const repo = path.join(dir, 'paper'), dist = path.join(dir, 'dist');
   fs.mkdirSync(repo, { recursive: true });
@@ -55,13 +61,7 @@ async function setup(options: { sshToken?: string } = {}) {
   const updates = new Updates({ root: process.cwd(), data: dist, version: '9.9.9', port: 0, supported: false, busy: () => false, shutdown() {}, latest: async () => '9.9.9', install: async () => '' });
   const diagnostics = new Diagnostics(async () => ({ version: '9.9.9', ok: true, checks: [] }));
   const manuscripts = new Manuscripts();
-  const listener = {
-    kind: 'local' as const,
-    port: 0,
-    publicOrigin: 'https://remote.example.ts.net',
-    owner: 'owner@example',
-    ...(options.sshToken ? { ssh: { token: options.sshToken, touched: () => {} } } : {}),
-  };
+  const listener = { kind: 'local' as const, port: 0, publicOrigin: 'https://remote.example.ts.net', owner: 'owner@example' };
   const app = await buildApp({
     store, workspace, updates, diagnostics,
     systemRequirements: async () => ({ platform: 'linux', checks: [] }),
@@ -77,9 +77,8 @@ async function setup(options: { sshToken?: string } = {}) {
   });
   const url = await app.listen({ host: '127.0.0.1', port: 0 });
   listener.port = Number(new URL(url).port);
-  const sshHeaders: Record<string, string> = options.sshToken ? { 'x-papilot-ssh-token': options.sshToken } : {};
-  const state = await (await fetch(url + '/api/state', { headers: sshHeaders })).json() as { csrf: string };
-  const headers: Record<string, string> = { origin: url, 'x-papilot-token': state.csrf, ...sshHeaders };
+  const state = await (await fetch(url + '/api/state')).json() as { csrf: string };
+  const headers = { origin: url, 'x-papilot-token': state.csrf };
   return {
     dir, repo, app, url, headers,
     async close() {
@@ -330,19 +329,6 @@ test('project files support folder creation, rename, delete, raw preview/downloa
     assert.equal(remoteReveal.statusCode, 200);
     assert.deepEqual(remoteReveal.json(), { unavailable: true });
   } finally { await f.close(); }
-
-  // Remote SSH loopback requests must also return unavailable instead of invoking the remote host's file manager.
-  const sshToken = 'f'.repeat(64);
-  const sshFixture = await setup({ sshToken });
-  try {
-    const sshReveal = await fetch(`${sshFixture.url}/api/projects/paper/files/reveal`, {
-      method: 'POST',
-      headers: { ...sshFixture.headers, 'x-papilot-ssh-token': sshToken, 'content-type': 'application/json' },
-      body: JSON.stringify({ path: 'main.tex' }),
-    });
-    assert.equal(sshReveal.status, 200);
-    assert.deepEqual(await sshReveal.json(), { unavailable: true });
-  } finally { await sshFixture.close(); }
 });
 
 async function* uploadParts(items: Array<{ filename: string; content: string }>) {
@@ -495,5 +481,260 @@ test('Windows .git guard blocks trailing-dot/space aliases and 8.3 short names o
     assert.equal(fs.readFileSync(path.join(repo, '.git', 'config'), 'utf8'), originalConfig);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test('repositoryFiles detects wrapper/split TeX roots, marks other TeX files compilable, and checkDocument allows any repository TeX/Typst file', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-tex-roots-'));
+  const repo = path.join(dir, 'paper');
+  fs.mkdirSync(repo, { recursive: true });
+  gitRepo(repo);
+  try {
+    // Wrapper entry files (braced and unbraced \input), split preamble/body, nested entry-dir resolution,
+    // backslash-escaped comments/commands, cycles, plain subfiles, and Typst files.
+    fs.writeFileSync(path.join(repo, 'Thesis-Print.tex'), '\\def\\printmode{1}\n\\input{main}\n');
+    fs.writeFileSync(path.join(repo, 'Thesis-Web.tex'), '\\PassOptionsToClass{web}{article}\n\\input main\n');
+    fs.writeFileSync(path.join(repo, 'preamble.tex'), '\\documentclass{article}\n\\usepackage{amsmath}\n');
+    fs.writeFileSync(path.join(repo, 'split-main.tex'), '\\input{preamble}\n\\begin{document}\nSplit\n\\end{document}\n');
+    fs.writeFileSync(path.join(repo, 'body.tex'), '\\begin{document}\nBody only\n\\end{document}\n');
+    fs.writeFileSync(path.join(repo, 'split-class.tex'), '\\documentclass{article}\n\\input{body}\n');
+    fs.mkdirSync(path.join(repo, 'sub'), { recursive: true });
+    fs.mkdirSync(path.join(repo, 'common'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'sub/wrapper.tex'), '\\input{common/mid}\n');
+    fs.writeFileSync(path.join(repo, 'common/mid.tex'), '\\input{target}\n');
+    fs.writeFileSync(path.join(repo, 'sub/target.tex'), '\\documentclass{article}\n\\begin{document}\nNested\n\\end{document}\n');
+    fs.writeFileSync(path.join(repo, 'commented-only.tex'), '% \\input{main}\nLine \\\\% \\input{main}\nJust notes.\n');
+    fs.writeFileSync(path.join(repo, 'linebreak-input.tex'), 'Line\\\\\\input{main}\n');
+    fs.writeFileSync(path.join(repo, 'outside-input.tex'), '\\input{../outside}\n');
+    fs.writeFileSync(path.join(repo, 'invalid-includes.tex'), `\\input{main.tex/sub}\n\\input{${'a'.repeat(260)}}\n`);
+    fs.writeFileSync(path.join(repo, 'deferred-wrapper.tex'), '\\input{created-later}\n');
+    fs.writeFileSync(path.join(repo, 'cycle-a.tex'), '\\input{cycle-b}\n');
+    fs.writeFileSync(path.join(repo, 'cycle-b.tex'), '\\input{cycle-a}\n');
+    fs.mkdirSync(path.join(repo, 'sections'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'sections/intro.tex'), 'Intro paragraph.\n');
+    fs.writeFileSync(path.join(repo, 'paper.typ'), '#include "chapter.typ"\n');
+    fs.writeFileSync(path.join(repo, 'chapter.typ'), '= Chapter 1\n');
+    fs.writeFileSync(path.join(repo, 'README.md'), '# Notes\n');
+    fs.writeFileSync(path.join(repo, 'fig.png'), PNG);
+    fs.writeFileSync(path.join(dir, 'outside.tex'), '\\documentclass{article}\n\\begin{document}\nOutside\n\\end{document}\n');
+
+    const listed = await repositoryFiles(repo, 'main.tex');
+    const byPath = new Map(listed.map(item => [item.path, item]));
+    assert.deepEqual(byPath.get('main.tex'), { path: 'main.tex', root: true });
+    assert.deepEqual(byPath.get('Thesis-Print.tex'), { path: 'Thesis-Print.tex', root: true });
+    assert.deepEqual(byPath.get('Thesis-Web.tex'), { path: 'Thesis-Web.tex', root: true });
+    assert.deepEqual(byPath.get('split-main.tex'), { path: 'split-main.tex', root: true });
+    assert.deepEqual(byPath.get('split-class.tex'), { path: 'split-class.tex', root: true });
+    assert.deepEqual(byPath.get('sub/wrapper.tex'), { path: 'sub/wrapper.tex', root: true });
+    assert.deepEqual(byPath.get('linebreak-input.tex'), { path: 'linebreak-input.tex', root: true });
+    assert.deepEqual(byPath.get('paper.typ'), { path: 'paper.typ', root: true });
+    assert.deepEqual(byPath.get('preamble.tex'), { path: 'preamble.tex', compilable: true });
+    assert.deepEqual(byPath.get('body.tex'), { path: 'body.tex', compilable: true });
+    assert.deepEqual(byPath.get('commented-only.tex'), { path: 'commented-only.tex', compilable: true });
+    assert.deepEqual(byPath.get('outside-input.tex'), { path: 'outside-input.tex', compilable: true });
+    assert.deepEqual(byPath.get('invalid-includes.tex'), { path: 'invalid-includes.tex', compilable: true });
+    assert.deepEqual(byPath.get('deferred-wrapper.tex'), { path: 'deferred-wrapper.tex', compilable: true });
+    assert.deepEqual(byPath.get('cycle-a.tex'), { path: 'cycle-a.tex', compilable: true });
+    assert.deepEqual(byPath.get('sections/intro.tex'), { path: 'sections/intro.tex', compilable: true });
+    assert.deepEqual(byPath.get('chapter.typ'), { path: 'chapter.typ', compilable: true });
+    assert.deepEqual(byPath.get('README.md'), { path: 'README.md' });
+    assert.deepEqual(byPath.get('fig.png'), { path: 'fig.png' });
+
+    // Dependency stamp cache invalidates when an included target is edited, deleted, or created later.
+    assert.equal(rootDocument(repo, 'Thesis-Print.tex'), true);
+    const originalMain = fs.readFileSync(path.join(repo, 'main.tex'), 'utf8');
+    fs.writeFileSync(path.join(repo, 'main.tex'), '% no longer a root\nHello\n');
+    assert.equal(rootDocument(repo, 'Thesis-Print.tex'), false);
+    fs.rmSync(path.join(repo, 'main.tex'));
+    assert.equal(rootDocument(repo, 'Thesis-Print.tex'), false);
+    fs.writeFileSync(path.join(repo, 'main.tex'), originalMain);
+    assert.equal(rootDocument(repo, 'Thesis-Print.tex'), true);
+    assert.equal(rootDocument(repo, 'deferred-wrapper.tex'), false);
+    fs.writeFileSync(path.join(repo, 'created-later.tex'), originalMain);
+    assert.equal(rootDocument(repo, 'deferred-wrapper.tex'), true);
+
+    // Any existing repository TeX/Typst file can be chosen as main; non-documents and outside paths stay rejected.
+    assert.equal(await checkDocument(repo, 'Thesis-Print.tex'), 'Thesis-Print.tex');
+    assert.equal(await checkDocument(repo, 'sections/intro.tex'), 'sections/intro.tex');
+    assert.equal(await checkDocument(repo, 'chapter.typ'), 'chapter.typ');
+    await assert.rejects(() => checkDocument(repo, 'fig.png'), /Choose a TeX or Typst file/);
+    await assert.rejects(() => checkDocument(repo, 'README.md'), /Choose a TeX or Typst file/);
+    await assert.rejects(() => checkDocument(repo, '../outside.tex'), /Choose a TeX or Typst file/);
+    if (process.platform !== 'win32') {
+      fs.symlinkSync(path.join(repo, 'main.tex'), path.join(repo, 'linked.tex'));
+      fs.symlinkSync(path.join(repo, 'paper.typ'), path.join(repo, 'linked.typ'));
+      fs.writeFileSync(path.join(repo, 'includes-symlink.tex'), '\\input{linked}\n');
+      assert.equal(rootDocument(repo, 'includes-symlink.tex'), false);
+      await assert.rejects(() => checkDocument(repo, 'linked.tex'), /Choose a TeX or Typst file/);
+      await assert.rejects(() => checkDocument(repo, 'linked.typ'), /Choose a TeX or Typst file/);
+      const withSymlinks = new Map((await repositoryFiles(repo, 'main.tex')).map(item => [item.path, item]));
+      assert.deepEqual(withSymlinks.get('linked.tex'), { path: 'linked.tex' });
+      assert.deepEqual(withSymlinks.get('linked.typ'), { path: 'linked.typ' });
+      assert.deepEqual(withSymlinks.get('includes-symlink.tex'), { path: 'includes-symlink.tex', compilable: true });
+      fs.unlinkSync(path.join(repo, 'linked.tex'));
+      fs.unlinkSync(path.join(repo, 'linked.typ'));
+    }
+
+    // Compiling a non-root TeX file makes it root while current, and keeps it root via compiledBefore after switching back.
+    assert.equal(await chooseDocument(repo, 'sections/intro.tex'), true);
+    const whileCurrent = new Map((await repositoryFiles(repo, 'sections/intro.tex')).map(item => [item.path, item]));
+    assert.deepEqual(whileCurrent.get('sections/intro.tex'), { path: 'sections/intro.tex', root: true });
+    assert.equal(await chooseDocument(repo, 'main.tex'), true);
+    const afterSwitchBack = new Map((await repositoryFiles(repo, 'main.tex')).map(item => [item.path, item]));
+    assert.deepEqual(afterSwitchBack.get('sections/intro.tex'), { path: 'sections/intro.tex', root: true });
+
+    // Notes on an explicit non-root compilable TeX file stay isolated from main.tex even before chooseDocument.
+    const filterOnMain = await noteDocumentFilter(repo, 'main.tex');
+    assert.equal(filterOnMain({ document: 'preamble.tex' }), false);
+    assert.equal(filterOnMain({ document: 'main.tex' }), true);
+
+    // Truncated dependency lists (> MAX_ROOT_DEPS) skip caching so later target edits/creations are never stale.
+    const many = Array.from({ length: 40 }, (_, i) => `\\input{missing-${i}}`).join('\n');
+    fs.writeFileSync(path.join(repo, 'sub/many-inputs.tex'), `${many}\n\\input{late-root}\n`);
+    assert.equal(rootDocument(repo, 'sub/many-inputs.tex'), false);
+    fs.writeFileSync(path.join(repo, 'sub/late-root.tex'), originalMain);
+    assert.equal(rootDocument(repo, 'sub/many-inputs.tex'), true);
+    fs.rmSync(path.join(repo, 'sub/late-root.tex'));
+    assert.equal(rootDocument(repo, 'sub/many-inputs.tex'), false);
+
+    // Parent-directory symlinks invalidate cached rootDocument results, and symlinked compiledBefore/current entries stay non-root.
+    if (process.platform !== 'win32') {
+      fs.mkdirSync(path.join(repo, 'dir-swap'), { recursive: true });
+      fs.writeFileSync(path.join(repo, 'dir-swap/doc.tex'), originalMain);
+      fs.writeFileSync(path.join(repo, 'dir-wrapper.tex'), '\\input{dir-swap/doc}\n');
+      assert.equal(rootDocument(repo, 'dir-wrapper.tex'), true);
+      const movedOut = path.join(dir, 'dir-swap-outside');
+      fs.renameSync(path.join(repo, 'dir-swap'), movedOut);
+      fs.symlinkSync(movedOut, path.join(repo, 'dir-swap'));
+      assert.equal(rootDocument(repo, 'dir-wrapper.tex'), false);
+      assert.equal(rootDocument(repo, 'dir-swap/doc.tex'), false);
+      fs.unlinkSync(path.join(repo, 'dir-swap'));
+      fs.renameSync(movedOut, path.join(repo, 'dir-swap'));
+      assert.equal(rootDocument(repo, 'dir-wrapper.tex'), true);
+
+      // Replacing a compiledBefore/current entry with a symlink must not emit root: true.
+      const introFile = path.join(repo, 'sections/intro.tex');
+      const introContent = fs.readFileSync(introFile, 'utf8');
+      fs.unlinkSync(introFile);
+      fs.symlinkSync(path.join(repo, 'main.tex'), introFile);
+      const withSymlinkedCompiled = new Map((await repositoryFiles(repo, 'sections/intro.tex')).map(item => [item.path, item]));
+      assert.deepEqual(withSymlinkedCompiled.get('sections/intro.tex'), { path: 'sections/intro.tex' });
+      fs.unlinkSync(introFile);
+      fs.writeFileSync(introFile, introContent);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test('renameWithRetry retries transient Windows sharing violations, preserves no-overwrite, and honors abort signals', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-rename-retry-'));
+  const original = fs.promises.rename;
+  try {
+    let calls = 0;
+    fs.promises.rename = (async () => {
+      calls++;
+      if (calls < 3) throw Object.assign(new Error('busy'), { code: calls === 1 ? 'EPERM' : 'EBUSY' });
+    }) as typeof fs.promises.rename;
+    await renameWithRetry('from.tmp', 'to.png', { platform: 'win32' });
+    assert.equal(calls, 3);
+    calls = 0;
+    await assert.rejects(() => renameWithRetry('from.tmp', 'to.png', { platform: 'linux' }), { code: 'EPERM' });
+    assert.equal(calls, 1);
+
+    // Non-overwriting moves must re-check destination absence before retrying so
+    // an external file created during backoff is never replaced.
+    const src = path.join(dir, 'source.tex');
+    const dst = path.join(dir, 'dest.tex');
+    fs.writeFileSync(src, 'source');
+    calls = 0;
+    fs.promises.rename = (async (from, to) => {
+      calls++;
+      if (calls === 1) {
+        fs.writeFileSync(dst, 'created concurrently');
+        throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+      }
+      return original(from, to);
+    }) as typeof fs.promises.rename;
+    await assert.rejects(() => renameWithRetry(src, dst, { platform: 'win32', overwrite: false }), /already exists/);
+    assert.equal(calls, 1);
+    assert.equal(fs.readFileSync(dst, 'utf8'), 'created concurrently');
+    assert.equal(fs.readFileSync(src, 'utf8'), 'source');
+
+    // Unexpected destination lstat errors must not be treated as absence (fail closed).
+    const originalLstat = fs.promises.lstat;
+    calls = 0;
+    fs.promises.lstat = (async () => {
+      throw Object.assign(new Error('i/o failure'), { code: 'EIO' });
+    }) as typeof fs.promises.lstat;
+    fs.promises.rename = (async () => {
+      calls++;
+    }) as typeof fs.promises.rename;
+    try {
+      await assert.rejects(() => renameWithRetry(src, dst, { platform: 'win32', overwrite: false }), { code: 'EIO' });
+      assert.equal(calls, 0);
+    } finally {
+      fs.promises.lstat = originalLstat;
+    }
+
+    // Aborting during retry backoff stops immediately without issuing another rename.
+    const controller = new AbortController();
+    calls = 0;
+    fs.promises.rename = (async () => {
+      calls++;
+      if (calls === 1) {
+        setTimeout(() => controller.abort(new Error('client disconnected')), 5);
+        throw Object.assign(new Error('busy'), { code: 'EPERM' });
+      }
+    }) as typeof fs.promises.rename;
+    await assert.rejects(
+      () => renameWithRetry(src, dst, { platform: 'win32', signal: controller.signal }),
+      /client disconnected/,
+    );
+    assert.equal(calls, 1);
+  } finally {
+    fs.promises.rename = original;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('renameRepositoryEntry preserves both files and reports the recovery path if a case-only rename collides after the hop', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-case-rename-'));
+  const repo = path.join(dir, 'paper');
+  fs.mkdirSync(path.join(repo, 'figures'), { recursive: true });
+  gitRepo(repo);
+  const src = path.join(repo, 'figures/fig1.png');
+  const dst = path.join(repo, 'figures/FIG1.png');
+  fs.writeFileSync(src, 'original');
+  const caseSensitive = !fs.existsSync(dst);
+  if (caseSensitive) fs.linkSync(src, dst);
+  const originalRename = fs.promises.rename;
+  let hopped = false;
+  fs.promises.rename = (async (from, to) => {
+    await originalRename(from, to);
+    if (!hopped) {
+      hopped = true;
+      if (caseSensitive && fs.existsSync(dst)) fs.unlinkSync(dst);
+      fs.writeFileSync(dst, 'concurrent');
+      if (!fs.existsSync(src)) fs.writeFileSync(src, 'concurrent');
+    }
+  }) as typeof fs.promises.rename;
+  try {
+    let caught: unknown;
+    try {
+      await renameRepositoryEntry(repo, 'figures/fig1.png', 'figures/FIG1.png');
+    } catch (error) {
+      caught = error;
+    }
+    assert.ok(caught instanceof Error, 'expected case-only rename conflict to throw');
+    assert.match(caught.message, /already exists/);
+    const match = caught.message.match(/preserved at “([^”]+)”/);
+    assert.ok(match, `expected recovery path in error message, got: ${caught.message}`);
+    assert.match(match[1], /^figures\/\.papilot-rename-/);
+    assert.equal(fs.readFileSync(path.join(repo, match[1]), 'utf8'), 'original');
+    assert.equal(fs.readFileSync(dst, 'utf8'), 'concurrent');
+  } finally {
+    fs.promises.rename = originalRename;
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

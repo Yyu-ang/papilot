@@ -30,7 +30,7 @@ const report = {
   entries: [entry('knuth', 'The TeXbook', "Donald E. Knuth and Andr{\\'a}s Kov{\\'a}cs"), entry('wadler', 'Linear types can change the world!', 'Philip Wadler', [{ name: 'doi', value: '10.1000/open' }])],
   library: { pending: 0, entries: {
     'refs.bib#knuth': { pdf: { hash, source: 'author', pages: 1, text: 'ready' }, find: null, landing: null },
-    'refs.bib#wadler': { pdf: null, find: 'paywalled', landing: 'https://doi.org/10.1000/open' },
+    'refs.bib#wadler': { pdf: null, find: null, landing: 'https://doi.org/10.1000/open' },
   } },
   citations: [
     { id: 's1', keys: ['knuth'], file: 'main.tex', line: 3, section: '1 Introduction', sentence: 'TeX breaks paragraphs into lines optimally [knuth].', findings: { knuth: supported } },
@@ -38,6 +38,8 @@ const report = {
   ],
 };
 let zotero = { local: { chosen: null, state: 'ready', dataDir: '/Users/researcher/Zotero', items: 1204, withPdf: 873, citationKeys: 1204 }, account: null, use: true };
+let openalex = { configured: false, savedAt: null, budget: null, problem: null };
+const openalexBudget = { dailyBudgetUsd: 1, dailyUsedUsd: 0.25, dailyRemainingUsd: 0.75, prepaidRemainingUsd: 0, resetsAt: '2026-12-17T00:00:00.000Z' };
 const account = { username: 'researcher', libraries: [{ name: null, items: 310, withPdf: 288, citationKeys: 12 }, { name: 'Lab', items: 40, withPdf: 31, citationKeys: 0 }], syncing: false, synced: Date.UTC(2026, 10, 23, 9, 30), problem: null };
 const reportB = {
   bibs: ['refs.bib'], absent: [], missing: [], duplicates: [], similar: [], all_cited: false, checks: {}, pending: 0, confirmed: {}, uncited: 0, suggestions: [],
@@ -50,7 +52,7 @@ let checkGate = null, releaseCheck = null, checkShouldFail = false;
 let copyGate = null, releaseCopy = null, manuscriptBGate = null, releaseManuscriptB = null;
 let stalePaperManuscriptRequests = 0;
 const reviewNote = { id: 'rev-note-1', projectId: 'paper', key: 'rev-key', page: 0, rect: [0.1, 0.1, 0.4, 0.14], rects: [[0.1, 0.1, 0.4, 0.14]], quote: 'Outline', comment: 'Clarify claim', source: null, createdAt: 1, aiReview: { taskId: 'review-a', agent: 'codex' } };
-const checks = [], shows = [], searches = [], uploads = [], removals = [], forgotten = [], errors = [], keys = [], switched = [], looks = [], located = [];
+const checks = [], shows = [], searches = [], uploads = [], removals = [], forgotten = [], errors = [], keys = [], openalexKeys = [], finds = [], switched = [], looks = [], located = [];
 let quickModel = { agent: 'deepseek', model: 'deepseek/deepseek-v4.1-flash-ultrafast', effort: null };
 fs.mkdirSync('test-results', { recursive: true });
 try {
@@ -59,6 +61,12 @@ try {
     const request = route.request(), url = new URL(request.url());
     if (url.pathname === '/api/projects/paper-b/library') return route.fulfill({ json: reportB });
     if (url.pathname === '/api/projects/paper/library') { looks.push(url.search); return route.fulfill({ json: report }); }
+    if (url.pathname === '/api/projects/paper/library/find' && request.method() === 'POST') {
+      const body = request.postDataJSON();
+      finds.push(body);
+      report.library.entries['refs.bib#wadler'] = { pdf: null, find: 'paywalled', landing: 'https://doi.org/10.1000/open' };
+      return route.fulfill({ json: report });
+    }
     if (url.pathname === '/api/projects/paper/library/pdf' && request.method() === 'POST') {
       const target = url.searchParams.get('entry');
       uploads.push({ target, name: decodeURIComponent(request.headers()['x-papilot-filename'] || ''), bytes: request.postDataBuffer()?.length ?? 0 });
@@ -126,6 +134,15 @@ try {
       return route.fulfill({ json: zotero });
     }
     if (url.pathname === '/api/library/zotero/use' && request.method() === 'POST') { switched.push(request.postDataJSON().use); zotero = { ...zotero, use: request.postDataJSON().use }; return route.fulfill({ json: zotero }); }
+    if (url.pathname === '/api/library/openalex') return route.fulfill({ json: openalex });
+    if (url.pathname === '/api/library/openalex/key' && request.method() === 'POST') {
+      const { key } = request.postDataJSON();
+      openalexKeys.push(key);
+      if (key !== 'OPENALEXKEY123') return route.fulfill({ status: 400, json: { error: 'OpenAlex does not accept this key. Check it and try again.' } });
+      openalex = { configured: true, savedAt: Date.UTC(2026, 11, 16, 10, 0), budget: openalexBudget, problem: null };
+      return route.fulfill({ json: openalex });
+    }
+    if (url.pathname === '/api/library/openalex/key/remove' && request.method() === 'POST') { openalex = { configured: false, savedAt: null, budget: null, problem: null }; return route.fulfill({ json: openalex }); }
     if (url.pathname === '/api/runtime/requirements') return route.fulfill({ json: readyRequirements });
     if (url.pathname === '/api/state') return route.fulfill({ json: state });
     if (url.pathname === '/api/updates') return route.fulfill({ json: { currentVersion: state.version, latestVersion: state.version, phase: 'idle' } });
@@ -155,9 +172,16 @@ try {
   // The header: how many works, the one without a PDF as a way into it, one action and a menu.
   await panel.getByRole('heading', { name: '2 cited works', exact: true }).waitFor();
   await panel.getByRole('button', { name: '1 without a PDF', exact: true }).waitFor();
-  // The list opens on what needs the author: here the work without a PDF, with why it has none.
+  // The list opens on what needs the author without auto-fetching online until asked.
   assert.equal(await page.getByRole('tab', { selected: true }).textContent(), 'To do1');
+  await panel.getByText('No PDF', { exact: true }).first().waitFor();
+  assert.deepEqual(finds, [], 'opening the library does not trigger online PDF lookup');
+  await panel.getByRole('button', { name: 'Find PDFs', exact: true }).click();
   await panel.getByText('Not open access', { exact: true }).first().waitFor();
+  assert.deepEqual(finds, [{ online: true }]);
+  // A single work also has a direct Find PDF action.
+  await panel.getByRole('button', { name: 'Find PDF for wadler', exact: true }).click();
+  assert.deepEqual(finds.at(-1), { online: true, entry: 'refs.bib#wadler', retry: true });
   await page.screenshot({ path: 'test-results/library-missing.png', animations: 'disabled' });
 
   // A work's Add PDF gives the chosen file to that work.
@@ -278,13 +302,43 @@ try {
   assert.ok(await row.evaluate(button => button === document.activeElement), 'Back to the list returns focus to the work');
   await page.setViewportSize({ width: 1280, height: 800 });
 
-  // Settings names the Zotero library PDFs come from.
+  // Settings -> Library holds both OpenAlex and Zotero as modern integration cards.
   await page.locator('.settings-link').click();
-  await page.locator('[data-settings-page="zotero"]').click();
-  const facts = page.locator('.settings-content-zotero .settings-facts');
-  await facts.getByText('/Users/researcher/Zotero', { exact: true }).waitFor();
-  assert.equal(await facts.locator('div', { hasText: 'Items with a PDF' }).locator('dd').textContent(), '873');
+  await page.locator('[data-settings-page="library"]').click();
+  await page.locator('.settings-content-library .library-metrics').first().waitFor();
   await page.screenshot({ path: 'test-results/library-zotero-settings.png', animations: 'disabled' });
+  // Clicking Add key opens the inline OpenAlex drawer with aria-expanded=true; canceling clears typed input; refused keys keep focus and valid keys show the budget bar without exposing the key.
+  const addKeyButton = page.getByRole('button', { name: 'Add key', exact: true });
+  assert.equal(await addKeyButton.getAttribute('aria-expanded'), 'false');
+  await addKeyButton.click();
+  const oaField = page.getByLabel('OpenAlex API key', { exact: true });
+  await oaField.waitFor();
+  await oaField.fill('TEMP_SECRET');
+  const oaCard = page.locator('.settings-content-library .library-source-card', { has: page.getByRole('heading', { name: 'OpenAlex' }) });
+  const oaCancel = oaCard.getByRole('button', { name: 'Cancel', exact: true });
+  assert.equal(await oaCancel.getAttribute('aria-expanded'), 'true');
+  await oaCancel.click();
+  await page.getByRole('button', { name: 'Add key', exact: true }).click();
+  assert.equal(await oaField.inputValue(), '', 'canceling clears unsaved API key input');
+  await page.getByRole('button', { name: 'Save key', exact: true }).click();
+  await page.getByText('Paste the API key you created on openalex.org.', { exact: true }).first().waitFor();
+  assert.equal(await oaField.getAttribute('aria-invalid'), 'true');
+  await oaField.fill('WRONG_OA');
+  await page.getByRole('button', { name: 'Save key', exact: true }).click();
+  await page.getByText('OpenAlex does not accept this key. Check it and try again.', { exact: true }).waitFor();
+  assert.ok(await oaField.evaluate(input => input === document.activeElement), 'A refused OpenAlex key keeps focus in its field');
+  await oaField.fill('OPENALEXKEY123');
+  await oaField.press('Enter');
+  await oaCard.getByText('$0.75 of $1.00 left', { exact: true }).waitFor();
+  await oaCard.locator('progress.library-budget-bar').waitFor();
+  assert.deepEqual(openalexKeys, ['WRONG_OA', 'OPENALEXKEY123']);
+  assert.ok(!(await page.locator('.settings-content-library').innerText()).includes('OPENALEXKEY123'));
+  await page.screenshot({ path: 'test-results/library-openalex-settings.png', animations: 'disabled' });
+  await page.getByRole('button', { name: 'Remove key', exact: true }).click();
+  await page.getByRole('button', { name: 'Add key', exact: true }).waitFor();
+  const localRow = page.locator('.settings-content-library .library-subrow-wrap', { has: page.getByRole('heading', { name: 'Zotero on this computer' }) });
+  await localRow.getByText('/Users/researcher/Zotero', { exact: true }).waitFor();
+  assert.equal(await localRow.locator('.library-metrics div', { hasText: 'Items with a PDF' }).locator('dd').textContent(), '873');
   // Another data directory can be chosen: one without Zotero's database is
   // refused, and the choice can be undone.
   await page.getByRole('button', { name: 'Change…', exact: true }).click();
@@ -295,35 +349,38 @@ try {
   await page.getByText('This folder has no zotero.sqlite. Choose Zotero\'s data directory, the folder with zotero.sqlite and storage.', { exact: true }).waitFor();
   await place.fill('/Volumes/Archive/Zotero');
   await place.press('Enter');
-  await facts.getByText('/Volumes/Archive/Zotero', { exact: true }).waitFor();
-  await facts.getByText('Chosen by you', { exact: true }).waitFor();
+  await localRow.getByText('/Volumes/Archive/Zotero', { exact: true }).waitFor();
+  await localRow.getByText('Chosen by you', { exact: true }).waitFor();
   await page.screenshot({ path: 'test-results/library-zotero-chosen.png', animations: 'disabled' });
   await page.getByRole('button', { name: 'Use the detected location', exact: true }).click();
-  await facts.getByText('/Users/researcher/Zotero', { exact: true }).waitFor();
+  await localRow.getByText('/Users/researcher/Zotero', { exact: true }).waitFor();
   assert.deepEqual(located, ['/Volumes/Archive/Papers', '/Volumes/Archive/Zotero', null]);
-  // A key Zotero refuses is reported at the field, which keeps focus; one it
-  // accepts shows the account's libraries. The key itself is never shown.
-  const field = page.getByLabel('API key', { exact: true });
+  // Opening the Zotero account drawer: a refused key keeps focus; a valid key
+  // shows the account's libraries and metrics without ever displaying the key.
+  const accountRow = page.locator('.settings-content-library .library-subrow-wrap', { has: page.getByRole('heading', { name: 'Zotero account' }) });
+  await accountRow.getByRole('button', { name: 'Connect account', exact: true }).click();
+  const field = page.getByLabel('Zotero API key', { exact: true });
+  await field.waitFor();
   await field.fill('WRONGKEY');
-  await page.getByRole('button', { name: 'Connect account', exact: true }).click();
+  await accountRow.locator('form').getByRole('button', { name: 'Connect account', exact: true }).click();
   await page.getByText('Zotero does not accept this key. Check it and try again.', { exact: true }).waitFor();
   assert.equal(await field.getAttribute('aria-invalid'), 'true');
   assert.ok(await field.evaluate(input => input === document.activeElement), 'A refused key keeps focus in its field');
   await page.screenshot({ path: 'test-results/library-zotero-key-refused.png', animations: 'disabled' });
   await field.fill('GOODKEY123');
   await field.press('Enter');
-  const accountFacts = page.locator('.settings-content-zotero section', { has: page.getByRole('heading', { name: 'Zotero account' }) }).locator('.settings-facts');
-  await accountFacts.getByText('researcher', { exact: true }).waitFor();
-  assert.equal(await accountFacts.locator('div', { hasText: 'Libraries' }).locator('dd').textContent(), 'My Library and Lab');
-  assert.equal(await accountFacts.locator('div', { hasText: 'Items with a PDF' }).locator('dd').textContent(), '319');
+  await accountRow.getByText('researcher', { exact: true }).waitFor();
+  await accountRow.getByText('My Library and Lab').waitFor();
+  assert.equal(await accountRow.locator('.library-metrics div', { hasText: 'Items with a PDF' }).locator('dd').textContent(), '319');
   assert.deepEqual(keys, ['WRONGKEY', 'GOODKEY123']);
-  assert.ok(!(await page.locator('.settings-content-zotero').innerText()).includes('GOODKEY123'));
+  assert.ok(!(await page.locator('.settings-content-library').innerText()).includes('GOODKEY123'));
   await page.screenshot({ path: 'test-results/library-zotero-account.png', animations: 'disabled' });
   await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await accountRow.getByRole('button', { name: 'Connect account', exact: true }).click();
   await field.waitFor();
   // An empty key is asked for at its field.
-  await page.getByRole('button', { name: 'Connect account', exact: true }).click();
-  await page.getByText('Paste the API key you created on zotero.org.', { exact: true }).waitFor();
+  await accountRow.locator('form').getByRole('button', { name: 'Connect account', exact: true }).click();
+  await page.getByText('Paste the API key you created on zotero.org.', { exact: true }).first().waitFor();
   assert.equal(await field.getAttribute('aria-invalid'), 'true');
   assert.deepEqual(keys, ['WRONGKEY', 'GOODKEY123']);
   await page.getByRole('switch', { name: 'Use PDFs from Zotero', exact: true }).click();

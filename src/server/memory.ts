@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
 import type { MemoryCatalog, MemoryFile, MemoryScope } from '../shared.ts';
+import { realPath } from './real-path.ts';
 
 // Writing memory is plain Markdown the author can read and edit: every "- "
 // line is one preference, and any other text is kept and sent along. The
@@ -112,6 +113,64 @@ export class Memory {
       } catch { /* A linked or unreadable file is not offered for editing. */ }
     }
     return { files, shareable: paper ? await shareable(paper) : false, learning, language };
+  }
+
+  /**
+   * Scope-allowlisted read for external callers (such as CLI `memory list`).
+   * Excludes disallowed scopes (e.g. `personal`) BEFORE reading from disk,
+   * omits host filesystem paths, and refuses any project file that aliases
+   * the configured personal memory file (e.g. via PAPILOT_MEMORY).
+   */
+  readScopes(scopes: readonly MemoryScope[], paper?: string): { files: { scope: MemoryScope; rules: string[]; revision: string }[] } {
+    const personalPath = path.join(this.roots.user, this.roots.file || 'memory.md');
+    let personalReal: string | null = null;
+    let personalStat: fs.Stats | null = null;
+    if (!scopes.includes('personal')) {
+      try { personalReal = realPath(personalPath); } catch { personalReal = path.resolve(personalPath); }
+      try { personalStat = fs.statSync(personalPath); } catch { personalStat = null; }
+    }
+
+    const files: { scope: MemoryScope; rules: string[]; revision: string }[] = [];
+    for (const scope of scopes) {
+      if (!isScope(scope)) continue;
+      if (scope !== 'personal' && !paper) continue;
+      let fd: number | undefined;
+      try {
+        const place = this.location(scope, paper);
+        this.safe(place.file, place.paper);
+        if (!scopes.includes('personal') && scope !== 'personal') {
+          let targetReal: string;
+          try { targetReal = realPath(place.file); } catch { targetReal = path.resolve(place.file); }
+          if (personalReal) {
+            const same = process.platform === 'win32'
+              ? targetReal.toLowerCase() === personalReal.toLowerCase()
+              : targetReal === personalReal;
+            if (same) continue;
+          }
+        }
+        let text = '';
+        try {
+          const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+          fd = fs.openSync(place.file, flags);
+          const stat = fs.fstatSync(fd);
+          if (!stat.isFile() || stat.nlink > 1) continue;
+          if (!scopes.includes('personal') && scope !== 'personal' && personalStat) {
+            if (stat.dev === personalStat.dev && stat.ino === personalStat.ino && stat.ino !== 0) continue;
+          }
+          text = fs.readFileSync(fd, 'utf8');
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code === 'ENOENT') text = '';
+          else if (code === 'ELOOP') continue;
+          else throw error;
+        }
+        files.push({ scope, rules: memoryRules(text), revision: revision(text) });
+      } catch { /* A linked or unreadable file is skipped. */ }
+      finally {
+        if (fd !== undefined) try { fs.closeSync(fd); } catch { /* ignore */ }
+      }
+    }
+    return { files };
   }
 
   // Adding a rule that is already there changes nothing; replacing one keeps

@@ -18,6 +18,7 @@ import {
   type RuntimeStatus,
 } from '../shared.ts';
 import type { SkillIcon } from '../skill-icons.ts';
+import { formatModelSelectLabel, formatModelSlug } from './model-search.ts';
 import { BrandIcon } from './brand-icon.tsx';
 import { ChipSelect, type SelectOption } from './chip-select.tsx';
 import { EffortSlider } from './effort-slider.tsx';
@@ -84,8 +85,13 @@ function laneVisual(lane: CollaborationLane) {
 function routeParts(route: CollaborationRoute | null | undefined, runtimes: Partial<Record<AgentId, RuntimeStatus>>) {
   if (!route) return null;
   const runtime = runtimes[route.agent];
-  const model = route.model ? runtime?.models.find(item => item.id === route.model) : runtime?.models.find(item => item.isDefault);
-  const name = model?.name || route.model || t('Default model');
+  const models = runtime?.models || [];
+  const model = route.model ? models.find(item => item.id === route.model) : models.find(item => item.isDefault);
+  const name = model
+    ? formatModelSelectLabel(model, models)
+    : route.model
+      ? formatModelSelectLabel({ id: route.model, name: route.model }, [...models, { id: route.model, name: route.model }])
+      : t('Default model');
   const fast = Boolean(route.serviceTier && route.serviceTier !== 'default');
   return { agent: route.agent, agentName: AGENT_NAMES[route.agent], name, effort: route.effort || null, fast, serviceTier: route.serviceTier || null, model };
 }
@@ -200,21 +206,25 @@ export function CollaborationSettings({ enabled, online, runtimes, load, save }:
     for (const [agent, runtime] of offered) {
       if (readOnlyOnly && state?.readOnlyAgents?.[agent] === false && route?.agent !== agent) continue;
       const hidden = new Set(runtime.hiddenModels || []);
-      const visible = runtime.models.filter(model => !hidden.has(model.id) || (route?.agent === agent && route.model === model.id));
-      const fallback = visible.find(model => model.isDefault) || visible[0];
+      const catalog = runtime.models.filter(model => !hidden.has(model.id) || (route?.agent === agent && route.model === model.id));
+      const missingSaved = route?.agent === agent && route.model && !catalog.some(model => model.id === route.model)
+        ? [{ id: route.model, name: route.model }]
+        : [];
+      const visible = [...catalog, ...missingSaved];
+      const fallback = catalog.find(model => model.isDefault) || catalog[0];
       options.push({
         value: JSON.stringify([agent, '']),
-        label: fallback ? `${fallback.name || fallback.id} · ${t('Default')}` : t('Default model'),
+        label: fallback ? `${formatModelSelectLabel(fallback, visible)} · ${t('Default')}` : t('Default model'),
         group: AGENT_NAMES[agent],
       });
       for (const model of visible) {
-        options.push({ value: JSON.stringify([agent, model.id]), label: model.name || model.id, group: AGENT_NAMES[agent] });
+        options.push({ value: JSON.stringify([agent, model.id]), label: formatModelSelectLabel(model, visible), group: AGENT_NAMES[agent] });
       }
     }
     if (route) {
       const val = JSON.stringify([route.agent, route.model || '']);
       if (!options.some(option => option.value === val)) {
-        options.push({ value: val, label: route.model || t('Default model'), group: AGENT_NAMES[route.agent] });
+        options.push({ value: val, label: route.model ? formatModelSlug(route.model) : t('Default model'), group: AGENT_NAMES[route.agent] });
       }
     }
     return options;

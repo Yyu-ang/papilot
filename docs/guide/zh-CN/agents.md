@@ -3,7 +3,7 @@
 每个任务都使用聊天输入框下方**模型菜单**中选定的智能体与模型运行：
 
 - **支持的智能体**：内置 **Papilot Writer**、{{codingAgentCount}} 种编程智能体（{{codingAgentListZh}}），以及可在实验设置中开启的**协作模式**与 **ChatGPT Pro（网页）**（详见[实验性功能](experiments.md)）。
-- **搜索、推理强度、速度与显隐控制**：模型按智能体分组并将最近使用项置顶，支持直接输入关键字跨智能体搜索、拖动 **Reasoning effort** 滑块以及在支持的模型上切换 **Fast** / **Ultrafast**。可在 **Settings → Agents** 中开关单个智能体或隐藏特定模型（**Reset** 一键恢复），也可在 **Settings → General → Quick model** 指定用于文献核验与任务命名的轻量模型。
+- **收藏、搜索、思考等级、速度与显隐控制**：在左侧栏切换**收藏**与各个已连接智能体，可星标常用模型以便快速调用（菜单内或桌面端支持 `⌘1–⌘9` / `Ctrl+1–9`，`⌘⇧M` / `Ctrl+Shift+M` 打开模型菜单，`⌘⇧A` / `Ctrl+Shift+A` 打开权限菜单）。输入关键字可跨智能体模糊搜索，在右侧列直接选择**思考等级**，并在支持的模型上切换 **Fast** / **Ultrafast**。在 **Settings → Agents** 中可开关单个智能体、星标与排序收藏或隐藏特定模型（**Reset** 一键恢复），也可在 **Settings → General → Quick model** 指定用于文献核验与任务命名的轻量模型。
 - **无缝切换智能体与模型**：
   - 选择**同一智能体的其他模型**：在当前会话的下一轮直接生效。
   - 选择**另一个智能体的模型**：在当前任务中原地交接——完整保留对话记录、改动、审阅决定与未发送草稿，并在下一轮把此前的请求与回复交给新智能体继续执行。
@@ -54,10 +54,10 @@
 
 创建编辑任务时或在发送下一条消息前（运行中的任务需先暂停），打开模型菜单点击 **Permissions** 即可切换权限模式。新任务会按智能体能力默认选择原生 **Auto**（自动）模式，没有 **Auto** 时默认选择 **Full access**（完全访问）：
 
-- **Papilot Writer** 默认使用 **Full access**（可读取本机其他文件夹与符号链接，并在任务工作树内直接执行编辑、复制、删除和终端命令，无需逐次审批），也可切换为 **Paper edits**（仅原稿与 `.bib` 修改直接执行，其余改动与终端命令在对话中征求同意）。
-- **Codex** 默认使用 **Full access**，也提供 **Workspace access**（工作树写沙盒 + 按需审批）。
-- **Claude** 默认使用 **Auto**（`auto` 权限模式），也提供 **Sandboxed edits**（原生 Windows 下为 **Accept edits**）和跳过审批模式。**GLM** 不含 Claude 的原生 Auto 分类器，默认使用 **Full access**。
+- **Papilot Writer** 默认使用 **Full access**（可读取本机其他文件夹与符号链接，并在任务工作树内直接执行编辑、复制、删除和终端命令，无需逐次审批），也可切换为 **Supervised**（每次文件改动和终端命令前都会先征求同意）或 **Paper edits**（仅原稿与 `.bib` 修改直接执行，其余改动与终端命令在对话中征求同意）。
+- **Codex** 默认使用 **Auto**（工作树写沙盒 + `auto_review` 审批），也提供 **Supervised**（只读沙盒 + `untrusted` 逐次审批）、**Workspace access**（工作树写沙盒 + 按需人工审批）和 **Full access**。
+- **Claude** 默认使用 **Auto**（`auto` 权限模式），也提供 **Supervised**（SDK 模式下文件改动与命令均需交互审批）、**Sandboxed edits**（原生 Windows 下为 **Accept edits**）和跳过审批模式。**GLM** 不含 Claude 的原生 Auto 分类器，默认使用 **Full access**，同样提供 **Supervised** 与 **Sandboxed edits**。
 - **Grok** 默认使用 **Auto**（`autoMode`），也提供 **Workspace** 与 **YOLO**。
-- **ACP 与其他 CLI 智能体**在原生支持 `auto` 时默认选择 **Auto**，否则优先默认 **Full access**，并保留各自支持的原生模式（如 **Default**、**Auto edit**、**Allow all** 或 **YOLO**），工具审批与提问都会直接转发到聊天面板。
+- **ACP 与其他 CLI 智能体**在原生支持 `auto` 时默认选择 **Auto**，否则优先默认 **Full access**，并保留各自支持的原生模式（如 **Supervised**、**Default**、**Auto edit**、**Allow all** 或 **YOLO**），工具审批与提问都会直接转发到聊天面板。
 
 权限选择会在当前浏览器或桌面端中按智能体分别记住；只读的 `/ai-review` 任务始终保持只读。下一步：前往[技能、写作记忆与附件](skills-and-memory.md)定制提示技能、持久偏好与附件上传。

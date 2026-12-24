@@ -6,6 +6,10 @@
   --latex-command:#7042b2;--latex-comment:#6b7480;--latex-math:#126d65;--latex-bracket:#a34920;--latex-parameter:#a12a67}
 :root[data-theme=dark] .source-panel{--latex-command:#c7a7fa;--latex-comment:#929ba8;--latex-math:#7bd6c9;--latex-bracket:#ecb384;--latex-parameter:#eda5cb}
 
+.source-panel-bar{display:none;align-items:center;gap:8px;padding:6px 10px 6px 14px;border-bottom:1px solid var(--line);background:var(--bg-subtle)}
+.source-panel-file{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:500 12.5px/1.35 var(--mono);color:var(--text)}
+.source-panel-save{flex:none;min-block-size:32px;padding-inline:12px}
+.source-panel-close{flex:none}
 .source-panel-message{display:flex;align-items:center;justify-content:center;gap:8px;margin:0;padding:24px 16px;color:var(--text-3);font-size:12px;line-height:1.45;text-align:center}
 .source-panel-note{margin:0;padding:8px 16px;border-bottom:1px solid var(--line);background:var(--bg);color:var(--amber-text);font-size:12px;line-height:1.45}
 .source-panel-error{margin:0;padding:8px 16px;border-top:1px solid var(--line);color:var(--danger);font-size:12px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -35,12 +39,13 @@
 @keyframes source-code-flash{0%{opacity:0}18%,42%{opacity:1}100%{opacity:0}}
 
 /* Beside "Add note", a selection also offers its LaTeX. */
-.add-source{position:absolute;z-index:2;transform:translate(6px,8px);display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:0;border-radius:8px;background:var(--primary);color:#fff;box-shadow:var(--float);pointer-events:auto;animation:pdf-action-in .14s var(--ease)}
-.add-source:hover{background:var(--primary-hover);color:#fff}
+.add-source{position:absolute;z-index:2;transform:translate(6px,8px);display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:0;border-radius:8px;background:var(--primary);color:var(--primary-fg);box-shadow:var(--float);pointer-events:auto;animation:pdf-action-in .14s var(--ease)}
+.add-source:hover{background:var(--primary-hover);color:var(--primary-fg)}
 
 .tool-source .pdf-container .page{cursor:text}
 @media(prefers-reduced-motion:reduce){.add-source,.source-panel .cm-source-flash::after{animation:none}}
 /* One panel at a time on a phone, like New task. */
+@media(max-width:680px),(pointer:coarse){.source-panel-bar{display:flex}.source-panel-save,.source-panel-close{min-block-size:36px;min-inline-size:36px}}
 @media(max-width:680px){.add-source{width:40px;height:40px}.source-panel-message,.source-panel-note,.source-panel-error,.source-panel-problems{font-size:13px}.source-panel-problem{min-height:36px}}
 
 /* The editor in a window of its own, to put on another display; its tab

@@ -16,6 +16,7 @@ await server.listen({ host: '127.0.0.1', port: 0 });
 const origin = `http://127.0.0.1:${server.server.address().port}`;
 const browser = await chromium.launch({ channel: process.env.PAPILOT_BROWSER_CHANNEL || 'chrome', headless: true });
 const context = await browser.newContext({ locale: 'en-US', viewport: { width: 1440, height: 960 } });
+await context.addInitScript(() => { localStorage.setItem('papilot:setup-seen', '1'); });
 const page = await context.newPage();
 context.setDefaultTimeout(15000);
 const errors = [], posts = [];
@@ -92,8 +93,9 @@ try {
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
       await expect(homeSync).toBeInViewport();
-      const firstRow = await page.locator('.home-paper-actions').boundingBox(), secondRow = await homeSync.boundingBox();
-      assert.ok(secondRow.y >= firstRow.y + firstRow.height + 8, 'Overleaf sync has its own second row below the paper actions');
+      const firstCol = await page.locator('.home-paper-actions').boundingBox(), secondCol = await homeSync.boundingBox();
+      if (width > 720) assert.ok(secondCol.x >= firstCol.x + firstCol.width + 8, 'Overleaf sync sits in its own right-hand column beside the document actions on desktop');
+      else assert.ok(secondCol.y >= firstCol.y + firstCol.height + 8, 'Overleaf sync stacks below the document actions on narrow viewports');
       await expect(homeSync.locator('[data-brand="overleaf"]')).toBeVisible();
       await page.screenshot({ path: `test-results/overleaf-home-${width}-${colorScheme}.png`, animations: 'disabled' });
     }
@@ -176,12 +178,13 @@ try {
     await page.mouse.move(1000, 600);
     await page.keyboard.press('Home');
     await page.screenshot({ path: `test-results/overleaf-menu-${theme}.png`, animations: 'disabled' });
+    const hoverIconColor = theme === 'light' ? 'rgb(24, 24, 27)' : 'rgb(245, 245, 245)';
     await syncMenu.hover();
-    await expect(syncIcon).toHaveCSS('color', 'rgb(255, 255, 255)');
+    await expect(syncIcon).toHaveCSS('color', hoverIconColor);
     await page.mouse.move(1000, 600);
     await page.keyboard.press('End');
     await expect(syncMenu).toBeFocused();
-    await expect(syncIcon).toHaveCSS('color', 'rgb(255, 255, 255)');
+    await expect(syncIcon).toHaveCSS('color', hoverIconColor);
   }
   await page.emulateMedia({ colorScheme: 'light' });
   await syncMenu.click();
@@ -303,8 +306,8 @@ try {
   await page.getByPlaceholder('Paste a link…').fill(`${OVERLEAF}/project/${projectId}`);
   const keep = page.getByRole('switch', { name: 'Keep in sync with Overleaf' });
   await expect(keep).toBeChecked();
-  await expect(keep).toHaveCSS('width', '28px');
-  await expect(keep).toHaveCSS('height', '16px');
+  await expect(keep).toHaveCSS('width', '30px');
+  await expect(keep).toHaveCSS('height', '18px');
   await expect(page.locator('.import-sync')).toHaveCSS('font-size', '12px');
   await expect(page.locator('.import-sync')).toHaveCSS('font-weight', '400');
   await expect(page.locator('.import-sync')).toHaveCSS('gap', '8px');

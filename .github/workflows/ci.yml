@@ -25,11 +25,7 @@ jobs:
   check:
     name: Node ${{ matrix.node }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      # The site build and its checks: deploys pass the live star count, and a
-      # five-digit one checks the widest header button.
-      PAPILOT_SITE_STARS: 12345
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -46,6 +42,43 @@ jobs:
       - run: node scripts/check-install-scripts.mjs
       - run: npm ci
       - run: npm run setup:review
+      - name: Locate system font cache
+        id: noto-font
+        run: |
+          echo "dir=/tmp/papilot-noto-cjk-debs" >> "$GITHUB_OUTPUT"
+          echo "key=noto-cjk-debs-v1-$ImageOS-$ImageVersion-$(uname -m)" >> "$GITHUB_OUTPUT"
+      - id: noto-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.noto-font.outputs.dir }}
+          key: ${{ steps.noto-font.outputs.key }}
+      - name: Install system font from cache
+        id: noto-cached
+        if: steps.noto-cache.outputs.cache-hit == 'true'
+        continue-on-error: true
+        env:
+          DIR: ${{ steps.noto-font.outputs.dir }}
+        run: |
+          sudo dpkg -i "$DIR"/*.deb
+          dpkg -s fonts-noto-cjk >/dev/null 2>&1
+      - name: Install a system font for multilingual PDF export
+        id: noto-download
+        if: steps.noto-cache.outputs.cache-hit != 'true' || steps.noto-cached.outcome == 'failure'
+        env:
+          DIR: ${{ steps.noto-font.outputs.dir }}
+        run: |
+          apt=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o DPkg::Lock::Timeout=120 -o Dir::Cache::archives="$DIR" -o APT::Keep-Downloaded-Packages=true)
+          sudo dpkg --configure -a || true
+          mkdir -p "$DIR/partial" && sudo chown _apt "$DIR/partial"
+          sudo apt-get "${apt[@]}" update -qq
+          sudo apt-get "${apt[@]}" install -y --no-install-recommends --fix-broken fonts-noto-cjk
+          sudo rm -rf "$DIR/partial" "$DIR/lock"
+          sudo chown -R "$(id -u):$(id -g)" "$DIR"
+      - if: github.ref == 'refs/heads/main' && matrix.node == 22 && steps.noto-cache.outputs.cache-hit != 'true' && steps.noto-download.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.noto-font.outputs.dir }}
+          key: ${{ steps.noto-font.outputs.key }}
       - name: Install TeX for PDF integration tests
         if: matrix.node == 22
         uses: ./.github/actions/setup-tex
@@ -72,32 +105,61 @@ jobs:
         run: npm --prefix engine run test:browser
       - run: npm run i18n -- check
       - run: npm run i18n:check-app
+      - run: npm run test:tokens
+      - run: npm run build
+      - name: Build static website on Node 24
+        if: matrix.node == 24
+        run: npm run site
+        env:
+          PAPILOT_SITE_STARS: 12345
+      - name: Pack
+        run: npm pack --ignore-scripts --dry-run
+
+  # The static website and offline playground checks run in parallel with Node
+  # checks so their browser time never crowds Node 22's timeout.
+  site:
+    name: Website and playground
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # The site build and its checks: deploys pass the live star count, and a
+      # five-digit one checks the widest header button.
+      PAPILOT_SITE_STARS: 12345
+      PAPILOT_BROWSER_CHANNEL: chromium
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            engine/package-lock.json
+      - run: node scripts/check-install-scripts.mjs
+      - run: npm ci
+      - run: npm run setup:review
       - run: npm run build
       # Checks the generated UI demos and local asset links before main.
       - run: npm run site
+      - name: Install browser for static site checks
+        working-directory: engine
+        run: npx playwright install chromium
       - name: Verify the static playground without a backend
-        # The static pages do not depend on the server's Node version.
-        if: matrix.node == 22
         run: |
-          engine/node_modules/.bin/playwright install chromium
           node scripts/check-site-stars.mjs
           node scripts/check-site-blog.mjs
           node scripts/check-site.mjs
           node scripts/check-site-analytics.mjs
           node scripts/check-site-privacy.mjs
           node scripts/check-playground.mjs
-        env:
-          PAPILOT_BROWSER_CHANNEL: chromium
       - name: Keep star counter screenshots
-        if: matrix.node == 22 && !cancelled()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: website-stars
           path: test-results/site/stars-*.png
           if-no-files-found: ignore
           retention-days: 7
-      - name: Pack
-        run: npm pack --ignore-scripts --dry-run
 
   # Reviewing in the app's real interface, with real LaTeX builds: note
   # review, batched decisions and compilation. A job of its own beside the
@@ -166,12 +228,16 @@ jobs:
           retention-days: 7
 
   # Every other interface check, against the real built app with mocked or
-  # real services, real LaTeX where a check compiles. One step each, so one
-  # failure does not hide the others.
+  # real services, real LaTeX where a check compiles. Split across 3 parallel
+  # shards with one step per check, so one failure never hides the others.
   interface:
-    name: Interface checks
+    name: Interface checks (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     env:
       PAPILOT_BROWSER_CHANNEL: chromium
     steps:
@@ -195,226 +261,272 @@ jobs:
       - name: Install browser
         working-directory: engine
         run: npx playwright install chromium
-      - run: npm run build
+      - id: build
+        run: npm run build
+      # Shard 1
       - name: ai-review
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 1 }}
         run: node --import tsx scripts/check-ai-review.mjs
       - name: appearance
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 1 }}
         run: node --import tsx scripts/check-appearance.mjs
       - name: applied-pdf
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 1 }}
         run: node --import tsx scripts/check-applied-pdf.mjs
       - name: attachments
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 1 }}
         run: node --import tsx scripts/check-attachments.mjs
       - name: build-problems
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 1 }}
         run: node --import tsx scripts/check-build-problems.mjs
       - name: comparison-progress
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 1 }}
         run: node --import tsx scripts/check-comparison-progress.mjs
       - name: compilation
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 1 }}
         run: node --import tsx scripts/check-compilation.mjs
       - name: fast-decisions
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 1 }}
         run: node --import tsx scripts/check-fast-decisions.mjs
       - name: git-panel
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 1 }}
         run: node --import tsx scripts/check-git-panel.mjs
       - name: git-workspace
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 1 }}
         run: node --import tsx scripts/check-git-workspace.mjs
       - name: history-comparison
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 1 }}
         run: node --import tsx scripts/check-history-comparison.mjs
       - name: imports
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 1 }}
         run: node --import tsx scripts/check-imports.mjs
       - name: overleaf
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 1 }}
         run: node --import tsx scripts/check-overleaf.mjs
       - name: locales
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 1 }}
         run: node --import tsx scripts/check-locales.mjs
       - name: manuscript-source
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 1 }}
         run: node --import tsx scripts/check-manuscript-source.mjs
+      - name: source-completions
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 1 }}
+        run: node --import tsx scripts/check-source-completions.mjs
       - name: repository-files
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 1 }}
         run: node --import tsx scripts/check-repository-files.mjs
       - name: task-source
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 1 }}
         run: node --import tsx scripts/check-task-source.mjs
       - name: note-groups
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 1 }}
         run: node --import tsx scripts/check-note-groups.mjs
-      - name: clear-annotations
-        if: ${{ !cancelled() }}
-        run: node scripts/check-clear-annotations.mjs
       - name: note-new-pass
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 1 }}
         run: node --import tsx scripts/check-note-new-pass.mjs
       - name: note-selection
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 1 }}
         run: node --import tsx scripts/check-note-selection.mjs
       - name: note-sort
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 1 }}
         run: node scripts/check-note-sort.mjs
       - name: in-flight-marks
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 1 }}
         run: node scripts/check-in-flight-marks.mjs
       - name: section-comments
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 1 }}
         run: node --import tsx scripts/check-section-comments.mjs
+      # Shard 2
+      - name: clear-annotations
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 2 }}
+        run: node scripts/check-clear-annotations.mjs
       - name: papers
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 2 }}
         run: node --import tsx scripts/check-papers.mjs
       - name: create-paper
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 2 }}
         run: node --import tsx scripts/check-create-paper.mjs
       - name: pdf-tools
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 2 }}
         run: node --import tsx scripts/check-pdf-tools.mjs
+      - name: pdf-annotation-import
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 2 }}
+        run: node --import tsx scripts/check-pdf-annotation-import.mjs
       - name: pdf-crop
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 2 }}
         run: node --import tsx scripts/check-pdf-crop.mjs
       - name: pdf-floating-links
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 2 }}
         run: node --import tsx scripts/check-pdf-floating-links.mjs
+      - name: pdf-history
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 2 }}
+        run: node --import tsx scripts/check-pdf-history.mjs
       - name: pdf-peek
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 2 }}
         run: node --import tsx scripts/check-pdf-peek.mjs
       - name: Keep floating control screenshots
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 2 }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pdf-floating-links
           path: |
             test-results/pdf-floating-*.png
+            test-results/pdf-history-*.png
             test-results/pdf-peek-*.png
             test-results/clear-annotations-*.png
           if-no-files-found: ignore
           retention-days: 7
       - name: pdf-words
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 2 }}
         run: node --import tsx scripts/check-pdf-words.mjs
       - name: persistent-pdf
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 2 }}
         run: node --import tsx scripts/check-persistent-pdf.mjs
       - name: places
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 2 }}
         run: node --import tsx scripts/check-places.mjs
       - name: reply-duplicates
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 2 }}
         run: node --import tsx scripts/check-reply-duplicates.mjs
+      - name: markdown-code-copy
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 2 }}
+        run: node scripts/check-markdown-code-copy.mjs
       - name: review-notes
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 2 }}
         run: node --import tsx scripts/check-review-notes.mjs
       - name: review-pdf-appearance
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 2 }}
         run: node --import tsx scripts/check-review-pdf-appearance.mjs
       - name: review-tools
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 2 }}
         run: node --import tsx scripts/check-review-tools.mjs
       - name: settings-layout
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 2 }}
         run: node --import tsx scripts/check-settings-layout.mjs
       - name: connect
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 2 }}
         run: node --import tsx scripts/check-connect.mjs
       - name: activity-settings
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 2 }}
         run: node --import tsx scripts/check-activity-settings.mjs
       - name: writer-setup
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 2 }}
         run: node --import tsx scripts/check-writer-setup.mjs
       - name: Keep Writer settings screenshots
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 2 }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: writer-setup
           path: test-results/custom-api-*.png
           if-no-files-found: ignore
           retention-days: 7
+      # Shard 3
       - name: collaboration
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node --import tsx scripts/check-collaboration.mjs
       - name: collaboration-workers
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node --import tsx scripts/check-collaboration-workers.mjs
       - name: chatgpt-pro
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node --import tsx scripts/check-chatgpt-pro.mjs
       - name: pi-agent
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node --import tsx scripts/check-pi-agent.mjs
       - name: local-agents
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node --import tsx scripts/check-local-agents.mjs
       - name: agent-choices
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node --import tsx scripts/check-agent-choices.mjs
       - name: skill-library
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node --import tsx scripts/check-skill-library.mjs
       - name: memory
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node --import tsx scripts/check-memory.mjs
       - name: skills
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node --import tsx scripts/check-skills.mjs
-      - name: source-edit
+      - name: input-history
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
+        run: node scripts/check-input-history.mjs
+      - name: chat-search-annotations
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
+        run: node --import tsx scripts/check-chat-search-annotations.mjs
+      - name: timeline-minimap
         if: ${{ !cancelled() }}
-        run: node --import tsx scripts/check-source-edit.mjs
+        run: node scripts/check-timeline-minimap.mjs
+      - name: queue-steer
+        if: ${{ !cancelled() }}
+        run: node scripts/check-queue-steer.mjs
+      - name: composer
+        if: ${{ !cancelled() }}
+        run: node scripts/check-composer.mjs
+      - name: command-palette
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
+        run: node scripts/check-command-palette.mjs
+      - name: sidebar-cards
+        if: ${{ !cancelled() }}
+        run: node scripts/check-sidebar-cards.mjs
+      - name: onboarding-wizard
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
+        run: node scripts/check-onboarding-wizard.mjs
       - name: system-requirements
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node --import tsx scripts/check-system-requirements.mjs
       - name: task-recency-and-pins
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node scripts/check-task-recency.mjs
       - name: bulk-tasks
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node scripts/check-bulk-tasks.mjs
       - name: task-model
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node --import tsx scripts/check-task-model.mjs
       - name: task-agent-switch
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node --import tsx scripts/check-task-agent-switch.mjs
       - name: antigravity-usage
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node --import tsx scripts/check-antigravity-usage.mjs
       - name: task-permissions
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node --import tsx scripts/check-task-permissions.mjs
       - name: task-preparation
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node --import tsx scripts/check-task-preparation.mjs
       - name: typeless
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node scripts/check-typeless.mjs
       - name: ui
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node --import tsx scripts/check-ui.mjs
       - name: unified-review
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node --import tsx scripts/check-unified-review.mjs
       - name: updates
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node --import tsx scripts/check-updates.mjs
       - name: workspace-switcher-notes
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node --import tsx scripts/check-workspace-switcher-notes.mjs
       - name: workspace-switcher
-        if: ${{ !cancelled() }}
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node --import tsx scripts/check-workspace-switcher.mjs
-      - name: Keep paper workflow screenshots
+      - name: academic-reader
         if: ${{ !cancelled() }}
+        run: node --import tsx scripts/check-academic-reader.mjs
+      - name: browser-workflows
+        if: ${{ !cancelled() }}
+        run: node --import tsx scripts/check-browser-workflows.mjs
+      - name: Keep paper workflow screenshots
+        if: ${{ steps.build.outcome == 'success' && !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: paper-workflows
+          name: paper-workflows-${{ matrix.shard }}
           path: |
+            test-results/browser-workflows-*.png
             test-results/create-paper-*.png
             test-results/import-*.png
             test-results/overleaf-*.png
@@ -438,7 +550,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: interface-results
+          name: interface-results-${{ matrix.shard }}
           path: test-results/
           if-no-files-found: ignore
           retention-days: 7
@@ -450,13 +562,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: linux-x64
-            runner: ubuntu-latest
-          - target: darwin-arm64
-            runner: macos-15
-          - target: darwin-x64
-            runner: macos-15-intel
+        # GitHub's hosted macOS arm64 pool frequently cancels jobs during
+        # capacity crunches; PRs and main verify macOS on macos-15-intel, while
+        # Release (workflow_call) and manual dispatches also cover darwin-arm64.
+        include: ${{ fromJSON((github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch') && '[{"target":"linux-x64","runner":"ubuntu-latest"},{"target":"darwin-arm64","runner":"macos-26"},{"target":"darwin-x64","runner":"macos-15-intel"}]' || '[{"target":"linux-x64","runner":"ubuntu-latest"},{"target":"darwin-x64","runner":"macos-15-intel"}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -491,15 +600,32 @@ jobs:
           npm --prefix vscode run test:web
         env:
           PAPILOT_BROWSER_CHANNEL: chromium
+      - name: Cache VS Code test hosts
+        if: runner.os == 'Linux'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/papilot-vscode
+          key: vscode-linux-x64-1.96.4-1.119.0
       - name: Exercise the packaged extension in VS Code
         if: runner.os == 'Linux'
         run: |
+          cache="$HOME/.cache/papilot-vscode"
+          mkdir -p "$cache"
           for version in 1.96.4 1.119.0; do
             echo "::group::VS Code $version"
+            archive="$cache/vscode-$version-linux-x64.tar.gz"
+            if [ -s "$archive" ] && ! tar -tzf "$archive" >/dev/null 2>&1; then
+              echo "Cached VS Code $version archive is corrupt; redownloading"
+              rm -f "$archive"
+            fi
+            if [ ! -s "$archive" ]; then
+              curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 "https://update.code.visualstudio.com/$version/linux-x64/stable" -o "$archive.tmp"
+              tar -tzf "$archive.tmp" >/dev/null
+              mv "$archive.tmp" "$archive"
+            fi
             editor="$RUNNER_TEMP/vscode-$version"
             mkdir "$editor"
-            curl --fail --location --retry 3 "https://update.code.visualstudio.com/$version/linux-x64/stable" -o "$RUNNER_TEMP/vscode.tar.gz"
-            tar -xzf "$RUNNER_TEMP/vscode.tar.gz" --strip-components=1 -C "$editor"
+            tar -xzf "$archive" --strip-components=1 -C "$editor"
             PAPILOT_CODE="$editor/bin/code" xvfb-run -a npm --prefix vscode run test:host
             echo "::endgroup::"
           done
@@ -594,6 +720,9 @@ jobs:
     uses: ./.github/workflows/desktop.yml
     with:
       quick: ${{ needs.changes.outputs.desktop == 'quick' }}
+      # Keep macOS checks on macos-15-intel for PR and main CI; Desktop Dev,
+      # Release and manual runs verify Apple silicon on macos-26.
+      mac_arm64: false
 
   dependency-review:
     name: Dependency review
@@ -611,13 +740,14 @@ jobs:
   passed:
     name: CI passed
     if: always()
-    needs: [check, review, interface, vscode, windows, dependency-review, changes, desktop]
+    needs: [check, site, review, interface, vscode, windows, dependency-review, changes, desktop]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Require explicit success from every required job
         env:
           CHECK_RESULT: ${{ needs.check.result }}
+          SITE_RESULT: ${{ needs.site.result }}
           REVIEW_RESULT: ${{ needs.review.result }}
           INTERFACE_RESULT: ${{ needs.interface.result }}
           VSCODE_RESULT: ${{ needs.vscode.result }}

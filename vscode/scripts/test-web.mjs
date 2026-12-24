@@ -19,7 +19,7 @@ app.get('/replacement.pdf', async (_, reply) => reply.type('application/pdf').se
 app.get('/thumbnail.svg', async (_, reply) => reply.type('image/svg+xml').send('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="white"/></svg>'));
 await app.listen({ host: '127.0.0.1', port: 0 });
 const browser = await chromium.launch({ channel: process.env.PAPILOT_BROWSER_CHANNEL || 'chrome', headless: true });
-const page = await browser.newPage({ viewport: { width: 360, height: 850 } });
+const page = await browser.newPage({ locale: 'en-US', viewport: { width: 360, height: 850 } });
 const errors = [], requests = [];
 page.on('pageerror', error => errors.push(error.message));
 const task = { id: 'first', projectId: 'project', document: 'paper/main.tex', name: 'first', title: 'Clarify the paper', instructions: '', worktree: '/tmp/test', threadId: null, turnId: null, model: null, agent: 'codex', status: 'reviewing', createdAt: 1, updatedAt: 1, feedbackCursor: 0, error: null, review: null };

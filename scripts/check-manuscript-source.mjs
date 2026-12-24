@@ -108,7 +108,7 @@ try {
   await shot('encoding-error');
   await close.click();
 
-  const fileMenu = page.locator('.manuscript-row').getByRole('button', { name: /^Files/ });
+  const fileMenu = page.locator('.sidebar').getByRole('button', { name: /^Files/ });
   await fileMenu.click();
   const files = page.getByRole('list', { name: 'Repository files' });
   const sections = files.getByRole('button', { name: 'sections', exact: true });
@@ -117,6 +117,7 @@ try {
   await expect(sourceAlert).toHaveText(encodingError);
   await close.click();
   fs.writeFileSync(intro, ORIGINAL);
+  await manuscripts.written('paper', root); await compiled();
 
   await fileMenu.click();
   await files.getByRole('button', { name: longName, exact: true }).click();
@@ -134,6 +135,7 @@ try {
   // Saved anchors bind to selected TeX, then update after actual recompilation.
   const anchors = page.getByRole('dialog', { name: 'Anchors', exact: true });
   const anchorButton = page.getByRole('button', { name: 'Anchors', exact: true });
+  await expect(page.getByRole('button', { name: 'Add anchor', exact: true })).toHaveAttribute('aria-disabled', 'false');
   await page.locator('.pdf-container').focus(); await page.keyboard.press('v');
   await expect(async () => {
     await word('pelicans').dblclick();
@@ -438,7 +440,8 @@ try {
   await page.reload();
   await expect(word('herons')).toBeVisible({ timeout: 60000 });
   await fileMenu.click();
-  if (await files.getByRole('button', { name: 'intro.tex', exact: true }).count() === 0) await sections.click();
+  // Wait for the saved folder state. A pending first listing has no rows yet.
+  await expect(sections).toHaveAttribute('aria-expanded', 'true');
   await files.getByRole('button', { name: 'intro.tex', exact: true }).click();
   await expect.poll(text).toMatch(/ImmediateDraft\.$/);
   await field.press('ControlOrMeta+z');
@@ -470,7 +473,7 @@ try {
   store.saveTask({ id: 'source-check-task', projectId: 'paper', name: sampleTask.name, title: 'Source check task', instructions: '', worktree: sampleTask.worktree, threadId: null, turnId: null, model: null, status: 'idle', createdAt: 1, updatedAt: 1, feedbackCursor: 0, error: null, review: null });
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await fileMenu.click();
-  if (await files.getByRole('button', { name: 'intro.tex', exact: true }).count() === 0) await sections.click();
+  await expect(sections).toHaveAttribute('aria-expanded', 'true');
   await files.getByRole('button', { name: 'intro.tex', exact: true }).click();
   await expect(panel.locator('.cm-content')).toContainText('Herons wade');
   await page.locator('#task-sidebar .task-link', { hasText: 'Source check task' }).click();

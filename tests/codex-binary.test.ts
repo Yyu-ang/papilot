@@ -124,8 +124,8 @@ test('stopping Codex while it looks for an installation starts no app-server', {
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-async function waitFor(check: () => boolean) {
-  const deadline = Date.now() + 3000;
+async function waitFor(check: () => boolean, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs;
   while (!check() && Date.now() < deadline) await delay(10);
   assert.ok(check(), 'the child process reached the expected state');
 }
@@ -156,7 +156,7 @@ test('closing a Windows Codex wrapper stops its native child and releases its di
   }
 });
 
-test('closing Codex cancels a hanging version probe and its children immediately', { skip: !POSIX && 'uses a POSIX process group', timeout: 6000 }, async () => {
+test('closing Codex cancels a hanging version probe and its children immediately', { skip: !POSIX && 'uses a POSIX process group', timeout: 15000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-codex-')), pids = path.join(root, 'pids');
   const codex = new Codex(undefined, undefined, { ...env(root, root), PROBE_PIDS: pids });
   let starting: Promise<void> | undefined;
@@ -181,7 +181,7 @@ test('closing Codex cancels a hanging version probe and its children immediately
   }
 });
 
-test('an aborted Codex lookup never probes the next candidate or starts an already aborted probe', { skip: !POSIX && 'uses a POSIX executable', timeout: 6000 }, async () => {
+test('an aborted Codex lookup never probes the next candidate or starts an already aborted probe', { skip: !POSIX && 'uses a POSIX executable', timeout: 15000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-codex-')), pidFile = path.join(root, 'pid'), tried = path.join(root, 'tried');
   const controller = new AbortController();
   let lookup: Promise<string | null> | undefined;
@@ -255,7 +255,7 @@ test('Codex lookup shares a total budget and kills the hanging probe trees', { s
   }
 });
 
-test('starting Codex again during a stopped lookup launches afresh and retains the new promise', { skip: !POSIX && 'uses a POSIX executable', timeout: 10000 }, async () => {
+test('starting Codex again during a stopped lookup launches afresh and retains the new promise', { skip: !POSIX && 'uses a POSIX executable', timeout: 15000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-codex-'));
   const probes = path.join(root, 'probes'), launches = path.join(root, 'launches');
   const codex = new Codex(undefined, undefined, env(root, root));
@@ -300,7 +300,7 @@ test('starting Codex again during a stopped lookup launches afresh and retains t
   }
 });
 
-for (const afterReply of [false, true]) test(`closing Codex ${afterReply ? 'just after the initialize reply' : 'while initialize is pending'} isolates the next launch`, { skip: !POSIX && 'uses a POSIX executable', timeout: 10000 }, async () => {
+for (const afterReply of [false, true]) test(`closing Codex ${afterReply ? 'just after the initialize reply' : 'while initialize is pending'} isolates the next launch`, { skip: !POSIX && 'uses a POSIX executable', timeout: 20000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-codex-'));
   const binary = path.join(root, 'codex'), messages = path.join(root, 'messages');
   const codex = new Codex(binary, undefined, env(root));

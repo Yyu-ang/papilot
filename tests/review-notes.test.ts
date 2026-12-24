@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readNotesInstructions, reviewNotesInstructions } from '../src/notes.ts';
 import { GROUP_COLORS, noteGroups } from '../src/note-groups.ts';
-import { mergeLines, nearestGlyph, wordAround } from '../src/web/note-geometry.ts';
+import { mergeLines, nearestGlyph, projectSliceNote, wordAround } from '../src/web/note-geometry.ts';
 
 test('glyph rectangles merge overlapping spans without highlighting across lines', () => {
   assert.deepEqual(mergeLines([[0.1, 0.2, 0.2, 0.23], [0.1, 0.2, 0.2, 0.23], [0.2, 0.2, 0.3, 0.23], [0.1, 0.3, 0.2, 0.33]]), [[0.1, 0.2, 0.3, 0.23], [0.1, 0.3, 0.2, 0.33]]);
@@ -56,4 +56,44 @@ test('legacy blue annotations remain grouped with yellow without losing their te
   assert.match(prompt, /Color group: Yellow/);
   assert.doesNotMatch(prompt, /Color group: Blue/);
   assert.deepEqual(readNotesInstructions(prompt), [{ ...recovered[0], group: 'yellow' }]);
+});
+
+test('legacy full-width slice notes project onto split per-column slices after upgrading', () => {
+  const legacyNote = {
+    strip: '1:slice:0:0:0:600:100',
+    rects: [[0.1, 0.2, 0.4, 0.3] as [number, number, number, number]],
+    paper: { page: 0, rects: [[0.1, 0.025, 0.4, 0.0375] as [number, number, number, number]] },
+  };
+  const leftLayer = {
+    key: '1:slice:0:0:0:300:100',
+    kind: 'slice' as const,
+    round: 1,
+    slicePage: 0,
+    sliceBox: { left: 0, top: 0, right: 300, bottom: 100, width: 600, height: 800 },
+  };
+  const rightLayer = {
+    key: '1:slice:0:300:0:600:100',
+    kind: 'slice' as const,
+    round: 1,
+    slicePage: 0,
+    sliceBox: { left: 300, top: 0, right: 600, bottom: 100, width: 600, height: 800 },
+  };
+  const leftProjected = projectSliceNote(legacyNote, leftLayer, false);
+  assert.ok(leftProjected);
+  assert.equal(leftProjected.length, 1);
+  assert.ok(Math.abs(leftProjected[0][0] - 0.2) < 1e-6);
+  assert.ok(Math.abs(leftProjected[0][1] - 0.2) < 1e-6);
+  assert.ok(Math.abs(leftProjected[0][2] - 0.8) < 1e-6);
+  assert.ok(Math.abs(leftProjected[0][3] - 0.3) < 1e-6);
+  assert.equal(projectSliceNote(legacyNote, rightLayer, false), null);
+  // Notes from a different round or when an exact layer exists do not cross-project.
+  assert.equal(projectSliceNote(legacyNote, { ...leftLayer, round: 2 }, false), null);
+  assert.equal(projectSliceNote(legacyNote, leftLayer, true), null);
+  // A cross-column legacy region splits cleanly across both column slices.
+  const spanningNote = {
+    strip: '1:slice:0:0:0:600:100',
+    rects: [[0.25, 0.1, 0.75, 0.5] as [number, number, number, number]],
+  };
+  assert.deepEqual(projectSliceNote(spanningNote, leftLayer, false), [[0.5, 0.1, 1, 0.5]]);
+  assert.deepEqual(projectSliceNote(spanningNote, rightLayer, false), [[0, 0.1, 0.5, 0.5]]);
 });

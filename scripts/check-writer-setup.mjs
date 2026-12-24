@@ -87,8 +87,19 @@ try {
   const tile = name => setup.locator('.writer-provider').filter({ hasText: name });
   const input = page.locator('#writer-api-key');
   await expect(setup.locator('input[type=password]')).toHaveCount(0);
+  await expect(setup.locator('.writer-storage-note')).toHaveCount(0);
   await tile('Anthropic').click();
   await expect(input).toBeFocused();
+  // Verify 2-column layout and that the key editor expands compactly inside its own provider column.
+  const anthropicBtnBox = await tile('Anthropic').boundingBox();
+  const openaiBtnBox = await tile('OpenAI').boundingBox();
+  const anthropicEditorBox = await page.locator('.writer-key-editor').boundingBox();
+  assert.ok(anthropicBtnBox && openaiBtnBox && anthropicEditorBox, 'Anthropic, OpenAI, and inline editor should have boxes');
+  assert.ok(Math.abs(anthropicBtnBox.y - openaiBtnBox.y) < 4, 'Anthropic and OpenAI should sit side-by-side in 2 columns');
+  assert.ok(anthropicEditorBox.y >= anthropicBtnBox.y + anthropicBtnBox.height - 4, 'inline editor should appear below its provider row');
+  assert.ok(anthropicEditorBox.y - (anthropicBtnBox.y + anthropicBtnBox.height) < 16, 'inline editor should attach directly beneath its provider row');
+  assert.ok(Math.abs(anthropicEditorBox.width - anthropicBtnBox.width) <= 4, 'inline editor should stay compact inside its own column');
+  await page.locator('.settings-dialog').screenshot({ animations: 'disabled', path: 'test-results/writer-inline-editor-light.png' });
   await input.fill('fixture-key');
   await input.press('Escape');
   await expect(tile('Anthropic')).toBeFocused();
@@ -288,10 +299,11 @@ try {
     await gwPage.locator('[data-agent="papilot"] button').click();
     const gwDrawer = gwPage.locator('.runtime-agent-writer');
     const gwSetup = gwDrawer.locator('.writer-setup');
-    await gwSetup.waitFor();
-    await expect(gwSetup).not.toContainText('Sign in with a subscription or add an API key.');
-    await expect(gwSetup.locator('.writer-storage-note')).toHaveCount(0);
-    await expect(gwSetup.locator('.writer-connected')).toHaveCount(scenario.expectConnected ? 1 : 0);
+    if (scenario.auth.providers.length) await gwSetup.waitFor();
+    else await gwDrawer.getByRole('alert').waitFor();
+    await expect(gwDrawer).not.toContainText('Sign in with a subscription or add an API key.');
+    await expect(gwDrawer.locator('.writer-storage-note')).toHaveCount(0);
+    await expect(gwDrawer.locator('.writer-provider[data-configured="true"]')).toHaveCount(scenario.expectConnected ? 1 : 0);
     if (scenario.expectAlert) {
       await expect(gwDrawer.getByRole('alert')).toContainText(scenario.expectAlert);
       await expect(gwDrawer.getByRole('button', { name: 'Refresh', exact: true })).toBeVisible();
@@ -317,6 +329,12 @@ try {
       await f.page.locator('.writer-provider').last().click();
       await f.page.locator('.writer-custom-api summary').click();
       await fits(f.page, `${language}/${width}/custom-api`);
+      if (language === 'en' && width === 1280) {
+        const apiSelect = f.page.locator('.writer-custom-api select').first();
+        assert.notEqual(await apiSelect.evaluate(el => getComputedStyle(el).backgroundImage), 'none', 'Custom API select chevron must remain visible in light mode');
+        await apiSelect.focus();
+        assert.notEqual(await apiSelect.evaluate(el => getComputedStyle(el).backgroundImage), 'none', 'Custom API select chevron must remain visible on focus in light mode');
+      }
       if (language === 'zh-Hans') {
         await f.page.locator('.writer-custom-api').screenshot({ animations: 'disabled', path: `test-results/custom-api-${width}.png` });
       }
@@ -324,11 +342,22 @@ try {
     }
     await f.page.emulateMedia({ colorScheme: 'dark' });
     await fits(f.page, `${language}/dark`);
+    if (language === 'en') {
+      await f.page.locator('.writer-provider').first().click();
+      await f.page.locator('.settings-dialog').screenshot({ animations: 'disabled', path: 'test-results/writer-inline-editor-dark.png' });
+      await f.page.locator('#writer-api-key').press('Escape');
+    }
     if (language === 'zh-Hans') await f.page.locator('.settings-dialog').screenshot({ animations: 'disabled', path: 'test-results/writer-setup-dark.png' });
     await f.page.setViewportSize({ width: 390, height: 1000 });
     await f.page.locator('.writer-provider').last().click();
     await f.page.locator('.writer-custom-api summary').click();
     await fits(f.page, `${language}/dark/custom-api`);
+    if (language === 'en') {
+      const darkSelect = f.page.locator('.writer-custom-api select').first();
+      assert.notEqual(await darkSelect.evaluate(el => getComputedStyle(el).backgroundImage), 'none', 'Custom API select chevron must remain visible in dark mode');
+      await darkSelect.focus();
+      assert.notEqual(await darkSelect.evaluate(el => getComputedStyle(el).backgroundImage), 'none', 'Custom API select chevron must remain visible on focus in dark mode');
+    }
     if (language === 'zh-Hans') await f.page.locator('.writer-custom-api').screenshot({ animations: 'disabled', path: 'test-results/custom-api-dark.png' });
     await f.context.close();
   }

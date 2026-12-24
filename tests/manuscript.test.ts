@@ -1,3 +1,4 @@
+import { pdfBytes } from '../engine/tests/pdf.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -208,15 +209,12 @@ test('word places come from the printed glyphs, one per word, in reading order',
 
 test('word text keeps characters beyond U+FFFF, such as math italic letters', async () => {
   // A font whose ToUnicode maps A and B to 𝐹 and 𝐺, the way pdfTeX writes math fonts.
-  const mupdf = await import('mupdf'), document = new mupdf.PDFDocument();
-  const font = document.addSimpleFont(new mupdf.Font('Times-Roman'));
-  font.resolve().put('ToUnicode', document.addStream('/CIDInit /ProcSet findresource begin 12 dict begin begincmap 1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfrange <41> <42> <D835DC39> endbfrange endcmap CMapName currentdict /CMap defineresource pop end end', {}));
-  const resources = document.addObject(document.newDictionary()), fonts = document.newDictionary();
-  fonts.put('F1', font); resources.put('Font', fonts);
-  document.insertPage(-1, document.addPage([0, 0, 200, 100], 0, resources, 'BT /F1 12 Tf 20 50 Td (AB) Tj ET'));
+  const pdf = pdfBytes(['BT /F1 12 Tf 20 50 Td (AB) Tj ET'], [200, 100], 'Times-Roman', ctx => ({
+    Font: { F1: { Type: 'Font', Subtype: 'Type1', BaseFont: 'Times-Roman', ToUnicode: ctx.register(ctx.stream('/CIDInit /ProcSet findresource begin 12 dict begin begincmap 1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfrange <41> <42> <D835DC39> endbfrange endcmap CMapName currentdict /CMap defineresource pop end end')) } },
+  }));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-math-'));
   try {
-    fs.writeFileSync(path.join(root, 'math.pdf'), document.saveToBuffer('').asUint8Array());
+    fs.writeFileSync(path.join(root, 'math.pdf'), pdf);
     assert.deepEqual((await pdfWords(path.join(root, 'math.pdf'), 0)).words.map(word => word[0]), ['𝐹𝐺']);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

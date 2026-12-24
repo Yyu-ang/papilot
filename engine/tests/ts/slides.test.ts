@@ -1,8 +1,10 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { it, expect } from "vitest";
 import { Fixture } from "./helpers.ts";
 import { bodyFiles } from "../../src/core/tex-source.ts";
+import { isSlidesBuild } from "../../src/render/locate.ts";
 import { which } from "../../src/core/process.ts";
 import type { Strip } from "../../src/types.ts";
 
@@ -17,6 +19,36 @@ it("finds body files without requiring section headings", () => {
     "main.tex",
     "slides.tex",
   ]);
+});
+
+it("detects Beamer builds from compiler class traces and wrapper source fallbacks without non-LaTeX false positives", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "papilot-slides-detect-"));
+  try {
+    const tracedPdf = path.join(dir, "custom.pdf");
+    fs.writeFileSync(
+      path.join(dir, "custom.papilot"),
+      "V|1\nC|beamer.cls\nC|mytheme.cls\n",
+    );
+    expect(isSlidesBuild(tracedPdf, () => "\\documentclass{mytheme}\n\\begin{document}\n\\end{document}\n", "main.tex")).toBe(true);
+
+    const articlePdf = path.join(dir, "article.pdf");
+    fs.writeFileSync(path.join(dir, "article.papilot"), "V|1\nC|article.cls\n");
+    expect(isSlidesBuild(articlePdf, () => "\\documentclass{beamer}\n", "main.tex")).toBe(false);
+
+    const missingTracePdf = path.join(dir, "untraced.pdf");
+    const wrapperFiles: Record<string, string> = {
+      "entry.tex": "\\def\\handout{1}\\input{deck.tex}\n",
+      "deck.tex": "\\documentclass{beamer}\n\\begin{document}\n\\begin{frame}Hi\\end{frame}\n\\end{document}\n",
+      "body-mention.tex": "\\documentclass{article}\n\\begin{document}\nExample: \\documentclass{beamer}\n\\end{document}\n",
+      "notes.typ": "= Notes\n\\documentclass{beamer}\n",
+    };
+    const read = (name: string) => wrapperFiles[name] ?? null;
+    expect(isSlidesBuild(missingTracePdf, read, "entry.tex")).toBe(true);
+    expect(isSlidesBuild(missingTracePdf, read, "body-mention.tex")).toBe(false);
+    expect(isSlidesBuild(tracedPdf, read, "notes.typ")).toBe(false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 const tex = Boolean(which("latexmk") && which("pdflatex"));

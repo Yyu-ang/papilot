@@ -3,55 +3,67 @@
    hue back, so red, green and blue stay recognisable, and --pdf-page is the
    colour white paper becomes, for the space around a page's image.
 
-   The interface follows a canvas-tool design: the PDF lies on a light grey
-   canvas between white panels joined by 1px rules. Neutral greys carry the
-   interface; blue marks selection, focus and primary actions; green, red,
-   amber and purple only carry meaning (changes, warnings, stamps).
-   --bg is a panel, --canvas the surface the pages lie on, --raised anything
-   floating above both (toolbars, menus, popovers, dialogs). Appearance
-   presets (appearance.ts) rewrite the panel colours. */
+   Default palette follows T3 Code's source tokens (docs/design-language.md):
+   light zinc-25 canvas (#fcfcfc), zinc-50 sidebar (#fafafa), pure white cards,
+   dark true-black (#000000) surfaces and lifted #111111 cards with whisper-subtle
+   alpha fills (4%/6%/10%), and flat matte royal cobalt (#1b4ed8 light / #346bf1
+   dark, zero plastic bevel/gloss) for primary buttons, switches, sliders, and
+   focus signals. */
 :root{
-  --bg:#ffffff;--sidebar:#ffffff;--bg-subtle:#fafafa;--bg-muted:#f5f5f5;--bg-hover:#f0f0f0;--bg-active:#e6e6e6;--canvas:#f5f5f5;--raised:#ffffff;
+  --bg:#fcfcfc;--sidebar:#fafafa;--sidebar-hover:rgb(24 24 27/.04);--sidebar-active:#ffffff;--sidebar-active-shadow:none;--field-bg:#f4f4f5;--bg-subtle:#fafafa;--bg-muted:#f4f4f5;--bg-hover:#ececef;--bg-active:#e4e4e7;--canvas:#fcfcfc;--raised:#ffffff;
+  --surface-grain:url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
+  --surface-grain-size:256px 256px;
+  --glass-blur:12px;--glass-opacity:80%;--glass-saturation:1.14;
   /* The selected segment of a segmented control, above its groove. */
   --thumb:#ffffff;
-  --line:#e6e6e6;--line-strong:#d9d9d9;--line-hover:#c4c4c4;
-  --text:#1e1e1e;--text-2:#5e5e5e;--text-3:#8f8f8f;
-  --accent:#0b8af0;--accent-hover:#0a76d1;--accent-soft:#e5f3ff;--accent-line:#b3dbff;
-  --primary:#0b8af0;--primary-hover:#0a76d1;
-  --green:#14a35a;--green-soft:#e6f6ec;--purple:#8a46f0;--purple-soft:#f2ebfe;--red:#e5482d;--red-soft:#fdede9;--red-line:#f8c4b8;
-  --amber:#f5a524;--amber-soft:#fff5e0;--amber-line:#fcd99a;--amber-text:#a15c00;
-  --danger:#e5482d;--danger-hover:#cc3b22;
+  --segmented-shadow:0 0 0 .5px rgb(24 24 27/.09),0 1px 2px rgb(24 24 27/.06);
+  --line:#e4e4e7;--line-strong:#d4d4d8;--line-hover:#a1a1aa;
+  --text:#18181b;--text-2:#52525b;--text-3:#71717b;
+  --accent:#1b4ed8;--accent-hover:#1742b8;--accent-soft:rgb(27 78 216/.1);--accent-line:rgb(27 78 216/.3);--accent-fg:#ffffff;
+  --primary:#1b4ed8;--primary-hover:#1742b8;--primary-fg:#ffffff;
+  --switch-on:#1b4ed8;--switch-knob:#ffffff;
+  --green:#15803d;--green-soft:#e6f6ec;--purple:#7c3aed;--purple-soft:#f3effb;--purple-fg:#ffffff;--red:#cf222e;--red-soft:#fcebec;--red-line:#f8c4b8;--red-fg:#ffffff;
+  --amber:#fe9a00;--amber-soft:#fcf4e8;--amber-line:#fcd99a;--amber-text:#bb4d00;
+  --danger:#dc2626;--danger-hover:#b91c1c;
+  /* Scale tokens: radii, typography, and standard control heights. */
+  --r-sm:4px;--r:6px;--r-md:8px;--r-lg:12px;--r-xl:14px;--r-2xl:16px;--r-pill:999px;
+  --text-xs:11px;--text-sm:12px;--text-base:13px;--text-md:15px;--text-lg:20px;
+  --control-height:28px;--control-height-sm:24px;
   /* Elevation: controls, floating toolbars, then popovers and dialogs. */
-  --shadow-xs:0 0 0 .5px rgb(0 0 0/.15),0 1px 3px rgb(0 0 0/.1);
-  --shadow-sm:0 0 .5px rgb(0 0 0/.18),0 3px 8px rgb(0 0 0/.1),0 1px 3px rgb(0 0 0/.1);
-  --float:0 0 .5px rgb(0 0 0/.12),0 10px 16px rgb(0 0 0/.12),0 2px 5px rgb(0 0 0/.15);
+  --shadow-xs:0 0 0 .5px rgb(24 24 27/.09),0 1px 2px rgb(24 24 27/.05);
+  --shadow-sm:0 0 0 .5px rgb(24 24 27/.1),0 3px 10px rgb(24 24 27/.07),0 1px 3px rgb(24 24 27/.05);
+  --float:0 0 0 .5px rgb(24 24 27/.1),0 12px 24px rgb(24 24 27/.11),0 2px 6px rgb(24 24 27/.06);
   --ring:0 0 0 1px var(--accent);
   /* Menus, tooltips and toasts float above the panels. */
   --menu-bg:var(--raised);--menu-text:var(--text);--menu-text-2:var(--text-2);--menu-text-3:var(--text-3);--menu-line:var(--line);--menu-hover:var(--bg-hover);
   --menu-shadow:var(--float);
-  /* White menu labels and details need more contrast than the primary fill. */
-  --menu-selection:#0974ca;
-  --scrim:rgb(0 0 0/.32);
-  --scroll-thumb:rgb(0 0 0/.12);--scroll-hover:rgb(0 0 0/.2);--scroll-active:rgb(0 0 0/.34);
-  --pdf-filter:none;--pdf-page:#ffffff;
+  --menu-selection:rgb(24 24 27/.06);--menu-selection-fg:var(--text);
+  --scrim:color-mix(in srgb,var(--bg) 60%,transparent);
+  --scroll-thumb:rgb(24 24 27/.12);--scroll-hover:rgb(24 24 27/.22);--scroll-active:rgb(24 24 27/.34);
+  --pdf-filter:none;--pdf-page:#ffffff;--pdf-mark-blend:multiply;
+  accent-color:var(--accent);
   color-scheme:light;
 }
 :root[data-theme="dark"]{
-  --bg:#2c2c2c;--sidebar:#2c2c2c;--bg-subtle:#303030;--bg-muted:#383838;--bg-hover:#383838;--bg-active:#444444;--canvas:#1e1e1e;--raised:#333333;
-  --thumb:#4d4d4d;
-  --line:#444444;--line-strong:#4d4d4d;--line-hover:#5e5e5e;
-  --text:#f0f0f0;--text-2:#b3b3b3;--text-3:#8c8c8c;
-  --accent:#3aa6ff;--accent-hover:#6bbcff;--accent-soft:#1c3a57;--accent-line:#2e5f8c;
-  --primary:#0b8af0;--primary-hover:#2496f2;
-  --green:#3fc47c;--green-soft:#1e3a2a;--purple:#a97bff;--purple-soft:#33284d;--red:#ff7759;--red-soft:#47271f;--red-line:#6e3a2d;
-  --amber:#ffc04d;--amber-soft:#3d3220;--amber-line:#66532c;--amber-text:#ffcb6b;
-  --danger:#e5482d;--danger-hover:#cc3b22;
-  --shadow-xs:0 0 0 .5px rgb(0 0 0/.5),0 1px 3px rgb(0 0 0/.35);
-  --shadow-sm:0 0 .5px rgb(0 0 0/.6),0 3px 8px rgb(0 0 0/.35);
-  --float:0 0 0 .5px rgb(255 255 255/.08),0 10px 16px rgb(0 0 0/.35),0 2px 5px rgb(0 0 0/.35);
-  --scrim:rgb(0 0 0/.5);
-  --scroll-thumb:rgb(255 255 255/.16);--scroll-hover:rgb(255 255 255/.25);--scroll-active:rgb(255 255 255/.38);
-  /* White becomes #292929 and black #d6d6d6. */
-  --pdf-filter:invert(.84) hue-rotate(180deg);--pdf-page:#292929;
+  --bg:#000000;--sidebar:#000000;--sidebar-hover:rgb(255 255 255/.06);--sidebar-active:rgb(255 255 255/.06);--sidebar-active-shadow:none;--field-bg:#111111;--bg-subtle:#0a0a0a;--bg-muted:rgb(255 255 255/.04);--bg-hover:rgb(255 255 255/.06);--bg-active:rgb(255 255 255/.1);--canvas:#0a0a0a;--raised:#111111;
+  --glass-blur:16px;--glass-saturation:1.08;
+  --thumb:#1d1d1f;
+  --segmented-shadow:0 0 0 .5px rgb(255 255 255/.11),0 1px 2px rgb(0 0 0/.5);
+  --line:rgb(255 255 255/.08);--line-strong:rgb(255 255 255/.12);--line-hover:rgb(255 255 255/.2);
+  --text:#f5f5f5;--text-2:#a3a3a3;--text-3:#8f8f8f;
+  --accent:#346bf1;--accent-hover:#51a2ff;--accent-soft:rgb(52 107 241/.16);--accent-line:rgb(52 107 241/.36);--accent-fg:#ffffff;
+  --primary:#346bf1;--primary-hover:#3061d9;--primary-fg:#ffffff;
+  --switch-on:#346bf1;--switch-knob:#ffffff;
+  --green:#34d399;--green-soft:rgb(52 211 153/.15);--purple:#a78bfa;--purple-soft:rgb(167 139 250/.15);--purple-fg:#18181b;--red:#fb414a;--red-soft:#301214;--red-line:rgb(251 65 74/.32);--red-fg:#18181b;
+  --amber:#fe9a00;--amber-soft:#312108;--amber-line:rgb(254 154 0/.32);--amber-text:#ffb900;
+  --danger:#ef4444;--danger-hover:#dc2626;
+  --shadow-xs:0 0 0 .5px rgb(255 255 255/.08),0 1px 3px rgb(0 0 0/.6);
+  --shadow-sm:0 0 0 .5px rgb(255 255 255/.1),0 4px 12px rgb(0 0 0/.65);
+  --float:0 0 0 .5px rgb(255 255 255/.11),0 16px 36px rgb(0 0 0/.72),0 2px 6px rgb(0 0 0/.55);
+  --menu-selection:rgb(255 255 255/.07);--menu-selection-fg:var(--text);
+  --scrim:color-mix(in srgb,var(--bg) 64%,transparent);
+  --scroll-thumb:rgb(255 255 255/.36);--scroll-hover:rgb(255 255 255/.45);--scroll-active:rgb(255 255 255/.55);
+  /* White becomes #141414 and black #ebebeb, sitting naturally on true black. */
+  --pdf-filter:invert(.92) hue-rotate(180deg);--pdf-page:#141414;--pdf-mark-blend:screen;
   color-scheme:dark;
 }

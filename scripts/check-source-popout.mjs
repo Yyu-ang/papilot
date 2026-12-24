@@ -63,7 +63,7 @@ try {
   await page.goto(origin);
   await expect(page.locator('.pdf-view .textLayer span', { hasText: 'pelicans' }).first()).toBeVisible({ timeout: 60000 });
 
-  const fileMenu = page.locator('.manuscript-row').getByRole('button', { name: /^Files/ });
+  const fileMenu = page.locator('.sidebar').getByRole('button', { name: /^Files/ });
   await fileMenu.click();
   await page.getByRole('list', { name: 'Repository files' }).getByRole('button', { name: 'intro.tex', exact: true }).click();
   const tabs = page.getByRole('tablist', { name: 'Side panels' });
@@ -243,7 +243,7 @@ try {
   try {
     await secondTab.goto(origin);
     await expect(secondTab.locator('.pdf-view .textLayer span', { hasText: 'Herons' }).first()).toBeVisible({ timeout: 60000 });
-    await secondTab.locator('.manuscript-row').getByRole('button', { name: /^Files/ }).click();
+    await secondTab.locator('.sidebar').getByRole('button', { name: /^Files/ }).click();
     await secondTab.getByRole('list', { name: 'Repository files' }).getByRole('button', { name: 'intro.tex', exact: true }).click();
     await expect(secondTab.locator('.source-panel').getByRole('textbox', { name: 'Edit source' })).toContainText('Herons wade.');
 

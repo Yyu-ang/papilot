@@ -27,6 +27,9 @@ export const SOURCE = 'source';
 export const TASK_SOURCE = 'task-source';
 export const chatTab = (taskId: string) => 'chat:' + taskId;
 export const chatTask = (tab: string) => tab.startsWith('chat:') ? tab.slice(5) : null;
+/** A desktop built-in browser tab, scoped to the active document. */
+export const browserTab = (tabId: string) => 'browser:' + tabId;
+export const browserTabId = (tab: string) => tab.startsWith('browser:') ? tab.slice(8) : null;
 
 export const MIN_WIDTH = 300, MIN_HEIGHT = 200, MAIN_WIDTH = 360, MAIN_HEIGHT = 200;
 // How near an edge a dragged panel docks on it.
@@ -140,9 +143,11 @@ export function openTab(layout: Layout, tab: string, options: boolean | { front?
     ? normalize({ ...layout, groups: layout.groups.map(group => group.preview && !visible(group.preview) ? without(group, group.preview) : group) })
     : layout;
   const chat = chatTask(tab) !== null;
+  const browser = browserTabId(tab) !== null;
   const home = (preview && chat && base.groups.find(group => group.preview && visible(group.preview) && chatTask(group.preview) !== null))
     || (preview && base.groups.find(group => Boolean(group.preview && visible(group.preview))))
     || (chat && base.groups.find(group => group.tabs.some(other => visible(other) && chatTask(other) !== null)))
+    || (browser && base.groups.find(group => group.tabs.some(other => visible(other) && browserTabId(other) !== null)))
     || groupOf(base, NEW_TASK)
     || base.groups[0];
   if (!home) return normalize({ ...base, groups: [{ id: nextId(base), dock: 'right', tabs: [tab], selected: tab, ...preview ? { preview: tab } : {} }] });

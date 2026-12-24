@@ -2,9 +2,9 @@ import { agentLabel, agentOff, canReviewWith } from './agent-choice.ts';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { AGENT_IDS, defaultTaskPermissions, effectiveServiceTier, modelServiceTier, type AgentId, type RuntimeStatus, type Task } from '../shared.ts';
 import { AgentPicker } from './agent-picker.tsx';
-import { t } from './i18n.ts';
+import { errorText, t } from './i18n.ts';
 import type { RefreshUsage } from './usage.tsx';
-import { readModelPreferences, readPermissionPreference, saveModelPreferences, savePermissionPreference } from './agent-preferences.ts';
+import { readModelPreferences, readPermissionPreference, saveModelPreferences } from './agent-preferences.ts';
 import { taskEffort } from './task-effort.ts';
 
 type Settings = Pick<Task, 'model' | 'effort' | 'serviceTier'>;
@@ -64,23 +64,31 @@ export function TaskModelPicker({ task, runtime, runtimes, disabled, reconnectin
       }
     });
   }
-  function select(nextAgent: AgentId, id: string) {
+  function select(nextAgent: AgentId, id: string, options?: { shortcut?: boolean }) {
     if (disabled || switchPending.current) return;
     if (nextAgent === agent) {
       change(previous => modelSettings(id, previous));
       return;
     }
+    const nextRuntime = runtimes[nextAgent];
+    const nextPermissions = task.mode === 'review' ? 'workspace' : readPermissionPreference(nextAgent, nextRuntime);
+    if (task.mode !== 'review' && nextRuntime?.permissionOptions?.length && !nextRuntime.permissionOptions.some(option => option.value === nextPermissions)) {
+      reportError(new Error(errorText('This agent does not support the selected permissions.')));
+      return;
+    }
+    // Global/keyboard favorite shortcuts never interrupt a running or waiting turn.
+    const stop = !options?.shortcut;
     switchPending.current = true; setSwitching(true); onSaving(true);
     // Finish any queued model edits before stopping the current turn.
     queue.current = queue.current.then(async () => {
       try {
-        remember(saved.current);
-        if (task.mode !== 'review') savePermissionPreference(agent, task.permissions || defaultTaskPermissions(runtime?.permissionOptions));
-        const nextRuntime = runtimes[nextAgent], model = nextRuntime?.models.find(model => id ? model.id === id : model.isDefault);
+        const outgoing = saved.current;
+        const model = nextRuntime?.models.find(model => id ? model.id === id : model.isDefault);
         const preference = readModelPreferences(nextAgent, id, model);
         await switchAgent({ agent: nextAgent, model: id, effort: preference ? taskEffort(preference.effort, model) : '',
           ...(nextAgent === 'codex' ? { serviceTier: modelServiceTier(model, preference?.serviceTier) } : {}),
-          permissions: task.mode === 'review' ? 'workspace' : readPermissionPreference(nextAgent, nextRuntime), stop: true });
+          permissions: nextPermissions, stop });
+        remember(outgoing);
       }
       catch (error) { reportError(error); }
       finally { switchPending.current = false; setSwitching(false); onSaving(false); refresh(); }
@@ -95,7 +103,7 @@ export function TaskModelPicker({ task, runtime, runtimes, disabled, reconnectin
     value, label: agentLabel(value), runtime: value === agent ? runtime : runtimes[value],
     allowUnknownDefault: value === agent ? !choice.model : !runtimes[value]?.models.length,
   }));
-  return <><AgentPicker refreshUsage={refreshUsage} agents={options} agent={agent}
+  return <><AgentPicker composerShortcut refreshUsage={refreshUsage} agents={options} agent={agent}
     permissions={permissions}
     permissionMode={task.mode !== 'review' ? task.permissions || defaultTaskPermissions(runtime?.permissionOptions) : undefined}
     model={choice.model || ''} effort={choice.effort || ''} serviceTier={agent === 'codex' ? choice.serviceTier || 'default' : undefined}

@@ -9,6 +9,7 @@ import type {
   Heading,
   Mark,
   Op,
+  PageColumnLayout,
   Pair,
   Position,
   Rect,
@@ -39,6 +40,7 @@ import {
 } from "./pdf.ts";
 import { mergeMarks, textChanges } from "./pdfdiff.ts";
 import { partition, regions } from "./plan.ts";
+import { encodeTextLine } from "../text-lines.ts";
 const RUN_GAP = 3,
   MARGIN = 900;
 // Changed regions closer than this share one crop.
@@ -534,7 +536,7 @@ export class Strips {
       !page.lines.some((line) =>
         line.chars.some((char) => containsCenter(clip, char.rect)),
       ) &&
-      page.raster(clip, 2, false, true).pixels.every((p) => p === 255)
+      page.raster(clip, 2, false, true, false, true).pixels.every((p) => p === 255)
     )
       return null;
     // Red and green say that words were removed or added; a light blue,
@@ -545,42 +547,18 @@ export class Strips {
       marks.filter((mark) => mark.kind !== "context"),
       page.words,
     );
-    const svg = page.svg(top, bottom, left, right),
-      digest = createHash("sha256")
-        .update(svg)
-        .update(JSON.stringify(marks))
-        .update(side)
-        .digest("hex")
-        .slice(0, 12),
-      name = `s${String(++this.count).padStart(4, "0")}-${digest}`,
-      clean = marks.length ? name + "-clean.svg" : name + ".svg";
+    const svg = page.svg(clip),
+      digest = createHash("sha256").update(svg).digest("hex").slice(0, 12),
+      clean = `s${String(++this.count).padStart(4, "0")}-${digest}.svg`;
     fs.writeFileSync(path.join(this.out, clean), svg);
-    if (marks.length) {
-      const color = side === "old" ? "#c72938" : "#1f8c52",
-        overlays = marks
-          .map((mark) => {
-            const r = intersect(mark.rect, clip);
-            if (r[2] <= r[0] || r[3] <= r[1]) return "";
-            const x = r[0] - left,
-              y = r[1] - top,
-              width = r[2] - r[0],
-              height = r[3] - r[1],
-              strike = y + height * 0.55;
-            if (mark.kind === "moved")
-              return `<rect x="${x}" y="${y}" width="${width}" height="${height}" fill="#2563c9" fill-opacity=".14"/>`;
-            return (
-              `<rect x="${x}" y="${y}" width="${width}" height="${height}" fill="${color}" fill-opacity=".18"/>` +
-              (side === "old"
-                ? `<path d="M ${x} ${strike} H ${r[2] - left}" stroke="${color}" stroke-width=".45"/>`
-                : "")
-            );
-          })
-          .join("");
-      fs.writeFileSync(
-        path.join(this.out, name + ".svg"),
-        svg.replace("</svg>", overlays + "</svg>"),
-      );
-    }
+    const overlay = marks.flatMap(({ kind, rect }): Mark[] => {
+      const [x, y, r, b] = intersect(rect, clip);
+      if (r <= x || b <= y) return [];
+      return [{
+        kind: kind === "moved" ? kind : side === "old" ? "removed" : "added",
+        rect: [x - left, y - top, r - left, b - top],
+      }];
+    });
     const text = page.lines
       .map((line) => {
         const chars = line.chars
@@ -594,16 +572,20 @@ export class Strips {
               char.rect[3] - top,
             ] as Rect,
           }));
-        return { text: chars.map((c) => c.text).join(""), chars };
+        return chars.length ? encodeTextLine(chars) : null;
       })
-      .filter((line) => line.text.trim());
+      .filter((line): line is NonNullable<typeof line> => Boolean(line?.text.trim()));
+    const stripWidth = Math.round((right - left) * 100) / 100,
+      fullWidth = Math.round(page.width * 100) / 100;
     return {
-      src: name + ".svg",
+      src: clean,
+      ...(overlay.length ? { overlay } : {}),
       clean,
-      width: Math.round((right - left) * 100) / 100,
+      width: stripWidth,
       height: Math.round((bottom - top) * 100) / 100,
       top: Math.round(top * 100) / 100,
       ...(left > 0 ? { left: Math.round(left * 100) / 100 } : {}),
+      ...(stripWidth < fullWidth - 1 ? { pageWidth: fullWidth } : {}),
       page: number + 1,
       label: page.label,
       text,
@@ -806,9 +788,10 @@ export function renderDocument(
   inputCards: Card[],
   strips: Strips,
   figureFiles: (file: string) => boolean,
-): Pick<RenderedRound, "sections" | "loose"> {
+): Pick<RenderedRound, "sections" | "loose" | "pageColumns"> {
   if (old.slides || next.slides)
     return renderSlides(old, next, inputCards, strips);
+  const pageColumns = collectPageColumns(next.document);
   const cards = structuredClone(inputCards);
   for (const node of next.outline) {
     const members = cards.filter((c) => c.context_node === node.id);
@@ -1126,7 +1109,27 @@ export function renderDocument(
   areas.forEach((area, index) => {
     if (!area.new.length) loose.push(change(index, []));
   });
-  return linkBlocks(rendered, loose, cards, old.document, next.document);
+  return {
+    ...linkBlocks(rendered, loose, cards, old.document, next.document),
+    ...(pageColumns ? { pageColumns } : {}),
+  };
+}
+function collectPageColumns(
+  document: PdfDocument,
+): PageColumnLayout[] | undefined {
+  const result: PageColumnLayout[] = [];
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  for (let i = 0; i < document.length; i++) {
+    const page = document.page(i);
+    if (!page.twoColumns) continue;
+    result.push({
+      page: i + 1,
+      label: page.label || String(i + 1),
+      split: round2(page.bounds[0] + page.width / 2),
+      spanning: page.spanning.map(([a, b]): Span => [round2(a), round2(b)]),
+    });
+  }
+  return result.length ? result : undefined;
 }
 // Blocks of the same edits are one block; edits that remain in several
 // blocks say why. An edit is in several regions when its crops form

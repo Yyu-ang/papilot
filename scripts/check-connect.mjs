@@ -29,9 +29,10 @@ async function verifyLayout(page, label) {
 try {
   // 1. Settings -> Papilot Connect (unconfigured guidance state) in desktop light & dark, and mobile.
   for (const variant of [
-    { name: 'desktop-light', width: 1280, height: 800, theme: 'light' },
-    { name: 'desktop-dark', width: 1280, height: 800, theme: 'dark' },
-    { name: 'mobile-light', width: 390, height: 844, theme: 'light' },
+    { name: 'desktop-light', width: 1280, height: 800, theme: 'light', short: false },
+    { name: 'desktop-dark', width: 1280, height: 800, theme: 'dark', short: false },
+    { name: 'mobile-light', width: 390, height: 844, theme: 'light', short: false },
+    { name: 'mobile-landscape', width: 640, height: 360, theme: 'light', short: true },
   ]) {
     const context = await browser.newContext({ viewport: { width: variant.width, height: variant.height } });
     await context.addInitScript(theme => {
@@ -104,10 +105,10 @@ try {
     await context.close();
   }
 
-  // 1b. Settings -> Papilot Connect (signed-in, linked state with Mac + Windows) in desktop dark and mobile light.
+  // 1b. Three existing hosts, with both current and older Relay responses.
   for (const variant of [
-    { name: 'desktop-dark', width: 1280, height: 800, theme: 'dark' },
-    { name: 'mobile-light', width: 390, height: 844, theme: 'light' },
+    { name: 'desktop-dark', width: 1280, height: 800, theme: 'dark', limit: 1 },
+    { name: 'mobile-light', width: 390, height: 844, theme: 'light', limit: undefined },
   ]) {
     const context = await browser.newContext({ viewport: { width: variant.width, height: variant.height } });
     await context.addInitScript(theme => {
@@ -117,6 +118,9 @@ try {
     }, variant.theme);
 
     let linked = true;
+    let previousHost = true;
+    let removeAttempts = 0;
+    let maxTunnelsOverride = variant.limit;
     let switchedTo = undefined;
     let sync = {
       enabled: true,
@@ -244,11 +248,29 @@ try {
         return route.fulfill({ json: accountProfile });
       }
       if (url.pathname === '/v1/client/t3chat-link') {
-        return route.fulfill({ json: { linked: false, maxTunnelsOverride: null } });
+        return route.fulfill({ json: { available: false, link: null, maxTunnelsOverride } });
+      }
+      if (url.pathname === '/v1/client/environment-links/env_previous' && route.request().method() === 'DELETE') {
+        removeAttempts++;
+        // First fail before revocation. On the older Relay, fail during cleanup on retry.
+        const failure = { status: 500, json: { code: 'internal_error', reason: 'upstream_unavailable' } };
+        if (removeAttempts === 1) return route.fulfill(failure);
+        previousHost = false;
+        return route.fulfill(variant.limit === undefined ? failure : { json: { ok: true } });
+      }
+      if (url.pathname === '/v1/environments' && removeAttempts === 1 && variant.limit === undefined) {
+        // An invalid list cannot confirm that the host was removed.
+        return route.fulfill({ json: { environments: [{ environmentId: 'env_other' }] } });
       }
       return route.fulfill({
         json: {
           environments: [
+            ...(previousHost ? [{
+              environmentId: 'env_previous',
+              label: 'Previous workstation',
+              linkedAt: '2026-12-10T10:00:00.000Z',
+              endpoint: { httpBaseUrl: 'https://e-previous.papilot.app/', wsBaseUrl: 'wss://e-previous.papilot.app/ws', providerKind: 'cloudflare_tunnel' },
+            }] : []),
             {
               environmentId: 'env_windows_demo',
               label: 'LAPTOP-462ID7L6',
@@ -359,6 +381,9 @@ try {
     if (variant.width < 760) {
       await page.locator('.sidebar-toggle').first().click();
     }
+    // Idle state collapses .sidebar-status cleanly without taking vertical space.
+    await expect(page.locator('.sidebar-status .host-status')).toHaveCount(0);
+    assert.equal(await page.locator('.sidebar-status').evaluate(el => getComputedStyle(el).display), 'none');
     // Sidebar shows the compact computer switcher when another computer is linked.
     const envSwitcher = page.locator('.connect-env-switcher');
     await expect(envSwitcher).toBeVisible();
@@ -379,13 +404,35 @@ try {
     }
     await topConnectEntry.click();
     await expect(page.getByText('Your other devices can access this computer through Papilot Connect.')).toBeVisible();
-    await expect(page.getByText('Connected', { exact: true })).toBeVisible();
+    await expect(page.locator('.settings-dialog').getByText('Connected', { exact: true })).toBeVisible();
     await expect(page.getByText('HTTP2')).toHaveCount(0);
-    const quotaMeter = page.getByRole('meter', { name: '2/3 tunnels used' });
+    // Existing hosts survive the lower cap. Report the real count without exceeding the numeric meter range.
+    const previous = page.getByRole('listitem').filter({ hasText: 'Previous workstation' });
+    const overLimit = page.getByRole('meter', { name: '3/1 tunnels used' });
+    await expect(overLimit).toHaveAttribute('aria-valuetext', '3/1 tunnels used');
+    await expect(overLimit).toHaveAttribute('aria-valuenow', '1');
+    await expect(previous.getByRole('button', { name: 'Switch' })).toBeEnabled();
+    await verifyLayout(page, `connect-over-limit-${variant.name}`);
+    await page.screenshot({ path: path.join(screenshotsDir, `connect-over-limit-${variant.name}.png`), animations: 'disabled' });
+    await previous.getByRole('button', { name: 'Remove' }).click();
+    const confirmRemoval = previous.getByRole('button', { name: 'Confirm' });
+    await confirmRemoval.click();
+    const removalAlert = page.locator('.settings-dialog').getByRole('alert');
+    await expect(removalAlert).toHaveText('Request failed. Please try again.');
+    await expect(confirmRemoval).toBeEnabled();
+    await expect(overLimit).toBeVisible();
+    await removalAlert.scrollIntoViewIfNeeded();
+    await verifyLayout(page, `connect-remove-error-${variant.name}`);
+    await page.screenshot({ path: path.join(screenshotsDir, `connect-remove-error-${variant.name}.png`), animations: 'disabled' });
+    await confirmRemoval.click();
+    await expect(previous).toHaveCount(0);
+    await expect(removalAlert).toHaveCount(0);
+    assert.equal(removeAttempts, 2);
+    const quotaMeter = page.getByRole('meter', { name: '2/1 tunnels used' });
     await expect(quotaMeter).toBeVisible();
     await expect(quotaMeter).toHaveAttribute('aria-valuemin', '0');
-    await expect(quotaMeter).toHaveAttribute('aria-valuemax', '3');
-    await expect(quotaMeter).toHaveAttribute('aria-valuenow', '2');
+    await expect(quotaMeter).toHaveAttribute('aria-valuemax', '1');
+    await expect(quotaMeter).toHaveAttribute('aria-valuenow', '1');
     await expect(page.getByText('Settings Sync')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Clear cloud data' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Linked computers' }).getByText('LAPTOP-462ID7L6', { exact: true })).toBeVisible();
@@ -398,7 +445,9 @@ try {
     await expect(connectToggle).toBeChecked();
     await connectToggle.click();
     await expect(connectToggle).not.toBeChecked();
-    await expect(page.getByRole('meter', { name: '1/3 tunnels used' })).toBeVisible();
+    await expect(page.getByRole('meter', { name: '1/1 tunnel used' })).toBeVisible();
+    await verifyLayout(page, `connect-at-limit-${variant.name}`);
+    await page.screenshot({ path: path.join(screenshotsDir, `connect-at-limit-${variant.name}.png`), animations: 'disabled' });
     // Clear cloud data -> Confirm clear resets sync to disabled (version 0).
     await page.getByRole('button', { name: 'Clear cloud data' }).click();
     await page.getByRole('button', { name: 'Confirm clear' }).click();
@@ -470,8 +519,11 @@ try {
     await expect(page.getByRole('button', { name: 'Delete account' })).toBeVisible();
     await verifyLayout(page, `connect-account-security-${variant.name}`);
     await page.screenshot({ path: path.join(screenshotsDir, `connect-account-security-${variant.name}.png`) });
+    // An account-specific limit takes precedence when the user returns to Connect.
+    maxTunnelsOverride = 5;
     await page.locator('.settings-content-header').getByRole('button', { name: 'Papilot Connect' }).click();
     await expect(page.getByText('Settings Sync')).toBeVisible();
+    await expect(page.getByRole('meter', { name: '1/5 tunnel used' })).toHaveAttribute('aria-valuemax', '5');
     // Clicking Switch switches in-place via /api/connect/remote/switch with zero popups.
     const switchResponse = page.waitForResponse(res => new URL(res.url()).pathname === '/api/connect/remote/switch');
     await page.getByRole('button', { name: 'Switch', exact: true }).click();
@@ -479,6 +531,186 @@ try {
     assert.equal(switchedTo, 'env_windows_demo');
     assert.equal(popupOpened, false, 'Switch must stay inside the same window');
     assert.deepEqual(errors, [], `Page errors on linked ${variant.name}: ${errors.join('; ')}`);
+    await context.close();
+  }
+
+  // 1c. Active task status row sits below the task list and above the Connect computer switcher.
+  for (const variant of [
+    { name: 'desktop-light', width: 1280, height: 800, theme: 'light', short: false },
+    { name: 'desktop-dark', width: 1280, height: 800, theme: 'dark', short: false },
+    { name: 'mobile-light', width: 390, height: 844, theme: 'light', short: false },
+    { name: 'mobile-landscape', width: 640, height: 360, theme: 'light', short: true },
+  ]) {
+    const context = await browser.newContext({ viewport: { width: variant.width, height: variant.height } });
+    await context.addInitScript(theme => {
+      localStorage.setItem('papilot:language', 'en');
+      localStorage.setItem('papilot:setup-seen', '1');
+      localStorage.setItem('papilot:theme', theme);
+      localStorage.setItem('papilot:project', 'paper-1');
+    }, variant.theme);
+
+    const now = Date.now();
+    const state = {
+      version: '0.17.2',
+      csrf: 'fixture',
+      gitAvailable: true,
+      projects: [{ id: 'paper-1', name: 'Attention Mechanisms', path: '/tmp/paper', createdAt: now - 3600_000 }],
+      tasks: [
+        {
+          id: 'task-running',
+          projectId: 'paper-1',
+          title: 'Clarify introduction',
+          status: 'running',
+          createdAt: now - 120_000,
+          updatedAt: now - 5_000,
+        },
+        {
+          id: 'task-idle',
+          projectId: 'paper-1',
+          title: 'Polish related work',
+          status: 'reviewing',
+          createdAt: now - 600_000,
+          updatedAt: now - 300_000,
+        },
+      ],
+      requests: [],
+      runtime,
+      connect: {
+        enabled: true,
+        environmentId: 'env_1234567890abcdef1234567890abcdef',
+        label: 'Chen-Mac-mini.local',
+        clerkPublishableKey: 'pk_live_Y2xlcmsucGFwaWxvdC5haSQ',
+        clerkJwtTemplate: 'papilot-relay',
+        relayUrl: 'https://relay.papilot.ai',
+        hostedAppUrl: '',
+        linked: true,
+        linkRevoked: false,
+        cloudUserId: 'user_demo',
+        linkedAt: '2026-12-11T10:00:00.000Z',
+        tunnelUrl: 'https://e-demo-lab.papilot.app',
+        tunnelHostname: 'e-demo-lab.papilot.app',
+        activeSessions: 1,
+        tunnel: {
+          state: 'connected',
+          pid: 4242,
+          protocol: 'http2',
+          readyConnections: 4,
+          tunnelId: 'tun_demo',
+          tunnelName: 'papilot-env_1234',
+          error: null,
+          cloudflared: { available: true, executablePath: '/usr/local/bin/cloudflared', source: 'path', version: '2026.10.4' },
+        },
+        remote: false,
+      },
+    };
+
+    await context.route('https://relay.papilot.ai/**', route => route.fulfill({
+      json: {
+        environments: [
+          {
+            environmentId: 'env_windows_demo',
+            label: 'LAPTOP-462ID7L6',
+            linkedAt: '2026-12-11T17:54:00.000Z',
+            endpoint: { httpBaseUrl: 'https://e-demo-win.papilot.app/', wsBaseUrl: 'wss://e-demo-win.papilot.app/ws', providerKind: 'cloudflare_tunnel' },
+          },
+          {
+            environmentId: 'env_1234567890abcdef1234567890abcdef',
+            label: 'Chen-Mac-mini.local',
+            linkedAt: '2026-12-11T10:00:00.000Z',
+            endpoint: { httpBaseUrl: 'https://e-demo-lab.papilot.app/', wsBaseUrl: 'wss://e-demo-lab.papilot.app/ws', providerKind: 'cloudflare_tunnel' },
+          },
+        ],
+      },
+    }));
+
+    await context.route('**/api/**', route => {
+      const pathname = new URL(route.request().url()).pathname;
+      if (pathname === '/api/state') return route.fulfill({ json: state });
+      if (pathname === '/api/connect/oauth/session') {
+        return route.fulfill({
+          json: {
+            available: true,
+            signedIn: true,
+            user: { id: 'user_demo', name: 'Chen', email: 'author@example.edu', imageUrl: '' },
+          },
+        });
+      }
+      if (pathname === '/api/connect/oauth/token') return route.fulfill({ json: { token: 'oat_demo_token' } });
+      if (pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
+      if (pathname.endsWith('/manuscript')) return route.fulfill({ json: { git: { files: [] }, annotations: [], build: { status: 'ready', current: true } } });
+      if (pathname.endsWith('/files')) return route.fulfill({ json: { document: 'main.tex', files: [{ path: 'main.tex', root: true }] } });
+      if (pathname.endsWith('/git')) return route.fulfill({ json: { files: [], branch: 'main', ahead: 0, behind: 0 } });
+      return route.fulfill({ json: {} });
+    });
+
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', err => errors.push(err.message));
+    await page.goto(origin);
+    if (variant.width < 760) {
+      await page.locator('.sidebar-toggle').first().click();
+      await page.locator('.sidebar.is-open').waitFor();
+    }
+
+    const sidebarStatus = page.locator('.sidebar > .sidebar-status');
+    const envBar = page.locator('.sidebar > .connect-env-bar');
+    const sidebarFooter = page.locator('.sidebar > .sidebar-footer');
+    const taskList = page.locator('.sidebar > .task-list');
+
+    await expect(sidebarStatus.locator('.host-status')).toHaveText('1 active task');
+    await expect(envBar.locator('.connect-env-switcher')).toBeVisible();
+    await expect(sidebarFooter).toBeVisible();
+
+    // Deterministic DOM order check: task-list -> sidebar-status -> connect-env-bar -> sidebar-footer.
+    const domOrder = await page.evaluate(() => {
+      const sidebar = document.querySelector('.sidebar');
+      const list = sidebar?.querySelector(':scope > .task-list');
+      const status = sidebar?.querySelector(':scope > .sidebar-status');
+      const env = sidebar?.querySelector(':scope > .connect-env-bar');
+      const footer = sidebar?.querySelector(':scope > .sidebar-footer');
+      return {
+        statusNotInFooter: Boolean(status && footer && !footer.contains(status)),
+        listBeforeStatus: Boolean(list && status && (list.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING)),
+        statusBeforeEnv: Boolean(status && env && (status.compareDocumentPosition(env) & Node.DOCUMENT_POSITION_FOLLOWING)),
+        envBeforeFooter: Boolean(env && footer && (env.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING)),
+      };
+    });
+    assert.deepEqual(domOrder, {
+      statusNotInFooter: true,
+      listBeforeStatus: true,
+      statusBeforeEnv: true,
+      envBeforeFooter: true,
+    }, `Unexpected sidebar DOM order on ${variant.name}`);
+
+    // Bounding-box vertical stacking check: status sits strictly above the Connect switcher.
+    const [listBox, statusBox, envBox, footerBox] = await Promise.all([
+      taskList.boundingBox(),
+      sidebarStatus.boundingBox(),
+      envBar.boundingBox(),
+      sidebarFooter.boundingBox(),
+    ]);
+    assert.ok(listBox && statusBox && envBox && footerBox, `Missing sidebar bounding boxes on ${variant.name}`);
+    assert.ok(statusBox.height > 0, `Expected visible .sidebar-status height on ${variant.name}`);
+    assert.ok(listBox.y + listBox.height <= statusBox.y + 1, `Expected .task-list above .sidebar-status on ${variant.name}`);
+    assert.ok(statusBox.y + statusBox.height <= envBox.y + 1, `Expected .sidebar-status above .connect-env-bar on ${variant.name}`);
+    assert.ok(envBox.y + envBox.height <= footerBox.y + 1, `Expected .connect-env-bar above .sidebar-footer on ${variant.name}`);
+
+    const settingsButton = sidebarFooter.locator('.settings-link');
+    if (variant.short) {
+      assert.ok(listBox.height >= 80, `Expected usable .task-list height on short ${variant.name}, got ${listBox.height}`);
+      const sidebarScroll = await page.locator('.sidebar').evaluate(el => ({ scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }));
+      assert.ok(sidebarScroll.scrollHeight > sidebarScroll.clientHeight, `Expected short sidebar to scroll vertically on ${variant.name}`);
+      await settingsButton.scrollIntoViewIfNeeded();
+      const settingsBox = await settingsButton.boundingBox();
+      assert.ok(settingsBox && settingsBox.y >= 0 && settingsBox.y + settingsBox.height <= variant.height + 1, `Expected Settings button reachable inside ${variant.name} viewport, got ${JSON.stringify(settingsBox)}`);
+    } else {
+      const settingsBox = await settingsButton.boundingBox();
+      assert.ok(settingsBox && settingsBox.y >= 0 && settingsBox.y + settingsBox.height <= variant.height + 1, `Expected Settings button visible inside ${variant.name} viewport, got ${JSON.stringify(settingsBox)}`);
+    }
+
+    await verifyLayout(page, `connect-sidebar-active-${variant.name}`);
+    await page.locator('.sidebar').screenshot({ path: path.join(screenshotsDir, `connect-sidebar-active-${variant.name}.png`), animations: 'disabled' });
+    assert.deepEqual(errors, [], `Page errors on sidebar-active ${variant.name}: ${errors.join('; ')}`);
     await context.close();
   }
 

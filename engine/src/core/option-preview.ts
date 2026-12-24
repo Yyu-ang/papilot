@@ -7,6 +7,7 @@ import { groupFormattingChanges } from "./formatting-changes.ts";
 import { splitLines } from "./changes.ts";
 import { Builder, buildDate, reprioritize, type BuildPriority } from "./build.ts";
 import { readJson, writeJson } from "./files.ts";
+import { Cancelled } from "./process.ts";
 import { render, reprioritizeRenders, sourceComparison } from "./publish.ts";
 /** A note option: replacement wording for some of the latest round's changes. */
 export interface OptionInput { id: string; round: number; edits: OptionEdit[] }
@@ -111,7 +112,25 @@ export function optionCandidate(units: Unit[], edits: OptionInput["edits"], sour
   return { files, units: updated };
 }
 
-const pending = new Map<string, { promise: Promise<RoundDetail>; priority: BuildPriority }>();
+const pending = new Map<string, { promise: Promise<RoundDetail>; priority: BuildPriority; stop: AbortController; taskKey: string }>();
+const closingTasks = new Map<string, number>();
+
+export async function closeTaskOptionPreviews(state: string, taskName: string) {
+  const taskKey = path.join(state, taskName);
+  closingTasks.set(taskKey, (closingTasks.get(taskKey) ?? 0) + 1);
+  const active: Promise<unknown>[] = [];
+  for (const entry of pending.values()) {
+    if (entry.taskKey !== taskKey) continue;
+    entry.stop.abort();
+    active.push(entry.promise);
+  }
+  if (active.length) await Promise.allSettled(active);
+  return () => {
+    const next = (closingTasks.get(taskKey) ?? 1) - 1;
+    if (next <= 0) closingTasks.delete(taskKey);
+    else closingTasks.set(taskKey, next);
+  };
+}
 export async function previewNoteOption(app: App, name: string, input: OptionInput & { rejected?: string[]; background?: boolean }): Promise<RoundDetail> {
   if (!input || !Array.isArray(input.edits) || !input.edits.length || input.edits.length > 100
     || input.edits.some(edit => !validOptionEdit(edit)))
@@ -144,7 +163,9 @@ export async function previewNoteOption(app: App, name: string, input: OptionInp
   // rejection/undo cannot put a different comparison under the browser's key.
   if (input.rejected !== undefined && JSON.stringify(input.rejected) !== JSON.stringify(rejected))
     throw new Error("The review changed. Reload the options.");
-  const key = createHash("sha256").update(JSON.stringify([5, round.before, round.after, input.edits, rejected, project, targets, date, ...(round.summary.sourceOnly ? [true] : [])])).digest("hex");
+  const taskKey = path.join(app.state, name);
+  if (closingTasks.has(taskKey)) throw new Cancelled();
+  const key = createHash("sha256").update(JSON.stringify([6, round.before, round.after, input.edits, rejected, project, targets, date, ...(round.summary.sourceOnly ? [true] : [])])).digest("hex");
   const output = path.join(app.state, "cache/option-previews", name, String(round.number), key);
   const cached = readJson<RoundDetail | null>(path.join(output, "preview.json"), null);
   if (cached) return cached;
@@ -156,9 +177,21 @@ export async function previewNoteOption(app: App, name: string, input: OptionInp
   // The existing machine-wide TeX/render pool bounds concurrency. Optional
   // work yields to publication and saving; selecting it promotes the same
   // build, including one already waiting for a compiler slot.
-  const entry = { priority: input.background === true ? "background" : "foreground" } as { promise: Promise<RoundDetail>; priority: BuildPriority };
+  const stop = new AbortController();
+  const assertOpen = () => {
+    if (stop.signal.aborted || closingTasks.has(taskKey)) {
+      throw new Cancelled();
+    }
+  };
+  const entry = { priority: input.background === true ? "background" : "foreground", stop, taskKey } as {
+    promise: Promise<RoundDetail>;
+    priority: BuildPriority;
+    stop: AbortController;
+    taskKey: string;
+  };
   const priority = () => entry.priority;
   const work = (async () => {
+    assertOpen();
     const candidate = optionCandidate(round.units, input.edits, file => {
       const data = app.repo.blob(round.after, file);
       if (!data) throw new Error("The proposal source is unavailable.");
@@ -166,26 +199,30 @@ export async function previewNoteOption(app: App, name: string, input: OptionInp
     }, { ids: new Set(rejected), source: file => app.repo.blob(round.before, file) });
     // An unreferenced Git object is safe to compile; no branch or index moves.
     const after = await app.repo.commitWithAsync(round.after, candidate.files, "Preview note option");
-    const builder = new Builder(project, app.repo, round.summary.buildInputs);
+    assertOpen();
+    const builder = new Builder(project, app.repo);
     // Reuse precisely the baseline and chapter scope the author is reviewing.
     // Rebuilding the whole thesis here was both slow and a different comparison.
     const keys = round.summary.builds;
     let seed = targets.includes("full") ? null
-      : (keys.length > 2 ? await builder.completed(keys[0]) : null) ?? await builder.buildSeed(task.base, { priority });
+      : (keys.length > 2 ? await builder.completed(keys[0]) : null) ?? await builder.buildSeed(task.base, { priority, signal: stop.signal });
+    assertOpen();
     const expanded = Boolean(seed?.errors?.length);
     if (expanded) { targets = ["full"]; seed = null; }
     const baseline = !expanded && keys.length >= 2 ? await builder.completed(keys.at(-2)!) : null;
     const markdownFile = project.format === "markdown" ? project.main : round.summary.markdown;
     const [old, next] = await Promise.all([
-      round.summary.sourceOnly || markdownFile ? null : baseline ?? builder.build(round.before, targets, seed, { date, priority }),
-      builder.build(after, targets, seed, { date, priority }),
+      round.summary.sourceOnly || markdownFile ? null : baseline ?? builder.build(round.before, targets, seed, { date, priority, signal: stop.signal }),
+      builder.build(after, targets, seed, { date, priority, signal: stop.signal }),
     ]);
+    assertOpen();
     fs.mkdirSync(output, { recursive: true });
     // A choice can restore part of the original wording (including cancelling
     // an insertion). Keep its decision ID in the saved round, but do not render
     // a before/after card for an edit that this candidate no longer contains.
     const visible = candidate.units.filter(unit => unit.kind !== "text" || unit.truncated || unit.whole_file || unit.old_text !== unit.new_text);
-    if (old && !markdownFile) await render(output, { main: project.main, source_dir: project.source_dir, figures: project.figures, old, new: next, units: visible, indirect: false }, undefined, priority);
+    if (old && !markdownFile) await render(output, { main: project.main, source_dir: project.source_dir, figures: project.figures, old, new: next, units: visible, indirect: false }, undefined, priority, stop.signal);
+    assertOpen();
     const rendered = old && !markdownFile
       ? readJson<RenderedRound>(path.join(output, "round.json"), { units: {}, sections: [], loose: [] })
       : sourceComparison(visible);
@@ -200,6 +237,7 @@ export async function previewNoteOption(app: App, name: string, input: OptionInp
       ...(old?.errors?.length ? { baselineErrors: old.errors } : {}),
       ...(round.summary.sourceOnly ? { sourceOnly: true, baselineErrors: round.summary.baselineErrors } : {}),
     }, file => app.repo.blob(round.before, file)?.toString("utf8") ?? null);
+    assertOpen();
     writeJson(path.join(output, "preview.json"), detail);
     return detail;
   })();

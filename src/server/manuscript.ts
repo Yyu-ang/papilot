@@ -18,7 +18,7 @@ import type { Annotation, BuildProblem, BuildProgress, BuildRepairResult, GitDif
 import { ignorePattern } from '../commit.ts';
 import { PdfReader } from './pdf-reader.ts';
 import { buildHistoryPair } from './history-build.ts';
-import { annotatePdf, type ExportNote } from './annotated-pdf.ts';
+import type { ExportNote, ExtractedAnnotation } from './annotated-pdf.ts';
 import { SynctexIndex } from '../../engine/src/render/synctex.ts';
 import { collectProblems, countProblems, typstProblems, locateProblems, scrubLog, sortProblems, syncViewFrom, type PassageRequest, type StoredProblem } from './build-problems.ts';
 import { parseLatexRepair } from './latex-repair.ts';
@@ -643,28 +643,28 @@ async function copyIndex(from: string, to: string) {
 
 // Each page's size in points. A long paper takes tens of milliseconds, so
 // the event loop answers other requests every few pages.
-async function pageSizes(mupdf: any, pdf: string) {
-  const document = mupdf.Document.openDocument(await fs.promises.readFile(pdf), 'application/pdf'), pages: [number, number][] = [];
+async function pageSizes(PdfDocument: typeof import('../../engine/src/render/pdf.ts').PdfDocument, pdf: string) {
+  const document = new PdfDocument(await fs.promises.readFile(pdf)), pages: [number, number][] = [];
   try {
-    for (let i = 0; i < document.countPages(); i++) {
+    for (let i = 0; i < document.length; i++) {
       if (i && i % 32 === 0) await new Promise(resolve => setImmediate(resolve));
-      const page = document.loadPage(i);
-      try { const [x0, y0, x1, y1] = page.getBounds(); pages.push([Math.round(x1 - x0), Math.round(y1 - y0)]); }
-      finally { page.destroy(); }
+      const page = document.page(i);
+      pages.push([Math.round(page.width), Math.round(page.height)]);
     }
-  } finally { document.destroy(); }
+  } finally { document.close(); }
   return pages;
 }
 
 async function engine() {
-  const [{ Builder, BuildError, buildInputTree, reprioritize }, { Repo, gitBinary, stateOf }, config, { mupdf, PdfDocument, containsCenter, walkText }, { opcodesWithin }] = await Promise.all([
+  const [{ Builder, BuildError, reprioritize }, { Repo, gitBinary, stateOf }, config, { PdfDocument }, { encodePng }, { opcodesWithin }] = await Promise.all([
     import(pathToFileURL(path.join(ENGINE, 'src/core/build.ts')).href) as Promise<typeof import('../../engine/src/core/build.ts')>,
     import(pathToFileURL(path.join(ENGINE, 'src/core/git.ts')).href) as Promise<typeof import('../../engine/src/core/git.ts')>,
     import(pathToFileURL(path.join(ENGINE, 'src/core/config.ts')).href) as Promise<typeof import('../../engine/src/core/config.ts')>,
-    import(pathToFileURL(path.join(ENGINE, 'src/render/pdf.ts')).href),
+    import(pathToFileURL(path.join(ENGINE, 'src/render/pdf.ts')).href) as Promise<typeof import('../../engine/src/render/pdf.ts')>,
+    import(pathToFileURL(path.join(ENGINE, 'src/render/pdfium.ts')).href) as Promise<typeof import('../../engine/src/render/pdfium.ts')>,
     import(pathToFileURL(path.join(ENGINE, 'src/core/diff.ts')).href) as Promise<{ opcodesWithin: (a: string[], b: string[], timeout: number) => LineOp[] | null }>,
   ]);
-  return { config, loadProject: config.loadProject, Builder, BuildError, buildInputTree, reprioritize, Repo, gitBinary, stateOf, mupdf, PdfDocument, containsCenter, walkText, opcodesWithin };
+  return { config, loadProject: config.loadProject, Builder, BuildError, reprioritize, Repo, gitBinary, stateOf, PdfDocument, encodePng, opcodesWithin };
 }
 
 // Every word on a page with its exact place, for the PDF view's selection
@@ -672,25 +672,25 @@ async function engine() {
 // the page's top left. pdf.js lays a whole line out in a stand-in font and
 // drifts from the printed words mid-line; per-word runs cannot drift.
 export async function pdfWords(pdf: string, page: number) {
-  const { PdfDocument, walkText } = await engine();
+  const { PdfDocument } = await engine();
   const document = new PdfDocument(pdf);
   try {
     if (!Number.isInteger(page) || page < 0 || page >= document.length) throw Object.assign(new Error('That page is not part of the manuscript.'), { statusCode: 400 });
-    const raw = document.raw.loadPage(page), [x0, y0, x1, y1] = raw.getBounds();
+    const { bounds: [x0, y0, x1, y1], lines } = document.page(page);
     const words: { text: string; left: number; right: number; baseline: number; size: number; eol: boolean }[] = [];
-    let word: (typeof words)[number] | null = null;
-    const text = raw.toStructuredText('preserve-whitespace');
-    walkText(text, {
-      beginLine: () => { word = null; },
-      onChar: (c: string, origin: [number, number], _font: unknown, size: number, quad: number[]) => {
-        if (/\s/u.test(c)) { word = null; return; }
-        const left = Math.min(quad[0], quad[2], quad[4], quad[6]) - x0, right = Math.max(quad[0], quad[2], quad[4], quad[6]) - x0;
-        if (!word) { word = { text: '', left, right, baseline: origin[1] - y0, size, eol: false }; words.push(word); }
-        word.text += c; word.right = Math.max(word.right, right);
-      },
-      endLine: () => { if (words.length) words[words.length - 1].eol = true; },
-    });
-    text.destroy(); raw.destroy();
+    for (const line of lines) {
+      let word: (typeof words)[number] | undefined;
+      for (const { text, rect, origin, size } of line.chars) {
+        if (/\s/u.test(text)) { word = undefined; continue; }
+        if (!word) {
+          word = { text: '', left: rect[0] - x0, right: rect[2] - x0, baseline: origin![1] - y0, size: size!, eol: false };
+          words.push(word);
+        }
+        word.text += text;
+        word.right = Math.max(word.right, rect[2] - x0);
+      }
+      if (words.length) words[words.length - 1].eol = true;
+    }
     const round = (value: number) => Math.round(value * 100) / 100;
     return { width: round(x1 - x0), height: round(y1 - y0), words: words.map(w => [w.text, round(w.left), round(w.baseline), round(w.size), round(w.right - w.left), w.eol ? 1 : 0] as [string, number, number, number, number, number]) };
   } finally { document.close(); }
@@ -707,12 +707,9 @@ interface Build {
   tree: string; status: ManuscriptBuild['status']; key?: string; pdf?: string; root?: string; cwd?: string; sourceDir?: string; pages?: [number, number][]; builtAt?: number; error?: string; progress?: BuildProgress;
   problems?: StoredProblem[]; problemsKey?: string; log?: string; logFolder?: string; previewOnly?: () => boolean;
   failureId?: string; failedAt?: number; failedProject?: BuildProject;
-  run?: { id: string; controller: AbortController; previous?: Build; force?: boolean; engineKey?: string; onKey?: (key: string) => void };
-  stoppedAt?: number;
-  // Snapshot the files at the time of Stop so existing edits do not restart it.
-  stopping?: Promise<void>;
+  // Stops the compilation when the paper compiles another document instead.
+  stop?: AbortController;
 }
-type Speculation = { controller: AbortController; tree?: string; sourceTree?: string; engineKey?: string };
 
 
 
@@ -748,7 +745,7 @@ export class Manuscripts extends EventEmitter {
   // Per paper, the speculative build that is running and the one wanted next.
   // The manuscript as applying a task would write it, compiling: a newer
   // prediction cancels it.
-  private speculation = new Map<string, Set<Speculation>>();
+  private speculation = new Map<string, AbortController>();
   // Every open event stream listens for builds.
   constructor() { super(); this.setMaxListeners(0); }
   private sessions = new Map<string, { projectId: string; document: string }>();
@@ -759,6 +756,90 @@ export class Manuscripts extends EventEmitter {
     const id = JSON.stringify([projectId, document]);
     this.sessions.set(id, { projectId, document });
     return id;
+  }
+  /** Pure read-only view of the cached build for a paper/document without starting a build or taking a snapshot. */
+  cachedBuild(projectId: string, document?: string) {
+    const candidates: string[] = [];
+    if (document !== undefined) {
+      const explicit = this.existingSession(projectId, document);
+      candidates.push(explicit);
+      if (explicit !== projectId) candidates.push(projectId);
+    } else {
+      candidates.push(projectId);
+    }
+    let chosenSession: string | null = null;
+    let build: Build | undefined;
+    for (const sid of candidates) {
+      const candidate = this.builds.get(sid);
+      if (!candidate) continue;
+      const doc = candidate.key ? this.documentOf(projectId, candidate.key) : undefined;
+      if (document !== undefined && doc && doc !== document) continue;
+      chosenSession = sid;
+      build = candidate;
+      break;
+    }
+    if (!build || !chosenSession) return null;
+    const doc = build.key ? this.documentOf(projectId, build.key) : document;
+    return {
+      sessionId: chosenSession,
+      status: build.status,
+      key: build.key ?? null,
+      document: doc ?? null,
+      pdf: build.pdf ?? null,
+      pages: build.pages?.length ?? null,
+      builtAt: build.builtAt ?? null,
+      failedAt: build.failedAt ?? null,
+      error: build.error ?? null,
+      tree: build.tree ?? null,
+      problems: build.problems ?? [],
+      problemsSummary: build.problems ? countProblems(build.problems) : { errors: 0, warnings: 0, minor: 0 },
+    };
+  }
+  /** Checks whether the cached build is ready AND matches the current working-tree snapshot. */
+  async isBuildCurrent(projectId: string, root: string, document?: string): Promise<{ current: boolean; key: string | null }> {
+    const cached = this.cachedBuild(projectId, document);
+    if (!cached || cached.status !== 'ready' || !cached.key || !cached.tree) {
+      return { current: false, key: cached?.key ?? null };
+    }
+    const tree = await this.snapshot(root).catch(() => null);
+    return { current: Boolean(tree && tree === cached.tree), key: cached.key };
+  }
+  /** Triggers (or attaches to) a build and optionally waits until compilation settles on the latest working tree. */
+  async runBuild(projectId: string, root: string, options: { document?: string; rebuild?: boolean; wait?: boolean } = {}) {
+    const sessionId = options.document !== undefined ? this.session(projectId, options.document) : projectId;
+    await this.state(sessionId, root, Boolean(options.rebuild));
+    if (options.wait) {
+      const deadline = Date.now() + 170_000;
+      let settled = false;
+      while (Date.now() < deadline) {
+        const current = this.builds.get(sessionId);
+        if (!current || current.status !== 'building') {
+          if (!this.stale.has(sessionId)) {
+            // Re-verify working tree after build settled; if edits landed mid-build (even after a failed earlier build), compile them too.
+            const latestTree = await this.snapshot(root);
+            if (!current || current.tree === latestTree) {
+              settled = true;
+              break;
+            }
+            await this.state(sessionId, root, false);
+          }
+        }
+        await new Promise<void>(resolve => {
+          const timer = setTimeout(() => { this.off('change', onChange); resolve(); }, 250);
+          const onChange = (changedId?: string) => {
+            if (changedId && changedId !== sessionId) return;
+            clearTimeout(timer);
+            this.off('change', onChange);
+            resolve();
+          };
+          this.on('change', onChange);
+        });
+      }
+      if (!settled) {
+        throw Object.assign(new Error('Build timed out before settling on the current working tree.'), { code: 'BUILD_TIMEOUT', statusCode: 504 });
+      }
+    }
+    return this.cachedBuild(projectId, options.document);
   }
   /** Use a registered document preview, otherwise keep the standalone selection. */
   existingSession(projectId: string, document?: string) {
@@ -791,15 +872,15 @@ export class Manuscripts extends EventEmitter {
   private projectSessions(id: string) { return [...this.sessions].filter(([, session]) => session.projectId === id).map(([key]) => key); }
   forgetProject(id: string) {
     for (const key of [id, ...this.projectSessions(id)]) {
-      this.builds.get(key)?.run?.controller.abort(); this.builds.delete(key); this.documents.delete(key); this.stale.delete(key);
-      this.stopSpeculation(key); this.sessions.delete(key); this.roots.delete(key); this.viewed.delete(key);
+      this.builds.get(key)?.stop?.abort(); this.builds.delete(key); this.documents.delete(key); this.stale.delete(key);
+      this.speculation.get(key)?.abort(); this.speculation.delete(key); this.sessions.delete(key); this.roots.delete(key); this.viewed.delete(key);
     }
   }
 
   // The caller verifies the example's source tree. An edit or explicit rebuild
   // uses Builder; the original PDF can be read before TeX is installed.
   async seedPreview(projectId: string, root: string, tree: string, pdf: string, previewOnly?: () => boolean) {
-    const { mupdf } = await engine(), key = await this.rememberPreview(root, tree, pdf), pages = await pageSizes(mupdf, pdf);
+    const { PdfDocument } = await engine(), key = await this.rememberPreview(root, tree, pdf), pages = await pageSizes(PdfDocument, pdf);
     this.builds.set(projectId, { tree, status: 'ready', key, pdf, root, sourceDir: '', pages, previewOnly,
       builtAt: (await fs.promises.stat(pdf)).mtimeMs, problems: [], problemsKey: key });
     // Not remembered with the builds: once released, edited sources must not
@@ -866,15 +947,6 @@ export class Manuscripts extends EventEmitter {
     return current;
   }
 
-  private async buildSnapshot(root: string, document?: string) {
-    const tree = await this.snapshot(root);
-    const { Repo, loadProject, buildInputTree } = await engine();
-    let project: BuildProject;
-    try { project = loadProject(root, undefined, document); }
-    catch { return tree; } // The build reports the configuration error in its usual place.
-    return buildInputTree(project, new Repo(root), tree);
-  }
-
   // The view polls every second and a half while a build runs; Git's status
   // costs a walk of the working tree, which competes with TeX, so it is
   // read again at most every few seconds then, and after Papilot's own writes.
@@ -905,88 +977,29 @@ export class Manuscripts extends EventEmitter {
     // Polling an in-flight build needs its status, not another source snapshot.
     // Once it finishes, the next read checks for edits made during compilation.
     // The snapshot comes first so an unchanged tree can reuse the last status.
-    if (current?.stopping) await current.stopping;
-    const documentHint = this.sessions.get(projectId)?.document;
-    let tree = building ? current.tree : await this.buildSnapshot(root, documentHint);
+    let tree = building ? current.tree : await this.snapshot(root);
     const status = await this.gitStatus(root, building, building ? undefined : tree);
     let build = this.builds.get(projectId);
     if (building && build?.status !== 'building') {
       // The in-flight build settled while this poll waited on gitStatus;
       // inspect the working tree now instead of reporting the old build as current.
-      tree = await this.buildSnapshot(root, this.sessions.get(projectId)?.document);
+      tree = await this.snapshot(root);
       build = this.builds.get(projectId);
     }
-    const canStart = !build?.stopping && (build?.status !== 'stopped' || build === current);
-    if (!build || (build.status !== 'building' && canStart && (rebuild || build.tree !== tree))) build = this.start(projectId, root, tree, build, rebuild);
+    if (!build || (build.status !== 'building' && (build.tree !== tree || rebuild))) build = this.start(projectId, root, tree, build, rebuild);
     const { status: state, key, pages, builtAt, failedAt, error, failureId } = build, document = key ? this.documentOf(projectId, key) : undefined;
-    return { git: status, build: { status: state, key, ...(document ? { document } : {}), pages, builtAt, failedAt, error, failureId, tree: build.tree, current: build.tree === tree && state === 'ready', problems: build.problems && countProblems(build.problems), ...(state === 'building' ? { buildId: build.run?.id, progress: build.progress } : {}), ...(state === 'stopped' ? { stoppedAt: build.stoppedAt } : {}) } };
-  }
-
-  async stopBuild(projectId: string, root: string, buildId: string) {
-    const running = this.builds.get(projectId), run = running?.run;
-    if (running?.status !== 'building' || !run || run.id !== buildId) return false;
-    const previous = run.previous;
-    const retainedProblems = previous?.key && previous.problemsKey === previous.key
-      ? previous.status === 'failed'
-        ? previous.problems?.filter(problem => problem.severity !== 'error')
-        : previous.problems
-      : undefined;
-    const stopped: Build = {
-      ...previous, tree: running.tree, status: 'stopped', stoppedAt: Date.now(), run: undefined, progress: undefined,
-      error: undefined, failureId: undefined, failedAt: undefined, failedProject: undefined,
-      problems: retainedProblems,
-      problemsKey: retainedProblems ? previous?.problemsKey : undefined,
-      ...(previous?.status === 'failed' ? { log: undefined, logFolder: undefined } : {}),
-    };
-    this.builds.set(projectId, stopped);
-    this.stale.delete(projectId);
-    const deferred: Speculation[] = [];
-    if (!run.force) {
-      // Cancel predictions that already match this build, or have not resolved
-      // their key yet and could join this compiler after resolving Git.
-      for (const speculative of [...(this.speculation.get(projectId) ?? [])]) {
-        if (!speculative.engineKey || (run.engineKey ? speculative.engineKey === run.engineKey : speculative.tree === running.tree)) {
-          speculative.controller.abort();
-        } else if (!run.engineKey) {
-          deferred.push(speculative);
-        }
-      }
-      if (deferred.length) {
-        run.onKey = key => {
-          for (const speculative of deferred)
-            if (speculative.engineKey === key) speculative.controller.abort();
-        };
-      }
-    }
-    run.controller.abort();
-    const reconcileSourceTree = deferred.some(speculative => speculative.sourceTree && speculative.sourceTree !== speculative.tree)
-      ? engine().then(async ({ Repo, loadProject }) => {
-        const project = loadProject(root, undefined, this.sessions.get(projectId)?.document);
-        const sourceTree = project.source_dir ? await new Repo(root).treeIdAsync(running.tree, project.source_dir) : running.tree;
-        for (const speculative of deferred)
-          if (speculative.sourceTree === sourceTree) speculative.controller.abort();
-      }).catch(() => undefined)
-      : Promise.resolve();
-    stopped.stopping = Promise.all([
-      this.buildSnapshot(root, this.sessions.get(projectId)?.document).then(tree => { stopped.tree = tree; }, () => undefined),
-      reconcileSourceTree,
-    ]).then(() => undefined)
-      .finally(() => { delete stopped.stopping; });
-    this.emit('change', projectId);
-    await stopped.stopping;
-    return true;
+    return { git: status, build: { status: state, key, ...(document ? { document } : {}), pages, builtAt, failedAt, error, failureId, tree: build.tree, current: build.tree === tree && state === 'ready', problems: build.problems && countProblems(build.problems), ...(state === 'building' && build.progress ? { progress: build.progress } : {}) } };
   }
 
   /** Compiles the working tree if it changed, without waiting for anyone to
    *  look: after a commit, an applied task or a Git action, the PDF is on its
    *  way before the manuscript is opened. */
   async refresh(projectId: string, root: string) {
-    if (this.builds.get(projectId)?.status === 'building') {
-      this.statuses.delete(root);
-      this.stale.add(projectId);
-      return;
-    }
-    await this.written(projectId, root);
+    this.statuses.delete(root);
+    if (this.builds.get(projectId)?.status === 'building') { this.stale.add(projectId); return; }
+    const tree = await this.snapshot(root), build = this.builds.get(projectId);
+    if (build?.status === 'building') { if (build.tree !== tree) this.stale.add(projectId); return; }
+    if (!build || build.tree !== tree) this.start(projectId, root, tree, build);
   }
 
   /** After Papilot itself wrote into the working tree: the tree it is now,
@@ -994,9 +1007,7 @@ export class Manuscripts extends EventEmitter {
    *  recognizes the build of its write by this tree. */
   async written(projectId: string, root: string) {
     this.statuses.delete(root);
-    const previous = this.builds.get(projectId);
-    const tree = await this.buildSnapshot(root, this.sessions.get(projectId)?.document), build = this.builds.get(projectId);
-    if (build?.status === 'stopped' && (build.stopping || build !== previous)) return tree;
+    const tree = await this.snapshot(root), build = this.builds.get(projectId);
     if (build?.status === 'building') { if (build.tree !== tree) this.stale.add(projectId); }
     else if (!build || build.tree !== tree) this.start(projectId, root, tree, build);
     return tree;
@@ -1008,38 +1019,22 @@ export class Manuscripts extends EventEmitter {
    *  the same build, so its PDF is ready or already on its way. A build
    *  someone waits for always runs first. */
   async predict(projectId: string, root: string, files: Record<string, Buffer | null>) {
-    let predictions = this.speculation.get(projectId);
-    if (!predictions) this.speculation.set(projectId, predictions = new Set());
-    const prior = [...predictions], pending: Speculation = { controller: new AbortController() };
-    predictions.add(pending);
-    const { signal } = pending.controller;
+    const previous = this.speculation.get(projectId), stop = new AbortController();
+    this.speculation.set(projectId, stop);
     // The prediction it replaces stops once this one waits for its own build,
     // unless both need the same.
-    const replace = () => { for (const prediction of prior) prediction.controller.abort(); };
+    const replace = () => previous?.abort();
     try {
-      const { Builder, Repo, loadProject, buildInputTree } = await engine(), repo = new Repo(root);
-      const tree = await this.snapshot(root), rawPredicted = await repo.treeWithAsync(tree, files);
-      if (rawPredicted === tree || signal.aborted) return replace();
-      const project = loadProject(root, undefined, this.sessions.get(projectId)?.document);
-      const predicted = await buildInputTree(project, repo, rawPredicted);
-      if (signal.aborted) return replace();
-      pending.tree = predicted;
-      pending.sourceTree = project.source_dir ? await repo.treeIdAsync(predicted, project.source_dir) : predicted;
-      if (signal.aborted) return replace();
-      await new Builder(project, repo).build(predicted, ['full'], null, {
-        priority: 'background', signal, onKey: key => { pending.engineKey = key; replace(); },
-      });
+      const { Builder, Repo, loadProject } = await engine(), repo = new Repo(root);
+      const tree = await this.snapshot(root), predicted = await repo.treeWithAsync(tree, files);
+      if (predicted === tree || stop.signal.aborted) return replace();
+      await new Builder(loadProject(root, undefined, this.sessions.get(projectId)?.document), repo).build(predicted, ['full'], null, { priority: 'background', signal: stop.signal, onKey: replace });
     } catch {
       /* A build that fails here fails again, and is reported, when it is needed. */
       replace();
     } finally {
-      predictions.delete(pending);
-      if (predictions.size === 0 && this.speculation.get(projectId) === predictions) this.speculation.delete(projectId);
+      if (this.speculation.get(projectId) === stop) this.speculation.delete(projectId);
     }
-  }
-  private stopSpeculation(projectId: string) {
-    for (const prediction of this.speculation.get(projectId) ?? []) prediction.controller.abort();
-    this.speculation.delete(projectId);
   }
 
   /** The root document the paper compiles, or undefined when it has none
@@ -1059,12 +1054,12 @@ export class Manuscripts extends EventEmitter {
    * ordinary settings. The current PDF has exactly the key used by its notes. */
   async compareVersion(projectId: string, root: string, version: string, document?: string, signal?: AbortSignal): Promise<GitPdfComparison> {
     signal?.throwIfAborted();
-    const tree = await this.snapshot(root);
+    const currentTree = await this.snapshot(root);
     signal?.throwIfAborted();
     if ((await engine()).loadProject(root, undefined, document).format === 'markdown') {
       throw Object.assign(new Error('Visual PDF comparison is not available for Markdown documents.'), { statusCode: 400 });
     }
-    const { project, old, current, currentTree } = await buildHistoryPair(root, version, tree, document, signal);
+    const { project, old, current } = await buildHistoryPair(root, version, currentTree, document, signal);
     signal?.throwIfAborted();
     const oldKey = previewKey(old.key, old.pdf, old.root), currentKey = previewKey(current.key, current.pdf, current.root);
     const differences = old.key === current.key ? [] : await this.pdfReader.differences(old, current, project.main, project.source_dir, signal);
@@ -1088,7 +1083,7 @@ export class Manuscripts extends EventEmitter {
 
   async checkComparisonNote(projectId: string, root: string, key: string, tree: string, comparedDocument: string, document?: string) {
     const stale = () => Object.assign(new Error('The current draft has changed. Refresh the comparison to add annotations.'), { statusCode: 409 });
-    if (this.documentOf(projectId, key) !== comparedDocument || await this.buildSnapshot(root, document) !== tree) throw stale();
+    if (this.documentOf(projectId, key) !== comparedDocument || await this.snapshot(root) !== tree) throw stale();
     const { Builder, Repo, loadProject } = await engine();
     const project = loadProject(root, undefined, document);
     if (project.main !== comparedDocument) throw stale();
@@ -1101,11 +1096,11 @@ export class Manuscripts extends EventEmitter {
    *  is not an earlier version of that one, so it does not stay while the
    *  new document compiles. */
   async documentChanged(projectId: string, root: string, document: string) {
-    const tree = await this.buildSnapshot(root, document), previous = this.builds.get(projectId);
+    const tree = await this.snapshot(root), previous = this.builds.get(projectId);
     if (previous?.key && previous.pdf) this.oldPdfs.set(`${root}:${previous.key}`, previous.pdf);
-    previous?.run?.controller.abort();
+    previous?.stop?.abort();
     // A speculative build of the document no longer compiled is not wanted either.
-    this.stopSpeculation(projectId);
+    this.speculation.get(projectId)?.abort(); this.speculation.delete(projectId);
     this.builds.delete(projectId);
     this.documents.set(projectId, document);
     this.emit('build-settings', projectId);
@@ -1115,8 +1110,7 @@ export class Manuscripts extends EventEmitter {
   // Keep the previous pages visible while a newer working tree compiles.
   private start(projectId: string, root: string, tree: string, previous?: Build, force = false, tested?: { project: BuildProject; result: BuildInfo; pages: [number, number][] }) {
     if (previous?.key && previous.pdf) this.oldPdfs.set(`${root}:${previous.key}`, previous.pdf);
-    const run: NonNullable<Build['run']> = { id: randomUUID(), controller: new AbortController(), previous, force };
-    const build: Build = { tree, status: 'building', run, key: previous?.key, pdf: previous?.pdf, root: previous?.root, cwd: previous?.cwd, sourceDir: previous?.sourceDir, pages: previous?.pages, builtAt: previous?.builtAt, problems: previous?.problems, problemsKey: previous?.problemsKey, log: previous?.log, logFolder: previous?.logFolder };
+    const build: Build = { tree, status: 'building', stop: new AbortController(), key: previous?.key, pdf: previous?.pdf, root: previous?.root, cwd: previous?.cwd, sourceDir: previous?.sourceDir, pages: previous?.pages, builtAt: previous?.builtAt, problems: previous?.problems, problemsKey: previous?.problemsKey, log: previous?.log, logFolder: previous?.logFolder };
     this.builds.set(projectId, build);
     this.roots.set(projectId, root);
     this.roots.set(this.sessions.get(projectId)?.projectId || projectId, root);
@@ -1125,12 +1119,11 @@ export class Manuscripts extends EventEmitter {
     void (async () => {
       let project: BuildProject | undefined;
       try {
-        const { Builder, Repo, loadProject, mupdf } = await engine();
-        run.controller.signal.throwIfAborted();
+        const { Builder, Repo, loadProject, PdfDocument } = await engine();
         project = tested?.project ?? loadProject(root, undefined, this.sessions.get(projectId)?.document);
         if (this.builds.get(projectId) === build) this.documents.set(projectId, project.main);
         const startedAt = Date.now();
-        const sizes = (pdf: string) => pageSizes(mupdf, pdf);
+        const sizes = (pdf: string) => pageSizes(PdfDocument, pdf);
         // A pass that latexmk follows with more work already shows the edit;
         // its pages replace the previous PDF while references settle.
         const pass = async (preview: { pdf: string; root: string; cwd?: string }) => {
@@ -1142,15 +1135,11 @@ export class Manuscripts extends EventEmitter {
           Object.assign(build, { key, pdf: preview.pdf, root: preview.root, cwd: preview.cwd, sourceDir: project!.source_dir || '', pages, builtAt: Date.now() });
           this.emit('change', projectId);
         };
-        const result = tested?.result ?? await new Builder(project, new Repo(root)).build(tree, ['full'], null, {
-          force, signal: run.controller.signal, onKey: key => { run.engineKey = key; run.onKey?.(key); },
-          priority: () => Date.now() - (this.viewed.get(projectId) ?? 0) < 15000 ? 'foreground' : 'normal',
-          pass: preview => void pass(preview).catch(() => undefined),
-          progress: progress => { if (this.builds.get(projectId) === build) build.progress = { ...progress, startedAt }; },
-        });
+        const result = tested?.result ?? await new Builder(project, new Repo(root)).build(tree, ['full'], null, { force, signal: build.stop!.signal, priority: () => Date.now() - (this.viewed.get(projectId) ?? 0) < 15000 ? 'foreground' : 'normal', pass: (preview: { pdf: string; root: string; cwd?: string }) => void pass(preview).catch(() => undefined), progress: (progress: Omit<BuildProgress, 'startedAt'>) => { if (this.builds.get(projectId) === build) build.progress = { ...progress, startedAt }; } });
         // A Markdown document's build is its source, rendered as a page without pages.
         const pages = tested?.pages ?? (project.format === 'markdown' ? [] : await sizes(result.pdf));
         const key = previewKey(result.key, result.pdf, result.root);
+        this.remember(projectId, key, result.pdf, result.root, project!.source_dir || '', project!.main, result.cwd);
         if (this.builds.get(projectId) !== build) return;
         const log = project!.format === 'typst'
           ? path.join(path.dirname(result.root), 'typst.log')
@@ -1161,8 +1150,6 @@ export class Manuscripts extends EventEmitter {
         // Typst reports its warnings itself; TeX writes them to its log.
         if (project!.format !== 'latex') problems = typstProblems(result.warnings, { cwd: result.cwd, root: result.root, sourceDir: project!.source_dir || '' });
         else try { problems = collectProblems(await fs.promises.readFile(log), { cwd: result.cwd, root: result.root, sourceDir: project!.source_dir || '', outDir: path.dirname(result.pdf) }); } catch { /* A build without a readable log reports no problems. */ }
-        if (this.builds.get(projectId) !== build) return;
-        this.remember(projectId, key, result.pdf, result.root, project!.source_dir || '', project!.main, result.cwd);
         problems.push(...unexplainedErrors(result.errors || [], problems).map((message): StoredProblem => ({ kind: 'error', severity: 'error', message: scrubLog(message, path.dirname(result.root)) })));
         Object.assign(build, { status: 'ready', key, pdf: result.pdf, root: result.root, cwd: result.cwd, sourceDir: project!.source_dir || '', pages, builtAt: Date.now(), error: undefined, problems, problemsKey: key, log: log && fs.existsSync(log) ? log : undefined, logFolder: path.dirname(result.root) });
         // Place the problems now, so the list is ready when someone opens it.
@@ -1182,7 +1169,6 @@ export class Manuscripts extends EventEmitter {
           if (at >= 0) problems = collectProblems(kept.subarray(at + marker.length), { cwd: path.join(root, project.doc_dir || '.'), root: path.join(root, project.source_dir || '.'), sourceDir: project.source_dir || '' })
             .filter(problem => problem.severity === 'error').map(({ source: _source, ...problem }) => problem);
         } catch { /* Fall back to the compiler's own message below. */ }
-        if (this.builds.get(projectId) !== build) return;
         // BibTeX, Biber, latexmk and helper programs fail outside the TeX log;
         // whatever the compiler said that the parsed errors do not cover stays.
         const unexplained = unexplainedErrors(detail.details || [], problems);
@@ -1193,7 +1179,7 @@ export class Manuscripts extends EventEmitter {
         Object.assign(build, { key: previous?.key, pdf: previous?.pdf, root: previous?.root, cwd: previous?.cwd, sourceDir: previous?.sourceDir, pages: previous?.pages, builtAt: previous?.builtAt });
         const shown = build.problemsKey && build.problemsKey === build.key ? (build.problems || []).filter(problem => problem.severity !== 'error') : [];
         Object.assign(build, { status: 'failed', failureId: randomUUID(), failedAt: Date.now(), failedProject: project, error: message, problems: [...problems, ...shown], problemsKey: shown.length ? build.problemsKey : undefined, log: detail.log && fs.existsSync(detail.log) ? detail.log : undefined, logFolder });
-      } finally { delete build.run; }
+      }
       this.emit('change', projectId);
       // Edits made while this build ran are compiled next, right away.
       if (this.stale.delete(projectId)) void this.refresh(projectId, root).catch(() => undefined);
@@ -1305,18 +1291,12 @@ export class Manuscripts extends EventEmitter {
         // Most problems need only a page's size; its text, which takes up to
         // a hundred milliseconds to read on a busy page, is read when a
         // missing reference or citation is searched for on it.
-        const document = new PdfDocument(pdf), pages = new Map<number, { destroy(): void; getBounds(): number[]; search(needle: string, options: object): number[][][] }>();
+        const document = new PdfDocument(pdf);
         try {
-          return sortProblems(await locateProblems(problems, pdf, page => {
-            if (!Number.isInteger(page) || page < 0 || page >= document.length) return null;
-            if (!pages.has(page)) pages.set(page, document.raw.loadPage(page));
-            const raw = pages.get(page)!, bounds = raw.getBounds();
-            return {
-              bounds, width: bounds[2] - bounds[0], height: bounds[3] - bounds[1],
-              search: (needle: string) => raw.search(needle, {}).flat().map(q => [Math.min(q[0], q[2], q[4], q[6]), Math.min(q[1], q[3], q[5], q[7]), Math.max(q[0], q[2], q[4], q[6]), Math.max(q[1], q[3], q[5], q[7])]),
-            };
-          }, undefined, { root: build.root, cwd: build.cwd }));
-        } finally { for (const page of pages.values()) page.destroy(); document.close(); }
+          return sortProblems(await locateProblems(problems, pdf, page =>
+            Number.isInteger(page) && page >= 0 && page < document.length ? document.page(page) : null,
+          undefined, { root: build.root, cwd: build.cwd }));
+        } finally { document.close(); }
       })();
       placed.catch(() => this.located.delete(problems));
       this.located.set(problems, placed);
@@ -1338,11 +1318,11 @@ export class Manuscripts extends EventEmitter {
     const pending = this.repairs.get(failed);
     if (pending) return pending;
     const checkCurrent = async () => {
-      if (this.builds.get(projectId) !== failed || await this.buildSnapshot(root, this.sessions.get(projectId)?.document) !== tree || this.builds.get(projectId) !== failed) throw stale();
+      if (this.builds.get(projectId) !== failed || await this.snapshot(root) !== tree || this.builds.get(projectId) !== failed) throw stale();
     };
     this.activeRepairs++;
     const repair = (async (): Promise<BuildRepairResult> => {
-      const { Builder, BuildError, buildInputTree, Repo, config, mupdf } = await engine();
+      const { Builder, BuildError, Repo, config, PdfDocument } = await engine();
       const { ENGINES, loadBuildDocuments, loadProject, readBuildOverrides, readSettings, saveBuildOverrides, signature } = config;
       const { which } = await import(pathToFileURL(path.join(ENGINE, 'src/core/process.ts')).href) as typeof import('../../engine/src/core/process.ts');
       const repo = new Repo(root), defaults = readSettings(root), saved = readBuildOverrides(root, defaults);
@@ -1378,21 +1358,20 @@ export class Manuscripts extends EventEmitter {
       if (candidate.latexmkrc && (!documents || candidate.latexmkrc !== documents.latexmkrc || candidate.doc_dir !== documents.doc_dir))
         throw new Error('The proposed settings would enable a different latexmkrc.');
       if (project && signature(project) === signature(candidate)) return { kind: 'advice', summary };
-      const candidateTree = await buildInputTree(candidate, repo, await this.snapshot(root));
       let result: BuildInfo;
-      try { result = await new Builder(candidate, repo).build(candidateTree, ['full'], null, { force: true, priority: 'foreground' }); }
+      try { result = await new Builder(candidate, repo).build(tree, ['full'], null, { force: true, priority: 'foreground' }); }
       catch (error) {
         if (!(error instanceof BuildError)) throw error;
         return { kind: 'advice', summary: `${summary}\n\n${scrubLog([error.message, ...error.details].join('\n'))}` };
       }
-      const pages = await pageSizes(mupdf, result.pdf);
+      const pages = await pageSizes(PdfDocument, result.pdf);
       if (!pages.length) throw new Error('The manuscript could not be compiled.');
       await checkCurrent();
       checkSettings();
       if (signature(loadProject(root, next)) !== signature(candidate)) throw stale();
       saveBuildOverrides(root, next);
       this.emit('build-settings', projectId);
-      this.start(projectId, root, candidateTree, failed, false, { project: candidate, result, pages });
+      this.start(projectId, root, tree, failed, false, { project: candidate, result, pages });
       return { kind, summary };
     })().finally(() => { this.activeRepairs = Math.max(0, this.activeRepairs - 1); this.repairs.delete(failed); });
     this.repairs.set(failed, repair);
@@ -1406,7 +1385,7 @@ export class Manuscripts extends EventEmitter {
     // The task's root document, as the engine compiles it.
     const tree = await workingTree(worktree), project = config.projectFor(root, document);
     let result;
-    try { result = await new Builder(project, new Repo(root), true).build(tree, ['full']); }
+    try { result = await new Builder(project, new Repo(root)).build(tree, ['full']); }
     catch (error) { throw error instanceof BuildError ? new Error('The manuscript could not be compiled for AI review. Fix the errors shown in the manuscript preview, then try again.') : error; }
     const snapshot = await this.reviewSnapshot(project.state, result);
     // The task does not exist yet, so a PDF kept by an earlier failed attempt is replaced.
@@ -1579,13 +1558,29 @@ export class Manuscripts extends EventEmitter {
 
   /** A page of a PDF as a PNG, with a commented passage marked on it. */
   async notePage(pdf: string, page: number, rects: Rect[]) {
-    const { mupdf } = await engine();
-    return markedPage(mupdf, pdf, page, rects);
+    return markedPage(await engine(), pdf, page, rects);
   }
-  // The PDF with the paper's notes drawn on it, to share with people outside Papilot.
+  // The PDF with the paper's notes written as standard PDF annotations, to share with people outside Papilot.
   async annotatedPdf(projectId: string, key: string, notes: ExportNote[]) {
-    const pdf = this.pdf(projectId, key), { mupdf } = await engine();
-    return annotatePdf(mupdf, fs.readFileSync(pdf), notes);
+    const { annotatePdf } = await import('./annotated-pdf.ts');
+    return annotatePdf(await fs.promises.readFile(this.pdf(projectId, key)), notes);
+  }
+  async extractPdfAnnotations(input: Uint8Array): Promise<ExtractedAnnotation[]> {
+    const { extractPdfAnnotations } = await import('./annotated-pdf.ts');
+    return extractPdfAnnotations(input);
+  }
+  currentKey(projectId: string): string | undefined {
+    const build = this.builds.get(this.existingSession(projectId));
+    return build?.key;
+  }
+  async pageCount(projectId: string, key: string): Promise<number> {
+    const build = this.builds.get(this.existingSession(projectId));
+    if (build?.key === key && build.pages?.length) return build.pages.length;
+    const pdfPath = this.pdf(projectId, key);
+    if (MARKDOWN_FILE.test(pdfPath)) return 0;
+    const { PDFDocument } = await import('pdf-lib');
+    const doc = await PDFDocument.load(await fs.promises.readFile(pdfPath), { updateMetadata: false });
+    return doc.getPageCount();
   }
 
   // A note keeps the text under the marked region and its LaTeX source, so it
@@ -1615,13 +1610,19 @@ export class Manuscripts extends EventEmitter {
       return await resolveCachedPdf(folder, info);
     } catch { return null; }
   }
+  /** Renders one 0-based page of a compiled PDF to vector SVG off the event loop. */
+  pageSvg(pdf: string, page: number) { return this.pdfReader.svgPage(pdf, page); }
+  /** Where a mark on a compiled PDF build (such as a review round's before or after PDF) is in LaTeX, projected into `working`. */
+  async locateBuild(build: { pdf: string; root?: string; cwd?: string; sourceDir?: string }, page: number, rect: Rect, rects: Rect[], selected: string, working?: string) {
+    return this.pdfReader.locate({ pdf: build.pdf, page, rect, rects, selected, root: build.root, cwd: build.cwd, sourceDir: build.sourceDir, working });
+  }
   /** Where a mark on a manuscript preview PDF is, followed into `working`'s files. */
   async locateShown(projectId: string, key: string, page: number, rect: Rect, rects: Rect[], selected: string, working: string) {
     const { pdf, root, cwd, sourceDir } = this.compiled(projectId, key);
     return this.pdfReader.locate({ pdf, page, rect, rects, selected, root, cwd, sourceDir, working });
   }
-  async locate(projectId: string, key: string, page: number, rect: Rect, rects: Rect[] = [], selected = '', lines?: [number, number]): Promise<Located & { rect?: Rect }> {
-    const pdf = this.pdf(projectId, key), build = this.shownBuild(projectId, key)!;
+  async locate(projectId: string, key: string, page: number, rect: Rect, rects: Rect[] = [], selected = '', lines?: [number, number], options?: { point?: boolean }): Promise<Located & { rect?: Rect }> {
+    const pdf = this.pdf(projectId, key), build = this.shownBuild(projectId, key);
     if (MARKDOWN_FILE.test(pdf)) {
       const quote = selected.replace(/\s+/g, ' ').trim();
       const builtLines = (await fs.promises.readFile(pdf, 'utf8')).replace(/\r\n?/g, '\n').split('\n');
@@ -1631,7 +1632,7 @@ export class Manuscripts extends EventEmitter {
         return [start, Math.max(start, Math.min(total, Math.trunc(b)))];
       };
       const initial: [number, number] | null = lines ? clamp(lines) : findMarkdownQuoteLines(builtLines, quote);
-      const file = build.document || path.basename(pdf);
+      const file = build?.document || path.basename(pdf);
       if (!initial) return { quote, source: null, rect: markdownLineRect([1, 1], total) };
       const compiled = { file, input: pdf, lines: initial };
       // Keep source lines and rect in the built snapshot (`key`) coordinate space
@@ -1643,7 +1644,7 @@ export class Manuscripts extends EventEmitter {
         rect: markdownLineRect(initial, total),
       };
     }
-    const located = await this.pdfReader.locate({ pdf, page, rect, rects, selected, root: build.root, cwd: build.cwd, sourceDir: build.sourceDir, working: this.roots.get(projectId) });
+    const located = await this.pdfReader.locate({ pdf, page, rect, rects, selected, ...(options?.point ? { point: true } : {}), root: build?.root, cwd: build?.cwd, sourceDir: build?.sourceDir, working: this.roots.get(projectId) });
     if (!located) throw Object.assign(new Error('That page is not part of the manuscript.'), { statusCode: 400 });
     return located;
   }

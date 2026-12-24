@@ -10,5 +10,5 @@
     "outDir": "../.desktop/app",
     "rootDir": "."
   },
-  "include": ["*.ts", "*.cts"]
+  "include": ["*.ts", "*.cts", "browser/*.ts"]
 }

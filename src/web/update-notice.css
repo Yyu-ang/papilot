@@ -5,9 +5,9 @@
 .update-badge:hover,.update-badge[aria-expanded=true]{background:var(--bg-muted);color:var(--text)}
 .update-badge.failed .update-dot{background:var(--amber)}
 .update-badge[aria-busy=true] .update-dot{width:7px;height:7px;right:2px;top:calc(50% - 7px);border:1px solid var(--accent-line);border-top-color:var(--accent);background:transparent;animation:spin .8s linear infinite}
-.update-dialog{width:min(360px,calc(100vw - 32px));padding:0 16px 16px;border:0;border-radius:var(--r-lg);background:var(--raised);color:var(--text);box-shadow:var(--float)}
+.update-dialog{width:min(360px,calc(100vw - 32px));padding:0 16px 16px;border:1px solid color-mix(in srgb,var(--text) 10%,transparent);border-radius:var(--r-2xl);background:var(--raised);color:var(--text);box-shadow:var(--float)}
 .update-dialog:modal{overscroll-behavior:contain}
-.update-dialog::backdrop{background:var(--scrim);overflow:hidden;overscroll-behavior:contain}
+.update-dialog::backdrop{background:var(--scrim);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);overflow:hidden;overscroll-behavior:contain}
 .update-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:48px;margin:0 -16px 12px;padding:0 10px 0 16px;border-bottom:1px solid var(--line)}
 .update-heading h2{margin:0;font-size:14px;font-weight:500}
 .update-versions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font:12px var(--mono);color:var(--text-2)}
@@ -37,14 +37,14 @@
 .update-notes-link{font-size:11px;line-height:1.45;color:var(--text-2);text-decoration:underline;text-underline-offset:2px}
 .update-notes-link:hover{color:var(--text)}
 .update-settings code{font-size:12px;overflow-wrap:anywhere;color:var(--text)}
-.update-settings.settings-page{padding-top:4px}
-.update-product-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:12px 0}
+.update-product-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:16px 0}
 .update-product{display:flex;align-items:center;gap:12px;min-width:0}
 .update-product-mark{display:grid;place-items:center;flex:none;width:40px;height:40px}
 .update-product-mark>svg{width:32px;height:32px}
 .update-product>div{min-width:0}
 .update-product h3{margin:0;font-size:14px;line-height:1.4;font-weight:500}
 .update-current-version{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px;margin:2px 0 0;font-size:11px;line-height:1.45;color:var(--text-2)}
+.update-current-status{color:var(--text-3)}
 .update-check{flex:none}
 .update-status{margin:0 0 12px;padding:12px;border-radius:var(--r-md);background:var(--bg-muted)}
 .update-summary-heading{display:flex;align-items:center;gap:8px}
@@ -66,12 +66,12 @@
 .update-settings-notice{display:flex;align-items:flex-start;gap:8px;margin:0 0 12px;font-size:12px;line-height:1.5;color:var(--text-2);overflow-wrap:anywhere}
 .update-settings-notice>svg{flex:none;width:14px;height:14px;margin-top:2px;color:var(--text-3)}
 .update-settings-notice>span{min-width:0}
-.update-channel{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px 16px;min-height:52px;padding:12px 0;border-top:1px solid var(--line);border-image:var(--settings-rule)}
+.update-channel{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px 16px;min-height:54px;margin-top:4px;padding:14px 0 16px;border-top:1px solid color-mix(in srgb,var(--line) 75%,transparent)}
 .update-channel-copy{flex:1 1 220px;min-width:0}
-.update-channel h4{margin:0;font-size:13px;font-weight:400;line-height:1.45}
-.update-channel p{margin:2px 0 0;font-size:11px;line-height:1.45;color:var(--text-2)}
+.update-channel h4{margin:0;font-size:13.5px;font-weight:500;line-height:1.45;color:var(--text)}
+.update-channel p{margin:3px 0 0;font-size:12px;line-height:1.5;color:var(--text-2)}
 .update-channel .select-anchor{flex:none;max-width:100%}
-.update-loading.settings-card{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:16px 0}
+.update-loading.settings-card{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:16px 20px}
 .update-loading p{flex:1 1 220px;margin:0;color:var(--text-2)}
 @media(max-width:680px){
   .update-badge{min-height:36px}

@@ -90,6 +90,10 @@ export class Store extends EventEmitter {
     if (result.changes) this.emit('change');
   }
   runs() { return this.rows<Run>('runs'); }
+  findRun(id: string) { const row = this.db.prepare('SELECT data FROM runs WHERE id=?').get(id) as { data: string } | undefined; return row ? JSON.parse(row.data) as Run : undefined; }
+  queuedRuns() { return (this.db.prepare("SELECT data FROM runs WHERE status='queued' ORDER BY rowid").all() as { data: string }[]).map(r => JSON.parse(r.data) as Run); }
+  queuedRunsForTask(taskId: string) { return (this.db.prepare("SELECT data FROM runs WHERE task_id=? AND status='queued' ORDER BY rowid").all(taskId) as { data: string }[]).map(r => JSON.parse(r.data) as Run); }
+  deleteRun(id: string) { const result = this.db.prepare('DELETE FROM runs WHERE id=?').run(id); if (result.changes) this.emit('change'); return result.changes > 0; }
   lastRun(taskId: string) {
     const row = this.db.prepare('SELECT data FROM runs WHERE task_id=? ORDER BY rowid DESC LIMIT 1').get(taskId) as { data: string } | undefined;
     return row ? JSON.parse(row.data) as Run : undefined;
@@ -171,7 +175,14 @@ export class Store extends EventEmitter {
     else this.db.prepare('INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data').run(key, JSON.stringify(value));
   }
   saveTask(t: Task) { t.updatedAt = Date.now(); this.db.prepare('INSERT INTO tasks VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id, data=excluded.data').run(t.id, t.projectId, JSON.stringify(t)); this.emit('change'); return t; }
-  updateTask(id: string, update: Partial<Task>) { return this.saveTask({ ...this.task(id), ...update }); }
+  updateTask(id: string, update: Partial<Task>) {
+    const cur = this.task(id);
+    const next: Task = { ...cur, ...update };
+    if (update.holdVersion === undefined && (update.status === 'failed' || update.status === 'interrupted')) {
+      next.holdVersion = (cur.holdVersion || 0) + 1;
+    }
+    return this.saveTask(next);
+  }
   saveRun(r: Run) { this.db.prepare('INSERT INTO runs VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,data=excluded.data').run(r.id, r.taskId, r.requestKey, r.status, JSON.stringify(r)); this.emit('change'); }
   runByKey(key: string) { const row = this.db.prepare('SELECT data FROM runs WHERE request_key=?').get(key) as { data: string } | undefined; return row ? JSON.parse(row.data) as Run : undefined; }
   items(taskId: string) { return (this.db.prepare('SELECT data FROM items WHERE task_id=? ORDER BY created,rowid').all(taskId) as { data: string }[]).map(r => JSON.parse(r.data) as TimelineItem); }
@@ -184,9 +195,10 @@ export class Store extends EventEmitter {
   private readonly boot = randomUUID().slice(0, 8);
   private revision = 0;
   private itemRevisions = new Map<string, Map<string, number>>();
+  private itemResyncAt = new Map<string, number>();
   itemsSince(taskId: string, since?: string): { items: TimelineItem[]; revision: string; partial?: true } {
     const revision = `${this.boot}:${this.revision}`, match = /^([0-9a-f]{8}):(\d{1,15})$/.exec(since || ''), after = match ? Number(match[2]) : NaN;
-    if (!match || match[1] !== this.boot || after > this.revision) return { items: this.items(taskId), revision };
+    if (!match || match[1] !== this.boot || after > this.revision || after < (this.itemResyncAt.get(taskId) ?? 0)) return { items: this.items(taskId), revision };
     const changed = [...this.itemRevisions.get(taskId) || []].filter(([, at]) => at > after).map(([id]) => id);
     if (changed.length > 500) return { items: this.items(taskId), revision };
     const items = changed.length ? (this.db.prepare(`SELECT data FROM items WHERE task_id=? AND id IN (${changed.map(() => '?').join()}) ORDER BY created,rowid`).all(taskId, ...changed) as { data: string }[]).map(r => JSON.parse(r.data) as TimelineItem) : [];
@@ -198,6 +210,14 @@ export class Store extends EventEmitter {
     if (!revisions) this.itemRevisions.set(item.taskId, revisions = new Map());
     revisions.set(item.id, ++this.revision);
     this.emit('change');
+  }
+  deleteItem(taskId: string, id: string) {
+    const deleted = this.db.prepare('DELETE FROM items WHERE task_id=? AND id=?').run(taskId, id).changes > 0;
+    if (!deleted) return false;
+    this.itemRevisions.get(taskId)?.delete(id);
+    this.itemResyncAt.set(taskId, ++this.revision);
+    this.emit('change');
+    return true;
   }
   saveReviewInput(taskId: string, snapshot: ReviewSnapshot) { this.db.prepare('INSERT INTO ai_review_inputs VALUES(?,?) ON CONFLICT(task_id) DO UPDATE SET data=excluded.data').run(taskId, JSON.stringify(snapshot)); }
   reviewInput(taskId: string): ReviewSnapshot {
@@ -258,6 +278,7 @@ export class Store extends EventEmitter {
       this.db.prepare('DELETE FROM settings WHERE key=?').run(`manual-prompt:${id}`);
     });
     this.itemRevisions.delete(id);
+    this.itemResyncAt.delete(id);
     this.emit('change');
   }
   // A turn that ended without finishing its steps leaves none of them running.
@@ -273,8 +294,16 @@ export class Store extends EventEmitter {
       for (const r of this.runs().filter(r => r.status === 'running')) {
         const task = this.findTask(r.taskId);
         // A manual relay turn waiting for a pasted ChatGPT Pro reply has no
-        // subprocess to lose across a restart; keep it waiting for the author.
-        if (task?.status === 'waiting_input' && task.manualTurn?.status === 'awaiting_reply' && task.manualTurn.runId === r.id) continue;
+        // subprocess to lose across a restart; keep it waiting even when a
+        // pending review check also marked the task uncertain.
+        if (task?.manualTurn?.status === 'awaiting_reply' && task.manualTurn.runId === r.id) continue;
+        // A manual turn claimed for pre-delivery reconciliation has not been delivered yet;
+        // restore it to the queue cleanly with its original payload and ordering.
+        if (r.manualPreparing) {
+          const { startedAt: _, manualPreparing: _mp, ...restored } = r;
+          this.saveRun({ ...restored, status: 'queued' });
+          continue;
+        }
         const finishedAt = Date.now();
         this.saveRun({ ...r, status: 'interrupted', finishedAt });
         this.settleSteps(r.taskId);
@@ -282,7 +311,7 @@ export class Store extends EventEmitter {
       }
       for (const t of this.tasks().filter(t => ['running', 'waiting_input'].includes(t.status) || (t.mode === 'review' && t.status === 'building'))) {
         if (t.status === 'waiting_input' && t.manualTurn?.status === 'awaiting_reply') continue;
-        this.updateTask(t.id, { status: 'interrupted', turnId: null, ...(t.manualTurn ? { manualTurn: null } : {}), error: 'The server restarted and interrupted the previous turn. Continue in the same conversation.' });
+        this.updateTask(t.id, { status: 'interrupted', turnId: null, ...(t.manualTurn ? { manualTurn: null } : {}), ...(t.pendingSteer ? { pendingSteer: null } : {}), error: 'The server restarted and interrupted the previous turn. Continue in the same conversation.' });
       }
     });
   }

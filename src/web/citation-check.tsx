@@ -3,6 +3,7 @@ import type { AgentId, CitationEvidence, CitationVerdict, LibraryReport, Task } 
 import { AgentPicker, type AgentOption } from './agent-picker.tsx';
 import { Icon } from './icons.tsx';
 import { t, tn } from './i18n.ts';
+import { formatModelDisplayName, formatModelSlug } from './model-search.ts';
 import { VerdictLabel, type Segment } from './evidence-marks.tsx';
 import './citation-check.css';
 
@@ -61,7 +62,7 @@ export function CitationCheckView({ task, load, agents, lead, onOpen, onCite, re
   const look = rows.filter(row => row.verdict !== 'supported' && row.verdict !== 'suggested'), could = rows.filter(row => row.verdict === 'suggested'), held = rows.filter(row => row.verdict === 'supported');
   // The model as its agent names it, never its internal id.
   const named = agents.find(option => option.value === task.agent)?.runtime?.models.find(item => item.id === task.model);
-  const model = state?.model || named?.name || named?.id || (task.agent ? agents.find(option => option.value === task.agent)?.label : undefined) || t('Quick model');
+  const model = (state?.model ? formatModelSlug(state.model) : undefined) || (named ? formatModelDisplayName(named) : undefined) || (task.agent ? agents.find(option => option.value === task.agent)?.label : undefined) || t('Quick model');
   const dismiss = (row: Row) => void load<LibraryReport>(row.suggestion ? `/projects/${task.projectId}/citations/suggestions/dismiss?online=0` : `/projects/${task.projectId}/citations/forget?online=0`, row.suggestion ? { id: row.suggestion } : { id: row.id.split('|')[0], key: row.key }).then(setReport);
   const summary = [look.length ? tn(look.length, '{n} to look at', '{n} to look at') : '', could.length ? tn(could.length, '{n} could cite', '{n} could cite') : '', held.length ? tn(held.length, '{n} supported', '{n} supported') : ''].filter(Boolean);
   return <section className="citation-check-view" aria-labelledby={`check-${task.id}`}>

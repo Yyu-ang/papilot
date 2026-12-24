@@ -53,6 +53,8 @@ Options:
   --data <folder>          Papilot data folder (PAPILOT_DATA, default ~/.papilot)
   --help, -h               Show this help`;
 
+type BinaryResolver = (dataDir: string, env?: NodeJS.ProcessEnv) => CloudflaredBinaryStatus | Promise<CloudflaredBinaryStatus>;
+
 export interface ConnectCliDeps {
   root?: string;
   dataDir?: string;
@@ -64,7 +66,7 @@ export interface ConnectCliDeps {
   stdout?: (line: string) => void;
   stderr?: (line: string) => void;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<boolean | void>;
-  resolveCloudflared?: (dataDir: string, env?: NodeJS.ProcessEnv) => CloudflaredBinaryStatus;
+  resolveCloudflared?: BinaryResolver;
   installCloudflared?: (dataDir: string, fetcher?: typeof fetch, env?: NodeJS.ProcessEnv) => Promise<CloudflaredBinaryStatus>;
   checkServerRunning?: (port: number) => Promise<boolean>;
   tunnel?: TunnelSupervisor;
@@ -81,22 +83,24 @@ interface DetectedRunningServer {
 
 class DryRunTunnelSupervisor implements TunnelSupervisor {
   private runtimeConfig: RelayManagedEndpointRuntimeConfig | null = null;
+  private cloudflared: TunnelRuntimeStatus['cloudflared'] = { available: null };
 
   constructor(
     private readonly dataDir: string,
     private readonly env: Record<string, string | undefined>,
-    private readonly resolveBinary: (dataDir: string, env?: NodeJS.ProcessEnv) => CloudflaredBinaryStatus,
+    private readonly resolveBinary: BinaryResolver,
     private readonly installBinaryFn: (dataDir: string, fetcher?: typeof fetch, env?: NodeJS.ProcessEnv) => Promise<CloudflaredBinaryStatus>,
     private readonly fetcher: typeof fetch,
   ) {}
 
   async applyConfig(config: RelayManagedEndpointRuntimeConfig | null): Promise<TunnelRuntimeStatus> {
+    if (config) this.cloudflared = await this.resolveBinary(this.dataDir, this.env);
     this.runtimeConfig = config;
     return this.status();
   }
 
   status(): TunnelRuntimeStatus {
-    const cloudflared = this.resolveBinary(this.dataDir, this.env);
+    const cloudflared = this.cloudflared;
     return {
       state: this.runtimeConfig ? (cloudflared.available ? 'disabled' : 'missing') : 'disabled',
       pid: null,
@@ -468,12 +472,12 @@ async function ensureCloudflared(options: {
   env: Record<string, string | undefined>;
   fetcher: typeof fetch;
   noInstall: boolean;
-  resolveBinary: (dataDir: string, env?: NodeJS.ProcessEnv) => CloudflaredBinaryStatus;
+  resolveBinary: BinaryResolver;
   installBinary: (dataDir: string, fetcher?: typeof fetch, env?: NodeJS.ProcessEnv) => Promise<CloudflaredBinaryStatus>;
   stdout: (line: string) => void;
   stderr: (line: string) => void;
 }): Promise<CloudflaredBinaryStatus> {
-  const current = options.resolveBinary(options.dataDir, options.env);
+  const current = await options.resolveBinary(options.dataDir, options.env);
   if (current.available || options.noInstall) return current;
   if (!current.supported) {
     options.stderr(`Warning: ${current.reason}`);
@@ -547,7 +551,7 @@ export async function runConnectCli(args: string[], deps: ConnectCliDeps = {}): 
     const link = linkProbe.status === 'readable' ? linkProbe.link : null;
     const oauth = new ConnectOAuthManager(effectiveDataDir, config, fetcher);
     const session = oauth.getSession();
-    const cloudflared = resolveBinary(effectiveDataDir, resolvedEnv);
+    const cloudflared = await resolveBinary(effectiveDataDir, resolvedEnv);
     const pendingUnlinks = readPendingUnlinks(effectiveDataDir);
     const persistedConfigExists = fs.existsSync(connectConfigPath(effectiveDataDir));
     const liveServer = await detectRunningServer({

@@ -104,17 +104,17 @@ test('the engine keeps only dependencies the server does not already provide', (
     locks[folder].packages[`node_modules/${name}`] = { version, integrity: `sha512-${name}-${version}` };
   };
   try {
-    pkg('.', 'mupdf', '1.28.1'); pkg('.', '@fastify/static', '10.1.9'); pkg('.', 'react', '19.3.1');
-    pkg('engine', 'mupdf', '1.28.1'); pkg('engine', '@fastify/static', '10.1.9'); pkg('engine', 'react', '19.2.0'); pkg('engine', 'only-engine', '1.0.0');
-    write(path.join(server, 'engine/node_modules/mupdf/dist/mupdf.wasm'), 'x'.repeat(1000));
+    pkg('.', '@embedpdf/pdfium', '2.15.1'); pkg('.', '@fastify/static', '10.1.9'); pkg('.', 'react', '19.3.1');
+    pkg('engine', '@embedpdf/pdfium', '2.15.1'); pkg('engine', '@fastify/static', '10.1.9'); pkg('engine', 'react', '19.2.0'); pkg('engine', 'only-engine', '1.0.0');
+    write(path.join(server, 'engine/node_modules/@embedpdf/pdfium/dist/pdfium.wasm'), 'x'.repeat(1000));
     const bin = path.join(server, 'engine/node_modules/.bin');
     fs.mkdirSync(bin, { recursive: true });
     const keptBin = process.platform === 'win32' ? 'only-engine.cmd' : 'only-engine';
     if (process.platform === 'win32') {
-      write(path.join(bin, 'mupdf.cmd'), '@"%dp0%\\..\\mupdf\\cli.js" %*');
+      write(path.join(bin, 'pdfium.cmd'), '@"%dp0%\\..\\@embedpdf\\pdfium\\cli.js" %*');
       write(path.join(bin, keptBin), '@"%dp0%\\..\\only-engine\\cli.js" %*');
     } else {
-      fs.symlinkSync('../mupdf/cli.js', path.join(bin, 'mupdf'));
+      fs.symlinkSync('../@embedpdf/pdfium/cli.js', path.join(bin, 'pdfium'));
       fs.symlinkSync('../only-engine/cli.js', path.join(bin, keptBin));
     }
     write(path.join(bin, 'static.cmd'), '@"%dp0%\\..\\@fastify\\static\\cli.js" %*');
@@ -125,7 +125,7 @@ test('the engine keeps only dependencies the server does not already provide', (
     for (const folder of ['.', 'engine']) write(path.join(server, folder, 'package-lock.json'), locks[folder]);
     assert.ok(dedupeEngine(server) >= 1000, 'reports what it removed');
     const left = (name: string) => fs.existsSync(path.join(server, 'engine/node_modules', name));
-    assert.ok(!left('mupdf') && !left('@fastify'), 'identical versions resolve from the server');
+    assert.ok(!left('@embedpdf') && !left('@fastify'), 'identical versions resolve from the server');
     assert.ok(left('react') && left('only-engine') && left('@scope/kept'), 'other versions and engine-only packages stay');
     assert.deepEqual(fs.readdirSync(bin).sort(), ['directory', 'keep.cmd', keptBin], 'directories stay; executables of removed packages are gone, Windows shims too');
   } finally { fs.rmSync(server, { recursive: true, force: true }); }

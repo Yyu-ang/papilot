@@ -87,7 +87,7 @@ try {
     await expect(usage.getByText('5-hour limit', { exact: true })).toHaveCount(0);
     await menu.getByRole('combobox').press('Escape');
     await page.getByRole('textbox', { name: existing ? 'Instructions for Antigravity' : 'Describe the revision' }).fill('Continue editing.');
-    await expect(page.getByRole('button', { name: existing ? 'Send instructions' : 'Start task', exact: true })).toBeEnabled();
+    await expect(page.getByRole('button', { name: existing ? 'Queue message' : 'Start task', exact: true })).toBeEnabled();
     if (!existing) {
       // Settings uses the same picker, including fresh quota data and retries.
       await page.setViewportSize({ width: 1440, height: 1000 });

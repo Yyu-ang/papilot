@@ -2,11 +2,18 @@
 
 None of the steps below delete manuscript files, task worktrees or unsent chat drafts.
 
+### Papilot pauses at startup or stops responding after restoring a task
+
+In 0.17.0, a large project could stop responding to clicks while Papilot prepared the file list. A slow check of the Papilot Connect helper could also delay startup even if you never signed in.
+
+Update to 0.17.1 or later in **Settings → Updates**. If you cannot reach Settings, quit Papilot and install the [latest desktop release](https://github.com/PapilotAI/papilot/releases/latest) for your system. Keep your existing data folder.
+
 ### Git, latexmk or SyncTeX is missing
 
 1. Open **Settings → Git** and click **Check again**, or open **Settings → LaTeX** and click **Detect again**.
-2. Install the missing tool on the machine running Papilot (MacTeX on macOS; TeX Live or MiKTeX + Perl on Windows; TeX Live + Git on Linux; inside the selected Linux distro when using Windows **WSL** mode).
-3. If the tool works in a new terminal but Papilot still reports it missing, **restart Papilot** so the backend inherits the updated `PATH`. For the macOS background service, pass custom binary directories via `PAPILOT_SERVICE_PATH=/custom/bin papilot service install`.
+2. If only Git is missing, click **Download lightweight Git** in **Settings → Git** (or the Windows desktop environment chooser) to download a SHA-256-verified Git fallback without installing Git system-wide. Once system Git is installed later, you can switch back and remove Lightweight Git from **Settings → Git**.
+3. Otherwise install the missing tool on the machine running Papilot (MacTeX on macOS; TeX Live or MiKTeX + Perl on Windows; TeX Live + Git on Linux; inside the selected Linux distro when using Windows **WSL** mode).
+4. If the tool works in a new terminal but Papilot still reports it missing, **restart Papilot** so the backend inherits the updated `PATH`. For the macOS background service, pass custom binary directories via `PAPILOT_SERVICE_PATH=/custom/bin papilot service install`.
 
 ### The paper does not compile
 

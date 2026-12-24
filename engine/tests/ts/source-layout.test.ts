@@ -3,6 +3,7 @@ import { Fixture } from "./helpers.ts";
 import { which } from "../../src/core/process.ts";
 import { Builder } from "../../src/core/build.ts";
 import { Build } from "../../src/render/locate.ts";
+import { decodeLineChars } from "../../src/text-lines.ts";
 import { allDifferences, compareDocuments } from "../../src/render/effects.ts";
 
 const tex = Boolean(which("latexmk") && which("pdflatex"));
@@ -95,7 +96,7 @@ it.skipIf(!tex).each(scenes)(
             const shown = detail.units[0]
               .effects!.shown.flatMap((place) => place[side])
               .flatMap((strip) => strip.text ?? [])
-              .flatMap((line) => line.chars.map((char) => char.text));
+              .flatMap((line) => decodeLineChars(line).map((char) => char.text));
             expect(shown).toContain("2");
             expect(shown).toContain("3");
           }

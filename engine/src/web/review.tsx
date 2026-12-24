@@ -2,7 +2,9 @@ import {
   Fragment,
   lazy,
   Suspense,
+  useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -22,7 +24,6 @@ import type {
 } from "../types.ts";
 import { PdfStrip } from "./PdfStrip.tsx";
 import { MarkdownChange } from "./MarkdownChange.tsx";
-import { SourceEditor } from "./SourceEditor.tsx";
 import { ChangeMap } from "./ChangeMap.tsx";
 import { CompilationErrors } from "./CompilationErrors.tsx";
 import { sourceActionLabel, unavailableComparisonMessage, type UnavailableComparisonReason } from "./comparison-notice.ts";
@@ -41,6 +42,7 @@ const stateRoute = (round?: number | null) => {
 import { EFFECTS_EVENT, EFFECTS_STORAGE, readExpandedEffects } from "./effect-preferences.ts";
 import { LAYOUT_STORAGE, readLayout, saveLayout, type ReviewLayout } from "./layout-preference.ts";
 import { holdReader } from "./reader-handoff.ts";
+import type { PdfReaderCrop } from "./pdf-reader.ts";
 import { language, locale, t, tn, withLanguage } from "./i18n.ts";
 import {
   ConfirmReferences,
@@ -51,7 +53,7 @@ import {
 } from "./references.tsx";
 import { bindingLabel, readShortcuts, resolveShortcuts, shortcutAction, SHORTCUT_EVENT, SHORTCUT_STORAGE } from "./shortcuts.ts";
 import { sendsMessage } from "./send-key.ts";
-import { CURRENT_CHANGE_EVENT, DECIDE_EVENT, OPEN_SOURCE_EVENT, RETRY_COMPARISON_EVENT, REVIEW_CHANGES_EVENT, SELECT_SOURCE_EVENT, SOURCE_SAVED_EVENT, UNDO_EVENT, type CurrentChange, type DecideChange, type OpenSource, type ReviewChanges, type SelectSource, type SourceSaved } from "./review-events.ts";
+import { CURRENT_CHANGE_EVENT, DECIDE_EVENT, OPEN_SOURCE_EVENT, RETRY_COMPARISON_EVENT, REVIEW_ACTION_EVENT, REVIEW_CHANGES_EVENT, SELECT_SOURCE_EVENT, SOURCE_SAVED_EVENT, UNDO_EVENT, type CurrentChange, type DecideChange, type OpenSource, type ReviewAction, type ReviewChanges, type SelectSource, type SourceSaved } from "./review-events.ts";
 import { DecisionQueue, Unreachable, reviewResponseError, withQueued, type QueuedDecision } from "./decision-queue.ts";
 import {
   STATE,
@@ -70,7 +72,8 @@ import {
   stopState,
   STATUS,
   visibleStop,
-  wordDiff,
+  waitingDiffPreview,
+  type WaitingDiffPart,
 } from "./model.ts";
 const KIND = {
   text: "Text",
@@ -113,7 +116,7 @@ type Composer = {
 };
 // A decision shown at once and confirmed later: the change it was made on,
 // the toast for the review it completed, and a comment's stored draft.
-type Queued = QueuedDecision & { kind: Kind; stop: number; done: string; noteKey?: string; draft?: string };
+type Queued = QueuedDecision & { kind: Kind; stop: number; done: string; noteKey?: string; draft?: string; hadFocus?: boolean; focusToken?: number };
 const actionId = () =>
   crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(20)), byte => byte.toString(16).padStart(2, '0')).join('');
 function readStorage<T>(key: string, fallback: T): T {
@@ -154,7 +157,34 @@ function unitSnippet(unit: Unit | undefined) {
   const clip = (text: string, max = 28) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
   const oldText = clean(unit.old_text),
     newText = clean(unit.new_text);
-  if (oldText && newText) return `${clip(oldText)} → ${clip(newText)}`;
+  if (oldText && newText) {
+    // When edits share a long line prefix/suffix (such as two changes on the
+    // same line), trim matching context so each edit's own wording stands out.
+    if (oldText.length > 28 || newText.length > 28) {
+      let start = 0;
+      const limit = Math.min(oldText.length, newText.length);
+      while (start < limit && oldText[start] === newText[start]) start++;
+      if (start > 0 && start < limit) {
+        const space = oldText.lastIndexOf(" ", start);
+        start = space > 0 ? space + 1 : 0;
+      }
+      let endOld = oldText.length, endNew = newText.length;
+      while (endOld > start && endNew > start && oldText[endOld - 1] === newText[endNew - 1]) { endOld--; endNew--; }
+      if (endOld < oldText.length) {
+        const spaceOld = oldText.indexOf(" ", endOld);
+        const spaceNew = newText.indexOf(" ", endNew);
+        if (spaceOld > endOld && spaceNew > endNew) { endOld = spaceOld; endNew = spaceNew; }
+      }
+      const trimmedOld = oldText.slice(start, endOld).trim();
+      const trimmedNew = newText.slice(start, endNew).trim();
+      if (trimmedOld || trimmedNew) {
+        if (trimmedOld && trimmedNew) return `${clip(trimmedOld)} → ${clip(trimmedNew)}`;
+        if (trimmedNew) return `+ ${clip(trimmedNew, 40)}`;
+        return `− ${clip(trimmedOld, 40)}`;
+      }
+    }
+    return `${clip(oldText)} → ${clip(newText)}`;
+  }
   if (newText) return `+ ${clip(newText, 40)}`;
   if (oldText) return `− ${clip(oldText, 40)}`;
   return "";
@@ -214,11 +244,14 @@ export function ReviewApp({
     [toast, setToast] = useState(""),
     [noteFocus, setNoteFocus] = useState<{ key?: string; round: number; units: string[] | null } | null>(null),
     [noteGroups, setNoteGroups] = useState<{ round: number; groups: { key: string; units: string[] }[] } | null>(null),
-    [openSource, setOpenSource] = useState<Set<number>>(new Set()),
     [retryingComparison, setRetryingComparison] = useState(false),
     [hostRetry, setHostRetry] = useState<string>(
       () => (typeof document !== "undefined" ? document.documentElement.dataset.papilotRetry ?? "" : ""),
     ),
+    [hostSource, setHostSource] = useState<boolean>(
+      () => (typeof document !== "undefined" && document.documentElement.dataset.papilotSource === "1"),
+    ),
+    [openEditsStop, setOpenEditsStop] = useState<number | null>(null),
     // Places past the first few of each edit, keyed by round and edit.
     [more, setMore] = useState<
       Record<string, PlaceView[] | "loading" | { error: string }>
@@ -244,7 +277,9 @@ export function ReviewApp({
     >({}),
     // Comparisons of blocks with an edit accepted in a note option's wording,
     // by that wording.
-    [optionBlocks, setOptionBlocks] = useState<Record<string, RoundDetail>>({}),
+    [optionBlocks, setOptionBlocks] = useState<
+      Record<string, Pick<RoundDetail, "files" | "sections" | "loose" | "units">>
+    >({}),
     // A note can reveal a decided change without opening the history controls.
     [linkedChange] = useState(() => {
       const value = Number(new URLSearchParams(location.search).get("change") ?? -1);
@@ -253,20 +288,24 @@ export function ReviewApp({
     [history, setHistory] = useState(
       (Boolean(pinned) && linkedChange < 0) || new URLSearchParams(location.search).has("history"),
     );
+  const editsIdPrefix = useId();
   const previewing = Boolean(optionPreview && optionPreview.round === publishedDetail?.round);
   const detail = publishedDetail;
   const previewNow = useRef(previewing); previewNow.current = previewing;
   const paper = useRef<HTMLElement>(null),
-    editedPlace = useRef<{ file: string; line: number; offset: number; paper: boolean; inline: boolean } | null>(null),
+    editedPlace = useRef<{ file: string; line: number; offset: number; paper: boolean } | null>(null),
     epoch = useRef(0),
     scrollUntil = useRef(0),
+    scrollTargetX = useRef<{ min: number; max: number } | null>(null),
     // How far into the current change the author had read, restored once
     // when the review reopens on it in the same view.
     returning = useRef<{ index: number; offset: number; paper: boolean } | null>(null),
     // How the current change was reached, for the workspace: picked by the
     // author, followed while scrolling, or asked for from the source editor.
     reached = useRef<CurrentChange["from"]>("scroll"),
-    snapshot = useRef({ state, detail: publishedDetail, busy, composer, current, open: openSource }),
+    interactionToken = useRef(0),
+    programmaticFocus = useRef(false),
+    snapshot = useRef({ state, detail: publishedDetail, busy, composer, current }),
     // Polls again at once, after the last queued decision is confirmed.
     pollNow = useRef(() => {}),
     failures = useRef(0),
@@ -374,9 +413,22 @@ export function ReviewApp({
     return () => query.removeEventListener("change", changed);
   }, []);
   const [compareUnavailable, setCompareUnavailable] = useState(false);
+  const [pdfCrop, setPdfCrop] = useState<PdfReaderCrop>([0, 0, 1, 1]);
+  const applyPdfCrop = useCallback((next: PdfReaderCrop) => {
+    setPdfCrop((previous) => previous.every((value, index) => value === next[index]) ? previous : next);
+  }, []);
+  const [hiddenStops, setHiddenStops] = useState<number[]>([]);
+  const applyHiddenStops = useCallback((next: number[]) => {
+    setHiddenStops((previous) =>
+      previous.length === next.length && previous.every((value, index) => value === next[index])
+        ? previous
+        : next,
+    );
+  }, []);
+  const hiddenStopSet = useMemo(() => new Set(hiddenStops), [hiddenStops]);
   // Side by side, the author may deselect every change.
   const nothingSelected = useRef(false);
-  const selectUnitHandler = useRef<(stop: number, unit?: string) => void>(() => {});
+  const selectUnitHandler = useRef<(stop: number, unit?: string, scroll?: boolean) => void>(() => {});
   useEffect(() => {
     const changed = (event: Event) => setNoteFocus((event as CustomEvent).detail || null);
     const groupsChanged = (event: Event) => {
@@ -389,12 +441,12 @@ export function ReviewApp({
       previewNow.current = Boolean(value);
       setOptionPreview(value);
       // Re-sending the current scope (including null) must not discard a
-      // source editor or dialog the author just opened outside the drawer.
-      if (transition) { setComposer(null); setConfirm(null); setOpenSource(new Set()); }
+      // dialog the author just opened outside the drawer.
+      if (transition) { setComposer(null); setConfirm(null); setOpenEditsStop(null); }
     };
     const pickUnit = (event: Event) => {
-      const detail = (event as CustomEvent<{ stop: number; unit?: string }>).detail;
-      if (detail && Number.isInteger(detail.stop)) selectUnitHandler.current(detail.stop, detail.unit);
+      const detail = (event as CustomEvent<{ stop: number; unit?: string; scroll?: boolean }>).detail;
+      if (detail && Number.isInteger(detail.stop)) selectUnitHandler.current(detail.stop, detail.unit, detail.scroll);
     };
     window.addEventListener("papilot:option-preview", preview);
     window.addEventListener("papilot:note-focus", changed);
@@ -413,7 +465,7 @@ export function ReviewApp({
   function showHelp() {
     if (window.dispatchEvent(new Event('papilot:review:help', { cancelable: true }))) setHelp(true);
   }
-  snapshot.current = { state, detail: publishedDetail, busy, composer, current, open: openSource };
+  snapshot.current = { state, detail: publishedDetail, busy, composer, current };
   // Changes accepted in a note option's wording, on the open latest round
   // where that wording's comparison can be shown with it.
   const variants = detail && state && detail.round === state.latest && !state.closed && !changes ? state.variants : undefined;
@@ -461,6 +513,21 @@ export function ReviewApp({
     ),
     // Queued decisions show as made until the server confirms or refuses them.
     decisions = useMemo(() => withQueued(state?.decisions ?? {}, queued), [state?.decisions, queued]),
+    rejectedStopSet = useMemo(() => {
+      const out = new Map<number, "before" | "partial">();
+      stops.forEach((stop, index) => {
+        if (!stop.units.some((id) => decisions[id] === "rejected")) return;
+        const beforeOnly =
+          !history &&
+          index !== linkedChange &&
+          !focused?.some((id) => stop.units.includes(id)) &&
+          (changes
+            ? stopState(stop.units, decisions) === "rejected"
+            : resolvedSide(stop.units, decisions) === "before");
+        out.set(index, beforeOnly ? "before" : "partial");
+      });
+      return out;
+    }, [stops, decisions, history, linkedChange, focused, changes]),
     count = progress(decisions),
     undecided = Object.keys(decisions).filter(
       (id) => decisions[id] === "pending" && inFocus(id) && !waiting.has(id),
@@ -505,7 +572,7 @@ export function ReviewApp({
           : [];
   const navigation = stops
     .map((stop, index) => ({ stop, index }))
-    .filter(({ stop, index }) => stop.units.some(inFocus) && (browsing || index === linkedChange || pendingUnits(stop, decisions).some(inFocus) || stop.units.some((id) => again.has(id))))
+    .filter(({ stop, index }) => !hiddenStopSet.has(index) && stop.units.some(inFocus) && (browsing || index === linkedChange || pendingUnits(stop, decisions).some(inFocus) || stop.units.some((id) => again.has(id))))
     .map(({ index }) => index);
   const adjacent = (index: number, direction: number) =>
     navigation[navigation.indexOf(index) + direction] ?? -1;
@@ -516,13 +583,45 @@ export function ReviewApp({
           : [],
       )
     : [];
+  const prevHiddenStops = useRef(hiddenStopSet);
   useEffect(() => {
-    if (browsing || composer) return;
-    if (!navigation.includes(current)) setCurrent(navigation[0] ?? -1);
-  }, [decisions, history, composer, detail, noteFocus]);
+    const prevHidden = prevHiddenStops.current;
+    prevHiddenStops.current = hiddenStopSet;
+    if (composer) return;
+    const cropChanged =
+      prevHidden.size !== hiddenStopSet.size ||
+      [...hiddenStopSet].some((index) => !prevHidden.has(index));
+    let frame = 0;
+    const revealStop = (next: number) => {
+      if (next < 0) return;
+      scrollUntil.current = Date.now() + 800;
+      const scrollToNext = () => {
+        const article = paper.current?.querySelector<HTMLElement>(`[data-stop="${next}"]`);
+        if (!article || article.closest("[hidden]")) return false;
+        reveal(article, "instant");
+        return true;
+      };
+      if (!scrollToNext()) frame = requestAnimationFrame(scrollToNext);
+    };
+    if (hiddenStopSet.has(current) || (cropChanged && current < 0 && navigation.length > 0)) {
+      const next = navigation[0] ?? -1;
+      setCurrent(next);
+      revealStop(next);
+      return () => cancelAnimationFrame(frame);
+    }
+    if (browsing) return;
+    if (!navigation.includes(current)) {
+      const next = navigation[0] ?? -1;
+      setCurrent(next);
+      if (cropChanged && next >= 0) revealStop(next);
+    }
+    return () => cancelAnimationFrame(frame);
+  }, [decisions, history, composer, detail, noteFocus, hiddenStopSet]);
   useEffect(() => {
-    if (changes && current < 0 && stops.length)
-      setCurrent(Math.max(nextPending(stops, decisions), 0));
+    if (changes && current < 0 && stops.length) {
+      const next = nextPending(stops, decisions, -1, undefined, hiddenStopSet);
+      setCurrent(next >= 0 ? next : (navigation[0] ?? -1));
+    }
   }, [detail]);
   // What a change without its comparison shows instead of Accept and Reject.
   const waitingLabel = () =>
@@ -581,9 +680,23 @@ export function ReviewApp({
     if (!response.ok) throw reviewResponseError(response.status, value.error || `HTTP ${response.status}`);
     return value as T;
   }
-  function select(index: number, scroll = true) {
-    if (index < 0 || index >= stops.length) return;
-    if (scroll && reached.current !== "source") reached.current = "pick";
+  useEffect(() => {
+    const bumpFocus = () => { if (!programmaticFocus.current) interactionToken.current++; };
+    const bumpPointer = () => { interactionToken.current++; };
+    document.addEventListener("focusin", bumpFocus, true);
+    document.addEventListener("pointerdown", bumpPointer, true);
+    return () => {
+      document.removeEventListener("focusin", bumpFocus, true);
+      document.removeEventListener("pointerdown", bumpPointer, true);
+    };
+  }, []);
+  function isEditableFocused() {
+    const active = document.activeElement;
+    return active instanceof HTMLElement && (active.matches("input,textarea,select") || active.isContentEditable);
+  }
+  function select(index: number, scroll = true, focus = true, guardToken?: number) {
+    if (index < 0 || index >= stops.length || hiddenStopSet.has(index)) return;
+    if (scroll && reached.current !== "source" && reached.current !== "advance") reached.current = "pick";
     if (scroll) returning.current = null;
     setCurrent(index);
     store(placeKey, {
@@ -592,12 +705,20 @@ export function ReviewApp({
     });
     if (scroll) {
       scrollUntil.current = Date.now() + 800;
+      if (paper.current) {
+        const x = paper.current.scrollLeft;
+        scrollTargetX.current = { min: x, max: x };
+      }
       requestAnimationFrame(() => {
         const article = paper.current?.querySelector<HTMLElement>(
           `[data-stop="${index}"]`,
         );
         if (article) reveal(article, "smooth");
-        article?.focus({ preventScroll: true });
+        if (!focus || !article) return;
+        if (guardToken !== undefined && (!document.hasFocus() || interactionToken.current !== guardToken || isEditableFocused())) return;
+        programmaticFocus.current = true;
+        try { article.focus({ preventScroll: true }); }
+        finally { programmaticFocus.current = false; }
       });
     }
   }
@@ -610,14 +731,122 @@ export function ReviewApp({
     const margin = parseFloat(getComputedStyle(article).scrollMarginTop) || 0;
     return root.getBoundingClientRect().top + padding + margin - article.getBoundingClientRect().top;
   }
+  // Require meaningful horizontal overlap before treating a card as onscreen
+  // so a few-pixel sliver of an adjacent column at high zoom neither retains
+  // selection nor permits keyboard decisions.
+  function isHorizontallyReadable(
+    left: number,
+    right: number,
+    rootLeft: number,
+    rootRight: number,
+    fullWidth = right - left,
+  ) {
+    const overlap = Math.max(0, Math.min(right, rootRight) - Math.max(left, rootLeft));
+    const itemWidth = Math.max(0, fullWidth),
+      viewWidth = Math.max(0, rootRight - rootLeft),
+      minVisible = Math.min(48, viewWidth * 0.25, itemWidth * 0.5);
+    return overlap >= Math.max(1, minVisible);
+  }
+  function stripContentRect(strip: HTMLElement): { left: number; right: number; top: number; bottom: number; fullWidth: number; visible: boolean } {
+    const sb = strip.getBoundingClientRect();
+    if (!(sb.width > 0 && sb.height > 0)) {
+      return { left: sb.left, right: sb.right, top: sb.top, bottom: sb.bottom, fullWidth: 0, visible: false };
+    }
+    const tl = strip.dataset.textLeft !== undefined ? Number(strip.dataset.textLeft) : NaN;
+    const tr = strip.dataset.textRight !== undefined ? Number(strip.dataset.textRight) : NaN;
+    let left = sb.left, right = sb.right, top = sb.top, bottom = sb.bottom;
+    if (Number.isFinite(tl) && Number.isFinite(tr) && tr > tl) {
+      left = sb.left + tl * sb.width;
+      right = sb.left + tr * sb.width;
+    }
+    const fullWidth = Math.max(0, right - left);
+    const clip = strip.closest<HTMLElement>(".side")?.getBoundingClientRect();
+    if (clip) {
+      left = Math.max(left, clip.left);
+      right = Math.min(right, clip.right);
+      top = Math.max(top, clip.top);
+      bottom = Math.min(bottom, clip.bottom);
+    }
+    return { left, right, top, bottom, fullWidth, visible: right > left && bottom > top };
+  }
+  function isCardReadable(article: HTMLElement, rootBox: DOMRect, checkVertical = false) {
+    const artBox = article.getBoundingClientRect();
+    if (!(artBox.width > 0 && artBox.height > 0)) return false;
+    if (!isHorizontallyReadable(artBox.left, artBox.right, rootBox.left, rootBox.right)) return false;
+    if (checkVertical && (artBox.bottom <= rootBox.top || artBox.top >= rootBox.bottom)) return false;
+    // Require meaningful overlap with actual rendered strip content (excluding
+    // CSS-hidden strips and clipping against .side's overflow boundary) on both
+    // axes of the same strip when checking viewport readability.
+    const strips = [...article.querySelectorAll<HTMLElement>(".side .pdf-strip")].filter((el) => {
+      if (el.closest("[hidden]")) return false;
+      const b = el.getBoundingClientRect();
+      return b.width > 0 && b.height > 0;
+    });
+    if (!strips.length) return true;
+    return strips.some((strip) => {
+      const r = stripContentRect(strip);
+      if (!r.visible) return false;
+      if (!isHorizontallyReadable(r.left, r.right, rootBox.left, rootBox.right, r.fullWidth)) return false;
+      return !checkVertical || (r.bottom > rootBox.top && r.top < rootBox.bottom);
+    });
+  }
   function reveal(article: HTMLElement, behavior: ScrollBehavior = "instant") {
     const root = paper.current;
     if (!root) return;
     const index = Number(article.dataset.stop), back = returning.current;
     let offset = 0;
     if (back && back.index === index && back.paper === paperView) { offset = back.offset; returning.current = null; }
-    root.scrollTo({ top: root.scrollTop - past(article) + offset, behavior });
+    const rootBox = root.getBoundingClientRect(),
+      artBox = article.getBoundingClientRect();
+    const startLeft = root.scrollLeft;
+    let left = startLeft;
+    const visibleStrips = [...article.querySelectorAll<HTMLElement>(".side .pdf-strip")].filter((el) => {
+      if (el.closest("[hidden]")) return false;
+      const b = el.getBoundingClientRect();
+      return b.width > 0 && b.height > 0;
+    });
+    const cardReadable = isCardReadable(article, rootBox, false);
+    if (!cardReadable) {
+      const targetLeft = visibleStrips[0]
+        ? stripContentRect(visibleStrips[0]).left
+        : artBox.left;
+      const paddingLeft = parseFloat(getComputedStyle(root).paddingLeft) || 0;
+      left = Math.max(0, startLeft + targetLeft - rootBox.left - paddingLeft);
+    } else if (!visibleStrips.length && artBox.left < rootBox.left) {
+      const paddingLeft = parseFloat(getComputedStyle(root).paddingLeft) || 0;
+      left = Math.max(0, startLeft + artBox.left - rootBox.left - paddingLeft);
+    }
+    const maxScrollLeft = Math.max(0, root.scrollWidth - root.clientWidth),
+      clampedLeft = Math.min(left, maxScrollLeft);
+    scrollTargetX.current = {
+      min: Math.min(startLeft, clampedLeft),
+      max: Math.max(startLeft, clampedLeft),
+    };
+    root.scrollTo({ top: root.scrollTop - past(article) + offset, left: clampedLeft, behavior });
   }
+  useEffect(() => {
+    const root = paper.current;
+    if (!root) return;
+    const cancelProgrammaticScroll = () => {
+      scrollUntil.current = 0;
+      scrollTargetX.current = null;
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (!target || target.closest("button, a, input, textarea, select")) return;
+      if (event.target === root || target.closest(".change-map")) {
+        cancelProgrammaticScroll();
+      }
+    };
+    root.addEventListener("wheel", cancelProgrammaticScroll, { passive: true });
+    root.addEventListener("touchstart", cancelProgrammaticScroll, { passive: true });
+    document.addEventListener("pointerdown", onPointerDown, { capture: true, passive: true });
+    return () => {
+      root.removeEventListener("wheel", cancelProgrammaticScroll);
+      root.removeEventListener("touchstart", cancelProgrammaticScroll);
+      document.removeEventListener("pointerdown", onPointerDown, { capture: true });
+    };
+  }, [detail]);
   // The place within the current change is kept as the author reads on.
   function remember(index: number) {
     const article = paper.current?.querySelector<HTMLElement>(`[data-stop="${index}"]`);
@@ -648,8 +877,12 @@ export function ReviewApp({
     lastAnnounced.current = key;
     const detailEvent: CurrentChange = {
       stop: index, from,
-      units: orderedIds.map((id) => units.get(id)).filter((unit): unit is NonNullable<typeof unit> => Boolean(unit && unit.kind === "text" && unit.status !== "deleted"))
-        .map((unit) => ({ id: unit.id, file: unit.file, lines: unitLines(unit) })),
+      ...(detail ? { round: detail.round } : {}),
+      ...(!latest ? { historical: true } : {}),
+      units: previewing
+        ? []
+        : orderedIds.map((id) => units.get(id)).filter((unit): unit is NonNullable<typeof unit> => Boolean(unit && hasCurrentText(unit)))
+          .map((unit) => ({ id: unit.id, file: unit.file, lines: unitLines(unit) })),
     };
     window.dispatchEvent(new CustomEvent(CURRENT_CHANGE_EVENT, { detail: detailEvent }));
   }
@@ -657,11 +890,12 @@ export function ReviewApp({
   // Reject, which decide them here as the buttons on the page do.
   function announceChanges() {
     if (!detail) return;
-    const changes: ReviewChanges["changes"] = detail.units.filter((unit) => unit.kind === "text" && unit.status !== "deleted" && unit.text_ops?.length)
+    const changes: ReviewChanges["changes"] = detail.units.filter((unit) => hasCurrentText(unit) && unit.text_ops?.length)
       .map((unit) => ({ id: unit.id, file: unit.file, ops: unit.text_ops!, decision: decisions[unit.id] ?? "pending", confirmed: state?.decisions?.[unit.id] ?? "pending" }));
+    const rejected = detail.units.filter((unit) => state?.decisions?.[unit.id] === "rejected").map((unit) => unit.id);
     const cards: ReviewChanges["stops"] = stops.map((stop, index) => ({ title: t("Change {n}", { n: index + 1 }), units: stop.units,
       actions: kinds(stop.units).map((kind) => ({ kind, label: label(kind), lock: actionLock(kind) ?? null })) }));
-    window.dispatchEvent(new CustomEvent<ReviewChanges>(REVIEW_CHANGES_EVENT, { detail: { round: detail.round, changes, stops: cards, labels: { before: t("Before"), after: t("After") } } }));
+    window.dispatchEvent(new CustomEvent<ReviewChanges>(REVIEW_CHANGES_EVENT, { detail: { round: detail.round, changes, rejected, stops: cards, labels: { before: t("Before"), after: t("After") } } }));
   }
   useEffect(announceChanges, [detail, decisions, state]);
   useEffect(() => {
@@ -669,36 +903,46 @@ export function ReviewApp({
       const request = (event as CustomEvent<DecideChange & { again?: boolean }>).detail, { round, changes: ids, action } = request;
       if (detail?.round !== round || !["accept", "reject", "comment"].includes(action)) return;
       const kind = action as Kind;
-      if (kind !== "comment") { void decide(kind, targets(ids, kind)); return; }
-      // A comment belongs to its card, which becomes current first.
+      if (kind !== "comment") { void decide(kind, targets(ids, kind), "", false, false); return; }
+      // A comment belongs to its card, which becomes current first when visible.
       const index = stops.findIndex((stop) => stop.units.some((id) => ids.includes(id)));
+      if (index >= 0 && hiddenStopSet.has(index)) {
+        beginComposer(targets(ids, "comment"), index);
+        return;
+      }
       if (index >= 0 && index !== current && !request.again) {
         select(index);
         requestAnimationFrame(() => window.dispatchEvent(new CustomEvent(DECIDE_EVENT, { detail: { ...request, again: true } })));
         return;
       }
-      beginComposer(targets(ids, "comment"));
+      beginComposer(targets(ids, "comment"), index >= 0 ? index : current);
     };
     window.addEventListener(DECIDE_EVENT, chosen);
     return () => window.removeEventListener(DECIDE_EVENT, chosen);
   });
-  const hasCurrentText = (unit: Unit) => unit.kind === "text" && unit.status !== "deleted";
-  // A change's source, offered to the workspace's editor: true when it opened there.
+  const hasCurrentText = (unit: Unit) => {
+    if (unit.kind === "binary" || unit.status === "deleted") return false;
+    if (state?.closed) return false;
+    if (latest && unit.status === "added" && state?.decisions?.[unit.id] === "rejected" && !state?.queued?.includes(unit.id)) return false;
+    return true;
+  };
+  // Papilot's ReviewFrame (`data-papilot-source="1"`) supports read-only round
+  // snapshots for earlier rounds; direct `onOpenSource` hosts (VS Code) open
+  // live worktree files on disk, so they apply only to the latest round.
+  // Alternative-option previews render a synthetic candidate rather than a
+  // committed round or worktree file, so source actions stay suppressed there.
+  const hostSourceAvailable = Boolean(!state?.closed && !previewing && (hostSource || (onOpenSource && latest)));
+  // A change's source, opened in the host's editor: true when one handled it.
   function offerSource(chosen: Unit[]) {
-    if (!latest || !detail) return false;
+    if (!detail || !hostSourceAvailable) return false;
     const shown = chosen.filter(hasCurrentText);
     if (!shown.length) return false;
-    // The workspace's LaTeX editor requires character-level operations to
-    // place its cards, and its offsets do not count carriage returns.
-    if (!onOpenSource && shown.some((item) => !item.text_ops?.length || /\r/.test(item.old_text + item.new_text + (item.old_context?.text ?? "")))) return false;
     const unit = shown[0];
-    const marks = chosen.filter((item) => item.file === unit.file && item.kind === "text").flatMap(unitLines);
-    if (!marks.length) {
-      if (!onOpenSource) return false;
-      marks.push([Math.max(0, unit.new_start - 1), unit.new_end]);
-    }
+    const marks = chosen.filter((item) => item.file === unit.file && hasCurrentText(item)).flatMap(unitLines);
+    if (!marks.length) marks.push([Math.max(0, unit.new_start - 1), Math.max(unit.new_end, unit.new_start)]);
     const request: OpenSource = { round: detail.round, change: unit.id, file: unit.file, marks,
-      lines: [Math.min(...marks.map((range) => range[0])), Math.max(...marks.map((range) => Math.max(range[1], range[0] + 1)))] };
+      lines: [Math.min(...marks.map((range) => range[0])), Math.max(...marks.map((range) => Math.max(range[1], range[0] + 1)))],
+      ...(!latest ? { historical: true } : {}) };
     if (onOpenSource) { onOpenSource(request); return true; }
     // The editor shows the changes of the round it opens in.
     announceChanges();
@@ -719,7 +963,7 @@ export function ReviewApp({
       // Only a line in or right beside a change has one.
       if (best < 0 || distance > 1 || best === current) return;
       reached.current = "source";
-      select(best);
+      select(best, true, false);
     };
     window.addEventListener(SELECT_SOURCE_EVENT, choose);
     return () => window.removeEventListener(SELECT_SOURCE_EVENT, choose);
@@ -730,7 +974,7 @@ export function ReviewApp({
     const saved = (event: Event) => {
       const { state: next, file, line } = (event as CustomEvent<SourceSaved>).detail;
       const article = paper.current?.querySelector<HTMLElement>(`[data-stop="${current}"]`);
-      editedPlace.current = { file, line: line + 1, offset: article ? past(article) : 0, paper: paperView, inline: false };
+      editedPlace.current = { file, line: line + 1, offset: article ? past(article) : 0, paper: paperView };
       epoch.current++; setState(next);
     };
     window.addEventListener(SOURCE_SAVED_EVENT, saved);
@@ -739,10 +983,13 @@ export function ReviewApp({
   const hostRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     const root = document.documentElement;
-    const sync = () => setHostRetry(root.dataset.papilotRetry ?? "");
+    const sync = () => {
+      setHostRetry(root.dataset.papilotRetry ?? "");
+      setHostSource(root.dataset.papilotSource === "1");
+    };
     sync();
     const watcher = new MutationObserver(sync);
-    watcher.observe(root, { attributes: true, attributeFilter: ["data-papilot-retry"] });
+    watcher.observe(root, { attributes: true, attributeFilter: ["data-papilot-retry", "data-papilot-source"] });
     return () => {
       watcher.disconnect();
       if (hostRetryTimer.current) clearTimeout(hostRetryTimer.current);
@@ -787,7 +1034,7 @@ export function ReviewApp({
             (next.round === previous.detail?.round && next.renderJob !== previous.detail?.renderJob) ||
             // The round's own comparison arrived, or failed.
             (next.round === previous.detail?.round && (next.rendering ?? null) !== (previous.detail?.rendering ?? null))));
-        if (changed && !snapshot.current.composer && !paper.current?.querySelector('.source-editor[data-dirty="true"]')) {
+        if (changed && !snapshot.current.composer) {
           const [loadedState, loaded] = await Promise.all([
             api<PageState>(stateRoute(target)),
             api<RoundDetail>(`/rounds/${target}`),
@@ -843,7 +1090,7 @@ export function ReviewApp({
           setState(loadedState);
           setDetail(loaded);
           setCurrent(index);
-          setOpenSource(new Set(same ? [...previous.open].map(moved).filter((i) => i >= 0) : edited?.inline && index >= 0 ? [index] : []));
+          if (!same) setOpenEditsStop(null);
           editedPlace.current = null;
           if (same && index >= 0)
             requestAnimationFrame(() => {
@@ -902,7 +1149,7 @@ export function ReviewApp({
     const timer = setTimeout(() => setToast(""), 6000);
     return () => clearTimeout(timer);
   }, [toast]);
-  function beginComposer(changes = targets(stops[current]?.units ?? [], "comment")) {
+  function beginComposer(changes = targets(stops[current]?.units ?? [], "comment"), stopIndex = current) {
     if (
       !latest ||
       !changes.length ||
@@ -911,25 +1158,27 @@ export function ReviewApp({
       blocked("comment")
     )
       return;
-    const scoped = focused !== undefined || changes.length !== stops[current]?.units.length;
+    const stop = stops[stopIndex];
+    const scoped = focused !== undefined || changes.length !== stop?.units.length;
     const found = (ids: string[]) => ids.map(id => units.get(id)!).filter(Boolean);
     // The whole change's place and words, the same in every view: the words
     // its crops print as shown (revised, or removed for a deletion), else its
     // source. Unless every unit is known, the host names the change by number.
-    const ids = stops[current]?.units ?? changes, all = found(ids), revised = all.filter(unit => unit.new_text),
+    const ids = stop?.units ?? changes, all = found(ids), revised = all.filter(unit => unit.new_text),
       source = all.length > 0 && all.length === ids.length ? commentScope(revised.length ? revised : all) : undefined,
-      shown = placed[current] && compareChange(placed[current]).block,
+      shown = placed[stopIndex] && compareChange(placed[stopIndex]).block,
       deletes = all.length > 0 && !revised.length,
       printed = shown ? stripQuote(deletes || !shown.after.length ? shown.before : shown.after, source?.quote) : "";
     const event = new CustomEvent('papilot:review:comment', { cancelable: true, detail: {
-      round: detail?.round, stop: current, changes,
+      round: detail?.round, stop: stopIndex, changes,
       whole: { where: source?.where ?? "", quote: printed || source?.quote || "" },
       ...(scoped ? { scope: commentScope(found(changes)) } : {}),
     } });
     if (!window.dispatchEvent(event)) return;
+    if (stopIndex < 0 || hiddenStopSet.has(stopIndex)) return;
     const key = `papilot:review:${task}:draft:${detail?.round}:${changes.join(",")}`;
     setDraft(readStorage(key, ""));
-    setComposer({ changes, stop: current, key });
+    setComposer({ changes, stop: stopIndex, key });
   }
   function closeComposer(sent = false) {
     if (composer) store(composer.key, sent ? "" : draft);
@@ -1084,6 +1333,22 @@ export function ReviewApp({
   useEffect(() => {
     if (!detail || changes || history || !live || previewing || detail.sourceOnly || detail.rendering) return;
     const gen = mixedGen.current;
+    const activeKeys = new Set<string>();
+    for (const { block, index } of placed) {
+      if (pendingUnits(stops[index], decisions).length) continue;
+      const key = mixedKey(detail.round, index, block.units, decisions, variants);
+      if (!key) continue;
+      activeKeys.add(key);
+    }
+    // Prune stale decision combinations that no block currently uses so memory
+    // stays bounded without ever evicting an active block's preview.
+    for (const key of [...mixedRequested.current]) {
+      if (!activeKeys.has(key)) mixedRequested.current.delete(key);
+    }
+    setMixedPreviews((prev) => {
+      const entries = Object.entries(prev).filter(([key]) => activeKeys.has(key));
+      return entries.length === Object.keys(prev).length ? prev : Object.fromEntries(entries);
+    });
     for (const { block, index } of placed) {
       if (pendingUnits(stops[index], decisions).length) continue;
       const key = mixedKey(detail.round, index, block.units, decisions, variants);
@@ -1097,7 +1362,7 @@ export function ReviewApp({
         { units: block.units, accepted },
       )
         .then((res) => {
-          if (mixedGen.current !== gen) return;
+          if (mixedGen.current !== gen || !mixedRequested.current.has(key)) return;
           if (res?.strips?.length && res.files && !res.unavailable) {
             setMixedPreviews((prev) => ({
               ...prev,
@@ -1108,7 +1373,7 @@ export function ReviewApp({
           }
         })
         .catch(() => {
-          if (mixedGen.current !== gen) return;
+          if (mixedGen.current !== gen || !mixedRequested.current.has(key)) return;
           setMixedPreviews((prev) => ({ ...prev, [key]: { status: "error" } }));
         });
     }
@@ -1126,26 +1391,99 @@ export function ReviewApp({
     return edits.length ? JSON.stringify([detail!.round, edits]) : null;
   };
   const optionRequested = useRef(new Set<string>());
+  const optionGen = useRef(0);
+  useEffect(() => {
+    optionGen.current++;
+    optionRequested.current.clear();
+    setOptionBlocks({});
+    if (detail?.round !== undefined) {
+      const prefix = `${detail.round}:`;
+      setMore((prev) => {
+        const entries = Object.entries(prev).filter(([k]) => k.startsWith(prefix));
+        return entries.length === Object.keys(prev).length ? prev : Object.fromEntries(entries);
+      });
+    }
+    return () => {
+      optionGen.current++;
+    };
+  }, [detail?.round, detail?.before, detail?.after]);
   // The engine prepares an option's comparison while no build runs; one asked
-  // for is not asked again on this page, failed or not.
+  // for is not asked again while its block still displays that wording.
   const building = state?.job?.status === "queued" || state?.job?.status === "running";
   useEffect(() => {
     if (!detail || changes || !live || previewing || detail.sourceOnly || building) return;
+    const gen = optionGen.current;
+    const activeKeys = new Set<string>();
     for (const { block } of placed) {
       const key = optionKey(block.units);
-      if (!key || optionRequested.current.has(key)) continue;
+      if (key) activeKeys.add(key);
+    }
+    for (const key of [...optionRequested.current]) {
+      if (!activeKeys.has(key)) optionRequested.current.delete(key);
+    }
+    setOptionBlocks((prev) => {
+      const entries = Object.entries(prev).filter(([key]) => activeKeys.has(key));
+      return entries.length === Object.keys(prev).length ? prev : Object.fromEntries(entries);
+    });
+    for (const key of activeKeys) {
+      if (optionRequested.current.has(key)) continue;
       optionRequested.current.add(key);
       const [round, edits] = JSON.parse(key) as [number, { unit: string; text: string }[]];
+      // Collect units across every block in the round that contains these edits
+      // (invariant to other accepted/undone variants on linked blocks).
+      const candidateUnits = new Set<string>();
+      for (const { block } of placed) {
+        if (edits.every((e) => block.units.includes(e.unit))) {
+          for (const id of block.units) candidateUnits.add(id);
+        }
+      }
       void api<RoundDetail>(`/source/options/preview`, { id: "accepted", round, edits, background: true })
-        .then((value) => setOptionBlocks((prev) => ({ ...prev, [key]: value })), () => {});
+        .then((value) => {
+          if (optionGen.current !== gen || !optionRequested.current.has(key)) return;
+          const matched = [
+            ...value.sections.flatMap((s) => s.blocks.filter((b): b is ChangeBlock => b.kind === "change")),
+            ...value.loose,
+          ].filter((b) => b.units.some((id) => candidateUnits.has(id)));
+          const slim: Pick<RoundDetail, "files" | "sections" | "loose" | "units"> = {
+            files: value.files,
+            sections: [],
+            loose: matched,
+            units: value.units.filter((u) => candidateUnits.has(u.id)),
+          };
+          setOptionBlocks((prev) => ({ ...prev, [key]: slim }));
+        }, () => {});
     }
   }, [detail, placed, variants, changes, live, previewing, building]);
-  // Clear stale selectedUnit if its unit disappeared or its block resolved.
+  const fullPaper = Boolean(detail?.pdf) && !detail?.sourceOnly && !detail?.rendering && placeable(placed),
+    paperView = fullPaper && !paperUnavailable,
+    canCompare = paperView && Boolean(detail?.pdfBefore) && !compareUnavailable && !phoneDock && !narrow,
+    compare = canCompare && chosenLayout === "side-by-side",
+    showWaitingBanner = Boolean(
+      !paperView &&
+      detail &&
+      detail.rendering === "pending" &&
+      detail.round === state?.latest &&
+      stops.some((stop) => stop.waiting),
+    );
+  const waitingPreviews = useMemo(() => {
+    const previews = new Map<number, WaitingDiffPart[]>();
+    if (!detail || detail.rendering !== "pending") return previews;
+    stops.forEach((stop, index) => {
+      if (!stop.waiting) return;
+      const known = stop.units
+        .map((id) => units.get(id))
+        .filter((unit): unit is NonNullable<typeof unit> => Boolean(unit));
+      previews.set(index, waitingDiffPreview(known));
+    });
+    return previews;
+  }, [detail, stops, units]);
+  // Clear stale selectedUnit if its unit disappeared, its block resolved, or
+  // side-by-side mode is shown (which has no per-unit chip selector).
   const multiUnitAt = (index: number) => {
     const meta = blockUnitStatic.get(index),
       block = placed[index]?.block,
       stop = stops[index];
-    if (!meta || !block || !stop || block.waiting || focused) return null;
+    if (compare || !meta || !block || !stop || block.waiting || focused) return null;
     const status = stopState(block.units, decisions),
       reviewed = !pendingUnits(stop, decisions).length,
       expanded = browsing || index === linkedChange || block.units.some((id) => again.has(id)),
@@ -1184,16 +1522,21 @@ export function ReviewApp({
     if (!meta || !meta.subUnits.includes(selectedUnit.unit)) {
       setSelectedUnit(null);
     }
-  }, [selectedUnit, blockUnitStatic, stops, decisions, changes, history, linkedChange, mixedPreviews]);
+  }, [selectedUnit, compare, blockUnitStatic, stops, decisions, changes, history, linkedChange, mixedPreviews]);
   const unitActionRefs = useRef({ current, composer, select });
   unitActionRefs.current = { current, composer, select };
-  selectUnitHandler.current = (stop, unit) => {
+  selectUnitHandler.current = (stop, unit, scroll = true) => {
     if (stop < 0 || stop >= stops.length) return;
+    window.dispatchEvent(new CustomEvent<ReviewAction>(REVIEW_ACTION_EVENT, { detail: { kind: "unit" } }));
     reached.current = "pick";
-    select(stop, true);
+    select(stop, scroll);
+    if (!scroll) {
+      returning.current = null;
+      scrollUntil.current = Date.now() + 300;
+    }
     const meta = blockUnitStatic.get(stop);
     const resolved = unit ? (meta?.unitToGroup.get(unit) ?? unit) : undefined;
-    if (resolved && meta?.subUnits.includes(resolved)) {
+    if (!compare && resolved && meta?.subUnits.includes(resolved)) {
       setSelectedUnit({ stop, unit: resolved });
     }
   };
@@ -1222,6 +1565,7 @@ export function ReviewApp({
         reached.current = "pick";
         live.select(stop, false);
       }
+      window.dispatchEvent(new CustomEvent<ReviewAction>(REVIEW_ACTION_EVENT, { detail: { kind: "unit" } }));
       setSelectedUnit({ stop, unit, side });
     },
     [],
@@ -1237,6 +1581,7 @@ export function ReviewApp({
     chosen = targets(stops[current]?.units ?? [], kind),
     body = "",
     confirmed = false,
+    focusAfter = true,
   ): Promise<boolean> {
     // A comment written while a newer round arrived goes out on the round it
     // was written on: the server carries it to the same change there.
@@ -1252,24 +1597,27 @@ export function ReviewApp({
     if (kind === "accept" && !confirmed) {
       const items = chosen.flatMap((id) => hazardsNow.current.get(id) ?? []);
       if (items.length) {
+        setOpenEditsStop(null);
         setConfirm({ kind, chosen, body, items });
         return false;
       }
     }
     // The review moves on at once; the server confirms decisions in order.
-    const entry: Queued = { id: actionId(), kind, round: detail.round, changes: chosen, body, stop: current, done: "", ...(kind === "reject" && focused && noteFocus?.key ? { noteKey: noteFocus.key } : {}) };
+    const entry: Queued = { id: actionId(), kind, round: detail.round, changes: chosen, body, stop: current, done: "", hadFocus: focusAfter && document.hasFocus(), focusToken: interactionToken.current, ...(kind === "reject" && focused && noteFocus?.key ? { noteKey: noteFocus.key } : {}) };
     // A comment's draft stays stored until the server has the comment.
     if (kind === "comment" && composer) {
       entry.draft = composer.key;
       closeComposer();
     }
     const after = withQueued(snapshot.current.state?.decisions ?? {}, [...queue.current!.pending, entry]);
-    const target = pendingUnits(stops[current], after).some(inFocus) ? current : nextPending(stops, after, current, focused);
-    if (target < 0)
+    const target = pendingUnits(stops[current], after).some(inFocus) && !hiddenStopSet.has(current) ? current : nextPending(stops, after, current, focused, hiddenStopSet);
+    const anyPending = nextPending(stops, after, current, focused);
+    if (target < 0 && anyPending < 0)
       entry.done = changes
         ? (kind === "accept" ? t("All changes are staged.") : "")
         : focused ? t("Review complete") : t("All changes reviewed. Your decisions are saved.");
     epoch.current++;
+    window.dispatchEvent(new CustomEvent<ReviewAction>(REVIEW_ACTION_EVENT, { detail: { kind } }));
     queue.current!.push(entry);
     setQueued(queue.current!.pending);
     setSettling(true);
@@ -1291,7 +1639,7 @@ export function ReviewApp({
       ].find((id) => id !== activeUnit && stopState(currentMeta.groupMembers.get(id) ?? [id], after) === "pending");
       setSelectedUnit(nextUnit ? { stop: current, unit: nextUnit } : null);
     }
-    if (target >= 0 && target !== current) select(target);
+    if (target >= 0 && target !== current) { reached.current = "advance"; select(target, true, focusAfter); }
     if (target < 0 && !browsing) setCurrent(-1);
     return true;
   }
@@ -1327,7 +1675,10 @@ export function ReviewApp({
         : error.message;
       setToast(message);
       // Back to the change whose decision failed, still undecided.
-      if (entry.round === snapshot.current.detail?.round && stops[entry.stop]) select(entry.stop);
+      if (entry.round === snapshot.current.detail?.round && stops[entry.stop]) {
+        reached.current = "advance";
+        select(entry.stop, true, Boolean(entry.hadFocus), entry.focusToken);
+      }
       if (entry.kind === "comment" && entry.draft && !snapshot.current.composer) { setDraft(entry.body); setComposer({ changes: entry.changes, stop: entry.stop, key: entry.draft }); }
       pollNow.current();
     },
@@ -1339,16 +1690,20 @@ export function ReviewApp({
       return;
     // The latest decision has not been sent yet: it is simply dropped, and
     // nothing reaches the server or compiles.
+    const shouldFocus = document.hasFocus();
+    const token = interactionToken.current;
     const withdrawn = queue.current!.withdraw();
     if (withdrawn) {
+      window.dispatchEvent(new CustomEvent<ReviewAction>(REVIEW_ACTION_EVENT, { detail: { kind: "undo" } }));
       epoch.current++;
       setQueued(queue.current!.pending);
       if (withdrawn.draft) store(withdrawn.draft, withdrawn.body);
       setHistory(false);
-      if (withdrawn.round === detail?.round && stops[withdrawn.stop]) select(withdrawn.stop);
+      if (withdrawn.round === detail?.round && stops[withdrawn.stop]) { reached.current = "advance"; select(withdrawn.stop, true, shouldFocus, token); }
       setToast(changes ? t("Revert undone. The changes are back in your files.") : t("Last decision undone. The restored changes need review again."));
       return;
     }
+    window.dispatchEvent(new CustomEvent<ReviewAction>(REVIEW_ACTION_EVENT, { detail: { kind: "undo" } }));
     epoch.current++;
     setBusy(true);
     snapshot.current.busy = true;
@@ -1376,7 +1731,7 @@ export function ReviewApp({
         s.units.some((id) => next.restored.includes(id)),
       );
       setHistory(false);
-      if (target >= 0) select(target);
+      if (target >= 0) { reached.current = "advance"; select(target, true, shouldFocus, token); }
       setToast(
         changes
           ? t("Revert undone. The changes are back in your files.")
@@ -1450,29 +1805,53 @@ export function ReviewApp({
       list.scrollLeft += chipRect.right - (listRect.right - pad);
     }
   }, [current, activeFocusedUnit, detail]);
-  function toggleSource(index: number) {
+  const sourceUnitsAt = (index: number): Unit[] => {
+    const stop = stops[index];
+    if (!stop) return [];
+    const focusedId = defaultUnitAt(index);
+    const ids = focusedId ? unitGroup(index, focusedId) : (focused ? stop.units.filter(inFocus) : stop.units);
+    return ids.map((id) => units.get(id)).filter((unit): unit is Unit => Boolean(unit && hasCurrentText(unit)));
+  };
+  function openSource(index: number) {
+    if (!hostSourceAvailable || !stops[index]) return;
+    const eligible = sourceUnitsAt(index);
+    if (!eligible.length) return;
     if (index !== current) {
       reached.current = "source";
       select(index, false);
     }
-    // A workspace with its own editor shows the source there, not on the page.
-    const focusedId = defaultUnitAt(index);
-    const sourceIds = focusedId ? unitGroup(index, focusedId) : (stops[index]?.units ?? []);
-    if (!openSource.has(index) && offerSource(sourceIds.map((id) => units.get(id)!).filter(Boolean))) return;
-    if (openSource.has(index)) editedPlace.current = null;
-    setOpenSource((previous) => {
-      const next = new Set(previous);
-      if (next.has(index)) next.delete(index);
-      else next.add(index);
-      return next;
-    });
+    offerSource(eligible);
   }
+  useEffect(() => {
+    if (openEditsStop === null) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest(`.change[data-stop="${openEditsStop}"] .edits-panel, .change[data-stop="${openEditsStop}"] .edits-toggle`)) return;
+      setOpenEditsStop(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || confirm || help || composer) return;
+      if (document.querySelector('dialog[open], [role="alertdialog"], [role="dialog"]')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const closing = openEditsStop;
+      setOpenEditsStop(null);
+      requestAnimationFrame(() => paper.current?.querySelector<HTMLButtonElement>(`.change[data-stop="${closing}"] .edits-toggle`)?.focus());
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [openEditsStop, confirm, help, composer]);
   async function copy(index: number) {
     if (!detail || !state) return;
-    // Only text selected in this change describes it.
+    // Only text selected in this change describes it; side by side, text
+    // selected on either compared page describes it too.
     const selection = window.getSelection(),
-      change = document.querySelector(`.change[data-stop="${index}"]`),
-      selected = selection && change?.contains(selection.anchorNode) && change.contains(selection.focusNode) ? selection.toString().trim() : "",
+      container = document.querySelector(`.change[data-stop="${index}"]`) ?? (compare ? document.querySelector(".compare") : null),
+      selected = selection && container?.contains(selection.anchorNode) && container.contains(selection.focusNode) ? selection.toString().trim() : "",
       known = stops[index].units.map((id) => units.get(id)!).filter(Boolean);
     const reference = copyReference(
       state.title,
@@ -1525,7 +1904,7 @@ export function ReviewApp({
       if (typing || help || confirm || window.getSelection()?.toString()) return;
       if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "z") {
         event.preventDefault();
-        void undo();
+        if (!event.repeat) void undo();
         return;
       }
       if (composer) return;
@@ -1544,6 +1923,7 @@ export function ReviewApp({
           const nextPos = pos + (event.key === "ArrowRight" ? 1 : -1);
           if (nextPos >= 0 && nextPos < currentMeta.subUnits.length) {
             event.preventDefault();
+            window.dispatchEvent(new CustomEvent<ReviewAction>(REVIEW_ACTION_EVENT, { detail: { kind: "unit" } }));
             setSelectedUnit({ stop: current, unit: currentMeta.subUnits[nextPos] });
             return;
           }
@@ -1551,8 +1931,29 @@ export function ReviewApp({
       }
       const action = shortcutAction(event, shortcuts);
       if (!action || (changes && action === 'comment')) return;
-      // Side by side with no change selected, a shortcut decides nothing.
-      if (nothingSelected.current && ["accept", "reject", "comment", "source"].includes(action)) return;
+      // Side by side with no change selected, or when cropping hides or the
+      // current stop is outside the scroll viewport, a shortcut decides nothing.
+      const currentEl =
+        current >= 0
+          ? paper.current?.querySelector<HTMLElement>(`[data-stop="${current}"]`) ?? null
+          : null;
+      const rootEl = paper.current;
+      const rootBox = rootEl?.getBoundingClientRect();
+      const currentBox = currentEl?.getBoundingClientRect();
+      const currentOffscreen = Boolean(
+        !compare &&
+          rootBox &&
+          (!currentEl ||
+            !currentBox ||
+            !isCardReadable(currentEl, rootBox, true)),
+      );
+      const currentHidden =
+        current < 0 ||
+        hiddenStopSet.has(current) ||
+        Boolean(currentEl?.closest("[hidden]")) ||
+        currentOffscreen;
+      if ((nothingSelected.current || currentHidden) && ["accept", "reject", "comment", "source"].includes(action)) return;
+      if (action === "source" && (!hostSourceAvailable || !sourceUnitsAt(current).length)) return;
       event.preventDefault();
       const activeUnitGroup = focusedUnit
         ? unitGroup(current, focusedUnit)
@@ -1585,29 +1986,40 @@ export function ReviewApp({
           void decideUnit("reject", current, focusedUnit, currentMeta.subUnits);
         else void decide("reject");
       } else if (action === 'comment') beginComposer(activeUnitGroup ? targets(activeUnitGroup, "comment") : undefined);
-      else if (action === 'next')
+      else if (action === 'next') {
+        window.dispatchEvent(new CustomEvent<ReviewAction>(REVIEW_ACTION_EVENT, { detail: { kind: "next" } }));
         select(adjacent(current, 1));
-      else if (action === 'previous')
+      } else if (action === 'previous') {
+        window.dispatchEvent(new CustomEvent<ReviewAction>(REVIEW_ACTION_EVENT, { detail: { kind: "previous" } }));
         select(adjacent(current, -1));
-      else if (action === 'pending') select(nextPending(stops, decisions, current, focused));
-      else if (action === 'source') toggleSource(current);
+      } else if (action === 'pending') {
+        window.dispatchEvent(new CustomEvent<ReviewAction>(REVIEW_ACTION_EVENT, { detail: { kind: "pending" } }));
+        select(nextPending(stops, decisions, current, focused, hiddenStopSet));
+      } else if (action === 'source') openSource(current);
       else if (action === 'undo') void undo();
       else if (action === 'help') showHelp();
     };
     window.addEventListener("keydown", listener);
     return () => window.removeEventListener("keydown", listener);
-  }, [state, queued, detail, current, busy, composer, draft, help, confirm, history, shortcuts, noteFocus, noteGroups, selectedUnit, optionPreview]);
+  }, [state, queued, detail, current, busy, composer, draft, help, confirm, history, shortcuts, noteFocus, noteGroups, selectedUnit, optionPreview, compare, hostSource, onOpenSource, latest, hiddenStopSet]);
   function onScroll() {
-    if (
-      !paper.current ||
-      composer ||
-      Date.now() < scrollUntil.current ||
-      window.getSelection()?.toString()
-    )
-      return;
+    if (!paper.current || composer || window.getSelection()?.toString()) return;
+    if (Date.now() < scrollUntil.current) {
+      const targetX = scrollTargetX.current;
+      if (
+        targetX &&
+        (paper.current.scrollLeft < targetX.min - 2 ||
+          paper.current.scrollLeft > targetX.max + 2)
+      ) {
+        scrollUntil.current = 0;
+        scrollTargetX.current = null;
+      } else {
+        return;
+      }
+    }
     const box = paper.current.getBoundingClientRect(),
       regions = [...paper.current.querySelectorAll<HTMLElement>("[data-stop]")]
-        .filter((article) => navigation.includes(Number(article.dataset.stop)))
+        .filter((article) => !article.closest("[hidden]") && navigation.includes(Number(article.dataset.stop)) && isCardReadable(article, box, true))
         .map((article) => {
           const b = article.getBoundingClientRect();
           return {
@@ -1635,18 +2047,26 @@ export function ReviewApp({
         ? unitGroup(index, focusedUnit)
         : blockUnits,
       available = kinds(units),
-      remaining = nextPending(stops, decisions, current, focused),
+      remaining = nextPending(stops, decisions, current, focused, hiddenStopSet),
       waits = !changes && units.some((id) => waiting.has(id) && decisions[id] === "pending"),
+      showHeaderWaiting = waits && (phoneDock || !stops[index]?.waiting),
       unitStatus = focusedUnit ? stopState(units, decisions) : "pending",
       optionActive = Boolean(
         previewing &&
           optionPreview?.key &&
           units.some((id) => !optionPreview.units?.length || optionPreview.units.includes(id)),
-      );
+      ),
+      optionUnits =
+        optionActive && optionPreview?.units?.length
+          ? [...new Set(optionPreview.units)]
+          : units;
     const renderDecisionButtons = (list: Kind[]) =>
       list.map((kind) => {
         const keys = shortcuts[kind === "unstage" ? "accept" : kind],
-          count = targets(units, kind).length,
+          count =
+            optionActive && optionPreview?.units?.length
+              ? optionUnits.length
+              : targets(units, kind).length,
           rawHostLock = lockOf(state, kind),
           lock = optionActive ? (rawHostLock ? t(rawHostLock) : null) : actionLock(kind),
           optionDisabled = optionActive
@@ -1663,7 +2083,7 @@ export function ReviewApp({
             title={
               lock ||
               [
-                label(kind) + (!focusedUnit && count > 1 && kind !== "comment" ? ` (${count})` : ""),
+                label(kind) + ((!focusedUnit || optionActive) && count > 1 && kind !== "comment" ? ` (${count})` : ""),
                 keys.map(bindingLabel).join(" / "),
               ]
                 .filter(Boolean)
@@ -1689,7 +2109,7 @@ export function ReviewApp({
             }}
           >
             {label(kind)}
-            {!focusedUnit && count > 1 && kind !== "comment" ? ` (${count})` : ""}
+            {(!focusedUnit || optionActive) && count > 1 && kind !== "comment" ? ` (${count})` : ""}
           </button>
         );
       });
@@ -1707,22 +2127,19 @@ export function ReviewApp({
           >
             {t("Copy reference")}
           </button>
-          <button
-            className="source-toggle"
-            title={[t("Show LaTeX source"), shortcuts.source.map(bindingLabel).join(" / ")].filter(Boolean).join(" · ")}
-            aria-label={t("Show LaTeX source")}
-            aria-keyshortcuts={shortcuts.source.join(" ")}
-            onClick={() => {
-              // The workspace opens it in its editor; on its own, the review
-              // shows the source in the stacked view, at this change.
-              if (offerSource(detail?.units.filter((unit) => units.includes(unit.id)) ?? [])) return;
-              saveLayout("stacked");
-              setChosenLayout("stacked");
-              setOpenSource((previous) => new Set(previous).add(index));
-            }}
-          >
-            LaTeX
-          </button>
+          {hostSourceAvailable && sourceUnitsAt(index).length > 0 && (
+            <button
+              className="source-toggle"
+              title={[detail?.markdown ? t("Show Markdown source") : t("Show LaTeX source"), shortcuts.source.map(bindingLabel).join(" / ")].filter(Boolean).join(" · ")}
+              aria-label={detail?.markdown ? t("Show Markdown source") : t("Show LaTeX source")}
+              aria-keyshortcuts={shortcuts.source.join(" ")}
+              onClick={() => {
+                offerSource(sourceUnitsAt(index));
+              }}
+            >
+              {detail?.markdown ? "Markdown" : "LaTeX"}
+            </button>
+          )}
         </nav>
       );
     return (
@@ -1762,7 +2179,7 @@ export function ReviewApp({
                 )}
                 {renderDecisionButtons(available)}
               </div>
-              {waits && (
+              {showHeaderWaiting && (
                 <span className="comparison-pending" data-state={detail?.rendering ?? "pending"} role="status">
                   {waitingLabel()}
                 </span>
@@ -1771,7 +2188,7 @@ export function ReviewApp({
           ) : available.length ? (
             <>
               {renderDecisionButtons(available)}
-              {waits && (
+              {showHeaderWaiting && (
                 <span className="comparison-pending" data-state={detail?.rendering ?? "pending"} role="status">
                   {waitingLabel()}
                 </span>
@@ -1813,15 +2230,18 @@ export function ReviewApp({
     );
   };
   async function loadPlaces(id: string) {
-    const round = detail!.round,
+    const gen = optionGen.current,
+      round = detail!.round,
       key = `${round}:${id}`;
     setMore((m) => ({ ...m, [key]: "loading" }));
     try {
       const { places } = await api<{ places: PlaceView[] }>(
         `/rounds/${round}/effects/${encodeURIComponent(id)}`,
       );
+      if (optionGen.current !== gen) return;
       setMore((m) => ({ ...m, [key]: places }));
     } catch (error) {
+      if (optionGen.current !== gen) return;
       setMore((m) => ({ ...m, [key]: { error: (error as Error).message } }));
     }
   }
@@ -2014,12 +2434,19 @@ export function ReviewApp({
           : mixedPreview?.status === "ready" && mixedPreview.strips?.length
             ? "mixed"
             : resolvedSide(block.units, decisions) || (status === "commented" ? "after" : undefined),
-      source = openSource.has(index),
       hasStrips = block.before.length > 0 || block.after.length > 0,
       blockEffects = known.filter((u) => u.effects && firstStop.get(u.id) === index),
       hasEffects = blockEffects.length > 0,
       binaryOnly = known.length > 0 && known.every((u) => u.kind === "binary"),
-      hasSourceText = known.some((u) => u.kind !== "binary"),
+      canOpenSource = hostSourceAvailable && sourceUnitsAt(index).length > 0,
+      waitingState = block.waiting
+        ? detail?.rendering === "failed"
+          ? "failed"
+          : detail?.round !== state?.latest
+            ? "unavailable"
+            : detail?.rendering ?? "pending"
+        : undefined,
+      waitingPreview = waitingState === "pending" ? (waitingPreviews.get(index) ?? []) : [],
       // Changes to the Markdown document show rendered; edits to other files,
       // like a bibliography, show as source.
       markdown = detail?.markdown && known.some((u) => u.kind === "text" && u.file === detail.markdown!.file) ? detail.markdown : undefined,
@@ -2037,7 +2464,7 @@ export function ReviewApp({
         ? {
             reason: unavailableReason,
             message: unavailableComparisonMessage(unavailableReason),
-            sourceAction: hasSourceText,
+            sourceAction: canOpenSource,
           }
         : null,
       remarks = [
@@ -2059,6 +2486,7 @@ export function ReviewApp({
     const meta = blockUnitStatic.get(index),
       subUnits = meta?.subUnits ?? [],
       multiUnit = Boolean(meta && !block.waiting && !focused && !resolved && (!reviewed || expanded)),
+      showEditsMenu = known.length > 1 && (!multiUnit || subUnits.some((id) => (meta?.groupMembers.get(id)?.length ?? 1) > 1)),
       selectableSet = multiUnit ? meta!.selectableSet : undefined,
       activeUnit = multiUnit ? focusedUnitAt(index) : null,
       blockHoveredUnit = multiUnit && hoveredUnit?.stop === index ? hoveredUnit.unit : null,
@@ -2098,11 +2526,17 @@ export function ReviewApp({
         data-units={block.units.join(" ")}
         data-active-unit={activeUnit || undefined}
         data-option-preview={previewing ? "true" : undefined}
+        data-waiting={waitingState}
         data-state={status}
         data-resolved={resolved}
         tabIndex={-1}
-        onClick={() => {
+        onClick={(event) => {
           if (!block.units.some(inFocus) || composer || (!expanded && reviewed)) return;
+          if (window.getSelection()?.toString()) return;
+          const target = event.target instanceof Element ? event.target : null;
+          if (target?.closest('.review-note-layer, .review-note-tag, .review-region-capture, .review-point-capture, .review-select-menu, .review-comment')) return;
+          if (document.documentElement.dataset.reviewTool === "magic" && target?.closest(".pdf-strip")) return;
+          window.dispatchEvent(new CustomEvent<ReviewAction>(REVIEW_ACTION_EVENT, { detail: { kind: "pick" } }));
           reached.current = "pick";
           if (index !== current) select(index, false);
           else announce(index, defaultUnitAt(index));
@@ -2239,20 +2673,115 @@ export function ReviewApp({
           >
             {t("Copy reference")}
           </button>
-          <button
-            className={`link source-toggle ${source ? "active" : ""}`}
-            title={[detail?.markdown ? t('Show Markdown source') : t('Show LaTeX source'), shortcuts.source.map(bindingLabel).join(' / ')].filter(Boolean).join(' · ')}
-            aria-keyshortcuts={shortcuts.source.join(' ')}
-            aria-expanded={source}
-            onClick={(event) => { event.stopPropagation(); toggleSource(index); }}
-          >
-            {detail?.markdown
-              ? block.units.length > 1 ? t("{n} edits · Markdown", { n: block.units.length }) : "Markdown"
-              : block.units.length > 1
-                ? t("{n} edits · LaTeX", { n: block.units.length })
-                : "LaTeX"}
-          </button>
+          {showEditsMenu && (
+            <button
+              type="button"
+              className={`link edits-toggle${openEditsStop === index ? " active" : ""}`}
+              aria-expanded={openEditsStop === index}
+              aria-controls={`${editsIdPrefix}-${index}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                if (index !== current) {
+                  reached.current = "pick";
+                  select(index, false);
+                }
+                setOpenEditsStop((prev) => (prev === index ? null : index));
+              }}
+            >
+              {t("{n} edits", { n: known.length })}
+            </button>
+          )}
+          {canOpenSource && (
+            <button
+              className="link source-toggle"
+              title={[detail?.markdown ? t('Show Markdown source') : t('Show LaTeX source'), shortcuts.source.map(bindingLabel).join(' / ')].filter(Boolean).join(' · ')}
+              aria-keyshortcuts={shortcuts.source.join(' ')}
+              onClick={(event) => { event.stopPropagation(); openSource(index); }}
+            >
+              {detail?.markdown
+                ? block.units.length > 1 ? t("{n} edits · Markdown", { n: block.units.length }) : "Markdown"
+                : block.units.length > 1
+                  ? t("{n} edits · LaTeX", { n: block.units.length })
+                  : "LaTeX"}
+            </button>
+          )}
         </header>
+        {showEditsMenu && openEditsStop === index && (
+          <div
+            id={`${editsIdPrefix}-${index}`}
+            className="edits-panel"
+            role="region"
+            aria-label={t("{n} edits", { n: known.length })}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <ul className="edits-list">
+              {known.map((unit) => {
+                const unitDecision = decisions[unit.id] ?? "pending";
+                const unitEditable = hostSourceAvailable && hasCurrentText(unit);
+                const unitKinds = changes || unitDecision === "pending" ? kinds([unit.id]) : [];
+                const rowStart = unit.status === "deleted" ? unit.old_start : unit.new_start;
+                const rowEnd = unit.status === "deleted" ? unit.old_end : unit.new_end;
+                const rowLocation = `${unit.file.slice(unit.file.lastIndexOf("/") + 1)} · ${t("lines {start}–{end}", { start: rowStart, end: rowEnd })}`;
+                const snippet = unitSnippet(unit);
+                const rowLabel = snippet ? `${rowLocation} · ${snippet}` : rowLocation;
+                return (
+                  <li className="edits-row" key={unit.id} data-unit={unit.id} data-state={unitDecision}>
+                    <span className="edits-row-info">
+                      <span className="edits-row-location" title={unit.file}>
+                        {rowLocation}
+                      </span>
+                      {snippet && (
+                        <span className="edits-row-snippet" title={snippet}>
+                          {snippet}
+                        </span>
+                      )}
+                    </span>
+                    {unitDecision !== "pending" && (
+                      <span className="edits-row-state">{stateLabel(unitDecision)}</span>
+                    )}
+                    <span className="edits-row-actions">
+                      {unitKinds.map((kind) => (
+                        <button
+                          type="button"
+                          className={kind}
+                          key={kind}
+                          title={actionLock(kind) || `${label(kind)}: ${rowLabel}`}
+                          aria-label={`${label(kind)}: ${rowLabel}`}
+                          aria-describedby={actionLock(kind) ? "review-lock" : undefined}
+                          disabled={busy || !latest || Boolean(actionLock(kind))}
+                          onClick={(event) => {
+                            if (kind === "comment") {
+                              setOpenEditsStop(null);
+                              beginComposer([unit.id]);
+                            } else if (event.detail < 2) {
+                              void decide(kind, [unit.id]);
+                            }
+                          }}
+                        >
+                          {label(kind)}
+                        </button>
+                      ))}
+                      {unitEditable && (
+                        <button
+                          type="button"
+                          className="edits-row-source"
+                          title={`${detail?.markdown ? t("Show Markdown source") : t("Show LaTeX source")}: ${rowLabel}`}
+                          aria-label={`${detail?.markdown ? t("Show Markdown source") : t("Show LaTeX source")}: ${rowLabel}`}
+                          onClick={() => {
+                            setOpenEditsStop(null);
+                            offerSource([unit]);
+                          }}
+                        >
+                          {detail?.markdown ? "Markdown" : "LaTeX"}
+                        </button>
+                      )}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
         {known.some((u) => u.history?.length) && (
           <div className="histories">
             {known
@@ -2270,21 +2799,36 @@ export function ReviewApp({
         {block.waiting && (
           <div
             className="comparison-waiting"
-            data-state={
-              detail?.rendering === "failed"
-                ? "failed"
-                : detail?.round !== state?.latest
-                  ? "unavailable"
-                  : detail?.rendering ?? "pending"
-            }
+            data-state={waitingState}
           >
-            <span className="comparison-waiting-message">
-              {detail?.rendering !== "failed" && detail?.round === state?.latest && <span className="pulse" aria-hidden="true" />}
+            {waitingState === "pending" && waitingPreview.length > 0 && (
+              <span className="comparison-waiting-preview">
+                {waitingPreview.map((part, i) =>
+                  part.type === "del" ? (
+                    <del key={i} className="waiting-del">{part.text}</del>
+                  ) : part.type === "ins" ? (
+                    <ins key={i} className="waiting-ins">{part.text}</ins>
+                  ) : (
+                    <span key={i} className="waiting-equal">{part.text}</span>
+                  ),
+                )}
+              </span>
+            )}
+            <span
+              className={`comparison-waiting-message${
+                waitingState === "pending" && showWaitingBanner && waitingPreview.length > 0
+                  ? " comparison-waiting-sr"
+                  : ""
+              }`}
+            >
+              {waitingState === "pending" && !showWaitingBanner && (
+                <span className="pulse" aria-hidden="true" />
+              )}
               {waitingLabel()}
             </span>
-            {(detail?.rendering === "failed" || detail?.round !== state?.latest) && (
+            {(waitingState === "failed" || waitingState === "unavailable") && (
               <span className="comparison-notice-actions">
-                {detail?.rendering === "failed" && canRetryComparison && (
+                {waitingState === "failed" && canRetryComparison && (
                   <button
                     type="button"
                     className="comparison-action"
@@ -2295,13 +2839,13 @@ export function ReviewApp({
                     {t("Retry comparison")}
                   </button>
                 )}
-                {hasSourceText && (
+                {canOpenSource && (
                   <button
                     type="button"
                     className="comparison-action"
-                    onClick={(event) => { event.stopPropagation(); toggleSource(index); }}
+                    onClick={(event) => { event.stopPropagation(); openSource(index); }}
                   >
-                    {sourceActionLabel(source)}
+                    {sourceActionLabel()}
                   </button>
                 )}
               </span>
@@ -2335,9 +2879,9 @@ export function ReviewApp({
                 <button
                   type="button"
                   className="comparison-action"
-                  onClick={(event) => { event.stopPropagation(); toggleSource(index); }}
+                  onClick={(event) => { event.stopPropagation(); openSource(index); }}
                 >
-                  {sourceActionLabel(source)}
+                  {sourceActionLabel()}
                 </button>
               </span>
             )}
@@ -2377,87 +2921,6 @@ export function ReviewApp({
             }
           />
         )}
-        {source && (
-          <div className="source">
-            {known.map((unit) => (
-              <div
-                className="source-unit"
-                data-state={decisions[unit.id]}
-                key={unit.id}
-              >
-                <SourceEditor key={`${detail!.round}:${unit.id}`} task={task} round={detail!.round} change={unit.id} api={api}
-                  editable={Boolean(!previewing && state?.sourceEditing && !changes && !pinned && unit.kind !== "binary" && (!onOpenSource || hasCurrentText(unit)))}
-                  building={Boolean(state?.job && ["queued", "running"].includes(state.job.status))}
-                  locked={!latest ? t("A newer round is available. Reload the page.") : decisions[unit.id] === "rejected" ? t("This change was rejected. Undo that decision before editing it.") : actionLock("source") || (waiting.has(unit.id) && detail!.rendering !== "failed" ? t("PDF comparison in progress") : null)}
-                  onSaving={saving => { snapshot.current.busy = saving; setBusy(saving); }}
-                  onOpen={() => offerSource([unit])}
-                  onSaved={next => {
-                    const article = paper.current?.querySelector<HTMLElement>(`[data-stop="${index}"]`);
-                    editedPlace.current = { file: unit.file, line: unit.new_start, offset: article ? past(article) : 0, paper: paperView, inline: true };
-                    epoch.current++; setState(next);
-                  }}
-                  title={<span className="source-location" title={unit.file}>
-                    {unit.file.slice(unit.file.lastIndexOf("/") + 1)} ·{" "}
-                    {t("lines {start}–{end}", {
-                      start: unit.new_start,
-                      end: unit.new_end,
-                    })}
-                  </span>}
-                  actions={known.length > 1 && (
-                    <span className="unit-actions">
-                      <span className="unit-state">
-                        {decisions[unit.id] !== "pending"
-                          ? stateLabel(decisions[unit.id]).toLowerCase()
-                          : ""}
-                      </span>
-                      {(changes || decisions[unit.id] === "pending") &&
-                        kinds([unit.id]).map((kind) => (
-                          <button
-                            className={kind}
-                            key={kind}
-                            title={actionLock(kind) || label(kind)}
-                            aria-describedby={
-                              actionLock(kind) ? "review-lock" : undefined
-                            }
-                            disabled={
-                              busy || !latest || Boolean(actionLock(kind))
-                            }
-                            onClick={(event) =>
-                              kind === "comment"
-                                ? beginComposer([unit.id])
-                                : event.detail < 2 && void decide(kind, [unit.id])
-                            }
-                          >
-                            {label(kind)}
-                          </button>
-                        ))}
-                    </span>
-                  )}>
-                {unit.kind === "binary" ? (
-                  <p>{t("Binary file changed.")}</p>
-                ) : (
-                  <pre className="source-code">
-                    {wordDiff(unit.old_text, unit.new_text).map((part, i) =>
-                      part.type === "del" ? (
-                        <del key={i}>{part.text}</del>
-                      ) : part.type === "ins" ? (
-                        <ins key={i}>{part.text}</ins>
-                      ) : (
-                        <Fragment key={i}>{part.text}</Fragment>
-                      ),
-                    )}
-                  </pre>
-                )}
-                {unit.truncated && (
-                  <p className="muted">
-                    {t("Long change: the source is shortened.")}
-                  </p>
-                )}
-                </SourceEditor>
-              </div>
-            ))}
-          </div>
-        )}
         {blockEffects.map((u) => effects(u, Boolean(resolved)))}
       </article>
     );
@@ -2466,10 +2929,6 @@ export function ReviewApp({
   // not placed again on every render.
   const compareChanges = useMemo(() => placed.map(compareChange),
     [placed, previewing, optionPreview, optionBlocks, variants, decisions, mixedPreviews, changes, history, stops, detail]);
-  const fullPaper = Boolean(detail?.pdf) && !detail?.sourceOnly && !detail?.rendering && placeable(placed),
-    paperView = fullPaper && !paperUnavailable,
-    canCompare = paperView && Boolean(detail?.pdfBefore) && !compareUnavailable && !phoneDock && !narrow,
-    compare = canCompare && chosenLayout === "side-by-side";
   useEffect(() => { setCompareUnavailable(false); }, [detail?.round, detail?.pdfBefore]);
   // Switching layouts hands the workspace's page controls from one view's
   // reader to the other's without clearing them; a new round still clears
@@ -2487,33 +2946,6 @@ export function ReviewApp({
   }, [compare, detail?.round, paperView, compareUnavailable, chosenLayout]);
   const [compareOpened, setCompareOpened] = useState(false);
   useEffect(() => { if (compare) setCompareOpened(true); }, [compare]);
-  // The comparisons of the next few undecided changes are fetched and decoded
-  // ahead, so the next one is on screen the moment a decision moves on. A
-  // small window keeps a phone's memory free.
-  const preloaded = useRef(new Map<string, HTMLImageElement>());
-  useEffect(() => {
-    if (!detail || paperView) return;
-    const decided = withQueued(state?.decisions ?? {}, queued), wanted: string[] = [];
-    for (let step = 0, seen = 0; step < stops.length && seen < 4; step++) {
-      const index = ((current < 0 ? 0 : current) + step) % stops.length, block = placed[index]?.block;
-      if (!block || stops[index].waiting || !pendingUnits(stops[index], decided).length) continue;
-      seen++;
-      for (const image of [...(block.before ?? []), ...(block.after ?? [])]) wanted.push(detail.files + (focused ? image.clean : image.src));
-      // The strips on the page load now too, rather than when the scroll
-      // to them nears: the next change is complete the moment it is current.
-      paper.current?.querySelectorAll<HTMLImageElement>(`[data-stop="${index}"] .pdf-strip img`).forEach((img) => { img.loading = "eager"; });
-    }
-    const keep = new Set(wanted);
-    for (const url of [...preloaded.current.keys()]) if (!keep.has(url)) preloaded.current.delete(url);
-    for (const url of wanted) {
-      if (preloaded.current.has(url)) continue;
-      const image = new Image();
-      image.decoding = "async";
-      image.src = url;
-      void image.decode().catch(() => undefined);
-      preloaded.current.set(url, image);
-    }
-  }, [detail, stops, placed, current, queued, state?.decisions, focused, paperView]);
   // What the author reads now compiles first: the page says which view it
   // shows while it is on screen.
   useEffect(() => {
@@ -2843,7 +3275,7 @@ export function ReviewApp({
                 );
               } else {
                 setHistory(false);
-                setCurrent(nextPending(stops, decisions, -1, focused));
+                setCurrent(nextPending(stops, decisions, -1, focused, hiddenStopSet));
               }
             }}
           >
@@ -2955,7 +3387,7 @@ export function ReviewApp({
               )}
             </div>
           )}
-          {state?.state === "building" && detail && !state.decisionLock && (
+          {state?.state === "building" && detail && !state.decisionLock && (changes || !showWaitingBanner) && (
             <div className="banner">
               {changes
                 ? t(
@@ -3042,16 +3474,21 @@ export function ReviewApp({
                       restorePlace={linkedChange < 0}
                       before={detail.pdfBefore!}
                       after={detail.pdf!}
+                      beforeSvg={detail.pdfBeforeSvg}
+                      afterSvg={detail.pdfSvg}
                       resource={resource}
                       files=""
                       changes={compareChanges}
+                      pageColumns={detail.pageColumns}
                       current={current}
                       states={(at) => stopState(stops[at]?.units ?? [], decisions)}
                       controls={(at) => actionBar(at, true)}
-                      onSelect={(at) => { if (!composer && at !== current) { reached.current = "pick"; select(at, false); } }}
+                      onSelect={(at) => { if (!composer && at !== current) { window.dispatchEvent(new CustomEvent<ReviewAction>(REVIEW_ACTION_EVENT, { detail: { kind: "pick" } })); reached.current = "pick"; select(at, false); } }}
                       onDeselected={(value) => { nothingSelected.current = value; }}
                       scrollRoot={paper}
                       readingPlace={`${placeKey}:compare:${detail.round}`}
+                      crop={pdfCrop}
+                      onCrop={applyPdfCrop}
                       onReady={(restored) => {
                         if (restored) return;
                         const article = paper.current?.querySelector<HTMLElement>(`[data-stop="${snapshot.current.current}"]`);
@@ -3070,10 +3507,15 @@ export function ReviewApp({
                   passes={detail.passes}
                   errors={detail.revisedErrors}
                   changes={placed}
+                  pageColumns={detail.pageColumns}
                   render={(block, at) => change(block, at, true)}
                   scrollRoot={paper}
                   place={`${placeKey}:pdf:${detail.round}`}
                   restorePlace={linkedChange < 0}
+                  crop={pdfCrop}
+                  onCrop={applyPdfCrop}
+                  rejectedStops={rejectedStopSet}
+                  onHiddenStops={applyHiddenStops}
                   onReady={restored => {
                     if (restored) return;
                     const article = paper.current?.querySelector<HTMLElement>(
@@ -3090,6 +3532,23 @@ export function ReviewApp({
               </>
             ) : detail ? (
               <>
+                {showWaitingBanner && (
+                  <div className="comparison-progress-banner">
+                    <div className="comparison-progress-head">
+                      <span className="comparison-progress-title">
+                        <span className="pulse" aria-hidden="true" />
+                        {waitingLabel()}
+                      </span>
+                      {state?.state === "building" && state.job && (
+                        <span className="comparison-progress-phase">{jobText(state.job)}</span>
+                      )}
+                    </div>
+                    <progress
+                      className="comparison-progress-bar"
+                      aria-label={waitingLabel()}
+                    />
+                  </div>
+                )}
                 {detail.sections.map((section) => (
                   <section className="part" key={section.node}>
                     <h2 className="part-title">
@@ -3160,7 +3619,10 @@ export function ReviewApp({
           decisions={decisions}
           current={current}
           disabled={Boolean(composer)}
-          onSelect={select}
+          onSelect={(index) => {
+            window.dispatchEvent(new CustomEvent<ReviewAction>(REVIEW_ACTION_EVENT, { detail: { kind: "pick" } }));
+            select(index);
+          }}
         />
       </div>
       {composer && (
@@ -3256,7 +3718,7 @@ export function ReviewApp({
                     [shortcuts.next.map(bindingLabel).join(' / '), "Next change"],
                     [shortcuts.previous.map(bindingLabel).join(' / '), "Previous change"],
                     [shortcuts.pending.map(bindingLabel).join(' / '), "Next unstaged"],
-                    [shortcuts.source.map(bindingLabel).join(' / '), "Show LaTeX source"],
+                    ...(hostSourceAvailable ? [[shortcuts.source.map(bindingLabel).join(' / '), "Show LaTeX source"]] : []),
                     [["⌘Z / Ctrl+Z", ...shortcuts.undo.map(bindingLabel)].join(' / '), "Undo revert"],
                     ["⌘C / Ctrl+C", "Copy selected PDF text"],
                   ]
@@ -3267,7 +3729,7 @@ export function ReviewApp({
                     [shortcuts.next.map(bindingLabel).join(' / '), "Next change"],
                     [shortcuts.previous.map(bindingLabel).join(' / '), "Previous change"],
                     [shortcuts.pending.map(bindingLabel).join(' / '), "Next undecided"],
-                    [shortcuts.source.map(bindingLabel).join(' / '), "Show LaTeX source"],
+                    ...(hostSourceAvailable ? [[shortcuts.source.map(bindingLabel).join(' / '), "Show LaTeX source"]] : []),
                     [["⌘Z / Ctrl+Z", ...shortcuts.undo.map(bindingLabel)].join(' / '), "Undo"],
                     ["⌘C / Ctrl+C", "Copy selected PDF text"],
                   ]

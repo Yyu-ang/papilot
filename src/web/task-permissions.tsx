@@ -1,14 +1,16 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { defaultTaskPermissions, type RuntimeStatus, type Task, type TaskPermissions } from '../shared.ts';
 import { Icon } from './icons.tsx';
-import { t } from './i18n.ts';
+import { errorText, t } from './i18n.ts';
 import { savePermissionPreference } from './agent-preferences.ts';
+import { viewOf } from './owner-window.ts';
 
 // Keep runtime-provided text discoverable by the locale catalog extractor.
 export function permissionText(text: string) {
   const messages: Record<string, string> = {
     "Workspace access": t("Workspace access"),
     "Full access": t("Full access"),
+    "Supervised": t("Supervised"),
     "Sandboxed edits": t("Sandboxed edits"),
     "Bypass permissions": t("Bypass permissions"),
     "Default": t("Default"),
@@ -27,9 +29,10 @@ export function permissionText(text: string) {
 }
 
 // Keep the provider's approval behavior explicit without displaying long tool descriptions.
-function permissionDetail(detail: string) {
+export function permissionDetail(detail: string) {
   const messages: Record<string, string> = {
     "Ask before tools": t("Ask before tools"),
+    "Ask before commands and file changes.": t("Ask before commands and file changes."),
     "Approve edits": t("Approve edits"),
     "Read-only planning": t("Read-only planning"),
     "Approve safe operations": t("Approve safe operations"),
@@ -62,20 +65,224 @@ function permissionDetail(detail: string) {
   return messages[detail] || '';
 }
 
+function isUnrestrictedPermission(value: TaskPermissions) {
+  return ['full', 'bypass', 'yolo', 'unrestricted', 'allow_all', 'allow-all', 'always_proceed', 'bypassPermissions'].includes(value);
+}
+
+/** Semantic icon per permission mode, matching T3 Code's runtimeModeConfig
+ *  (lock -> supervised/default, penLine -> auto-edit/workspace, list -> plan,
+ *  shield -> auto/sandbox, shieldOff -> full access / bypass). */
+export function permissionIconName(value: TaskPermissions): string {
+  if (isUnrestrictedPermission(value)) return 'shieldOff';
+  if (value === 'plan' || value === 'readonly' || value === 'read-only') return 'list';
+  if (['workspace', 'paper', 'auto_edit', 'auto-edit', 'acceptEdits', 'accept_edits', 'edits'].includes(value)) return 'penLine';
+  if (['auto', 'auto_approve', 'sandbox', 'sandboxed'].includes(value)) return 'shield';
+  return 'lock';
+}
+
+function fallbackPermissionLabel(value: TaskPermissions): string {
+  const labels: Record<string, string> = {
+    supervised: 'Supervised',
+    workspace: 'Workspace access',
+    paper: 'Paper access',
+    auto: 'Auto',
+    full: 'Full access',
+    plan: 'Plan',
+  };
+  return permissionText(labels[value] || value);
+}
+
 export function PermissionOptions({ runtime, value, disabled, hint, onChange }: { runtime?: RuntimeStatus; value: TaskPermissions; disabled?: boolean; hint?: string; onChange: (value: TaskPermissions) => void }) {
   const id = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [previewMode, setPreviewMode] = useState<TaskPermissions | null>(null);
   const options = runtime?.permissionOptions || [];
+  const matched = options.find(option => option.value === value);
+  const unavailable = Boolean(value && !matched);
+  const selected = matched || (!value ? options[0] : undefined);
+
+  function positionMenu() {
+    const trigger = triggerRef.current, menu = menuRef.current;
+    if (!trigger || !menu) return;
+    const view = viewOf(menu);
+    const rect = trigger.getBoundingClientRect();
+    const width = menu.offsetWidth || 288;
+    const height = menu.offsetHeight || 132;
+    const left = Math.max(8, Math.min(rect.right - width, view.innerWidth - width - 8));
+    const above = rect.top - height - 6;
+    const below = rect.bottom + 6;
+    const top = above >= 8 ? above : Math.max(8, Math.min(below, view.innerHeight - height - 8));
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+  }
+
+  useLayoutEffect(() => {
+    if (open) positionMenu();
+  }, [open, options.length, value]);
+
+  useEffect(() => {
+    if (disabled && open) menuRef.current?.hidePopover();
+  }, [disabled, open]);
+
   if (!options.length) return null;
-  const selected = options.find(option => option.value === value);
-  return <div className="task-permissions"><fieldset disabled={disabled} aria-describedby={`${id}-detail${hint ? ` ${id}-hint` : ''}`}>
-    <legend>{t('Permissions')}</legend>
-    <div className="task-permission-choices">{options.map(option => <label key={option.value} className="task-permission-option" title={permissionDetail(option.detail)}>
-      <input type="radio" name={id} value={option.value} checked={value === option.value} aria-labelledby={`${id}-${option.value}-label`} aria-description={permissionDetail(option.detail)} onChange={() => onChange(option.value)}/>
-      <Icon name="check" size={13}/><span id={`${id}-${option.value}-label`}>{permissionText(option.label)}</span>
-    </label>)}</div>
-    <p id={`${id}-detail`} className="task-permission-detail">{selected && permissionDetail(selected.detail)}</p>
-    {hint && <p id={`${id}-hint`} className="task-permissions-hint">{hint}</p>}
-  </fieldset></div>;
+
+  const unavailableMessage = errorText('This agent does not support the selected permissions.');
+  const activeValue = selected?.value || value;
+  const selectedLabel = selected ? permissionText(selected.label) : fallbackPermissionLabel(value);
+  const selectedDetail = selected ? permissionDetail(selected.detail) : unavailableMessage;
+  const shown = previewMode ? options.find(option => option.value === previewMode) : selected;
+  const shownLabel = shown ? permissionText(shown.label) : selectedLabel;
+  const shownDetail = shown ? permissionDetail(shown.detail) : unavailableMessage;
+
+  function openMenu() {
+    if (disabled) return;
+    setPreviewMode(null);
+    menuRef.current?.showPopover();
+    positionMenu();
+  }
+
+  function closeMenu(restoreFocus = true) {
+    setPreviewMode(null);
+    menuRef.current?.hidePopover();
+    if (restoreFocus) triggerRef.current?.focus();
+  }
+
+  function focusItem(step: number | 'first' | 'last') {
+    const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]:not(:disabled)') || [])];
+    if (!items.length) return;
+    if (step === 'first') { items[0].focus(); return; }
+    if (step === 'last') { items[items.length - 1].focus(); return; }
+    const active = menuRef.current?.ownerDocument.activeElement as HTMLButtonElement | null;
+    const index = items.indexOf(active!);
+    const next = index < 0 ? 0 : (index + step + items.length) % items.length;
+    items[next].focus();
+  }
+
+  return <div className="task-permissions-bar">
+    {hint && <span id={`${id}-hint`} className="task-permissions-hint">{hint}</span>}
+    <button
+      ref={triggerRef}
+      type="button"
+      className="task-permissions-trigger"
+      data-composer-permissions-trigger=""
+      data-mode={activeValue}
+      data-unavailable={unavailable ? 'true' : undefined}
+      disabled={disabled}
+      aria-haspopup="menu"
+      aria-expanded={open}
+      aria-controls={`${id}-menu`}
+      aria-describedby={hint ? `${id}-hint` : undefined}
+      title={selectedDetail ? `${t('Permissions')}: ${selectedLabel} — ${selectedDetail}` : `${t('Permissions')}: ${selectedLabel}`}
+      onClick={() => {
+        if (menuRef.current?.matches(':popover-open')) menuRef.current.hidePopover();
+        else openMenu();
+      }}
+      onKeyDown={event => {
+        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+          event.preventDefault();
+          openMenu();
+        }
+      }}
+    >
+      <Icon name={permissionIconName(activeValue)} size={14}/>
+      <span className="sr-only">{t('Permissions')}: </span>
+      <span className="task-permissions-label">{selectedLabel}</span>
+      <Icon name={open ? 'chevronDown' : 'chevronUp'} size={12}/>
+    </button>
+    <div
+      ref={menuRef}
+      id={`${id}-menu`}
+      popover="auto"
+      className="task-permissions-menu"
+      onToggle={event => {
+        const shownNow = (event.nativeEvent as ToggleEvent).newState === 'open';
+        setOpen(shownNow);
+        if (!shownNow) {
+          setPreviewMode(null);
+          return;
+        }
+        positionMenu();
+        const checked = menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitemradio"][aria-checked="true"]');
+        (checked || menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitemradio"]'))?.focus({ preventScroll: true });
+      }}
+      onBlur={event => {
+        const next = event.relatedTarget;
+        if (next instanceof Node && !event.currentTarget.contains(next) && !triggerRef.current?.contains(next)) {
+          menuRef.current?.hidePopover();
+        }
+      }}
+      onKeyDown={event => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          closeMenu(true);
+        } else if (event.key === 'Tab' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+          event.preventDefault();
+          closeMenu(true);
+        } else if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+          event.preventDefault();
+          event.stopPropagation();
+          focusItem(1);
+        } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          event.stopPropagation();
+          focusItem(-1);
+        } else if (event.key === 'Home') {
+          event.preventDefault();
+          event.stopPropagation();
+          focusItem('first');
+        } else if (event.key === 'End') {
+          event.preventDefault();
+          event.stopPropagation();
+          focusItem('last');
+        }
+      }}
+    >
+      <div className="task-permissions-section" data-composer-permissions="">
+        <div className="task-permissions-heading">{t('Permissions')}</div>
+        <div role="menu" aria-label={t('Permissions')} aria-orientation="horizontal" className="task-permissions-segmented">
+          {options.map(option => {
+            const checked = Boolean(selected && selected.value === option.value);
+            const optionLabel = permissionText(option.label);
+            const detail = permissionDetail(option.detail);
+            return <button
+              key={option.value}
+              type="button"
+              role="menuitemradio"
+              aria-checked={checked}
+              aria-label={optionLabel}
+              aria-describedby={detail ? `${id}-desc-${option.value}` : undefined}
+              aria-description={detail || undefined}
+              title={detail || undefined}
+              className="task-permission-segment"
+              data-mode={option.value}
+              onPointerEnter={() => setPreviewMode(option.value)}
+              onPointerLeave={() => setPreviewMode(null)}
+              onFocus={() => setPreviewMode(option.value)}
+              onBlur={() => setPreviewMode(null)}
+              onClick={() => {
+                onChange(option.value);
+                closeMenu(true);
+              }}
+            >
+              <Icon name={permissionIconName(option.value)} size={14}/>
+            </button>;
+          })}
+        </div>
+        {/* Static per-mode descriptions for screen readers; the preview below updates on hover/focus. */}
+        {options.map(option => {
+          const detail = permissionDetail(option.detail);
+          return detail ? <span key={option.value} id={`${id}-desc-${option.value}`} className="sr-only">{detail}</span> : null;
+        })}
+        <div className="task-permissions-preview" aria-hidden="true">
+          <span className={'task-permission-preview-title' + (shown && selected && shown.value === selected.value ? ' is-current' : '')}>{shownLabel}</span>
+          <span className="task-permission-preview-detail">{shownDetail || '\u00A0'}</span>
+        </div>
+      </div>
+    </div>
+  </div>;
 }
 
 export function TaskPermissionOptions({ task, runtime, disabled, save, onSaved, onSaving, refresh, reportError }: {

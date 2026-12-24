@@ -1,10 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
-import { Builder, BuildError, auxiliaryBuildError, auxiliaryDiagnostics, freezeBuildInputs } from "./build.ts";
+import { Builder, BuildError, auxiliaryBuildError, auxiliaryDiagnostics } from "./build.ts";
 import { cleanPath, within } from "./git.ts";
 import { SynctexIndex } from "../render/synctex.ts";
-import { mupdf } from "../render/pdf.ts";
+import { PdfDocument } from "../render/pdf.ts";
 import type { App } from "../server.ts";
 import type { Project } from "./config.ts";
 import type { BuildInfo } from "../types.ts";
@@ -116,7 +116,7 @@ export async function view(
     throw new Error("Ask for at least one source location or page number.");
   const after = await app.tasks.snapshotAsync(task),
     before = task.accepted,
-    builder = new Builder(project, app.repo, await freezeBuildInputs(project, app.repo, [task.base, before, after]));
+    builder = new Builder(project, app.repo);
   let targets = request.full ? ["full"] : await builder.planAsync(before, after, [
       ...new Set([
         ...(await app.repo.changedFilesAsync(before, after)),
@@ -153,20 +153,14 @@ export async function view(
     };
   }
   const pdf = build.pdf,
-    document = mupdf.Document.openDocument(fs.readFileSync(pdf), "application/pdf");
-  if (request.check) {
-    const pageCount = document.countPages();
-    document.destroy();
-    return { pages: [], missing: [], targets, pageCount, seconds: build.seconds, errors: build.errors ?? [], warnings: build.warnings, compiled: { pdf, root: build.root, cwd: build.cwd, sourceDir: project.source_dir || "" } };
-  }
+    document = new PdfDocument(pdf);
   try {
-    // MuPDF synthesizes 1, 2, ... when /PageLabels is absent. Those are
-    // physical positions, not the printed numbers (front matter may be i, ii).
-    const trailer = document.asPDF()?.getTrailer(),
-      pageLabels = trailer?.get("Root", "PageLabels"),
-      hasLabels = pageLabels?.isDictionary() ?? false;
-    pageLabels?.destroy();
-    trailer?.destroy();
+    if (request.check) {
+      const pageCount = document.length;
+      return { pages: [], missing: [], targets, pageCount, seconds: build.seconds, errors: build.errors ?? [], warnings: build.warnings, compiled: { pdf, root: build.root, cwd: build.cwd, sourceDir: project.source_dir || "" } };
+    }
+    const printed = Array.from({ length: document.length }, (_, i) => document.pageLabel(i)),
+      hasLabels = printed.some(Boolean);
     const wanted = new Map<number, string[]>(),
       missing: string[] = [],
       ask = (index: number, asked: string) =>
@@ -191,12 +185,6 @@ export async function view(
     if (labels.length && !hasLabels) {
       missing.push("This PDF has no page-label metadata, so printed page numbers cannot be located reliably. Ask for source locations (file:line) instead.");
     } else if (labels.length) {
-      const printed = Array.from({ length: document.countPages() }, (_, i) => {
-        const page = document.loadPage(i),
-          label = page.getLabel();
-        page.destroy();
-        return label;
-      });
       for (const label of labels) {
         const index = printed.findIndex(
           (p) => p.toLowerCase() === label.toLowerCase(),
@@ -213,22 +201,14 @@ export async function view(
     const indices = [...wanted.keys()].sort((a, b) => a - b);
     const out = indices.length ? folder(app, name) : "";
     const pages = indices.map((index) => {
-      const page = document.loadPage(index - 1),
-        pixmap = page.toPixmap(
-          [SCALE, 0, 0, SCALE, 0, 0],
-          mupdf.ColorSpace.DeviceRGB,
-          false,
-          true,
-        ),
-        label = hasLabels ? page.getLabel() || null : null,
+      const page = document.page(index - 1),
+        label = document.pageLabel(index - 1) || null,
         file = path.join(out, `page-${label && /^[\w-]{1,16}$/u.test(label) ? label : index}-${index}.png`);
-      fs.writeFileSync(file, pixmap.asPNG());
-      pixmap.destroy();
-      page.destroy();
+      fs.writeFileSync(file, page.png(page.bounds, SCALE));
       return { index, label, shows: wanted.get(index)!, file };
     });
     return { pages, missing, targets, ...(build.errors?.length ? { errors: build.errors } : {}) };
   } finally {
-    document.destroy();
+    document.close();
   }
 }

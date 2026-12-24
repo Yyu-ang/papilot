@@ -83,15 +83,18 @@ try {
   const search = menu.getByRole('combobox', { name: 'Search models', exact: true });
   await opener.click();
   await expect(search).toBeFocused();
-  await expect(menu.getByRole('option', { name: 'Opus · Claude', exact: true }).last()).toBeVisible();
   await expect(menu.getByRole('option', { name: 'Deep model · Codex', exact: true }).last()).toBeVisible();
-  await expect(menu.getByRole('option', { name: 'Default model · ZCode', exact: true })).toBeVisible();
+  await menu.getByRole('tab', { name: 'Claude', exact: true }).click();
+  await expect(menu.getByRole('option', { name: 'Opus · Claude', exact: true }).last()).toBeVisible();
   // Another agent's model continues this task, so it is not marked as starting over.
   for (const option of await menu.getByRole('option', { name: 'Opus · Claude', exact: true }).all()) {
     await expect(option).not.toHaveAttribute('aria-description');
     await expect(option).not.toHaveAttribute('title');
-    await expect(option.locator('svg')).toHaveCount(0);
+    await expect(option.locator('.model-option-main svg')).toHaveCount(0);
   }
+  await menu.getByRole('tab', { name: 'ZCode', exact: true }).click();
+  await expect(menu.getByRole('option', { name: 'Default model · ZCode', exact: true })).toBeVisible();
+  await menu.getByRole('tab', { name: 'Codex', exact: true }).click();
   await page.screenshot({ path: 'test-results/task-agent-switch-desktop.png', animations: 'disabled' });
 
   // Same-agent changes save for the next turn. A cross-agent choice waits for them.
@@ -104,7 +107,7 @@ try {
   await expect(opener).toBeDisabled();
   await expect(menu).not.toBeVisible();
   await expect(activity.locator('.composer-options').getByRole('status', { name: 'Saving…', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Send instructions', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Queue message', exact: true })).toBeDisabled();
   assert.equal(switches.length, 0, 'The switch waits for the pending model save');
   releaseModel(); holdModel = null;
   await expect.poll(() => switches.length).toBe(1);
@@ -123,6 +126,7 @@ try {
   await page.getByRole('button', { name: 'Dismiss error', exact: true }).click();
   failSwitch = false;
   await opener.click();
+  await menu.getByRole('tab', { name: 'Claude', exact: true }).click();
   await menu.getByRole('option', { name: 'Opus · Claude', exact: true }).last().click();
   const claudeDraft = page.getByRole('textbox', { name: 'Instructions for Claude' });
   await expect(claudeDraft).toHaveValue('My updated unsent instructions.');
@@ -163,6 +167,7 @@ try {
     await expect(picker).toBeVisible();
     if (mobile) await expect(selector).not.toBeFocused();
     await expect(selector).toBeInViewport();
+    await picker.getByRole('tab', { name: 'Codex', exact: true }).click();
     await expect(picker.getByRole('option', { name: 'Fast model · Codex', exact: true }).last()).toBeInViewport();
     const box = await picker.boundingBox();
     assert.ok(box.x >= 0 && box.x + box.width <= width, `${language} picker overflows at ${width}px`);
@@ -180,6 +185,7 @@ try {
   snapshot.runtimes.codex.models[0].isDefault = false;
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await opener.click();
+  await menu.getByRole('tab', { name: 'Codex', exact: true }).click();
   await expect(menu.getByRole('option', { name: 'Fast model · Codex', exact: true }).last()).toBeVisible();
   await expect(menu.getByRole('option', { name: 'Default model · Codex', exact: true })).toHaveCount(0);
   await search.press('Escape');
@@ -188,6 +194,7 @@ try {
   snapshot.runtimes.codex.error = 'Connection refused';
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await opener.click();
+  await menu.getByRole('tab', { name: /^Codex/ }).click();
   await expect(menu.getByRole('group', { name: 'Codex', exact: true })).toContainText('Unavailable');
   await menu.getByRole('option', { name: 'Fast model · Codex', exact: true }).last().click();
   await page.getByText('Connect and sign in to the destination agent before switching.', { exact: true }).waitFor();
@@ -205,6 +212,7 @@ try {
   snapshot.runtimes.zcode = zcode;
   await page.reload();
   await opener.click();
+  await menu.getByRole('tab', { name: 'ZCode', exact: true }).click();
   await menu.getByRole('option', { name: 'Default model · ZCode', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Instructions for ZCode' })).toHaveValue('My updated unsent instructions.');
   await expect(opener).toBeEnabled();

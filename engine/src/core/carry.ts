@@ -8,6 +8,7 @@ import { atomicWriteAsync, readJson } from "./files.ts";
 import { bodyFiles, IMPORT_COMMAND, readingOrder, structuralSource, type ReadingOrder } from "./tex-source.ts";
 import { revisionReaderAsync } from "./tasks.ts";
 import type { App } from "../server.ts";
+import { decodeLineChars } from "../text-lines.ts";
 import type { ChangeBlock, PlaceView, RenderedRound, Round, Strip, Unit } from "../types.ts";
 
 // A round is inserted before its PDF comparison is rendered. Until it is,
@@ -32,23 +33,49 @@ const empty = (): RenderedRound => ({ units: {}, sections: [], loose: [] });
 const list = (value: Strip[] | Strip | undefined | null): Strip[] =>
   Array.isArray(value) ? value : value ? [value] : [];
 
-// Page polls read a rendering round's comparisons every few seconds: keep
-// each parsed round.json until the file is replaced. Callers must not modify it.
-const cache = new Map<string, { stamp: string; value: RenderedRound }>();
+// Page polls read each open task's active round every few seconds: keep at most
+// one parsed round.json per task directory so newer rounds automatically replace
+// older ones, and evict the entry when the task closes. Historical reads for
+// earlier rounds do not displace the task's active round.
+// Callers must not modify the returned object.
+const cache = new Map<string, { number: number; file: string; stamp: string; value: RenderedRound }>();
+
+function taskKey(app: App, name: string) {
+  return path.join(app.state, "rounds", name);
+}
+
+/** Drop cached round.json entries whose path matches `prefix` (e.g. a finished task). */
+export function evictRenderedCache(prefix: string) {
+  const normalized = prefix.endsWith(path.sep) ? prefix : prefix + path.sep;
+  for (const [key, entry] of [...cache.entries()]) {
+    if (
+      key === prefix ||
+      key.startsWith(normalized) ||
+      entry.file === prefix ||
+      entry.file.startsWith(normalized)
+    ) {
+      cache.delete(key);
+    }
+  }
+}
+
 export function rendered(app: App, name: string, number: number): RenderedRound {
+  const scope = taskKey(app, name);
   const file = path.join(roundFolder(app, name, number), "round.json");
   let stamp: string;
   try {
     const stat = fs.statSync(file);
     stamp = `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
   } catch {
+    if (cache.get(scope)?.file === file) cache.delete(scope);
     return empty();
   }
-  const hit = cache.get(file);
-  if (hit?.stamp === stamp) return hit.value;
+  const hit = cache.get(scope);
+  if (hit && hit.file === file && hit.stamp === stamp) return hit.value;
   const value = readJson<RenderedRound>(file, empty());
-  cache.set(file, { stamp, value });
-  if (cache.size > 64) cache.delete(cache.keys().next().value!);
+  if (!hit || number >= hit.number) {
+    cache.set(scope, { number, file, stamp, value });
+  }
   return value;
 }
 
@@ -100,7 +127,7 @@ const half = (value: number) => Math.round(value * 2) / 2;
 // Rendering the same region twice can number glyphs differently in the image,
 // so the image itself counts only for strips without text, such as figures.
 function stripPrint(strip: Strip) {
-  const text = (strip.text ?? []).map((line) => line.chars.map((char) => [char.text, ...char.rect.map(half)]));
+  const text = (strip.text ?? []).map((line) => decodeLineChars(line).map((char) => [char.text, ...char.rect.map(half)]));
   return [
     half(strip.width),
     half(strip.height),
@@ -260,6 +287,7 @@ export async function provisional(
   loose.sort((a, b) => first(a) - first(b));
   result.sections = sections.filter((section) => section.blocks.length);
   result.loose = loose;
+  if (prior?.pageColumns) result.pageColumns = prior.pageColumns;
   if (prior?.references) {
     const entries = prior.references.entries
         .filter((entry) => (entry.units ?? [entry.unit]).every((id) => back.has(id)))
@@ -345,7 +373,8 @@ async function changedPassages(
       const a = old[file] ? textOf(old[file]) : "",
         b = textOf(fresh[file]);
       if (a === null || b === null) return null;
-      if (file === project.main && preamble(a) !== preamble(b)) return null;
+      const hasOpening = (text: string) => /\\begin\s*\{document\}/.test(structuralSource(text));
+      if ((file === project.main || hasOpening(a) || hasOpening(b)) && preamble(a) !== preamble(b)) return null;
       // An import's directory or file may change on a line below its command.
       if ((a.includes("\\import") || b.includes("\\import")) && imports(a) !== imports(b)) return null;
       const before = splitLines(a),

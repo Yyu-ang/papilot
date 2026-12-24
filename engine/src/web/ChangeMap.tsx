@@ -32,6 +32,7 @@ export function ChangeMap({
     .map((stop, index) => ({ stop, index }))
     .filter(({ stop }) => showReviewed || pendingUnits(stop, decisions).length)
     .map(({ index }) => index);
+  const rendered = visible.filter((index) => Boolean(regions[index]));
 
   useEffect(() => {
     const root = scrollRoot.current,
@@ -60,10 +61,12 @@ export function ChangeMap({
       const origin = root.getBoundingClientRect().top + root.clientTop,
         next: (Region | undefined)[] = new Array(stops.length);
       for (const article of root.querySelectorAll<HTMLElement>("[data-stop]")) {
+        if (article.closest("[hidden]")) continue;
         const stopIndex = Number(article.dataset.stop);
         if (!Number.isFinite(stopIndex) || stopIndex < 0 || stopIndex >= stops.length) continue;
-        const box = article.getBoundingClientRect(),
-          top = Math.max(
+        const box = article.getBoundingClientRect();
+        if (box.width === 0 && box.height === 0) continue;
+        const top = Math.max(
             0,
             ((box.top - origin + root.scrollTop) / extent) * trackHeight,
           );
@@ -106,6 +109,10 @@ export function ChangeMap({
       let relevant = false;
       for (const record of records) {
         if ((record.target as Element).closest?.(".pdf-text,.paper-slice,.paper-find-marks,.latex-highlight")) continue;
+        if (record.type === "attributes") {
+          relevant = true;
+          continue;
+        }
         for (const child of record.removedNodes) {
           if (!(child instanceof Element)) continue;
           unwatch(child);
@@ -123,7 +130,7 @@ export function ChangeMap({
       needsMeasure = true;
       schedule();
     });
-    mutations.observe(root, { childList: true, subtree: true });
+    mutations.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
     root.addEventListener("scroll", schedule, { passive: true });
     schedule();
     return () => {
@@ -192,7 +199,7 @@ export function ChangeMap({
         aria-hidden="true"
       />
       {stops.map((stop, index) => {
-        if (!visible.includes(index)) return null;
+        if (!rendered.includes(index)) return null;
         const region = regions[index];
         if (!region) return null;
         const state = stopState(stop.units, decisions),
@@ -207,7 +214,7 @@ export function ChangeMap({
             aria-label={label}
             aria-current={index === current ? "location" : undefined}
             tabIndex={
-              index === (visible.includes(current) ? current : visible[0])
+              index === (rendered.includes(current) ? current : rendered[0])
                 ? 0
                 : -1
             }
@@ -217,13 +224,13 @@ export function ChangeMap({
             onKeyDown={(event) => {
               const target =
                 event.key === "ArrowDown"
-                  ? (visible[visible.indexOf(index) + 1] ?? index)
+                  ? (rendered[rendered.indexOf(index) + 1] ?? index)
                   : event.key === "ArrowUp"
-                    ? (visible[visible.indexOf(index) - 1] ?? index)
+                    ? (rendered[rendered.indexOf(index) - 1] ?? index)
                     : event.key === "Home"
-                      ? visible[0]
+                      ? rendered[0]
                       : event.key === "End"
-                        ? visible.at(-1)
+                        ? rendered.at(-1)
                         : null;
               if (target == null) return;
               event.preventDefault();

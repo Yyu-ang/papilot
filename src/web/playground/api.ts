@@ -10,6 +10,15 @@ const parentApi = (() => {
   catch { return undefined; } // The standalone Demo may itself be embedded cross-origin.
 })();
 const local = parentApi || createPlaygroundData(browserStorage, version, metadata.key, metadata.pages);
+if (!parentApi && typeof window !== 'undefined') {
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  const phone = window.matchMedia?.('(max-width: 680px)').matches;
+  if (!connection?.saveData && !phone) {
+    const start = () => { void local('/playground/warmup'); };
+    if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(start, { timeout: 1500 });
+    else window.setTimeout(start, 0);
+  }
+}
 export async function playgroundApi<T>(route: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   try {
     const result = await local<T>(route, body, signal);

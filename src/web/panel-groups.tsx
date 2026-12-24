@@ -31,7 +31,7 @@ export interface PanelTab {
   label: string;
   /** The tab's tooltip, such as a file's path. */
   title?: string;
-  icon: string;
+  icon: string | ReactNode;
   /** Beside the label, such as a count or a task's attention dot. */
   badge?: ReactNode;
   /** Unsaved: the close button shows a dot until hovered. */
@@ -552,7 +552,7 @@ export function PanelGroups({ panels, tabs, enabled, middle, lead, title, label,
   useEffect(() => {
     for (const entry of shown) {
       const tab = docOf(entry.group.id).getElementById(tabDomId(uid + '-tab', entry.selected));
-      tab?.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' } as ScrollIntoViewOptions);
+      (tab?.closest('.panel-tab') ?? tab)?.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' } as ScrollIntoViewOptions);
     }
   }, [fronts]);
   const portals = mounted.map(tab => createPortal(tab.content, hostFor(tab.id, enabled ? docOf(groupFor.get(tab.id) || '') : document), tab.id));
@@ -561,13 +561,14 @@ export function PanelGroups({ panels, tabs, enabled, middle, lead, title, label,
   // empty space: a press that travels a few pixels picks it up; Escape puts
   // it back. A press that never travels still clicks what it pressed.
   const [drag, setDrag] = useState<{ subject: Subject; target: Target | null } | null>(null);
+  const dragged = useRef<{ subject: Subject; target: Target | null } | null>(null);
   const moving = useRef<{ subject: Subject; pointer: number; element: Element; x: number; y: number; dx: number; dy: number; width: number; height: number; started: boolean } | null>(null);
   const moved = useRef(false), listening = useRef<AbortController | null>(null);
   useEffect(() => () => { listening.current?.abort(); document.body.classList.remove('resizing', 'resizing-rows', 'moving-panel'); }, []);
   const cancelMove = () => {
     const move = moving.current;
     if (move?.element.hasPointerCapture(move.pointer)) move.element.releasePointerCapture(move.pointer);
-    moving.current = null; listening.current?.abort(); listening.current = null; setDrag(null);
+    moving.current = null; dragged.current = null; listening.current?.abort(); listening.current = null; setDrag(null);
     document.body.classList.remove('resizing', 'moving-panel');
     // The click that ends a drag comes next, if at all.
     setTimeout(() => { moved.current = false; });
@@ -688,7 +689,9 @@ export function PanelGroups({ panels, tabs, enabled, middle, lead, title, label,
       document.body.classList.add('resizing', 'moving-panel');
       try { move.element.setPointerCapture(move.pointer); } catch { /* the press already ended */ }
     }
-    setDrag({ subject: move.subject, target: targetAt(event, move) });
+    const next = { subject: move.subject, target: targetAt(event, move) };
+    dragged.current = next;
+    setDrag(next);
   };
   handlers.current.end = event => {
     const move = moving.current, target = dragged.current?.target;
@@ -696,7 +699,6 @@ export function PanelGroups({ panels, tabs, enabled, middle, lead, title, label,
     if (event.type === 'pointerup' && move.started && target) drop(move.subject, target, event, move);
     cancelMove();
   };
-  const dragged = useRef(drag); dragged.current = drag;
   const startMove = (event: ReactPointerEvent<HTMLElement>, subject: Subject) => {
     // In a window of its own, a group's tabs move out of it; the window
     // itself moves the group.
@@ -845,7 +847,7 @@ export function PanelGroups({ panels, tabs, enabled, middle, lead, title, label,
             setTabMenu({ x: rect ? rect.left : event.clientX, y: rect ? rect.bottom + 4 : event.clientY, label: t('Tab actions for {label}', { label: tab.label }), actions, opener: event.currentTarget });
           }}
           onAuxClick={tab.onClose ? event => { if (event.button === 1) { event.preventDefault(); tab.onClose!(); } } : undefined}>
-          <Icon name={tab.icon} size={14}/><span className="tab-label">{tab.label}</span>{tab.badge}
+          {typeof tab.icon === 'string' ? <Icon name={tab.icon} size={14}/> : tab.icon}<span className="tab-label">{tab.label}</span>{tab.badge}
         </button>
         {tab.popOut && on && !away && <button type="button" className="panel-tab-action" aria-label={t('Open in a new window')} title={t('Open in a new window')} onClick={tab.popOut}><Icon name="external" size={12}/></button>}
         {tab.onClose && <button type="button" className="panel-tab-close" data-dirty={tab.dirty || undefined} aria-label={tab.dirty ? unsaved : tab.closeLabel || t('Close')} title={tab.dirty ? unsaved : tab.closeLabel || t('Close')} onClick={tab.onClose}><Icon name="close" size={12}/></button>}

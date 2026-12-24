@@ -11,10 +11,7 @@ export function getTunnelSession(request: FastifyRequest): ConnectSessionRecord 
   return tunnelSessions.get(request) ?? null;
 }
 
-export interface Listener {
-  kind: 'local'; port: number; publicOrigin: string; owner: string;
-  ssh?: { token: string; touched: (heartbeat: boolean) => void };
-}
+export interface Listener { kind: 'local'; port: number; publicOrigin: string; owner: string }
 
 declare module 'fastify' {
   // Resource metadata holds the paper's request lock while a route runs.
@@ -58,9 +55,6 @@ export function guard(app: FastifyInstance, { listener, csrf, connect }: { liste
     const tunnelHost = connect?.tunnelHostname() ?? null;
     const denied = authorize(request.headers, request.raw.socket.remoteAddress, listener.port, listener.publicOrigin, listener.owner, tunnelHost);
     if (denied) return reply.code(403).send({ error: denied });
-    if (listener.ssh && !equals(String(request.headers['x-papilot-ssh-token'] || ''), listener.ssh.token)) {
-      return reply.code(403).send();
-    }
     // Serve authenticates the owner; Funnel must never expose the workspace.
     if (request.headers['tailscale-funnel-request']) return reply.code(403).send({ error: 'Use your authorized Tailscale account to access Papilot.' });
 
@@ -150,6 +144,5 @@ export function guard(app: FastifyInstance, { listener, csrf, connect }: { liste
         }
       }
     }
-    listener.ssh?.touched(request.headers['x-papilot-ssh-control'] === 'heartbeat');
   });
 }

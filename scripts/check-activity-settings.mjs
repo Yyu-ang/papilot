@@ -332,7 +332,7 @@ try {
   mode = 'empty';
   await page.evaluate(() => { document.activeElement?.blur?.(); });
   await page.locator('.activity-status-banner[role="alert"]').getByRole('button', { name: 'Retry', exact: true }).click();
-  await expect(page.getByText(/No workspace activity recorded in this period yet/)).toBeVisible();
+  await expect(page.locator('.activity-status-banner')).toHaveCount(0);
   await expect(page.locator('.activity-heat-cell:not([data-level="0"])')).toHaveCount(0);
   await expect(page.locator('.activity-share-button')).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Earlier weeks' })).toBeDisabled();

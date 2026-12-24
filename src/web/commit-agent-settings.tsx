@@ -11,13 +11,13 @@ type AgentSettingsProps = { current: CommitMessageChoice; agents: AgentOption[];
 export function CommitAgentSettings(props: AgentSettingsProps) {
   return <HelperAgentSettings {...props} preference={useCommitMessageAgent()} save={saveCommitMessageAgent}
     label={t('Commit-message agent')} follow={t('Follow current conversation')}
-    detail={t('Use the conversation’s model and reasoning effort, or the new-task settings if none. An explicit choice applies only to commit messages and is saved in this browser.')}/>;
+    detail={t('Use the active conversation’s model and effort for commit messages.')}/>;
 }
 
 export function ConflictAgentSettings(props: AgentSettingsProps) {
   return <HelperAgentSettings {...props} preference={useConflictAgent()} save={saveConflictAgent}
     label={t('Conflict-resolution agent')} pickerLabel={t('Conflict-resolution agent')} follow={t('Follow current conversation for conflicts')}
-    detail={t('Uses the current conversation or new-task settings. Your choice resolves Git conflicts and prepares merge suggestions for tasks that overlap the manuscript.')}/>;
+    detail={t('Use the active conversation’s model to resolve Git conflicts and overlapping edits.')}/>;
 }
 
 function HelperAgentSettings({ current, agents, reconnect, refreshUsage, preference, save, label, pickerLabel, follow, detail }: AgentSettingsProps & {

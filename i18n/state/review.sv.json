@@ -129,11 +129,6 @@
     "textHash": "ecb9ea1dff572c9db895c30a2a09f9b5b1ed67820b7f410ef73087d580f2dc61",
     "model": "gemini-4-argon-medium"
   },
-  "Binary file changed.": {
-    "revision": "94cd9c72dc77c14756219a46c472f2fa1538b207b0da3408d8ab6c5de02527a1",
-    "textHash": "b34e709c606d1623b4c33cb0b78df5327dd47257291faace9d2f8c2130dc9b52",
-    "model": "gemini-4-argon-medium"
-  },
   "Binary file changed. No PDF comparison is available.": {
     "revision": "82bc4e0aafd5f9840f07df61627c3256bcb4e7a82dc3fd44f7239f4caca9f522",
     "textHash": "9401a3840357ee705f8ac147ee4f65a423e931e4d07f33e93f748f4b321cb49f",
@@ -344,11 +339,6 @@
     "textHash": "d1d1259fbcf3c5732c629f7180ddda61a9fe57a30175282250d3513b723d5cf5",
     "model": "gemini-4-argon-medium"
   },
-  "Hide LaTeX source": {
-    "revision": "7b932a055d79b30dd2ef771cc5249de99255f5d9beccc48a25776d4ce0f885bb",
-    "textHash": "5955da076bcb799493c53df8393f58d17384c888846a5fd05eb71e7af7e13745",
-    "model": "gemini-4-argon-medium"
-  },
   "History": {
     "revision": "20f521d9d98b3b234237d1dd1ceee75070ee2ce26a3f26d088976a66a29be4d1",
     "textHash": "4194c9abe719aa653646f2e320fcd37d1cbfae0394b483d870f4ae90d9f7b40c",
@@ -392,11 +382,6 @@
   "Loading…": {
     "revision": "0691a33d51aa80ca0bce82304b3220fc78b3eefe1d781d4e69e7fc7cf732922b",
     "textHash": "082106e13d30b1a0613eea9c1aaf0fc0455e7ab0ce5ff4b98be23804c14e3601",
-    "model": "gemini-4-argon-medium"
-  },
-  "Long change: the source is shortened.": {
-    "revision": "ea596bae502e8cb242fec219b5992cb0e616092b1d01c0a3995d7c2930820268",
-    "textHash": "b59c535e8a8aae37311b9bd79b2561f20818507b3eb29e2e4fab63119141b357",
     "model": "gemini-4-argon-medium"
   },
   "Looking this entry up in Crossref, DBLP and arXiv…": {

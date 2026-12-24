@@ -16,7 +16,10 @@ import type { BibliographyReport, CitationSuggestion, CitingSentence, LibraryRep
 
 type Input = { id: string; type: string; fields: Record<string, string> };
 export interface ProseSentence { file: string; line: number; section: string | null; sentence: string }
-interface Checker { lookup(inputs: Input[], start?: boolean, retry?: boolean): { checks: Record<string, ReferenceCheck>; pending: number } }
+export interface ReferenceCheckerLike {
+  lookup(inputs: Input[], start?: boolean, retry?: boolean): { checks: Record<string, ReferenceCheck>; pending: number };
+  idle?: () => Promise<void>;
+}
 interface Confirmations { of(inputs: Input[]): Record<string, number>; set(input: Input, on: boolean): void }
 interface Engine {
   bibliographyReport(doc: { read(file: string): string | null; main: string; outline: unknown[]; sourceDir?: string }): Omit<BibliographyReport, 'checks' | 'pending' | 'confirmed'>;
@@ -26,7 +29,7 @@ interface Engine {
   loadProject(root: string): { main: string; source_dir: string };
   checkInputs(references: unknown): Input[];
   entryInputs(entries: unknown[]): Input[];
-  ReferenceChecker: new (file: string) => Checker;
+  ReferenceChecker: new (file: string) => ReferenceCheckerLike;
   Confirmations: new (file: string) => Confirmations;
   Repo: new (root: string) => { gitDir(): string; textAsync(args: string[]): Promise<string> };
 }
@@ -39,7 +42,7 @@ export function engine(): Promise<Engine> {
 }
 // One checker for Papilot's process, so that the panel and the review of
 // uncommitted changes share their results and their file.
-let shared: Checker | undefined;
+let shared: ReferenceCheckerLike | undefined;
 export async function checker(file = path.join(DATA, 'references.json')) {
   const { ReferenceChecker } = await engine();
   return shared ??= new ReferenceChecker(file);
@@ -134,14 +137,25 @@ export async function stopLibrary() {
   await stopping?.snapshots.stop();
 }
 
-export interface LibraryOptions { online: boolean; zotero: boolean; retry?: boolean; poll?: boolean }
+export interface LibraryOptions { online: boolean; zotero: boolean; start?: boolean; entry?: string; retry?: boolean; poll?: boolean; checker?: ReferenceCheckerLike }
 /** The paper's entries with the online checks already made, which say
  * which work an entry without an identifier is. */
-export async function libraryInputs(root: string, online: boolean, retry = false) {
+export async function libraryInputs(root: string, online: boolean, retry = false, entry?: string, onlyMissing?: Set<string>, referenceChecker?: ReferenceCheckerLike) {
   const { result, inputs, sentences, uncited } = await report(root);
-  const looked = (await checker()).lookup(inputs, online, retry);
-  const keys = new Map(result.entries.map(entry => [entry.id, entry.key]));
-  return { result, inputs, looked, sentences, uncited, entries: inputs.map(input => ({ ...input, key: keys.get(input.id) ?? '', check: looked.checks[input.id] })) as LibraryInput[] };
+  if (entry && !inputs.some(item => item.id === entry)) {
+    throw Object.assign(new Error('This entry is no longer in the bibliography. Refresh the library.'), { statusCode: 404 });
+  }
+  const check = referenceChecker ?? await checker();
+  if (online && entry) {
+    const target = inputs.find(item => item.id === entry);
+    if (target) check.lookup([target], true, retry);
+  } else if (online && onlyMissing) {
+    const subset = inputs.filter(item => onlyMissing.has(item.id));
+    if (subset.length) check.lookup(subset, true, retry);
+  }
+  const looked = check.lookup(inputs, online && !entry && !onlyMissing, retry);
+  const keys = new Map(result.entries.map(item => [item.id, item.key]));
+  return { result, inputs, looked, check, sentences, uncited, entries: inputs.map(input => ({ ...input, key: keys.get(input.id) ?? '', check: looked.checks[input.id] })) as LibraryInput[] };
 }
 
 /** The paper's citing sentences with what agents found of each work they
@@ -167,11 +181,22 @@ export async function recordFinding(root: string, record: CitationRecord, store 
   return recordCitation(sentences, entries, store, await citationChecks(root), record, Date.now(), undefined, task);
 }
 
-/** The bibliography with every entry's PDF, starting the work that finds
- * missing PDFs. Online, entries are also checked against their records. */
+/** The bibliography with every entry's PDF, starting online lookups only when
+ * requested (start defaults to online). */
 export async function libraryReport(root: string, options: LibraryOptions, store = library()): Promise<LibraryReport> {
-  const { result, inputs, looked, entries, sentences, uncited } = await libraryInputs(root, options.online, options.retry);
-  const found = store.status(entries, options);
+  const start = options.start ?? options.online;
+  const startOnline = Boolean(options.online && start);
+  let onlyMissing: Set<string> | undefined;
+  if (startOnline && !options.entry) {
+    const initial = await libraryInputs(root, false, false, undefined, undefined, options.checker);
+    onlyMissing = new Set(initial.entries.filter(item => !store.pdfOf(item)).map(item => item.id));
+  }
+  const { result, inputs, looked, check, entries, sentences, uncited } = await libraryInputs(root, startOnline, options.retry, options.entry, onlyMissing, options.checker);
+  let checkedPromise: Promise<Record<string, ReferenceCheck>> | null = null;
+  const waitForCheck = startOnline && check.idle
+    ? () => (checkedPromise ??= check.idle!().then(() => check.lookup(inputs, false, false).checks))
+    : undefined;
+  const found = store.status(entries, { ...options, start, scope: path.resolve(root), waitForCheck });
   const pdfOf = (key: string) => { const entry = result.entries.find(item => item.key === key); return (entry && found.entries[entry.id]?.pdf?.hash) ?? null; };
   return { ...result, ...looked, confirmed: (await confirmations(root)).of(inputs), library: found, citations: citingReport(sentences, (await citationChecks(root)).all(), pdfOf),
     suggestions: await currentSuggestions(root, uncited, pdfOf), uncited: uncited.length };

@@ -3,12 +3,13 @@
 .overleaf-dialog h2 .brand-icon { flex: none; }
 .overleaf-dialog label, .modal.overleaf-dialog form > label, .modal .overleaf-sign-in form > label { display: block; font-size: 13px; font-weight: 500; color: var(--text); margin-bottom: 6px; }
 .overleaf-row { display: flex; align-items: stretch; gap: 8px; }
+.overleaf-row input { font-size: 12px; }
 .overleaf-row input, .modal .overleaf-row input, .settings-dialog .overleaf-row input { flex: 1; min-width: 0; margin: 0; height: auto; }
 .overleaf-row .button, .overleaf-row .button.compact { flex: none; height: 28px; }
 .overleaf-sign-in { margin-top: 14px; display: grid; gap: 8px; justify-items: start; }
 .import-copy .overleaf-sign-in { margin: -8px 0 22px; }
 .overleaf-sign-in form { width: 100%; }
-.overleaf-help { margin-top: 8px; font-size: 12.5px; color: var(--text-2); }
+.overleaf-help { margin-top: 8px; font-size: var(--text-sm); color: var(--text-2); }
 .overleaf-browsers { display: flex; flex-wrap: wrap; gap: 8px; }
 .overleaf-paste { width: 100%; margin-top: 2px; }
 .overleaf-paste > form { margin-top: 12px; }
@@ -19,7 +20,7 @@
 .overleaf-help[open] summary svg { transform: rotate(90deg); }
 .overleaf-help ol { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 5px; line-height: 1.5; }
 .overleaf-help code { font-size: 11.5px; overflow-wrap: anywhere; }
-.overleaf-help kbd { display: inline-block; min-width: 18px; padding: 0 5px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 5px; background: var(--bg-subtle); color: var(--text-2); font: 500 11px/16px var(--sans); text-align: center; }
+.overleaf-help kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border: 0; border-radius: var(--r-sm); background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--text-2); font: 500 var(--text-xs)/1 var(--sans); vertical-align: middle; }
 @media (prefers-reduced-motion: reduce) { .overleaf-help summary svg { transition: none; } }
 form.overleaf-link { margin-top: 16px; }
 .overleaf-server { display: block; width: 100%; font-size: 13px; font-weight: 500; }
@@ -62,7 +63,7 @@ form.overleaf-link { margin-top: 16px; }
 @keyframes overleaf-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .overleaf-dot.syncing, .overleaf-dot.connecting { animation: none; } }
 .overleaf-faces { display: inline-flex; }
-.overleaf-faces i, .overleaf-people i { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: hsl(var(--face, 220) 62% 48%); color: #fff; font: 600 9px/1 var(--sans, inherit); font-style: normal; box-shadow: 0 0 0 2px var(--bg-sidebar, var(--bg)); }
+.overleaf-faces i, .overleaf-people i { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: hsl(var(--face, 220) 62% 48%); color: #fff; font: 600 9px/1 var(--sans, inherit); font-style: normal; box-shadow: 0 0 0 2px var(--sidebar, var(--bg)); }
 .overleaf-faces i + i { margin-left: -5px; }
 
 /* Details panel */
@@ -97,7 +98,11 @@ button.overleaf-person-file:focus-visible { outline: 2px solid var(--accent); ou
 .overleaf-footer .overleaf-stop, .overleaf-footer .danger { margin-right: auto; }
 .overleaf-footer .overleaf-stop { padding-inline: 0; color: var(--text-2); }
 .overleaf-footer .overleaf-stop:hover { color: var(--red); }
-.overleaf-add input { margin-top: 6px; max-width: 260px; }
+.settings-row.overleaf-add { flex-direction: column; align-items: stretch; gap: 16px; max-width: 480px; }
+.settings-row.overleaf-add .overleaf-sign-in { margin-top: 0; }
+.overleaf-add input { margin-top: 6px; max-width: 100%; height: 32px; background: var(--bg); border-color: var(--line-strong); border-radius: var(--r-md); box-shadow: 0 1px 2px rgb(0 0 0 / .03); }
+:root[data-theme="dark"] .overleaf-add input { background: var(--bg-muted); box-shadow: none; }
+.overleaf-add .overleaf-cookie-row .button { height: 32px; }
 
 @media (max-width: 520px) {
   .overleaf-versions { grid-template-columns: 1fr; }

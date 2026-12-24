@@ -45,4 +45,5 @@ Open **Settings → Statistics** to inspect local activity across all papers or 
 | `PAPILOT_*_BIN` | CLI on `PATH` | Explicit executable override for any CLI agent (`CODEX`, `CLAUDE`, `COPILOT`, `GROK`, `AGY`, `KIMI`, `DSH`, `QWEN`, `OPENCODE`, `PI`, `ZCODE`, `QODER`, `CODEBUDDY`, `WORKBUDDY`). |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `CURSOR_API_KEY`, `ZHIPU_API_KEY`, `ZAI_API_KEY`, `XAI_API_KEY` | Unset | Provider API keys and custom Anthropic-compatible gateway settings. |
 | `PAPILOT_AGY_PROXY` | Unset | HTTP proxy applied only to `agy` child processes. |
+| `PAPILOT_GIT_DOWNLOAD_BASE` | Unset | Custom HTTPS base URL (or comma-separated mirror list) checked before configured mirrors and GitHub Releases when downloading Lightweight Git. |
 | `PAPILOT_REVIEW_ENGINE` | `engine` | Path to the PDF review engine directory. |

@@ -100,6 +100,61 @@ class FakeTunnelSupervisor implements TunnelSupervisor {
   }
 }
 
+test('workspace polls never run or wait for the Connect binary probe', async t => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-connect-startup-'));
+  const started = path.join(dataDir, 'probes');
+  const release = path.join(dataDir, 'release');
+  const script = path.join(dataDir, 'version.cjs');
+  const win = process.platform === 'win32';
+  const binary = path.join(dataDir, win ? 'cloudflared.cmd' : 'cloudflared');
+  fs.writeFileSync(script, `
+    const fs = require('node:fs');
+    fs.appendFileSync(${JSON.stringify(started)}, '1');
+    const timer = setInterval(() => {
+      if (!fs.existsSync(${JSON.stringify(release)})) return;
+      clearInterval(timer);
+      console.log('cloudflared version 2026.10.4');
+    }, 20);
+  `);
+  fs.writeFileSync(binary, win ? `@echo off\r\n"${process.execPath}" "${script}"\r\n`
+    : `#!/bin/sh\nexec "${process.execPath}" "${script}"\n`, { mode: 0o755 });
+  const runtime = await createRuntime(dataDir);
+  const listener = { kind: 'local' as const, port: 7274, publicOrigin: '', owner: '' };
+  const connect = new ConnectService({
+    dataDir, version: 'test', getLocalOrigin: () => 'http://127.0.0.1:7274',
+    env: { ...process.env, PAPILOT_CLOUDFLARED_PATH: binary },
+  });
+  const app = await buildApp({ ...runtime, listener, connect, csrf: 'test', serialGit: gitQueue(), dist: null, version: 'test' });
+  t.after(async () => {
+    fs.writeFileSync(release, '');
+    await connect.close();
+    await app.close();
+    await runtime.workspace.close();
+    runtime.store.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  const get = async (url: string) => {
+    const res = await app.inject({ method: 'GET', url, headers: { host: '127.0.0.1:7274' } });
+    assert.equal(res.statusCode, 200);
+    return res.json();
+  };
+  const initial = await get('/api/state');
+  assert.equal(fs.existsSync(started), false, 'Opening a workspace should not launch cloudflared');
+  assert.equal(initial.connect.tunnel.cloudflared.available, null);
+
+  // Hold an explicit check open until unrelated requests have completed.
+  const checks = Promise.all([get('/api/connect/status'), get('/api/connect/status')]);
+  const deadline = Date.now() + 5000;
+  while (!fs.existsSync(started) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.ok(fs.existsSync(started));
+  await get('/api/health');
+  assert.equal((await get('/api/state')).connect.tunnel.cloudflared.available, null);
+  fs.writeFileSync(release, '');
+  for (const check of await checks) assert.equal(check.tunnel.cloudflared.version, '2026.10.4');
+  assert.equal((await get('/api/state')).connect.tunnel.cloudflared.source, 'override');
+  assert.equal(fs.readFileSync(started, 'utf8'), '1', 'Concurrent checks share one probe');
+});
+
 test('Connect config parses .env precedence and decodes Clerk publishable keys', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-connect-env-'));
   try {

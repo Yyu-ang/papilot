@@ -11,16 +11,16 @@ export async function checkSiteTheme(browser, origin, watch = () => {}) {
   const drawingTheme = async (page, dark) => {
     const scheme = dark ? 'dark' : 'light';
     const surfaces = [
-      ['body', dark ? 'rgb(17, 18, 20)' : 'rgb(255, 255, 255)'],
-      ['.app-window, .app-chat, .app-git, .demo-note', dark ? 'rgb(44, 44, 44)' : 'rgb(255, 255, 255)'],
-      ['.review-page', dark ? 'rgb(41, 41, 41)' : 'rgb(255, 255, 255)'],
-      ['.app-pdf', dark ? 'rgb(30, 30, 30)' : 'rgb(245, 245, 245)'],
+      ['body', dark ? 'rgb(0, 0, 0)' : 'rgb(252, 252, 252)'],
+      ['.app-window, .app-chat, .app-git, .demo-note', dark ? 'rgb(0, 0, 0)' : 'rgb(252, 252, 252)'],
+      ['.review-page', dark ? 'rgb(20, 20, 20)' : 'rgb(255, 255, 255)'],
+      ['.app-pdf', dark ? 'rgb(10, 10, 10)' : 'rgb(252, 252, 252)'],
       // The current change's header is in the selection colour; another
       // change still to decide keeps the window's.
-      ['.review-change.current .review-head', dark ? 'rgb(28, 58, 87)' : 'rgb(229, 243, 255)'],
-      ['.review-change:not(.current) .review-head', dark ? 'rgb(44, 44, 44)' : 'rgb(255, 255, 255)'],
-      ['.draft-note', dark ? 'rgb(48, 48, 48)' : 'rgb(250, 250, 250)'],
-      ['.chat-bubble', dark ? 'rgb(56, 56, 56)' : 'rgb(245, 245, 245)'],
+      ['.review-change.current .review-head', dark ? 'rgba(52, 107, 241, 0.16)' : 'rgba(27, 78, 216, 0.1)'],
+      ['.review-change:not(.current) .review-head', dark ? 'rgb(0, 0, 0)' : 'rgb(252, 252, 252)'],
+      ['.draft-note', dark ? 'rgb(10, 10, 10)' : 'rgb(250, 250, 250)'],
+      ['.chat-bubble', dark ? 'rgba(255, 255, 255, 0.04)' : 'rgb(244, 244, 245)'],
     ];
     for (const [selector, background] of surfaces) {
       const styles = await page.locator(selector).evaluateAll(nodes => nodes.map(el => {
@@ -57,14 +57,14 @@ export async function checkSiteTheme(browser, origin, watch = () => {}) {
   // Review controls keep dark surfaces after opening source or deciding.
   await nightPage.locator(`${change} .review-latex`).click();
   assert.equal(await nightPage.locator(`${change} .review-source`).isVisible(), true);
-  for (const [selector, background] of [['.before', 'rgb(71, 39, 31)'], ['.after', 'rgb(30, 58, 42)'], ['.review-source del', 'rgb(71, 39, 31)'], ['.review-source ins', 'rgb(30, 58, 42)']]) {
+  for (const [selector, background] of [['.before', 'rgb(48, 18, 20)'], ['.after', 'rgba(52, 211, 153, 0.15)'], ['.review-source del', 'rgb(48, 18, 20)'], ['.review-source ins', 'rgba(52, 211, 153, 0.15)']]) {
     const backgrounds = await nightPage.locator(`${change} ${selector}`).evaluateAll(nodes => nodes.map(el => getComputedStyle(el).backgroundColor));
     assert.ok(backgrounds.length);
     for (const value of backgrounds) assert.equal(value, background, `dark ${selector}`);
   }
   await nightPage.screenshot({ path: 'test-results/site/dark.png' });
   await nightPage.locator(`${change} .review-accept`).click();
-  await nightPage.waitForFunction(selector => getComputedStyle(document.querySelector(selector)).backgroundColor === 'rgb(41, 41, 41)', `${change} .after`);
+  await nightPage.waitForFunction(selector => getComputedStyle(document.querySelector(selector)).backgroundColor === 'rgb(20, 20, 20)', `${change} .after`);
   for (const selector of ['#overleaf', '[data-scene=notes]', '[data-scene=revise]', '[data-scene=models]', '[data-scene=record]', '[data-scene=phone]', '[data-scene=template]']) {
     await nightPage.locator(selector).screenshot({ animations: 'disabled', style: '.topbar{visibility:hidden!important}', path: `test-results/site/dark-${selector.replace(/[^a-z]/g, '')}.png` });
   }

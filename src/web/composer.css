@@ -1,0 +1,413 @@
+/* T3 Code-inspired Composer Surface & Controls
+ * Root font size is 11px in Papilot — ALWAYS use px units, NEVER rem.
+ * Selectors qualify `form.composer` so this dedicated sheet takes clean
+ * precedence over style.css without !important or editing style.css. */
+
+div.composer-wrap {
+  padding: 8px 16px 14px;
+  background: var(--bg);
+}
+
+form.composer {
+  position: relative;
+  max-width: 760px;
+  margin: 0 auto;
+  border-radius: 16px;
+  background: var(--raised);
+  border: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
+  cursor: text;
+  transition: border-color .15s ease-out, box-shadow .15s ease-out, background-color .15s ease-out;
+}
+
+/* Calm neutral focus refinement — never a loud blue focus box around the card. */
+form.composer:focus-within {
+  border-color: color-mix(in srgb, var(--text) 16%, transparent);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 5%);
+}
+
+/* True-black OLED dark surface: no outer drop shadow, subtle top inner highlight. */
+:root[data-theme="dark"] form.composer {
+  background: var(--raised);
+  border-color: color-mix(in srgb, #ffffff 7%, transparent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 3.5%);
+}
+
+:root[data-theme="dark"] form.composer:focus-within {
+  border-color: rgb(255 255 255 / 14%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 5%);
+}
+
+/* Large / New Task composer keeps identical squircle card geometry. */
+form.composer.large,
+.new-task-panel form.composer {
+  border-radius: 16px;
+}
+
+.new-task-panel form.composer {
+  width: 100%;
+  margin: 0 auto;
+  flex: none;
+  background: var(--raised);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
+}
+
+:root[data-theme="dark"] .new-task-panel form.composer {
+  background: var(--raised);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 3.5%);
+}
+
+/* Flicker-free drag-over highlight matching T3 ComposerSurface (placed after New Task surface). */
+form.composer.dragging,
+form.composer.dragging:focus-within,
+.new-task-panel form.composer.dragging,
+:root[data-theme="dark"] form.composer.dragging,
+:root[data-theme="dark"] form.composer.dragging:focus-within,
+:root[data-theme="dark"] .new-task-panel form.composer.dragging {
+  outline: none;
+  background: color-mix(in srgb, var(--accent-soft) 70%, var(--raised));
+  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+/* Subtle cobalt hairline while editing a queued message in place. */
+form.composer.editing-queued,
+form.composer.editing-queued:focus-within,
+:root[data-theme="dark"] form.composer.editing-queued,
+:root[data-theme="dark"] form.composer.editing-queued:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+/* Skill chip and attachment rows align with textarea horizontal inset. */
+form.composer > .composer-skill,
+form.composer.large > .composer-skill {
+  padding: 10px 16px 0;
+}
+
+form.composer > .composer-attachments {
+  padding: 10px 12px 0;
+}
+
+/* Textarea: T3 generous breathing room + progressive field-sizing: content. */
+form.composer > textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  field-sizing: content;
+  height: auto;
+  min-height: 44px;
+  max-height: 220px;
+  resize: none;
+  border: 0;
+  outline: none;
+  padding: 13px 16px 6px;
+  background: transparent;
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text);
+  overflow-y: auto;
+}
+
+form.composer > textarea::placeholder {
+  color: var(--text-3);
+}
+
+form.composer > textarea[readonly] {
+  color: var(--text-2);
+}
+
+form.composer.large > textarea,
+.new-task-panel form.composer > textarea {
+  min-height: 88px;
+  max-height: min(260px, 34dvh);
+  padding: 14px 16px 6px;
+  font-size: 13.5px;
+}
+
+.new-task-panel.has-notes form.composer > textarea {
+  min-height: 76px;
+  max-height: min(160px, 24dvh);
+}
+
+.panel-column[data-side=bottom] > .panel-group:not([data-filled]) .new-task-panel form.composer > textarea {
+  min-height: 64px;
+}
+
+/* Footer control bar: clean horizontal alignment, quiet picker chrome. */
+form.composer > .composer-footer,
+form.composer.large > .composer-footer,
+.new-task-panel form.composer > .composer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px 8px 10px;
+  cursor: default;
+}
+
+form.composer .composer-options {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  flex-wrap: nowrap;
+}
+
+form.composer .composer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  margin-inline-start: auto;
+}
+
+/* Left "+" attach/skill ghost button: crisp 28px circle. */
+form.composer .composer-plus {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  color: var(--text-2);
+  background: transparent;
+  flex-shrink: 0;
+  transition: background-color .15s ease-out, color .15s ease-out;
+}
+
+form.composer .composer-plus:hover:not(:disabled),
+form.composer .composer-plus[aria-expanded="true"] {
+  background: var(--bg-muted);
+  color: var(--text);
+}
+
+form.composer .composer-plus:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Quiet model/permission picker triggers inside composer footer. */
+form.composer .agent-picker-trigger {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--r-md);
+  font-size: 12px;
+  color: var(--text-2);
+  transition: background-color .15s ease-out, color .15s ease-out;
+}
+
+form.composer .agent-picker-trigger:hover:not(:disabled),
+form.composer .agent-picker-trigger[aria-expanded="true"] {
+  background: var(--bg-muted);
+  color: var(--text);
+}
+
+form.composer .agent-picker-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+form.composer .chip-select {
+  height: 28px;
+  border-radius: var(--r-md);
+  background: transparent;
+}
+
+form.composer .chip-select:hover:not(:disabled),
+form.composer .chip-select[aria-expanded="true"] {
+  border-color: transparent;
+  background-color: var(--bg-muted);
+}
+
+form.composer .chip-select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Primary circular action button: flat matte cobalt (--primary), 32px desktop. */
+form.composer .send-button,
+form.composer.large .send-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-fg);
+  box-shadow: none;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color .15s ease-out, color .15s ease-out, transform .12s ease-out;
+}
+
+form.composer .send-button > svg {
+  width: 15px;
+  height: 15px;
+  pointer-events: none;
+}
+
+form.composer .send-button.stop > svg {
+  width: 18px;
+  height: 18px;
+}
+
+form.composer .send-button:hover:not(:disabled) {
+  background: var(--primary-hover);
+  transform: scale(1.03);
+}
+
+form.composer .send-button:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+form.composer .send-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Clean soft neutral disc when disabled (T3 disabled:bg-foreground/12). */
+form.composer .send-button:disabled,
+form.composer.large .send-button:disabled {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text-3);
+  opacity: 1;
+  box-shadow: none;
+  cursor: default;
+  transform: none;
+}
+
+:root[data-theme="dark"] form.composer .send-button:disabled,
+:root[data-theme="dark"] form.composer.large .send-button:disabled {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+  color: var(--text-3);
+}
+
+/* Keep busy submit buttons (e.g. New Task creating spinner) on high-contrast primary fill, excluding Stop. */
+form.composer .send-button:not(.stop)[aria-busy="true"]:disabled,
+form.composer.large .send-button:not(.stop)[aria-busy="true"]:disabled,
+:root[data-theme="dark"] form.composer .send-button:not(.stop)[aria-busy="true"]:disabled,
+:root[data-theme="dark"] form.composer.large .send-button:not(.stop)[aria-busy="true"]:disabled {
+  background: var(--primary);
+  color: var(--primary-fg);
+  opacity: 0.72;
+}
+
+/* Stop button: flat matte red circular disc with white square icon. */
+form.composer .send-button.stop.stop-active {
+  background: color-mix(in srgb, var(--red) 90%, transparent);
+  color: #ffffff;
+  box-shadow: none;
+}
+
+form.composer .send-button.stop.stop-active:hover:not(:disabled) {
+  background: var(--red);
+  transform: scale(1.03);
+}
+
+form.composer .send-button.stop.stop-active:disabled {
+  background: color-mix(in srgb, var(--red) 55%, transparent);
+  color: #ffffff;
+  opacity: 1;
+}
+
+/* Responsive mobile & touch targets (>= 36px buttons, 16px font to prevent iOS zoom). */
+@media (max-width: 680px), (pointer: coarse) {
+  form.composer,
+  form.composer.large,
+  .new-task-panel form.composer {
+    border-radius: 16px;
+  }
+
+  form.composer > textarea,
+  form.composer.large > textarea,
+  .new-task-panel form.composer > textarea {
+    font-size: 16px;
+    padding: 12px 15px 6px;
+  }
+
+  form.composer .send-button,
+  form.composer.large .send-button {
+    width: 36px;
+    height: 36px;
+  }
+
+  form.composer .composer-plus {
+    width: 36px;
+    height: 36px;
+  }
+
+  form.composer .agent-picker-trigger,
+  form.composer .chip-select {
+    min-height: 36px;
+    height: 36px;
+  }
+}
+
+@media (max-width: 680px) {
+  div.composer-wrap {
+    border-top: 0;
+    padding: 8px 10px max(10px, env(safe-area-inset-bottom));
+    background: var(--bg);
+  }
+
+  form.composer > textarea {
+    min-height: 44px;
+    max-height: min(160px, 28dvh);
+  }
+
+  .new-task-panel form.composer > textarea {
+    min-height: 96px;
+  }
+
+  form.composer.large > textarea {
+    min-height: 64px;
+    max-height: min(200px, 30dvh);
+  }
+
+  form.composer > .composer-footer,
+  form.composer.large > .composer-footer,
+  .new-task-panel form.composer > .composer-footer {
+    padding: 4px 8px 8px 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  form.composer,
+  form.composer .send-button,
+  form.composer .composer-plus,
+  form.composer .agent-picker-trigger {
+    transition: none;
+  }
+
+  form.composer .send-button:hover:not(:disabled),
+  form.composer .send-button:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  form.composer,
+  :root[data-theme="dark"] form.composer {
+    border: 1px solid CanvasText;
+    box-shadow: none;
+  }
+
+  form.composer:focus-within,
+  :root[data-theme="dark"] form.composer:focus-within {
+    border-color: Highlight;
+    outline: 1px solid Highlight;
+  }
+
+  form.composer.dragging,
+  form.composer.editing-queued {
+    border-color: Highlight;
+  }
+
+  form.composer .send-button {
+    border: 1px solid ButtonText;
+    forced-color-adjust: auto;
+  }
+}

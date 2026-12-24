@@ -198,3 +198,119 @@ it("counts only page breaks the layout forces", () => {
   const twice = readingOrder((file) => (file === "main.tex" ? "\\begin{document}\n\\input{a}\n\\input{a}\n\\end{document}\n" : "Text.\n"), "main.tex");
   expect(twice.at("a.tex", 0)).toBeNull();
 });
+
+it("follows \\begin{document} across wrapper entry files in bodyFiles, readingOrder, and buildOutline", () => {
+  const files: Record<string, string> = {
+      "cv/cv_zh.tex": String.raw`\def\CVLanguage{zh}\def\CVHuawei{on}\input{zh/cv.tex}`,
+      "cv/zh/cv.tex": String.raw`\documentclass{article}
+\input{glyphtounicode}
+\input{zh/preamble}
+\begin{document}
+Intro.
+\input{zh/section_one}
+\newpage
+\input{zh/section_two}
+\end{document}
+\input{zh/after}`,
+      "cv/zh/preamble.tex": "\\newcommand{\\foo}{bar}\n",
+      "cv/zh/section_one.tex": "\\section{First}\nAlpha with literal \\verb|\\end{document}| example.\n",
+      "cv/zh/section_two.tex": "\\section{Second}\nBeta.\n",
+      "cv/zh/after.tex": "\\section{Ignored}\nTrailing.\n",
+    },
+    read = (file: string) => files[file] ?? null;
+
+  expect(bodyFiles(read, "cv/cv_zh.tex")).toEqual([
+    "cv/zh/cv.tex",
+    "cv/zh/section_one.tex",
+    "cv/zh/section_two.tex",
+  ]);
+
+  const order = readingOrder(read, "cv/cv_zh.tex");
+  expect([...order.files].sort()).toEqual([
+    "cv/zh/cv.tex",
+    "cv/zh/section_one.tex",
+    "cv/zh/section_two.tex",
+  ]);
+  expect(order.at("cv/zh/cv.tex", 0)).toBeNull();
+  expect(order.at("cv/zh/section_one.tex", 1)!).toBeLessThan(
+    order.at("cv/zh/section_two.tex", 1)!,
+  );
+  expect(
+    order.broken(
+      order.at("cv/zh/section_one.tex", 1)!,
+      order.at("cv/zh/section_two.tex", 1)!,
+    ),
+  ).toBe(true);
+
+  const outline = buildOutline(read, "cv/cv_zh.tex");
+  expect(outline.warnings).toEqual([]);
+  expect(
+    outline.nodes.map(({ file, number, title }) => ({ file, number, title })),
+  ).toEqual([
+    { file: "cv/zh/section_one.tex", number: "1", title: "First" },
+    { file: "cv/zh/section_two.tex", number: "2", title: "Second" },
+  ]);
+});
+
+it("includes a file in bodyFiles when read in both preamble and body, and marks its reading order unknown", () => {
+  const files: Record<string, string> = {
+      "main.tex": "\\input{shared}\n\\begin{document}\n\\input{ch1}\n\\clearpage\n\\input{shared}\n\\end{document}\n",
+      "ch1.tex": "Chapter one.\n",
+      "shared.tex": "Shared text.\n",
+    },
+    read = (file: string) => files[file] ?? null;
+  expect(bodyFiles(read, "main.tex")).toEqual(["ch1.tex", "main.tex", "shared.tex"]);
+  const order = readingOrder(read, "main.tex");
+  expect(order.at("shared.tex", 0)).toBeNull();
+  expect(order.at("ch1.tex", 0)).not.toBeNull();
+});
+
+it("does not stop at nested \\end{document} inside \\subfile or standalone inputs", () => {
+  const files: Record<string, string> = {
+      "paper/main.tex": String.raw`\documentclass{article}
+\usepackage{subfiles}
+\begin{document}
+\subfile{ch1}
+\subfile{ch2}
+\end{document}`,
+      "paper/ch1.tex": String.raw`\documentclass[main]{subfiles}
+\begin{document}
+\section{First}
+One.
+\end{document}`,
+      "paper/ch2.tex": String.raw`\documentclass[main]{subfiles}
+\begin{document}
+\section{Second}
+Two.
+\end{document}`,
+    },
+    read = (file: string) => files[file] ?? null;
+
+  expect(bodyFiles(read, "paper/main.tex")).toEqual([
+    "paper/ch1.tex",
+    "paper/ch2.tex",
+    "paper/main.tex",
+  ]);
+  const order = readingOrder(read, "paper/main.tex");
+  expect(order.at("paper/ch1.tex", 3)!).toBeLessThan(order.at("paper/ch2.tex", 3)!);
+  expect(
+    buildOutline(read, "paper/main.tex").nodes.map(({ file, title }) => ({ file, title })),
+  ).toEqual([
+    { file: "paper/ch1.tex", title: "First" },
+    { file: "paper/ch2.tex", title: "Second" },
+  ]);
+});
+
+it("marks a preamble-to-body \\input line unclear in readingOrder and warns when main is missing", () => {
+  const files: Record<string, string> = {
+      "main.tex": "\\def\\x{1}\\input{open}\nAfter.\n\\end{document}\n",
+      "open.tex": "\\documentclass{article}\n\\begin{document}\nInside.\n",
+    },
+    read = (file: string) => files[file] ?? null;
+  const order = readingOrder(read, "main.tex");
+  expect(order.at("main.tex", 0)).toBeNull();
+  expect(order.at("open.tex", 2)!).toBeLessThan(order.at("main.tex", 1)!);
+  expect(buildOutline(() => null, "missing.tex").warnings).toEqual([
+    "Input not found: missing.tex",
+  ]);
+});

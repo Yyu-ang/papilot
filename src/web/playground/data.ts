@@ -1,3 +1,11 @@
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
+import { parseLatexLog, sortProblems } from '../../latex-log.ts';
+import { countProblems, type ManuscriptBuild, type BuildProblem, type SourceFile, type SourceSave } from '../../shared.ts';
+import { registerPdf, clearBuildAssets, playgroundLogUrl, setBuildLog } from '../playground-mode.ts';
+import { findPicked } from '../source-match.ts';
+import { createCompiler, paperAsset, projectNote, type TextSpan } from './compiler.ts';
+import { type parseSyncTeX, sourcePath } from './synctex.ts';
 import { regroupAnnotation, sameAnnotationGroup } from '../../note-groups.ts';
 import { modelServiceTier, ACTIVITY_RANGES, type ActivityDay, type ActivityRange, type ActivityReport, type Annotation, type AnnotationGroupEdit, type AnnotationBatch, type AnnotationBatchResult, type GitStatus, type Manuscript, type Snapshot, type Task, type TimelineItem, type AgentId, type Skill, type NoteSummary, type NoteResult, type NoteOptions } from '../../shared.ts';
 import type { ActionKind, Decision, PageState, RoundDetail } from '../../../engine/src/types.ts';
@@ -5,7 +13,7 @@ import plans from '../../../examples/playground-paper/edits.json';
 import seededNotes from '../../../examples/playground-paper/preview/notes.json';
 import preparedRounds from '../../../examples/playground-paper/preview/rounds.json';
 import { demoRuntimes } from './models.ts';
-import { seedGit, gitStatus, gitRequest, type DemoGit } from './git.ts';
+import { hunk, seedGit, gitStatus, gitRequest, type DemoGit } from './git.ts';
 import { replayDuration, replayProgress, replayItem, type DemoReplay } from './replay.ts';
 
 const createdAt = Date.UTC(2026, 10, 1, 9);
@@ -13,7 +21,8 @@ export const projectId = 'playground-paper';
 const rounds = preparedRounds as unknown as Record<string, RoundDetail>;
 const validRect = (value: unknown): value is Annotation['rect'] => Array.isArray(value) && value.length === 4 && value.every(number => Number.isFinite(number) && number >= 0 && number <= 1) && value[0] <= value[2] && value[1] <= value[3];
 const uuid = () => crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(20)), byte => byte.toString(16).padStart(2, '0')).join('');
-interface Store { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem?(key: string): void }
+const hash = (text: string) => bytesToHex(sha256(utf8ToBytes(text)));
+interface Store { keys?(): string[]; getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem?(key: string): void }
 interface ReviewState {
   decisions: Record<string, Decision>; comments: Record<string, string>;
   history: { id: string; kind: ActionKind; changes: string[]; decisions: Record<string, Decision>; comments: Record<string, string> }[];
@@ -24,9 +33,8 @@ export class PlaygroundDownloadRequired extends Error {
   constructor() { super('Download Papilot to run tasks and use your own papers. Your draft is kept in this browser.'); this.name = 'PlaygroundDownloadRequired'; }
 }
 
-// Decisions and annotations are local. Only the pre-rendered results are fixed:
-// there is no agent, compiler, network fallback, or mutation of the source paper.
-export function createPlaygroundData(storage: Store, version: string, pdfKey: string, pages: [number, number][], now: () => number = Date.now) {
+// Task comparisons stay fixed while the manuscript follows local edits.
+export function createPlaygroundData(storage: Store, version: string, pdfKey: string, pages: [number, number][], now: () => number = Date.now, makeCompiler = createCompiler) {
   const storageKey = `papilot:playground:example:v2:${pdfKey}:${Object.values(rounds).map(round => round.after).join(':')}`;
   const seed = (): LocalState => ({
     annotations: seededNotes.map((note, index) => ({ ...note, projectId, key: pdfKey, source: null, createdAt: createdAt + index })) as Annotation[],
@@ -34,7 +42,134 @@ export function createPlaygroundData(storage: Store, version: string, pdfKey: st
     copied: {}, hiddenSuggestions: [], taskSettings: {}, openedPresets: {}, replays: {}, repository: seedGit(),
   });
   let local = seed();
-  const validNote = (note: Annotation) => note && typeof note.id === 'string' && note.projectId === projectId && note.key === pdfKey && Number.isInteger(note.page) && note.page >= 0 && note.page < pages.length && validRect(note.rect) && typeof note.comment === 'string' && typeof note.quote === 'string' && typeof note.createdAt === 'number';
+  const seedFiles: Record<string, string> = { ...seedGit().versions[0].files };
+  const originalMain = local.repository.versions.at(-1)!.files['main.tex'];
+  const findUnitSpan = (sourceText: string, unit: RoundDetail['units'][number]): [number, number] | null => {
+    if (unit.whole_file) return [0, sourceText.length];
+    if (!unit.old_text) return null;
+    const matches: number[] = [];
+    for (let at = sourceText.indexOf(unit.old_text); at >= 0; at = sourceText.indexOf(unit.old_text, at + 1)) matches.push(at);
+    if (!matches.length) return null;
+    if (matches.length === 1) return [matches[0], matches[0] + unit.old_text.length];
+    const lineOf = (offset: number) => sourceText.slice(0, offset).split('\n').length;
+    matches.sort((a, b) => Math.abs(lineOf(a) - unit.old_start) - Math.abs(lineOf(b) - unit.old_start));
+    return [matches[0], matches[0] + unit.old_text.length];
+  };
+  const alignedRound = (id: string): RoundDetail => {
+    const detail = rounds[id];
+    const units = detail.units.map(unit => {
+      const before = seedFiles[unit.file];
+      const span = before !== undefined ? findUnitSpan(before, unit) : null;
+      if (!span || unit.whole_file) return unit;
+      const startLine = before.slice(0, span[0]).split('\n').length;
+      const delta = startLine - unit.old_start;
+      if (!delta) return unit;
+      return {
+        ...unit,
+        old_start: unit.old_start + delta,
+        old_end: unit.old_end + delta,
+        new_start: unit.new_start + delta,
+        new_end: unit.new_end + delta,
+        ops: unit.ops.map(([tag, a, b, c, d]) => [tag, a + delta, b + delta, c + delta, d + delta] as typeof unit.ops[number]),
+      };
+    });
+    return { ...detail, units };
+  };
+  const notify = () => globalThis.dispatchEvent?.(new Event('papilot:manuscript'));
+  const files = ['main.tex', 'assets/agents.tex', 'references.bib', 'README.md'];
+  const initial: ManuscriptBuild = { status: 'ready', current: true, document: 'main.tex', key: pdfKey, pages, builtAt: createdAt, tree: tree(local.repository) };
+  let build = initial;
+  let compiler: ReturnType<typeof createCompiler> | undefined;
+  let sync: ReturnType<typeof parseSyncTeX> = null;
+  let textIndex: TextSpan[][] = [];
+  let problems: BuildProblem[] = [];
+  const knownPages = new Map<string, number>([[pdfKey, pages.length]]);
+  function tree(repository: DemoGit) {
+    // Opening a lazily loaded file must not itself change the tree.
+    const original = repository.versions.at(-1)!.files;
+    return hash(JSON.stringify(files.map(file => repository.working[file] === original[file] ? null : repository.working[file])));
+  }
+  const current = (workingTree = tree(local.repository)) => build.status === 'ready' && build.tree === workingTree;
+  const project = (note: Annotation) => projectNote(note, build.key!, textIndex);
+  const annotations = () => local.annotations.filter(note => !note.deletedAt).map(project);
+  function invalidate() {
+    compiler?.cancel();
+    build = build.key === pdfKey ? initial : {
+      status: 'ready', current: false, document: 'main.tex', key: build.key, pages: build.pages, builtAt: build.builtAt,
+    };
+    problems = [];
+    setBuildLog('');
+    notify();
+  }
+  async function compile() {
+    const id = uuid();
+    const next: ManuscriptBuild = { status: 'building', current: false, document: 'main.tex', key: build.key, pages: build.pages, builtAt: build.builtAt, tree: tree(local.repository) };
+    build = next;
+    notify();
+    function stillCurrent() {
+      if (build !== next) return false;
+      // A different tab may have edited or reset the demo during this build.
+      restore();
+      if (tree(local.repository) === next.tree) return true;
+      invalidate();
+      return false;
+    }
+    try {
+      compiler ??= makeCompiler();
+      const result = await compiler.compile(id, { ...local.repository.working });
+      if (!result || !stillCurrent()) return;
+      const { document, log, error } = result;
+      setBuildLog(log);
+      // BusyTeX includes the console transcript after the final TeX log.
+      const tex = log.split('\nLOG:\n').at(-1)!.split('\n==\nSTDOUT:')[0];
+      problems = sortProblems(parseLatexLog(tex, name => files.includes(sourcePath(name))).map(({ input, occurrence, ...problem }) => ({
+        ...problem, file: input && sourcePath(input),
+      })));
+      if (!document) {
+        next.error = error || problems.find(problem => problem.severity === 'error')?.message || 'LaTeX compilation failed.';
+      } else {
+        const { key, pages, blob } = document;
+        if (key !== pdfKey) registerPdf(key, blob);
+        knownPages.set(key, pages.length);
+        sync = document.sync;
+        textIndex = document.text;
+        Object.assign(next, { status: 'ready', key, pages, builtAt: now() });
+      }
+    } catch (error) {
+      if (!stillCurrent()) return;
+      compiler?.dispose();
+      compiler = undefined;
+      next.error = error instanceof Error ? error.message : String(error);
+      problems = [];
+      setBuildLog('');
+    }
+    if (next.error) {
+      next.status = 'failed';
+      next.failureId = id;
+      next.failedAt = now();
+      if (!problems.some(problem => problem.severity === 'error')) problems.unshift({ severity: 'error', kind: 'error', message: next.error });
+    }
+    next.problems = countProblems(problems);
+    notify();
+  }
+  function source(file: string, range: [number, number] = [0, 1]): SourceFile {
+    if (!files.includes(file) || !Object.hasOwn(local.repository.working, file)) throw new Error('Source file not found.');
+    const { working, versions } = local.repository, text = working[file];
+    return { file, text, revision: hash(text), base: versions[0].files[file] ?? null, focus: range, passage: range, drifted: false };
+  }
+  async function openSource(file: string, range?: [number, number]) {
+    // The artwork is a static asset until the first time it is edited.
+    if (file === 'assets/agents.tex' && !Object.hasOwn(local.repository.working, file)) {
+      const text = await (await paperAsset('agents.tex')).text();
+      restore();
+      const { working, index, versions } = local.repository;
+      for (const snapshot of [working, index, ...versions.map(version => version.files)]) snapshot[file] ??= text;
+      persist();
+    }
+    return source(file, range);
+  }
+
+  const validNote = (note: Annotation) => note && typeof note.id === 'string' && note.projectId === projectId && typeof note.key === 'string' && Number.isInteger(note.page) && note.page >= 0 && validRect(note.rect) && typeof note.comment === 'string' && typeof note.quote === 'string' && typeof note.createdAt === 'number';
   function restore() {
     try {
       const saved = JSON.parse(storage.getItem(storageKey) || 'null') as LocalState | null;
@@ -47,7 +182,9 @@ export function createPlaygroundData(storage: Store, version: string, pdfKey: st
       saved.taskSettings ||= {};
       saved.openedPresets ||= {};
       saved.replays ||= {};
-      saved.repository ||= seedGit();
+      // Older demos saved a read-only sample that requires native TeX fonts.
+      // Refresh only that repository, preserving notes and review decisions.
+      if (saved.repository?.versions.at(-1)?.files['main.tex'] !== originalMain) saved.repository = seedGit();
       local = saved;
     } catch { /* Keep this tab usable if durable storage is unavailable. */ }
   }
@@ -117,8 +254,15 @@ export function createPlaygroundData(storage: Store, version: string, pdfKey: st
     const path = route.split('?')[0], base = `/projects/${projectId}`;
     const git = gitStatus(local.repository);
     if (path === `${base}/git` || path.startsWith(`${base}/git/`)) {
+      const before = tree(local.repository);
       const result = gitRequest(local.repository, route.slice(`${base}/git`.length), body);
-      if (result !== undefined) { if (body !== undefined) persist(); return result; }
+      if (result !== undefined) {
+        if (body !== undefined) {
+          persist();
+          if (before !== tree(local.repository)) invalidate();
+        }
+        return result;
+      }
     }
     if (path === '/playground/tasks' && body !== undefined) {
       const input = body as { preset?: string; annotations?: string[] };
@@ -147,10 +291,28 @@ export function createPlaygroundData(storage: Store, version: string, pdfKey: st
         persist(); return task(plans.find(plan => plan.id === id)!, 0);
       }
     }
+    if (path === '/playground/warmup' && body === undefined) {
+      compiler ??= makeCompiler();
+      const target = compiler;
+      void target.warmup?.().catch(() => {
+        if (compiler === target && build.status !== 'building') { target.dispose(); compiler = undefined; }
+      });
+      return { ok: true };
+    }
     if (path === '/playground/reset' && body !== undefined) {
+      compiler?.dispose();
+      compiler = undefined;
+      sync = null;
+      textIndex = [];
+      problems = [];
+      knownPages.clear();
+      knownPages.set(pdfKey, pages.length);
+      build = initial;
+      clearBuildAssets();
+      const drafts = storage.keys?.().filter(key => key.startsWith(`papilot:source-draft:${projectId}:`) || key.startsWith('papilot:source-draft:task:')) || [];
       // Remove durable edits before saving the seed: quota failures must not
       // resurrect old progress when the reset button reloads the page.
-      for (const key of [storageKey, 'papilot:new-task', 'papilot:new-task-request', 'papilot:task', 'papilot:page', 'papilot:panels', 'papilot:selected-notes', `papilot:commit:${projectId}`, ...[...plans, reviewPlan].flatMap(plan => [`papilot:review-notes:${plan.id}`, `papilot:draft:${plan.id}`])]) {
+      for (const key of [storageKey, ...drafts, 'papilot:new-task', 'papilot:new-task-request', 'papilot:task', 'papilot:page', 'papilot:panels', 'papilot:selected-notes', `papilot:commit:${projectId}`, ...[...plans, reviewPlan].flatMap(plan => [`papilot:review-notes:${plan.id}`, `papilot:draft:${plan.id}`])]) {
         try { if (storage.removeItem) storage.removeItem(key); else storage.setItem(key, ''); } catch { /* A reload also resets tab-local drafts. */ }
       }
       local = seed(); persist();
@@ -164,6 +326,23 @@ export function createPlaygroundData(storage: Store, version: string, pdfKey: st
     }
     // The note drawer uses the same prepared comparison and local decision
     // journal as the iframe. Opening a note never calls an AI or asks for a download.
+    const taskSourceRoute = path.match(/^\/tasks\/([^/]+)\/source$/);
+    if (taskSourceRoute && rounds[taskSourceRoute[1]] && body === undefined) {
+      const id = taskSourceRoute[1], detail = rounds[id], review = local.reviews[id];
+      const file = new URLSearchParams(route.split('?')[1]).get('file') || 'main.tex';
+      const before = seedFiles[file];
+      if (before === undefined) throw new Error('Source file not found.');
+      const spans = detail.units
+        .filter(unit => unit.file === file && unit.kind !== 'binary' && review.decisions[unit.id] !== 'rejected')
+        .flatMap(unit => {
+          const span = findUnitSpan(before, unit);
+          return span ? [{ start: span[0], end: span[1], replacement: unit.new_text }] : [];
+        })
+        .sort((a, b) => b.start - a.start);
+      let text = before;
+      for (const { start, end, replacement } of spans) text = text.slice(0, start) + replacement + text.slice(end);
+      return { file, text, revision: hash(text), base: before, before, round: 1, reviewed: false, reverted: [], readOnly: true, focus: [0, 0], passage: [0, 0], drifted: false } satisfies SourceFile;
+    }
     const optionRoute = path.match(/^\/tasks\/([^/]+)\/note-options(\/preview)?$/);
     if (optionRoute && rounds[optionRoute[1]]) {
       const [, id, preview] = optionRoute, query = new URLSearchParams(route.split('?')[1]);
@@ -188,7 +367,7 @@ export function createPlaygroundData(storage: Store, version: string, pdfKey: st
       const [, id, action] = match, review = local.reviews[id];
       if (progress(id) && !progress(id)!.done) throw new Error('The demo is still preparing this comparison.');
       if (body === undefined && action === '/state') return pageState(id);
-      if (body === undefined && action === '/rounds/1') return rounds[id];
+      if (body === undefined && action === '/rounds/1') return alignedRound(id);
       if (body === undefined && action === '/rounds/1/references') return { checks: {}, confirmed: {}, pending: 0 };
       if (action === '/decide' && body !== undefined) {
         const input = body as { id: string; round: number; action: ActionKind; changes: string[]; body?: string };
@@ -209,9 +388,10 @@ export function createPlaygroundData(storage: Store, version: string, pdfKey: st
     }
     if (path === `${base}/annotations` && body !== undefined) {
       const input = body as Annotation;
-      if (input.key !== pdfKey || !Number.isInteger(input.page) || input.page < 0 || input.page >= pages.length || !validRect(input.rect) || (input.rects !== undefined && (!Array.isArray(input.rects) || !input.rects.every(validRect)))) throw new Error('Invalid note location.');
-      const note: Annotation = { id: uuid(), projectId, key: pdfKey, page: input.page, rect: input.rect, ...(input.rects ? { rects: input.rects } : {}), comment: input.comment || '', quote: input.quote || '', source: null, createdAt: Date.now(), ...(input.group ? { group: input.group } : {}), ...(input.kind ? { kind: input.kind } : {}), ...(input.stamp ? { stamp: input.stamp } : {}) };
-      local.annotations.push(note); persist(); return note;
+      const pageCount = knownPages.get(input.key);
+      if (pageCount === undefined || !Number.isInteger(input.page) || input.page < 0 || input.page >= pageCount || !validRect(input.rect) || (input.rects !== undefined && (!Array.isArray(input.rects) || !input.rects.every(validRect)))) throw new Error('Invalid note location.');
+      const note: Annotation = { id: uuid(), projectId, key: input.key, page: input.page, rect: input.rect, ...(input.rects ? { rects: input.rects } : {}), comment: input.comment || '', quote: input.quote || '', source: null, createdAt: Date.now(), ...(input.group ? { group: input.group } : {}), ...(input.kind ? { kind: input.kind } : {}), ...(input.stamp ? { stamp: input.stamp } : {}) };
+      local.annotations.push(note); persist(); return project(note);
     }
     if (path === `${base}/annotations/clear` || path === `${base}/annotations/undo-clear`) {
       const { ids, batch } = body as AnnotationBatch, clearing = path.endsWith('/clear');
@@ -229,7 +409,7 @@ export function createPlaygroundData(storage: Store, version: string, pdfKey: st
         changed.push(id);
       }
       persist();
-      return { changed, restoredIds, failed, annotations: local.annotations.filter(note => !note.deletedAt) } satisfies AnnotationBatchResult;
+      return { changed, restoredIds, failed, annotations: annotations() } satisfies AnnotationBatchResult;
     }
     if (path === `${base}/annotations/regroup` && Array.isArray(body)) {
       const edits = (body as AnnotationGroupEdit[]).map(edit => {
@@ -241,21 +421,21 @@ export function createPlaygroundData(storage: Store, version: string, pdfKey: st
       const byId = new Map(edits.map(({ next }) => [next.id, next]));
       local.annotations = local.annotations.map(note => byId.get(note.id) ?? note);
       persist();
-      return { annotations: edits.map(({ next }) => next) };
+      return { annotations: edits.map(({ next }) => project(next)) };
     }
     if (path.startsWith(`${base}/annotations/`) && body !== undefined) {
       const [id, action] = path.slice(`${base}/annotations/`.length).split('/');
       const note = local.annotations.find(note => note.id === id);
       if (!note) throw new Error('Note not found.');
       if (action === 'delete') { note.deletedAt = Date.now(); persist(); return { ok: true }; }
-      if (action === 'restore') { delete note.deletedAt; delete note.deletedBatch; persist(); return { annotations: local.annotations.filter(note => !note.deletedAt) }; }
+      if (action === 'restore') { delete note.deletedAt; delete note.deletedBatch; persist(); return { annotations: annotations() }; }
       const edit = body as { comment?: string; group?: unknown; groupInstruction?: string } | null;
       if (!action && edit && (typeof edit.comment === 'string' || edit.group !== undefined)) {
         if (note.deletedAt !== undefined) throw new Error('This note has been deleted. Undo the deletion first.');
         const next = edit.group === undefined ? { ...note } : regroupAnnotation(note, edit.group, edit.groupInstruction);
         if (typeof edit.comment === 'string') next.comment = edit.comment;
         local.annotations[local.annotations.indexOf(note)] = next;
-        persist(); return next;
+        persist(); return project(next);
       }
     }
     const copy = path.match(/^\/tasks\/example-review\/ai-review\/([^/]+)\/(copy|delete|restore)$/);
@@ -288,9 +468,51 @@ export function createPlaygroundData(storage: Store, version: string, pdfKey: st
       local.taskSettings[permissionTask.id] = { ...local.taskSettings[permissionTask.id], permissions };
       persist(); return task(permissionTask, plans.indexOf(permissionTask) + 1);
     }
+    if (path === `${base}/files` && body === undefined) return {
+      document: 'main.tex', files: files.map(path => path === 'main.tex' ? { path, root: true } : { path }), folders: ['assets'],
+    };
+    const manuscript = `${base}/manuscript`, query = new URLSearchParams(route.split('?')[1]);
+    if (path === manuscript) {
+      if (body !== undefined) void compile();
+      const workingTree = tree(local.repository);
+      return { git, build: { ...build, current: current(workingTree), workingTree }, annotations: annotations() } satisfies Manuscript;
+    }
+    if (path === manuscript + '/source') {
+      if (body === undefined) return openSource(query.get('file') || 'main.tex');
+      const { file, revision, text } = body as SourceFile;
+      if (typeof text !== 'string') throw new Error('Invalid source edit.');
+      const before = source(file);
+      if (before.revision !== revision) throw new Error('The source changed while you were editing. Your draft is kept.');
+      const { start, nextEnd } = hunk(before.text, text), changed: [number, number] = before.text === text ? [0, 0] : [start, nextEnd];
+      local.repository.working[file] = text;
+      persist();
+      const at = now();
+      void compile();
+      return { source: source(file, changed), changed, tree: build.tree!, at } satisfies SourceSave;
+    }
+    if (path === manuscript + '/source/locate' && body !== undefined) {
+      const { key, page, rect, quote, word } = body as Annotation & { word?: { text: string; context: string } };
+      if (key !== build.key || !current()) return { source: null };
+      if (!sync && key === pdfKey && quote?.trim()) {
+        const text = local.repository.working['main.tex'];
+        const passage = findPicked(text, [0, text.length], { quote });
+        const picked = word ? findPicked(text, passage ?? [0, text.length], { quote, word }) : passage;
+        if (picked) {
+          const line = text.slice(0, picked[0]).split('\n').length - 1;
+          return { source: source('main.tex', [line, line + 1]) };
+        }
+      }
+      const hit = sync?.locate(page, rect);
+      return hit ? openSource(hit.file, [hit.line, hit.line + 1]).then(source => ({ source })) : { source: null };
+    }
+    if (path === manuscript + '/source/place' && body === undefined) {
+      const place = query.get('key') === build.key && current() && sync
+        ? sync.place(query.get('file')!, Number(query.get('start')), Number(query.get('end')), Number(query.get('near'))) : null;
+      return { place };
+    }
+    if (path === manuscript + '/problems' && body === undefined) return { status: build.status, key: build.key, failureId: build.failureId, problems, log: Boolean(playgroundLogUrl()) };
     if (body !== undefined) throw new PlaygroundDownloadRequired();
     if (path === '/activity') {
-      const query = new URLSearchParams(route.split('?')[1]);
       const requestedRange = query.get('range');
       const range: ActivityRange = requestedRange && ACTIVITY_RANGES.includes(requestedRange as ActivityRange) ? requestedRange as ActivityRange : '30d';
       const timezone = query.get('tz') || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -363,13 +585,11 @@ export function createPlaygroundData(storage: Store, version: string, pdfKey: st
       } satisfies ActivityReport;
     }
     if (path === '/state') return { version, projects: [{ id: projectId, name: 'Meet Papilot', path: '/example/papilot-introduction', createdAt }], tasks: [task(reviewPlan, 0), ...plans.filter(plan => !plan.preset || local.openedPresets[plan.id]).map((plan, index) => task(plan, index + 1))], requests: [], runtime: demoRuntimes.codex, runtimes: demoRuntimes } satisfies Snapshot;
-    if (path === `${base}/manuscript`) return { git, build: { status: 'ready', current: true, key: pdfKey, pages, builtAt: createdAt }, annotations: local.annotations.filter(note => !note.deletedAt) } satisfies Manuscript;
     if (path === `${base}/skills`) return { skills: [
       { id: 'polish', name: 'Polish', description: 'Improve clarity while preserving meaning.', hint: 'Which passage should be clearer?', source: 'builtin' },
       { id: 'review', name: 'Review', description: 'Review the paper and leave suggestions on the PDF.', hint: 'What should the reviewer focus on?', source: 'builtin', output: 'annotations' },
     ] satisfies Skill[] };
     if (path === `${base}/git`) return git;
-    if (path === `${base}/manuscript/problems`) return { status: 'ready', key: pdfKey, problems: [], log: false };
     const example = [...plans, { ...reviewPlan, notes: [] as string[] }].find(example => path.startsWith(`/tasks/${example.id}/`));
     if (example) {
       const replay = local.replays[example.id], stage = progress(example.id);
@@ -396,6 +616,6 @@ export function createPlaygroundData(storage: Store, version: string, pdfKey: st
   }
   return async function request<T>(route: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     signal?.throwIfAborted();
-    return structuredClone(read(route, body)) as T;
+    return structuredClone(await read(route, body)) as T;
   };
 }

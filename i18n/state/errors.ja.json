@@ -39,11 +39,6 @@
     "textHash": "8e840113adfcc05f8156f3a37a72a12b349463b4bff373955e4e851837d459d4",
     "model": "gemini-4-argon-medium"
   },
-  "AI review accepts review instructions only. Start an editing task to send notes, skills or attachments.": {
-    "revision": "5c0a48107ff187cd527a35dd7cc8a99e181ead354b76ffc7e3e4a47b1a2668be",
-    "textHash": "f1669a63f22c76336cb293e64567326276ea3c8a43aa06ea830cb9bf2d349cc9",
-    "model": "gemini-4-argon-medium"
-  },
   "AI review creates PDF notes only. It cannot publish manuscript changes.": {
     "revision": "828746a539f1adb27036b249c89462a3b52534d72fac3b7989873b723643c873",
     "textHash": "59e9b988c83fd60abe4d870d95b017fa6cd514121b501e9afe6bbb99ee647496",
@@ -54,14 +49,14 @@
     "textHash": "7e7db0405d8bcdc456252ace040b1749ff3b43f2263eb3ce318fb70945dd7705",
     "model": "gemini-4-argon-high"
   },
+  "AI review tasks cannot be forked.": {
+    "revision": "e4aecb7adba4dcee85d3789d30a14d173f97c36f3633433221b5dd59d2fd2f19",
+    "textHash": "f47cd670ca1ac6cbc86ea92a65b0d334a3a6d310ffcffdda9bce31e37d2897a3",
+    "model": "gemini-4-neon"
+  },
   "AI review uses manuscript PDF notes, not change decisions.": {
     "revision": "c66fa1ab7b9e01b4f51561dd8d8c96c7dc60f866d49f9511060422e42fd837d0",
     "textHash": "634828a10333a9494bd4a80f80086432bd11ffb6356827ef707b779ba7f5c53c",
-    "model": "gemini-4-argon-medium"
-  },
-  "AI review uses the manuscript PDF. Start a separate editing task to send notes or attachments.": {
-    "revision": "da599bc43e1b36370a25ad5d8920e6218d30fae644a0a830a6f22b0d3f96fe1e",
-    "textHash": "c27c43019412437b718ea72c07b7cee08b2133a4336653b2596671d50026edba",
     "model": "gemini-4-argon-medium"
   },
   "Accepted changes are already in the manuscript.": {
@@ -189,10 +184,10 @@
     "textHash": "97413fc6dfa3e217f92826985865231797d21b11669a1ce517f1f042a802dba1",
     "model": "manual"
   },
-  "Choose a Typst file, or a TeX file with \\documentclass and \\begin{document}.": {
-    "revision": "14c0c2f0e4089f44670d2ae149589591b634befb3a04531409f85ff0067194e4",
-    "textHash": "4aa0d12fa0f9c59d67e5398d9750b2d874c2d301dc5eb22079263055899d4409",
-    "model": "gemini-4-neon-medium"
+  "Choose a TeX or Typst file inside this repository.": {
+    "revision": "43d298d4802aabd09303506b4404d659ecd0f8b1e2ac9ec402e0ea58aaabac65",
+    "textHash": "24ad58ff2fa9968b64b4f6e36eb8d3f5ca866deeaab26aeee0fdcc76f895aaea",
+    "model": "manual"
   },
   "Choose a browser.": {
     "revision": "b79e13d237842af08473b606e865ef1cbfbb061ffb808684898e7e80a892b288",
@@ -269,10 +264,20 @@
     "textHash": "7551674016419bc7abde478a7cff938c3a8c8a45cef82d21ea22d9f9182787ab",
     "model": "gemini-4-argon-medium"
   },
+  "Choose a valid reorder direction.": {
+    "revision": "e9503a413c971402acd5b17f312da06b2e7f373d29e05833e904732a6e5481c1",
+    "textHash": "2a5267f34ff7b145abde7845279b6da4fc1bdc5aea9e56097ba41e14b8f22ece",
+    "model": "manual"
+  },
   "Choose a valid router model.": {
     "revision": "fee767751262de7e39620a269e5bfdc23990a6e398b1384c5fb3315f5f6006f1",
     "textHash": "058b0a1ddc7220aacf9ff3f636e1ad9175c03722e66e8a380f75c13678164144",
     "model": "gemini-4-argon-medium"
+  },
+  "Choose a valid target queued message.": {
+    "revision": "f3435f39fb79dbf29f68227113baf59c8a33947eb0e9c3d4cc5422cc235341a0",
+    "textHash": "a3a02ed0331bd6309985782d3c98b611d775c05fe17af58c1db9335bee7c5f84",
+    "model": "manual"
   },
   "Choose a valid update channel.": {
     "revision": "fe312d529478918f23c141157a5a1f78e75575c0aadf2e4f3fe92ce4f0490fcc",
@@ -378,6 +383,11 @@
     "revision": "b7bf293802242be92d14c4d482110934c4d3f5cef3d00dbceac3397d95a86c38",
     "textHash": "32062fef768e756d85a5104839c036330724a290eae564000f9c9fc17957a7c4",
     "model": "gemini-4-argon-medium"
+  },
+  "Citation check tasks cannot be forked.": {
+    "revision": "e6f8d77ac2ff930c222ab94e12c5b2440bcc59a546772d8ff158e3c150d10893",
+    "textHash": "be2497d90d61aadf6164a7e21bc0c20d022a9a9a9a96c089d1e40e2a09515a14",
+    "model": "gemini-4-neon"
   },
   "Claude Code did not list its models.": {
     "revision": "f96e97dd7e3cee1ef0feb73d1151af8aa7bb6bef01bda0fef9eee0b5015f2b38",
@@ -539,6 +549,11 @@
     "textHash": "2f58352565e1850d5ebef26255b42c25603a586321f698f8b703ee64d6bccf79",
     "model": "manual"
   },
+  "Could not read annotations from this PDF.": {
+    "revision": "c5a77fa4541fdcf3b12f8cf4c39bb0a12f53e51d51eea7bc672cbdc9c70de500",
+    "textHash": "b86417d0a330d373d45bf21ad9750e2e642961f1336b32ecb46822a6577ac4b3",
+    "model": "manual"
+  },
   "Could not read personal memory for sync.": {
     "revision": "95dd1fab95749583a3fb456a3a5aec167b0142933a5173ead1dc3988e2541227",
     "textHash": "21334192ac611039868e7e1e6d26a3c11355c1fe50ba1034a48979a80e289977",
@@ -659,6 +674,11 @@
     "textHash": "d25232adbf918dab1433c2f7623c4aa067b9d93b6a4159a1976a1f7b541af990",
     "model": "Gemini 4 Carbon (Medium)"
   },
+  "Enter revision instructions.": {
+    "revision": "28c32cefa58bb76ac11ee29f2bd56ab09e8af13f5882d85ec3ce57ac4c507006",
+    "textHash": "4f4748044cd4548da858c54b353a8991563d19d468325c24d1d07a0760477ee4",
+    "model": "manual"
+  },
   "Enter the address of the Overleaf server.": {
     "revision": "40fd0a6c79e47a71420c24a5cd2fc85f7b4348596bc8a8d97e8d742f06c8d8c3",
     "textHash": "0bb057af0c40b190642e865503dcd225f6d51717facb1009b3580ffffc03855e",
@@ -773,6 +793,11 @@
     "revision": "87a28e2924a919ae25a815cbe90f826796476c6412ec8f657a91df50c3b8024b",
     "textHash": "9923d49478c55025343f6f25bee2d0272ee1c8b0dc1afdfd8ebb065ce979e34d",
     "model": "gemini-4-argon-medium"
+  },
+  "Invalid dispatch mode.": {
+    "revision": "79b279756abd43dea7234fa1554f7dc25668ee183cfceb1c81ad3ac375b25a78",
+    "textHash": "f04f5134d77768509076675ae715b4647219bcdb0149e20f71d497de2034a97a",
+    "model": "manual"
   },
   "Invalid file path in upload.": {
     "revision": "4741d8f181ee2c9322c66c46ee5d277fd4f37e47b6661d197503aed38e4139d0",
@@ -1393,11 +1418,6 @@
     "textHash": "7469ccf98f6d659cce5ccfeb3976a584a24d732e2f51f4ab4c0c5efd86a863d2",
     "model": "gemini-4-argon-medium"
   },
-  "Send attachments with a message, separately from review feedback.": {
-    "revision": "1633384fcdc42e49e5fa8820a2bd6cd80861debb2602b028b4cd56ebc6d8de8b",
-    "textHash": "66cd662867cc26f582889650776dfcc0ea2e94f2cde8cfc0fdc9ed525d8c0a9e",
-    "model": "gemini-4-argon-medium"
-  },
   "Send collaboration settings to update.": {
     "revision": "b4cce21c75f24d61fc992468ca23c53afb953256631236117e1e7947a6da4a26",
     "textHash": "7174633c3e5023797d61455664fcdde22a16ea583ee1b25540ffd04441156fe9",
@@ -1412,6 +1432,11 @@
     "revision": "9b7e2bbaf0dd5b3ea3dd830df466146d65110c6e004fb6e38254a8698070d11a",
     "textHash": "a700447c3b437a672ac4b2171080a2e748bdf0a9390cbedcca817ff0f82ee1a1",
     "model": "gemini-4-argon-medium"
+  },
+  "Send favoriteModels as a list of model entries.": {
+    "revision": "b30a61413af14e8a2fb9eb491f0cfc6224cde3749133e3d9d714a65c84eae3f2",
+    "textHash": "e1e791e2caaa24b2796beeaf5b017f217354a9ddef9ac36570a424586c90fffd",
+    "model": "manual"
   },
   "Send hiddenModels as a list of model IDs.": {
     "revision": "3c9ef3378ce73df21b8b5e907d2e2bd8752a07fc60d520c2b28b2dc40aa9ea2d",
@@ -1482,6 +1507,16 @@
     "textHash": "9cc5fa740e5b05bb6e6d6d7a36fdb6846f2bac547e3dec9032f124286f9dd517",
     "model": "codex"
   },
+  "Specify either itemId or beforeItemId, not both.": {
+    "revision": "c5de57eaf762af49df6346c4f21bf2867bda29633eb57decb367629b26e5e392",
+    "textHash": "679a6a4b5ae843ef63abe6c2fec81a45bce1223514864081762ec3c2715c0cee",
+    "model": "gemini-4-neon"
+  },
+  "Specify how to reorder this queued message.": {
+    "revision": "971d56a8fa8147b385a71f50a5119978aaef95034b4447a49f60b9f3419d0804",
+    "textHash": "2bb704a3e4d46ff02782caab5dccd615fbaaad848a02c3876cecccb7a57b77a6",
+    "model": "manual"
+  },
   "Stage at least one change to commit.": {
     "revision": "8ad19eefc3f6249e4a80482a1e70eae06a09659a306df97b8a83808f22ebd013",
     "textHash": "174a5d8e120bffd8cd76e4f6c08e3464bcf2805321255001d901a09676d888a8",
@@ -1521,6 +1556,16 @@
     "revision": "e195bb2e41658c6b79f27197bb4ba7f88eb83588dbdf5cf426dbdc2bfb7cc512",
     "textHash": "fd64f74f628dc82a7b676603c29021c8b1d900c3cabc034b6188b0a96088bdc8",
     "model": "curated"
+  },
+  "Target message was not found.": {
+    "revision": "9148a304f7e814b16632c13d261f0755d5dace952920f1baca9f8b196db9d6ca",
+    "textHash": "b47e12d71d967d8e18aaf356662992505259d4c0aec24f1a6a7ac7a1cb3ebd11",
+    "model": "gemini-4-neon"
+  },
+  "Target queued message was not found.": {
+    "revision": "fa7f712511c64ee91ac3ad3835900505b864a804bacf8898efa099923a27cbb5",
+    "textHash": "5def54b7b29a79bf162c944cc74232f39df2c1e614799a57ecb6ab774dfc997b",
+    "model": "manual"
   },
   "Task not found.": {
     "revision": "6b0531d1c46a8de02b899341f6a65f2bc580e5cd46b3b69b056f1d76b0f947d3",
@@ -1957,6 +2002,11 @@
     "textHash": "f791861fd0c1b1fd76e58fa43e2aa0996a032b5912cb7198b3a68300983855a4",
     "model": "gemini-4-argon-medium"
   },
+  "This PDF file is too large to import.": {
+    "revision": "ecf373566e68656c92329eff7b484a5b578f26bf88f4801b13e905297ed2f856",
+    "textHash": "5ead6d4f03df188e046974e3021090969bb3ea01c613e431099a5d122d000422",
+    "model": "manual"
+  },
   "This PDF has no selectable text to review.": {
     "revision": "d30d174849fe31f746690ffd21b475f0ff264de8514e6b4dae8f2237c82a7687",
     "textHash": "04aae9cb07f7e9332419b1da46cd88d904330ec4c0a6b9f4d092599f48447efa",
@@ -2186,6 +2236,21 @@
     "textHash": "61f1191b9271a758c3c0c50db61ed01eb7c27e286db62ff439c64bbe99660231",
     "model": "Gemini 4 Carbon (Medium)"
   },
+  "This queued message cannot be edited.": {
+    "revision": "3929e7194ef4093168824752d26ad2f4f864d16a8f7412291e88c816610238c4",
+    "textHash": "0cc30d9aaa72b97e106931f6d10248d07db4d7d2757024e31266dd12b0f211d8",
+    "model": "manual"
+  },
+  "This queued message is no longer queued.": {
+    "revision": "924e52522e15526b9b7ad20bbc31c505deffb684d3c0ae97a182885e4579baf5",
+    "textHash": "a2b6fc31db653b3250e7d9761cb26245db9c8527d4a7c87ecafe3b38cf1f3fe5",
+    "model": "manual"
+  },
+  "This queued message was not found.": {
+    "revision": "4a696df2a510e0375e3149ca7078722a991bdb965f3ff66d2ffa51a7e183110f",
+    "textHash": "de8a486b097691c2cf3d327876e34338a64419f93262b6006d9b1e33af918357",
+    "model": "manual"
+  },
   "This repository has no commits yet. Commit once to compare later changes in the PDF.": {
     "revision": "a474d9f44b1df7010232ff56a48a7d1ab465959dec1051901a912b2470555254",
     "textHash": "89f5f636033891a841bdc3f93abc5acd59c6b665cfd92de7dacedd2d432212c2",
@@ -2255,6 +2320,11 @@
     "revision": "0ed4f09c1e99c05e3bd55f3504ac2abc498c53dc382391db97030099090ed167",
     "textHash": "879e7d57bd193703d71a4844700253deb45473414e322b135356dd8370dd2a53",
     "model": "gemini-4-argon-medium"
+  },
+  "This task ID is already in use.": {
+    "revision": "d20bfe8ad1dc6ee9c2fd549c982c36219d8ccab99716159ab5275d1ef7a6acfc",
+    "textHash": "4f8997666c5e8cf68b0efa862569829e0fdb7d7301e186f8da44e883ee4ea30e",
+    "model": "gemini-4-neon"
   },
   "This task already has queued instructions. Wait or pause it first.": {
     "revision": "bcc36840f80427c93082ffacd36f638e300c3b90e4827d67fd0f5785c9e867dd",
@@ -2371,6 +2441,11 @@
     "textHash": "59f6af89f9ea3e00755ff1b78cef03dcd9c0f5151f5c3c06abf48092fd1f0bba",
     "model": "gemini-4-argon-medium"
   },
+  "Upload a PDF file to import annotations.": {
+    "revision": "c20cb9fd40f25a5074db600655c2dd41eedd25849ad93be2dbcaffd626dbf793",
+    "textHash": "938da18f54904af78ffdb997c0ef41d718b954b9b5383e9578ea70ef51c3834b",
+    "model": "manual"
+  },
   "Upload a file as binary data.": {
     "revision": "eb3179de439127ccf2e22ff76c9387530d26218c6869007727a01fb104d54caf",
     "textHash": "6a19e35bb25bc4ff930adbf5bcef97f5658068544fcb8aef2173284372dd8987",
@@ -2455,6 +2530,11 @@
     "revision": "541f0fc58e204d3b35200c3627a33ad8d1af520f32744d8aec5fa48078d4d9a8",
     "textHash": "cf8a5c7f2e415abffd857c383e157262b035dcad2778e112ff077b297b6f8ab4",
     "model": "gemini-4-argon-medium"
+  },
+  "Wait for this task to finish preparing before forking.": {
+    "revision": "9ae5b2a2bb60930e12f79f0ac3437d6d724709d35f74b4c4de283ec831dfd7bf",
+    "textHash": "2a141ff01546022c4a24ca2c3766d31cfe46045d22dcda69b656c6e0a4f35663",
+    "model": "gemini-4-neon"
   },
   "Wait for this task to switch agents before deleting it.": {
     "revision": "fa69ba999125e59327c1c10e61959340c5c650c038349640f7d4c53a6c17adf1",

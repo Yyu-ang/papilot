@@ -86,8 +86,7 @@ try {
       }
       await panel.locator('.runtime-agent-header').scrollIntoViewIfNeeded();
       await page.screenshot({ path: `test-results/${id}-setup-${width}-${language}.png`, animations: 'disabled' });
-      await panel.locator('.runtime-agent-header button').click();
-      await expect(card.locator('button')).toBeFocused();
+      await expect(card.locator('button')).toHaveAttribute('aria-current', 'true');
     }
     await page.locator('[data-agent="codebuddy"] button').click();
     await page.locator('.runtime-agent-help .runtime-setup-actions button').click();
@@ -105,12 +104,22 @@ try {
     await zcode.locator('button').click();
     await expect(page.locator('.runtime-agent-detail .runtime-agent-account')).toHaveCount(0);
     const contrast = await zcode.locator('.diagnostic-availability').evaluate(element => {
-      const luminance = color => color.match(/\d+/g).slice(0, 3).map(Number).reduce((sum, value, index) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1; canvas.height = 1;
+      const ctx = canvas.getContext('2d');
+      const paint = color => { ctx.fillStyle = color; ctx.fillRect(0, 0, 1, 1); return [...ctx.getImageData(0, 0, 1, 1).data]; };
+      const ancestors = [];
+      for (let cur = element.closest('button'); cur; cur = cur.parentElement) ancestors.push(cur);
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 1, 1);
+      for (const cur of ancestors.reverse()) paint(getComputedStyle(cur).backgroundColor);
+      const surfaceRgb = [...ctx.getImageData(0, 0, 1, 1).data];
+      const textRgb = paint(getComputedStyle(element).color);
+      const luminance = rgb => rgb.slice(0, 3).reduce((sum, value, index) => {
         const channel = value / 255;
         return sum + [0.2126, 0.7152, 0.0722][index] * (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
       }, 0);
-      const text = luminance(getComputedStyle(element).color);
-      const surface = luminance(getComputedStyle(element.closest('button')).backgroundColor);
+      const text = luminance(textRgb);
+      const surface = luminance(surfaceRgb);
       return (Math.max(text, surface) + 0.05) / (Math.min(text, surface) + 0.05);
     });
     assert.ok(contrast >= 4.5, `The sign-in status needs 4.5:1 contrast (${contrast.toFixed(2)}:1).`);

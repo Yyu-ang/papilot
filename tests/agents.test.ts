@@ -984,9 +984,10 @@ for (const provider of ['claude-sdk', 'glm'] as const) {
         assert.equal(options.sandbox.failIfUnavailable, true);
       }
     }
-    assert.equal(agent.permissionOptions()[0].label, platform === 'win32' ? 'Accept edits' : 'Sandboxed edits');
-    assert.match(agent.permissionOptions()[0].detail, /Ask before/);
-    if (platform === 'win32') assert.match(agent.permissionOptions()[0].detail, /without a command sandbox/);
+    const workspaceOpt = agent.permissionOptions().find(o => o.value === 'workspace')!;
+    assert.equal(workspaceOpt.label, platform === 'win32' ? 'Accept edits' : 'Sandboxed edits');
+    assert.match(workspaceOpt.detail, /Ask before/);
+    if (platform === 'win32') assert.match(workspaceOpt.detail, /without a command sandbox/);
     agent.close();
   });
 
@@ -1028,9 +1029,10 @@ for (const platform of ['win32', 'darwin', 'linux'] as const) test(`Claude print
   const agent = new ClaudeAgent(async () => { throw new Error('SDK must not be used'); }, () => fake.bin, fake.launch as any, platform);
   try {
     await agent.start();
-    assert.equal(agent.permissionOptions()[0].label, platform === 'win32' ? 'Accept edits' : 'Sandboxed edits');
-    assert.match(agent.permissionOptions()[0].detail, /denied in print mode/);
-    if (platform === 'win32') assert.match(agent.permissionOptions()[0].detail, /without a command sandbox/);
+    const workspaceOpt = agent.permissionOptions().find(o => o.value === 'workspace')!;
+    assert.equal(workspaceOpt.label, platform === 'win32' ? 'Accept edits' : 'Sandboxed edits');
+    assert.match(workspaceOpt.detail, /denied in print mode/);
+    if (platform === 'win32') assert.match(workspaceOpt.detail, /without a command sandbox/);
     const { thread } = await agent.request('thread/start', { cwd: '/work' });
     for (const value of ['workspace', 'full', 'workspace', 'full'] as const) {
       const seen = events(agent);
@@ -1192,7 +1194,7 @@ test('Antigravity model probe does not retry a process timeout and stops wrapper
   try {
     let caught: any;
     await assert.rejects(
-      listAgyModels(args => execCommand(wrapper, args, { timeout: process.platform === 'win32' ? 2000 : 500 })),
+      listAgyModels(args => execCommand(wrapper, args, { timeout: process.platform === 'win32' ? 2000 : 1500 })),
       (error: any) => { caught = error; return Boolean(error?.timedOut); },
     );
     assert.equal(isAgyCatalogTimeout(caught), false);
@@ -1273,9 +1275,9 @@ test('Claude offers auto mode while GLM omits auto, and Antigravity allows readi
   const { defaultTaskPermissions } = await import('../src/shared.ts');
   const claude = new ClaudeAgent(undefined, () => null);
   const glm = new GlmAgent(undefined, {});
-  assert.deepEqual(claude.permissionOptions().map(o => o.value), ['workspace', 'auto', 'full']);
+  assert.deepEqual(claude.permissionOptions().map(o => o.value), ['supervised', 'workspace', 'auto', 'full']);
   assert.equal(defaultTaskPermissions(claude.permissionOptions()), 'auto');
-  assert.deepEqual(glm.permissionOptions().map(o => o.value), ['workspace', 'full']);
+  assert.deepEqual(glm.permissionOptions().map(o => o.value), ['supervised', 'workspace', 'full']);
   assert.equal(defaultTaskPermissions(glm.permissionOptions()), 'full');
 
   // Verify Claude CLI receives --permission-mode auto with sandbox disabled when auto is selected.
@@ -1298,6 +1300,9 @@ test('Claude offers auto mode while GLM omits auto, and Antigravity allows readi
     }) as any);
     cliAgent.ready = true;
     Object.assign(cliAgent, { cli: 'claude' });
+    // Print-mode Claude CLI cannot prompt interactively, so Supervised is omitted and rejected.
+    assert.equal(cliAgent.permissionOptions().some(o => o.value === 'supervised'), false);
+    await assert.rejects(cliAgent.taskPermissionConfig('supervised'), /does not support/);
     const seen = events(cliAgent);
     const { thread } = await cliAgent.request('thread/start', { cwd: dir, taskPermissions: 'auto' });
     await cliAgent.request('turn/start', { threadId: thread.id, input: [{ type: 'text', text: 'Hello' }] });
@@ -1307,6 +1312,36 @@ test('Claude offers auto mode while GLM omits auto, and Antigravity allows readi
     const settingsIdx = cliLaunches[0].indexOf('--settings');
     assert.deepEqual(JSON.parse(cliLaunches[0][settingsIdx + 1]).sandbox, { enabled: false });
     cliAgent.close();
+
+    // SDK Claude & GLM disable autoAllowBashIfSandboxed in Supervised mode so commands ask for approval.
+    const sdkOptions: any[] = [];
+    const makeSdk = (agent: ClaudeAgent) => {
+      Object.assign(agent, {
+        load: async () => (({ options }: any) => {
+          sdkOptions.push(options);
+          return (async function* () {
+            yield { type: 'system', subtype: 'init', session_id: 'sdk-s1' };
+            yield { type: 'result', subtype: 'success', is_error: false, session_id: 'sdk-s1' };
+          })();
+        }),
+        ready: true,
+      });
+    };
+    const sdkClaude = new ClaudeAgent(undefined, () => null, undefined, 'darwin');
+    const sdkGlm = new GlmAgent(undefined, { ZHIPU_API_KEY: 'test' }, 'darwin');
+    makeSdk(sdkClaude);
+    makeSdk(sdkGlm);
+    for (const agent of [sdkClaude, sdkGlm]) {
+      const seenSdk = events(agent);
+      const t = (await agent.request('thread/start', { cwd: dir, taskPermissions: 'supervised' })).thread;
+      await agent.request('turn/start', { threadId: t.id, input: [{ type: 'text', text: 'Run check' }] });
+      assert.equal((await completed(seenSdk)).status, 'completed');
+      const opts = sdkOptions.at(-1)!;
+      assert.equal(opts.permissionMode, 'default');
+      assert.equal(opts.sandbox.enabled, true);
+      assert.equal(opts.sandbox.autoAllowBashIfSandboxed, false);
+      agent.close();
+    }
 
     // Antigravity non-full mode grants read_file(...) for non-image attachmentPaths as well as images.
     const csv = path.join(dir, 'results.csv');

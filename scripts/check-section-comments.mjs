@@ -129,6 +129,7 @@ try {
   await expect(revisionInput).toHaveValue('Improve these comments together.');
   // Choose Papilot Writer using the normal composer model picker.
   await page.getByRole('button', { name: 'Agent settings', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Agent settings', exact: true }).getByRole('tab', { name: 'Papilot Writer', exact: true }).click();
   await page.getByRole('option', { name: /Writer test.*Papilot Writer/ }).last().click();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Start task', exact: true }).click();

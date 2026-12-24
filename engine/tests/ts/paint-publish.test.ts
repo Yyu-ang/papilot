@@ -1,9 +1,10 @@
+import { encodePng } from "../../src/render/pdfium.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { it, expect } from "vitest";
 import { Fixture } from "./helpers.ts";
 import { which } from "../../src/core/process.ts";
-import { mupdf, PdfDocument } from "../../src/render/pdf.ts";
+import { PdfDocument } from "../../src/render/pdf.ts";
 import { pixelDifference } from "../../src/render/pdfdiff.ts";
 const tex = Boolean(which("latexmk") && which("pdflatex"));
 it.skipIf(!tex).each(["vector", "image"])(
@@ -16,16 +17,8 @@ it.skipIf(!tex).each(["vector", "image"])(
           ["red", [255, 0, 0]],
           ["blue", [0, 0, 255]],
         ] as const) {
-          const pixmap = new mupdf.Pixmap(
-            mupdf.ColorSpace.DeviceRGB,
-            [0, 0, 2, 2],
-            false,
-          );
-          pixmap.clear(255);
-          const pixels = pixmap.getPixels();
-          for (let i = 0; i < pixels.length; i += 3) pixels.set(color, i);
-          f.write("paper/" + name + ".png", Buffer.from(pixmap.asPNG()));
-          pixmap.destroy();
+          const pixels = new Uint8Array([...color, ...color, ...color, ...color]);
+          f.write("paper/" + name + ".png", encodePng(2, 2, pixels));
         }
       f.write(
         "paper/definitions.tex",

@@ -1,5 +1,6 @@
+import { pdfBytes } from "../pdf.ts";
 import { afterEach, expect, it } from "vitest";
-import { mupdf, PdfDocument, containsCenter } from "../../src/render/pdf.ts";
+import { PdfDocument, containsCenter } from "../../src/render/pdf.ts";
 import {
   alignedCrops,
   alignedSpanCrops,
@@ -21,9 +22,7 @@ const BODY = 40,
   END = 50 + LINES * 18;
 // A PDF that prints the lines given, 26 to a page.
 function pdf(lines: string[], header = (page: number) => `Page ${page + 1}`) {
-  const doc = new mupdf.PDFDocument(),
-    font = new mupdf.Font("Helvetica"),
-    resource = doc.addSimpleFont(font);
+  const streams: string[] = [];
   for (let start = 0; start < Math.max(lines.length, 1); start += LINES) {
     // A running head, as a real page has: the first line of the body is
     // then never at the page's edge, where recurring lines are furniture.
@@ -39,21 +38,9 @@ function pdf(lines: string[], header = (page: number) => `Page ${page + 1}`) {
         )
         .join("\n") +
       " ET";
-    const page = doc.addPage(
-      [0, 0, 600, 600],
-      0,
-      { Font: { F1: resource } },
-      content,
-    );
-    doc.insertPage(-1, page);
-    page.destroy();
+    streams.push(content);
   }
-  const buffer = doc.saveToBuffer(""),
-    result = new PdfDocument(buffer.asUint8Array());
-  buffer.destroy();
-  resource.destroy();
-  font.destroy();
-  doc.destroy();
+  const result = new PdfDocument(pdfBytes(streams));
   documents.push(result);
   return result;
 }
@@ -63,10 +50,7 @@ it.each(["color", "script"])(
   "retains a %s change below a separate text edit in the same unit",
   (kind) => {
     function mixed(changed: boolean) {
-      const raw = new mupdf.PDFDocument(),
-        font = new mupdf.Font("Helvetica"),
-        ref = raw.addSimpleFont(font),
-        content =
+      const content =
           "BT /F 12 Tf 40 550 Td (The stable preceding anchor stays in place here) Tj ET " +
           `BT /F 12 Tf 40 520 Td (The result is ${changed ? "robust" : "stable"}.) Tj ET ` +
           "BT /F 12 Tf 40 490 Td (An unchanged line separates the two changes.) Tj ET " +
@@ -74,15 +58,7 @@ it.each(["color", "script"])(
             ? `BT /F 12 Tf ${changed ? "1 0 0" : "0 0 0"} rg 40 460 Td (Beacon visual signal) Tj ET `
             : `BT /F 12 Tf 40 460 Td (Beacon x) Tj /F 8 Tf ${changed ? -3 : 5} Ts (2) Tj 0 Ts /F 12 Tf ( visual signal) Tj ET `) +
           "0 0 0 rg BT /F 12 Tf 40 430 Td (The stable following anchor stays in place here) Tj ET",
-        page = raw.addPage([0, 0, 600, 600], 0, { Font: { F: ref } }, content);
-      raw.insertPage(-1, page);
-      const buffer = raw.saveToBuffer(""),
-        result = new PdfDocument(buffer.asUint8Array());
-      buffer.destroy();
-      page.destroy();
-      ref.destroy();
-      font.destroy();
-      raw.destroy();
+        result = new PdfDocument(pdfBytes([content]));
       documents.push(result);
       return result;
     }
@@ -479,10 +455,7 @@ it("bounds a move's source by its words when SyncTeX reaches another edit", () =
 // A PDF of rows, each printed as pieces at the x positions given, as an
 // inline formula prints apart from the words around it.
 function rows(list: [number, string][][], columnOrder = false) {
-  const doc = new mupdf.PDFDocument(),
-    font = new mupdf.Font("Helvetica"),
-    resource = doc.addSimpleFont(font),
-    content = list
+  const content = list
       .flatMap((row, i) => row.map(([x, text]) => ({ x, text, i })))
       .sort((a, b) => (columnOrder ? a.x - b.x : 0))
       .map(
@@ -490,20 +463,7 @@ function rows(list: [number, string][][], columnOrder = false) {
           `BT /F1 12 Tf ${x} ${550 - 18 * i} Td (${text.replace(/[()\\]/g, "\\$&")}) Tj ET`,
       )
       .join("\n"),
-    page = doc.addPage(
-      [0, 0, 600, 600],
-      0,
-      { Font: { F1: resource } },
-      content,
-    );
-  doc.insertPage(-1, page);
-  page.destroy();
-  const buffer = doc.saveToBuffer(""),
-    result = new PdfDocument(buffer.asUint8Array());
-  buffer.destroy();
-  resource.destroy();
-  font.destroy();
-  doc.destroy();
+    result = new PdfDocument(pdfBytes([content]));
   documents.push(result);
   return result;
 }
@@ -607,10 +567,7 @@ it.each([false, true])(
   "keeps visual changes where logical lines share a physical row (wide %s)",
   (wide) => {
     const colored = (change: boolean) => {
-        const raw = new mupdf.PDFDocument(),
-          font = new mupdf.Font("Helvetica"),
-          resource = raw.addSimpleFont(font),
-          pages = [
+        const pages = [
             "BT /F1 12 Tf 30 530 Td (The stable preceding anchor sentence remains in place) Tj ET " +
               "BT /F1 12 Tf 30 100 Td (Opening inter-) Tj ET",
             "BT /F1 12 Tf 30 530 Td (operability ) Tj " +
@@ -621,22 +578,7 @@ it.each([false, true])(
               "BT /F1 12 Tf 30 470 Td (Another visual change remains in this source unit) Tj ET 0 0 0 rg " +
               "BT /F1 12 Tf 30 440 Td (The stable following anchor sentence remains in place) Tj ET",
           ];
-        for (const content of pages) {
-          const page = raw.addPage(
-            [0, 0, 600, 600],
-            0,
-            { Font: { F1: resource } },
-            content,
-          );
-          raw.insertPage(-1, page);
-          page.destroy();
-        }
-        const buffer = raw.saveToBuffer(""),
-          result = new PdfDocument(buffer.asUint8Array());
-        buffer.destroy();
-        resource.destroy();
-        font.destroy();
-        raw.destroy();
+        const result = new PdfDocument(pdfBytes(pages));
         documents.push(result);
         return result;
       },

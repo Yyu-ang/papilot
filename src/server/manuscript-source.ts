@@ -9,6 +9,7 @@ import type { SourceFile, SourcePlace, SourceSave } from '../shared.ts';
 import type { Manuscripts } from './manuscript.ts';
 import type { PassageRequest } from './build-problems.ts';
 import { relativeInside } from './note-location.ts';
+import { comparableLines, sameLines, sameText } from '../../engine/src/core/eol.ts';
 
 // Manual LaTeX edits from the manuscript PDF. A click names a passage of the
 // compiled snapshot; the author edits its file as it is now, beside the file's
@@ -89,7 +90,7 @@ async function readSource(root: string, file: string): Promise<Source> {
   catch { throw new Error('This file cannot be edited here.'); }
   let stat: fs.Stats;
   try { stat = fs.statSync(target); }
-  catch { throw Object.assign(new Error('This source file no longer exists.'), { statusCode: 404 }); }
+  catch { throw Object.assign(new Error('This source file no longer exists.'), { statusCode: 404, code: 'SOURCE_NOT_FOUND' }); }
   if (!stat.isFile()) throw new Error('This file cannot be edited here.');
   const data = fs.readFileSync(target), text = textOf(data);
   if (text === null) {
@@ -129,9 +130,9 @@ export async function locateSource(manuscripts: Manuscripts, projectId: string, 
   let compiled: string;
   try { compiled = fs.readFileSync(source.input, 'utf8'); }
   catch { throw Object.assign(new Error('This PDF is out of date. Refresh it and try again.'), { statusCode: 404 }); }
-  const before = splitLines(compiled.replace(/^\uFEFF/, '')), current = await readSource(root, source.file);
-  const same = before.length === current.lines.length && before.every((line, index) => line === current.lines[index]);
-  const ops: Op[] | null = same ? [['equal', 0, before.length, 0, before.length]] : opcodesWithin(before, current.lines, 1000);
+  const current = await readSource(root, source.file);
+  const before = comparableLines(splitLines(compiled.replace(/^\uFEFF/, ''))), now = comparableLines(current.lines);
+  const ops: Op[] | null = sameLines(before, now) ? [['equal', 0, before.length, 0, before.length]] : opcodesWithin(before, now, 1000);
   const found = followRange(current.lines.length, source.lines[0] - 1, source.lines[1], ops);
   const [start, end] = editableRange(current.lines, found.start, found.end, paragraph);
   const focus: [number, number] = [Math.max(start, Math.min(found.start, end)), Math.max(start, Math.min(found.end, end))];
@@ -207,7 +208,8 @@ export async function placeCompiledSource(reader: { placePassage(request: Passag
   if (worktree) {
     const { safePath } = await engine();
     const [saved, compiled] = await Promise.all([fs.promises.readFile(safePath(worktree, name)), fs.promises.readFile(safePath(build.root, relative))]);
-    if (!saved.equals(compiled)) return { place: null, stale: true };
+    // The build compiled Git's text, which may differ from the worktree in line endings alone.
+    if (!sameText(saved, compiled)) return { place: null, stale: true };
   }
   // A long passage asks SyncTeX about a sample of its lines.
   const count = to - from, asked = Math.min(count, 6), lines = [...new Set(Array.from({ length: asked }, (_, index) => from + 1 + Math.round(index * (count - 1) / Math.max(1, asked - 1))))];

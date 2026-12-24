@@ -9,7 +9,7 @@ import { Store } from '../src/server/store.ts';
 import { Workspace } from '../src/server/workspace.ts';
 import { Manuscripts } from '../src/server/manuscript.ts';
 import { desktopDemo } from '../src/server/desktop-demo.ts';
-import { mupdf } from '../engine/src/render/pdf.ts';
+import { PdfDocument } from '../engine/src/render/pdf.ts';
 
 for (const installed of [true, false]) test(`packaged demo remains ready when Git is ${installed ? 'already installed' : 'installed later'}`, async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-demo-packaged-'));
@@ -28,6 +28,7 @@ for (const installed of [true, false]) test(`packaged demo remains ready when Gi
     assert.equal(seeds, 1, 'A packaged sample must use its bundled PDF');
     if (!git) { git = true; await enable(); assert.equal(seeds, 2, 'Installing Git keeps the preview current'); }
     const [project] = store.projects();
+    assert.equal(project.demo, true, 'Auto-seeded desktop demo is marked so first-run onboarding still opens');
     const state = await manuscripts.state(project.id, project.path);
     assert.equal(state.build.status, 'ready'); assert.equal(state.build.current, true);
     assert.ok(fs.existsSync(path.join(project.path, '.gitignore')));
@@ -75,11 +76,10 @@ test('demo notes survive installing Git across restarts, including later restart
     const initial = new Manuscripts();
     await desktopDemo(process.cwd(), data, store, workspace, initial, () => false);
     const [project] = store.projects(), before = await initial.state(project.id, project.path);
-    const document = mupdf.Document.openDocument(fs.readFileSync(initial.pdf(project.id, before.build.key!)), 'application/pdf');
-    const page = document.loadPage(0), [x0, y0, x1, y1] = page.getBounds(), [quad] = page.search('Papilot:', '')[0];
-    const rect: [number, number, number, number] = [(Math.min(quad[0], quad[4]) - x0) / (x1 - x0), (Math.min(quad[1], quad[3]) - y0) / (y1 - y0),
-      (Math.max(quad[2], quad[6]) - x0) / (x1 - x0), (Math.max(quad[5], quad[7]) - y0) / (y1 - y0)];
-    page.destroy(); document.destroy();
+    const document = new PdfDocument(initial.pdf(project.id, before.build.key!));
+    const page = document.page(0), [[left, top, right, bottom]] = page.search('Papilot:');
+    const rect: [number, number, number, number] = [left / page.width, top / page.height, right / page.width, bottom / page.height];
+    document.close();
     store.saveAnnotation({ id: 'note', projectId: project.id, key: before.build.key!, page: 0, rect, rects: [rect],
       quote: 'Papilot:', comment: 'Keep this note', source: null, createdAt: 1 });
     for (let restart = 0; restart < 2; restart++) {

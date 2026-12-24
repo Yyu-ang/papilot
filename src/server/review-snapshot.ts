@@ -9,7 +9,7 @@ interface Job {
   reject: (error: Error) => void;
 }
 
-// One extraction at a time per server. Each worker releases its MuPDF heap on
+// One extraction at a time per server. Each worker releases its PDFium heap on
 // exit, so idle servers retain neither a thread nor a long paper's page cache.
 export class ReviewSnapshots {
   private queue: Job[] = [];

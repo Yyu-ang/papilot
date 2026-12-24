@@ -7,6 +7,7 @@ import { applyUnits } from "./changes.ts";
 import { Builder, buildDate, type BuildPriority } from "./build.ts";
 import { roundFolder } from "./carry.ts";
 import { readJson, writeJson } from "./files.ts";
+import { Cancelled } from "./process.ts";
 import { renderMixed } from "./publish.ts";
 import { optionCandidate } from "./option-preview.ts";
 
@@ -21,7 +22,25 @@ export interface MixedPreviewResult {
   unavailable?: boolean;
 }
 
-const pending = new Map<string, Promise<MixedPreviewResult>>();
+const pending = new Map<string, { promise: Promise<MixedPreviewResult>; stop: AbortController; taskKey: string }>();
+const closingTasks = new Map<string, number>();
+
+export async function closeTaskMixedPreviews(state: string, taskName: string) {
+  const taskKey = path.join(state, taskName);
+  closingTasks.set(taskKey, (closingTasks.get(taskKey) ?? 0) + 1);
+  const active: Promise<unknown>[] = [];
+  for (const entry of pending.values()) {
+    if (entry.taskKey !== taskKey) continue;
+    entry.stop.abort();
+    active.push(entry.promise);
+  }
+  if (active.length) await Promise.allSettled(active);
+  return () => {
+    const next = (closingTasks.get(taskKey) ?? 1) - 1;
+    if (next <= 0) closingTasks.delete(taskKey);
+    else closingTasks.set(taskKey, next);
+  };
+}
 
 function findBlock(rendered: RenderedRound | null, unitSet: ReadonlySet<string>): ChangeBlock | null {
   if (!rendered) return null;
@@ -101,7 +120,7 @@ export async function previewMixedBlock(
   const key = createHash("sha256")
     .update(
       JSON.stringify([
-        3,
+        4,
         round.before,
         round.after,
         [...unitSet].sort(),
@@ -115,6 +134,8 @@ export async function previewMixedBlock(
       ]),
     )
     .digest("hex");
+  const taskKey = path.join(app.state, task.name);
+  if (closingTasks.has(taskKey)) return { files: "", strips: [], unavailable: true };
   const output = path.join(
     app.state,
     "cache/mixed-previews",
@@ -128,11 +149,18 @@ export async function previewMixedBlock(
   );
   if (cached) return cached;
   const existing = pending.get(output);
-  if (existing) return existing;
+  if (existing) return existing.promise;
 
+  const stop = new AbortController();
+  const assertOpen = () => {
+    if (stop.signal.aborted || closingTasks.has(taskKey)) {
+      throw new Cancelled();
+    }
+  };
   const priority: () => BuildPriority = () => "background";
   const work = (async (): Promise<MixedPreviewResult> => {
     try {
+      assertOpen();
       const files: Record<string, Buffer | null> = {},
         option = edits.length ? optionCandidate(round.units, edits, (file) => app.repo.blob(round.after, file)!.toString("utf8")) : null;
       for (const file of new Set(acceptedUnits.map((u) => u.file))) {
@@ -148,13 +176,15 @@ export async function previewMixedBlock(
         files,
         "Preview mixed decision",
       );
+      assertOpen();
 
-      const builder = new Builder(project, app.repo, round.summary.buildInputs),
+      const builder = new Builder(project, app.repo),
         keys = round.summary.builds;
       let seed = targets.includes("full")
         ? null
         : (keys.length > 2 ? await builder.completed(keys[0]) : null) ??
-          (await builder.buildSeed(task.base, { priority }));
+          (await builder.buildSeed(task.base, { priority, signal: stop.signal }));
+      assertOpen();
       const expanded = Boolean(seed?.errors?.length);
       if (expanded) {
         targets = ["full"];
@@ -164,9 +194,10 @@ export async function previewMixedBlock(
       const cachedRefKey = !expanded && keys.length >= 2 ? (useBefore ? keys.at(-2)! : keys.at(-1)!) : null;
       const cachedRef = cachedRefKey ? await builder.completed(cachedRefKey) : null;
       const [refBuild, next] = await Promise.all([
-        cachedRef ?? builder.build(refRev, targets, seed, { date, priority }),
-        builder.build(mixedCommit, targets, seed, { date, priority }),
+        cachedRef ?? builder.build(refRev, targets, seed, { date, priority, signal: stop.signal }),
+        builder.build(mixedCommit, targets, seed, { date, priority, signal: stop.signal }),
       ]);
+      assertOpen();
       if (next.errors?.length || refBuild.errors?.length) {
         return { files: "", strips: [], unavailable: true };
       }
@@ -183,7 +214,9 @@ export async function previewMixedBlock(
           mixed: refStrips,
         },
         priority,
+        stop.signal,
       );
+      assertOpen();
       const rendered = readJson<{ strips?: Strip[] }>(
         path.join(output, "mixed.json"),
         { strips: [] },
@@ -194,7 +227,7 @@ export async function previewMixedBlock(
           ...strip,
           src: cleanSrc,
           clean: cleanSrc,
-          marks: undefined,
+          overlay: undefined, marks: undefined,
         };
       });
       const result: MixedPreviewResult = {
@@ -202,6 +235,7 @@ export async function previewMixedBlock(
         strips,
         ...(strips.length ? {} : { unavailable: true }),
       };
+      assertOpen();
       writeJson(path.join(output, "preview.json"), result);
       return result;
     } catch {
@@ -212,6 +246,6 @@ export async function previewMixedBlock(
     }
   })();
 
-  pending.set(output, work);
+  pending.set(output, { promise: work, stop, taskKey });
   return work;
 }

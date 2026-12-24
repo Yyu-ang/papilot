@@ -84,14 +84,75 @@ function sourceHead(file: string) {
     return buffer.subarray(0, fs.readSync(fd, buffer, 0, buffer.length, 0)).toString('utf8');
   } finally { fs.closeSync(fd); }
 }
+const MAX_ROOT_DEPTH = 3;
+const MAX_ROOT_FILES = 24;
+const MAX_ROOT_DEPS = 64;
+
+function stripTexComments(text: string) {
+  return text.replace(/(\\[\s\S])|%[^\r\n]*/g, '$1');
+}
+
+function texIncludes(root: string, file: string, entryDir: string, text: string, deps: Set<string>, onTruncate: () => void): string[] {
+  const dir = path.posix.dirname(file), found = new Set<string>();
+  const bases = [...new Set([entryDir, dir, ''].map(base => base === '.' ? '' : base))];
+  const add = (raw: string) => {
+    const cleaned = raw.trim().replace(/^["']|["']$/g, '').replace(/\\/g, '/');
+    if (!cleaned || /[#~$]/.test(cleaned) || cleaned.startsWith('/')) return;
+    const name = /\.tex$/i.test(cleaned) ? cleaned : `${cleaned}.tex`;
+    for (const base of bases) {
+      const candidate = path.posix.normalize(base ? `${base}/${name}` : name);
+      try { safeName(candidate); } catch { continue; }
+      if (deps.has(candidate)) { /* already tracked */ }
+      else if (deps.size < MAX_ROOT_DEPS) deps.add(candidate);
+      else onTruncate();
+      if (existingDocument(root, candidate)) {
+        found.add(candidate);
+        return;
+      }
+    }
+  };
+  for (const match of text.matchAll(/\\\\|\\(?:input|include)\s*\{([^{}\n]+)\}|\\input\s+([^\s{}\\%]+)/g)) {
+    const target = match[1] ?? match[2];
+    if (target) add(target);
+  }
+  return [...found];
+}
+
+/** Inspects whether a file of the folder is a root document and returns the
+ *  files whose contents determined the answer (for mtime/size caching):
+ *  any Typst file, or a TeX file that declares its class and begins the
+ *  document directly or across local `\input`/`\include` files. */
+export function inspectRootDocument(root: string, file: unknown): { root: boolean; deps: string[]; complete: boolean } {
+  if (!existingDocument(root, file)) return { root: false, deps: [], complete: true };
+  if (/\.typ$/i.test(file)) return { root: true, deps: [file], complete: true };
+  let hasClass = false, hasBegin = false, complete = true;
+  const entryDir = path.posix.dirname(file);
+  const visited = new Set<string>([file]), deps = new Set<string>([file]);
+  const queue: { file: string; depth: number }[] = [{ file, depth: 0 }];
+  while (queue.length) {
+    const current = queue.shift()!;
+    let text: string;
+    try { text = stripTexComments(sourceHead(path.join(root, current.file))); } catch { complete = false; continue; }
+    if (!hasClass && /\\documentclass\b/.test(text)) hasClass = true;
+    if (!hasBegin && /\\begin\s*\{document\}/.test(text)) hasBegin = true;
+    if (hasClass && hasBegin) return { root: true, deps: [...deps], complete };
+    if (current.depth >= MAX_ROOT_DEPTH) continue;
+    for (const next of texIncludes(root, current.file, entryDir, text, deps, () => { complete = false; })) {
+      if (visited.has(next)) continue;
+      if (visited.size >= MAX_ROOT_FILES) { complete = false; continue; }
+      visited.add(next);
+      queue.push({ file: next, depth: current.depth + 1 });
+    }
+  }
+  return { root: false, deps: [...deps], complete };
+}
+
 /** Whether a file of the folder is a root document: a TeX file that declares
- *  its class and begins the document, outside comments, or any Typst file,
- *  since each one compiles on its own. */
+ *  its class and begins the document (directly or across local `\input`/
+ *  `\include`), outside comments, or any Typst file, since each one compiles
+ *  on its own. */
 export function isRootDocument(root: string, file: unknown): file is string {
-  if (!existingDocument(root, file)) return false;
-  if (/\.typ$/i.test(file)) return true;
-  const text = sourceHead(path.join(root, file)).replace(/(?<!\\)%[^\n]*/g, '');
-  return /\\documentclass\b/.test(text) && /\\begin\s*\{document\}/.test(text);
+  return inspectRootDocument(root, file).root;
 }
 export async function inspectPaper(root: string) {
   let settings: Record<string, unknown> = {}, error: string | undefined;

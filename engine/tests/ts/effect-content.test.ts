@@ -1,5 +1,6 @@
-import { afterEach, expect, it, vi } from "vitest";
-import { mupdf, PdfDocument } from "../../src/render/pdf.ts";
+import { pdfBytes } from "../pdf.ts";
+import { afterEach, expect, it } from "vitest";
+import { PdfDocument } from "../../src/render/pdf.ts";
 import {
   allDifferences,
   differences,
@@ -17,29 +18,20 @@ function build(
   fontName = "Helvetica",
   paint = 0,
 ) {
-  const raw = new mupdf.PDFDocument(),
-    font = new mupdf.Font(fontName),
-    ref = raw.addSimpleFont(font);
+  const streams: string[] = [];
   for (const lines of pages) {
     const content =
-        `BT /F 12 Tf ${paint} Tr ${color} rg 40 500 Td 20 TL ` +
-        lines
-          .map(
-            (line, i) =>
-              (i ? "T* " : "") + "(" + line.replace(/[()\\]/g, "\\$&") + ") Tj",
-          )
-          .join("\n") +
-        " ET",
-      page = raw.addPage([0, 0, 600, 600], 0, { Font: { F: ref } }, content);
-    raw.insertPage(-1, page);
-    page.destroy();
+      `BT /F 12 Tf ${paint} Tr ${color} rg 40 500 Td 20 TL ` +
+      lines
+        .map(
+          (line, i) =>
+            (i ? "T* " : "") + "(" + line.replace(/[()\\]/g, "\\$&") + ") Tj",
+        )
+        .join("\n") +
+      " ET";
+    streams.push(content);
   }
-  const buffer = raw.saveToBuffer(""),
-    document = new PdfDocument(buffer.asUint8Array());
-  buffer.destroy();
-  ref.destroy();
-  font.destroy();
-  raw.destroy();
+  const document = new PdfDocument(pdfBytes(streams, undefined, fontName));
   documents.push(document);
   return { document } as Build;
 }
@@ -58,23 +50,9 @@ const changedText = (a: Build, b: Build) => {
   }));
 };
 function math(content: string) {
-  const raw = new mupdf.PDFDocument(),
-    font = new mupdf.Font("Helvetica"),
-    ref = raw.addSimpleFont(font),
-    page = raw.addPage(
-      [0, 0, 600, 600],
-      0,
-      { Font: { F: ref } },
-      `BT /F 12 Tf 40 500 Td ${content} ET`,
-    );
-  raw.insertPage(-1, page);
-  const buffer = raw.saveToBuffer(""),
-    document = new PdfDocument(buffer.asUint8Array());
-  buffer.destroy();
-  page.destroy();
-  ref.destroy();
-  font.destroy();
-  raw.destroy();
+  const document = new PdfDocument(
+    pdfBytes([`BT /F 12 Tf 40 500 Td ${content} ET`]),
+  );
   documents.push(document);
   return { document } as Build;
 }
@@ -177,22 +155,37 @@ it("reports color and font changes independently of unchanged words and wrapping
   }
 });
 it("checks actual glyphs when distinct fonts report the same name", () => {
-  const old = build([["The statement remains readable."]]),
-    next = build(
-      [["The statement remains readable."]],
-      "0 0 0",
-      "Helvetica-Bold",
-    ),
-    name = vi
-      .spyOn(mupdf.Font.prototype, "getName")
-      .mockReturnValue("SharedFont");
-  try {
-    expect(
-      allDifferences(words(old), words(next)).some((e) => e.kind === "visual"),
-    ).toBe(true);
-  } finally {
-    name.mockRestore();
-  }
+  const sameNamedFont = (glyphProgram: string) => {
+    const document = new PdfDocument(
+      pdfBytes(["BT /F 16 Tf 40 500 Td (A) Tj ET"], [600, 600], "Helvetica", (ctx) => ({
+        Font: {
+          F: {
+            Type: "Font",
+            Subtype: "Type3",
+            Name: "SharedFont",
+            FontBBox: [0, 0, 700, 700],
+            FontMatrix: [0.001, 0, 0, 0.001, 0, 0],
+            CharProcs: { A: ctx.register(ctx.stream(`700 0 d0 ${glyphProgram}`)) },
+            Encoding: { Type: "Encoding", Differences: [65, "A"] },
+            FirstChar: 65,
+            LastChar: 65,
+            Widths: [700],
+            Resources: {},
+            ToUnicode: ctx.register(
+              ctx.stream("begincmap\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\n1 beginbfchar\n<41> <0041>\nendbfchar\nendcmap"),
+            ),
+          },
+        },
+      })),
+    );
+    documents.push(document);
+    return { document } as Build;
+  };
+  const old = sameNamedFont("0 0 600 700 re f"),
+    next = sameNamedFont("0 0 250 700 re f");
+  expect(
+    allDifferences(words(old), words(next)).some((e) => e.kind === "visual"),
+  ).toBe(true);
 });
 it("does not report a font change when the visible ink is unchanged", () => {
   expect(

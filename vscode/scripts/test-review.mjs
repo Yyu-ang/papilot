@@ -147,13 +147,13 @@ try {
     assert.ok(!requests.some(request => /\/source\?/.test(request.route || '')));
   }
 
-  // Historical and deleted sources stay available as excerpts.
+  // Deleted files and historical rounds cannot open live worktree files in VS Code.
   sourceUnit = { file: 'deleted.tex', status: 'deleted', new_text: '', text_ops: undefined };
   requests.length = 0;
   await page.goto(url);
-  await latex.click();
-  await expect(page.locator('.source-unit')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+  await expect(page.locator('.change.current')).toBeVisible();
+  await expect(latex).toHaveCount(0);
+  await expect(page.locator('.source-unit')).toHaveCount(0);
   assert.ok(!requests.some(request => request.type === 'source'));
   sourceUnit = {};
   latest = 2;
@@ -161,8 +161,8 @@ try {
   await page.getByRole('button', { name: 'History', exact: true }).click();
   await history.selectOption('1');
   await expect(page.getByRole('heading', { name: '1Version 1', exact: true })).toBeVisible();
-  await latex.click();
-  await expect(page.locator('.source-unit')).toBeVisible();
+  await expect(latex).toHaveCount(0);
+  await expect(page.locator('.source-unit')).toHaveCount(0);
   assert.ok(!requests.some(request => request.type === 'source'));
   assert.deepEqual(errors, []);
   console.log('Review history, decision recovery, native source bridge and host locale passed. Screenshots: ' + artifacts);

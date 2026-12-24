@@ -91,7 +91,7 @@ export function NoteOptionDiff({ detail, focus, stale = false, onShowSource }: {
       </div>}
       {reason && <div className="note-comparison-notice" data-reason={reason}>
         <p>{unavailableComparisonMessage(reason, language)}</p>
-        {onShowSource && units.some(unit => unit.kind !== 'binary') && <button type="button" className="note-comparison-action" onClick={onShowSource}>{sourceActionLabel(false, language)}</button>}
+        {onShowSource && units.some(unit => unit.kind !== 'binary') && <button type="button" className="note-comparison-action" onClick={onShowSource}>{sourceActionLabel(language)}</button>}
       </div>}
     </div>;
   };

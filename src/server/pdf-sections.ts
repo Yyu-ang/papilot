@@ -13,12 +13,9 @@ export function readSectionHeadings(document: PdfDocument, compiled: CompiledPap
   const destinations = new Map<OutlineEntry, { page: number; x: number; y: number } | null>(bookmarks.map(item => [item, document.destination(item.uri)]));
   const position = (item: typeof bookmarks[number]) => {
     // A bookmark needs the page box, not text, drawings or glyph shapes.
-    const page = document.raw.loadPage(item.page), destination = destinations.get(item);
-    try {
-      const [x0, y0, x1, y1] = page.getBounds();
-      return { page: item.page, top: (item.y - y0) / (y1 - y0),
-        ...(destination ? { left: (destination.x - x0) / (x1 - x0) } : {}) };
-    } finally { page.destroy(); }
+    const page = document.page(item.page), destination = destinations.get(item);
+    return { page: item.page, top: (item.y - page.bounds[1]) / page.height,
+      ...(destination ? { left: (destination.x - page.bounds[0]) / page.width } : {}) };
   };
   const clean = (title: string) => title.replace(/\s+/g, ' ').trim();
   return traced?.headings.length ? traced.headings.map((heading, index) => {

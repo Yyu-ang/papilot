@@ -41,7 +41,7 @@ const returned = new Map(), returnWrites = [], undoWrites = [], taskWrites = [];
 let releaseMissed;
 const missedGate = new Promise(resolve => { releaseMissed = resolve; });
 const optionWrites = [], optionReads = [], previewReads = [];
-let releaseBriefPreview;
+let releaseBriefPreview, holdUndoReturn = null;
 const briefPreviewWait = new Promise(resolve => { releaseBriefPreview = resolve; });
 let rejectFails = false;
 let comparisonVersion = 'initial';
@@ -71,6 +71,7 @@ await page.route('**/api/**', async route => {
     if (operation === 'undo-return') {
       const { createdAt } = route.request().postDataJSON();
       undoWrites.push({ id, createdAt });
+      if (holdUndoReturn) await holdUndoReturn;
       if (failUndo) return route.fulfill({ status: 503, json: { error: 'Retry the undo.' } });
       const copy = returned.get(id);
       assert.equal(createdAt, copy?.createdAt);
@@ -228,7 +229,8 @@ try {
   fs.mkdirSync('test-results', { recursive: true });
   await page.screenshot({ path: 'test-results/note-results-desktop.png', fullPage: true });
   await page.emulateMedia({ colorScheme: 'light' });
-  await page.screenshot({ path: 'test-results/note-results-desktop-light.png', fullPage: true });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await page.screenshot({ path: 'test-results/note-results-desktop-light.png', fullPage: true, animations: 'disabled' });
   await page.emulateMedia({ colorScheme: 'dark' });
 
   // 4. Historical note click in Chat opens Round 1 without unavailable option tabs.
@@ -244,6 +246,136 @@ try {
   await frame().locator('html[data-papilot-round="2"]').waitFor();
   assert.doesNotMatch(await page.locator('.review-frame').getAttribute('src'), /[?&](history|round)=/);
   assert.deepEqual(await page.locator('[data-note-result]').allTextContents(), original, 'review operations never add content to original messages');
+
+  // 4b. Side-by-side comparison mode shows linked note badges and inline note cards in the real 44px gutter panel.
+  await page.locator('.review-frame').evaluate(iframe => {
+    const doc = iframe.contentDocument;
+    const sheet = doc.querySelector('.sheet');
+    const host = sheet.parentElement;
+    window.__savedSheet = sheet;
+    sheet.remove();
+    host.classList.add('compare-view');
+    const compare = doc.createElement('div');
+    compare.className = 'compare';
+    compare.innerHTML = `<div class="compare-head"><span>Before</span><span>After</span></div><div class="compare-row"><div class="compare-page" style="min-height:380px;padding:24px"><p>Before page text</p></div><div class="compare-gutter"><div class="compare-spot current" data-stop="0" data-units="c1" data-state="pending" style="top:18%;height:14%"><button type="button" class="compare-bar" aria-label="Change 1" aria-expanded="false"><span class="compare-index">1</span></button></div></div><div class="compare-page" style="min-height:380px;padding:24px"><p>After page text</p></div></div>`;
+    host.append(compare);
+    const spot = compare.querySelector('.compare-spot');
+    const bar = compare.querySelector('.compare-bar');
+    const close = () => {
+      bar.setAttribute('aria-expanded', 'false');
+      spot.querySelector('.compare-panel')?.remove();
+    };
+    const onKey = event => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (doc.querySelector('dialog[open], .help-backdrop, .composer, .papilot-inline-comment')) return;
+      close();
+    };
+    doc.addEventListener('keydown', onKey);
+    window.__cleanupCompare = () => doc.removeEventListener('keydown', onKey);
+    bar.addEventListener('click', () => {
+      const open = bar.getAttribute('aria-expanded') === 'true';
+      if (!open) {
+        bar.setAttribute('aria-expanded', 'true');
+        const panel = doc.createElement('div');
+        panel.className = 'compare-panel';
+        panel.innerHTML = '<div class="compare-actions"><button type="button" class="accept">Accept</button><button type="button" class="reject">Reject</button><button type="button" class="comment">Comment</button></div>';
+        panel.querySelector('.comment').addEventListener('click', event => {
+          event.stopPropagation();
+          doc.defaultView.dispatchEvent(new CustomEvent('papilot:option-action', { detail: { key: 'request-2:0', action: 'comment' } }));
+        });
+        spot.append(panel);
+      } else close();
+    });
+  });
+  await expect(frame().locator('.compare-spot[data-stop="0"] .papilot-compare-note-badge')).toHaveCount(0);
+  await expect(frame().locator('.compare-spot[data-stop="0"]')).toHaveAttribute('data-papilot-has-notes', 'true');
+  await expect(frame().locator('.compare-spot[data-stop="0"] .compare-bar')).toHaveAttribute('aria-label', 'Change 1 · #1, #2, #3');
+  const compareLayout = await page.locator('.review-frame').evaluate(iframe => {
+    const pages = [...iframe.contentDocument.querySelectorAll('.compare-page')].map(el => el.getBoundingClientRect());
+    const gutter = iframe.contentDocument.querySelector('.compare-gutter').getBoundingClientRect();
+    const index = iframe.contentDocument.querySelector('.compare-spot[data-stop="0"] .compare-index').getBoundingClientRect();
+    return { left: pages[0].right, gutterLeft: gutter.left, gutterRight: gutter.right, gutterWidth: gutter.width, right: pages[1].left, indexLeft: index.left, indexRight: index.right, indexCenter: (index.left + index.right) / 2, gutterCenter: (gutter.left + gutter.right) / 2 };
+  });
+  assert.ok(compareLayout.gutterWidth >= 42 && compareLayout.gutterWidth <= 46 && compareLayout.left <= compareLayout.gutterLeft + 1 && compareLayout.right >= compareLayout.gutterLeft + compareLayout.gutterWidth - 1, 'Side-by-side layout renders two pages flanking the 44px gutter');
+  assert.ok(compareLayout.indexLeft >= compareLayout.gutterLeft && compareLayout.indexRight <= compareLayout.gutterRight, 'Change number stays strictly within the 44px gutter without overlapping pages');
+  assert.ok(Math.abs(compareLayout.indexCenter - compareLayout.gutterCenter) <= 1, 'Change number stays dead-center on the gutter bar axis');
+  await frame().locator('.compare-spot[data-stop="0"] .compare-bar').click();
+  // Popover renders a compact tab strip for multiple linked notes and shows one active note card at a time.
+  const compareNoteTabs = frame().locator('.compare-panel .papilot-compare-note-tabs button');
+  await expect(compareNoteTabs).toHaveText(['#1', '#2', '#3']);
+  await expect(frame().locator('.compare-panel .papilot-compare-notes .papilot-inline-note')).toHaveCount(1);
+  const compareInline0 = frame().locator('.compare-panel .papilot-compare-notes .papilot-inline-note[data-note-key="request-2:0"]');
+  await expect(compareInline0).toBeVisible();
+  await compareNoteTabs.nth(1).click();
+  await expect(frame().locator('.compare-panel .papilot-compare-notes .papilot-inline-note[data-note-key="request-2:1"]')).toBeVisible();
+  await expect(frame().locator('.compare-panel .papilot-compare-notes .papilot-inline-note')).toHaveCount(1);
+  // Refreshing note links must keep the manually selected #2 tab active, while clicking #1 in Chat again
+  // (even after clicking an unmatched note that clears focus) re-selects #1 (Finding 10 & Pass 2 P2-5).
+  await decided();
+  await expect(frame().locator('.compare-panel .papilot-compare-notes .papilot-inline-note[data-note-key="request-2:1"]')).toBeVisible();
+  await sent(2).click();
+  await page.locator('[data-note-result="request-2:0"]').click();
+  await expect(compareInline0).toBeVisible();
+  // The note toggle button in .compare-actions hides and re-opens the popover while keeping actions accessible.
+  const compareToggle = frame().locator('.compare-panel .compare-actions button.papilot-compare-note-toggle');
+  await expect(compareToggle).toHaveAttribute('aria-expanded', 'true');
+  await compareToggle.click();
+  await expect(compareToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(frame().locator('.compare-panel .papilot-compare-notes')).toBeHidden();
+  await expect(frame().locator('.compare-panel .compare-actions')).toBeVisible();
+  await compareToggle.click();
+  await expect(compareToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(compareInline0).toBeVisible();
+  // Refreshing note links preserves the mounted compare-notes slot without remounting (F2).
+  await page.locator('.review-frame').evaluate(iframe => {
+    window.__compareNotesSlot = iframe.contentDocument.querySelector('.compare-panel .papilot-compare-notes');
+  });
+  await decided();
+  assert.equal(await page.locator('.review-frame').evaluate(iframe => iframe.contentDocument.querySelector('.compare-panel .papilot-compare-notes') === window.__compareNotesSlot), true, 'Refreshing note links does not tear down the mounted compare notes slot');
+  // Opening the inline comment editor inside the compare panel keeps the panel open on Escape,
+  // re-clicking the already-selected tab leaves it open without orphaning a draft (Finding 11),
+  // does not hijack Escape from an open modal dialog, cleans up empty drafts, and restores focus (F3/U3/U4).
+  await compareInline0.getByRole('tab', { name: 'Concise', exact: true }).click();
+  await frame().locator('.compare-panel .compare-actions button.comment').click();
+  await expect(compareInline0.locator('.papilot-inline-comment textarea')).toBeFocused();
+  await compareInline0.getByRole('tab', { name: 'Concise', exact: true }).click();
+  await expect(compareInline0.locator('.papilot-inline-comment')).toHaveCount(1);
+  await compareInline0.locator('.papilot-inline-comment textarea').focus();
+  await page.locator('.review-frame').evaluate(iframe => {
+    const dialog = iframe.contentDocument.createElement('dialog');
+    dialog.setAttribute('open', '');
+    dialog.id = 'fixture-modal';
+    iframe.contentDocument.body.append(dialog);
+  });
+  await page.keyboard.press('Escape');
+  await expect(compareInline0.locator('.papilot-inline-comment')).toHaveCount(1);
+  await page.locator('.review-frame').evaluate(iframe => {
+    iframe.contentDocument.getElementById('fixture-modal')?.remove();
+  });
+  await page.keyboard.press('Escape');
+  await expect(compareInline0.locator('.papilot-inline-comment')).toHaveCount(0);
+  await expect(frame().locator('.compare-panel')).toBeVisible();
+  await expect(compareInline0.getByRole('tab', { name: 'Concise', exact: true })).toBeFocused();
+  const emptyDrafts = await page.evaluate(id => JSON.parse(localStorage.getItem('papilot:review-notes:' + id) || '{"notes":[]}').notes.length, task.id);
+  assert.equal(emptyDrafts, 0, 'Closing an empty inline option comment removes the orphan draft');
+  await page.screenshot({ path: 'test-results/note-results-compare-dark.png', fullPage: true });
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await page.screenshot({ path: 'test-results/note-results-compare-light.png', fullPage: true, animations: 'disabled' });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await compareInline0.getByRole('tab', { name: 'Keep terminology', exact: true }).click();
+  await page.locator('.review-frame').evaluate(iframe => {
+    const doc = iframe.contentDocument;
+    window.__cleanupCompare?.();
+    delete window.__cleanupCompare;
+    delete window.__compareNotesSlot;
+    const compare = doc.querySelector('.compare');
+    const host = compare.parentElement;
+    compare.remove();
+    host.classList.remove('compare-view');
+    host.append(window.__savedSheet);
+    delete window.__savedSheet;
+  });
 
   // 5. Rejecting Concise via card header Reject keeps retry identity and creates no draft.
   const draftBefore = await page.evaluate(id => localStorage.getItem('papilot:review-notes:' + id), task.id);
@@ -310,7 +442,7 @@ try {
   await expect(toggle(inlineRejected)).toHaveAccessibleName('Note 2 · Undo return to manuscript');
   await page.screenshot({ path: 'test-results/note-return-undo-mobile.png', animations: 'disabled' });
 
-  // Undo return with retry & keyboard shortcut.
+  // Undo return with retry, button toggle, and keyboard shortcut inside the iframe.
   failUndo = true;
   await undoReturn(inlineRejected);
   await expect(inlineRejected.getByRole('alert')).toHaveText('Retry the undo.');
@@ -319,11 +451,36 @@ try {
   await expect.poll(flights).toEqual([outward, ['reverse', ...cardData]]);
   await expect(count()).toHaveText('0');
   await expect(toggle(inlineRejected)).toHaveAccessibleName('Note 2 · Return to manuscript');
+  // Keyboard undo/redo directly inside the iframe after returning a note.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await takeBack(inlineRejected);
+  await expect(toggle(inlineRejected)).toHaveAccessibleName('Note 2 · Undo return to manuscript');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(toggle(inlineRejected)).toHaveAccessibleName('Note 2 · Return to manuscript');
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(toggle(inlineRejected)).toHaveAccessibleName('Note 2 · Undo return to manuscript');
+  // Keyboard undo while a manual Undo-return request is in flight must not
+  // fire a duplicate /undo-return request.
+  const undoCountBeforeHold = undoWrites.length;
+  let releaseUndoReturn;
+  holdUndoReturn = new Promise(resolve => { releaseUndoReturn = resolve; });
+  await undoReturn(inlineRejected);
+  await expect(toggle(inlineRejected)).toHaveAttribute('aria-busy', 'true');
+  await page.keyboard.press('ControlOrMeta+z');
+  await page.waitForTimeout(80);
+  assert.equal(undoWrites.length, undoCountBeforeHold + 1, 'keyboard undo must not duplicate an in-flight manual undo-return');
+  releaseUndoReturn(); holdUndoReturn = null;
+  await expect(toggle(inlineRejected)).toHaveAccessibleName('Note 2 · Return to manuscript');
 
-  // Re-return, inspect manuscript placement, and resubmit with another missed note.
+  // Re-return, undo and redo via keyboard shortcut while focused on the return
+  // action, then inspect manuscript placement and resubmit with another missed note.
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.getByRole('button', { name: 'Chat', exact: true }).click();
   await takeBack(originalRow(1));
+  await expect(originalRow(1)).toHaveAttribute('data-returned', 'true');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(originalRow(1)).not.toHaveAttribute('data-returned', 'true');
+  await page.keyboard.press('ControlOrMeta+Shift+z');
   await expect(originalRow(1)).toHaveAttribute('data-returned', 'true');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.locator('.manuscript-link').click();

@@ -1,0 +1,210 @@
+/* Live work-log telemetry (shimmer status, tabular elapsed timers, work-group duration)
+   and quiet unread visit watermark divider. Uses Papilot design tokens exclusively. */
+
+@keyframes work-shimmer-sweep {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes work-shimmer-counter {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+.work-shimmer {
+  position: relative;
+  display: inline-grid;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  overflow: hidden;
+  vertical-align: middle;
+}
+
+.work-shimmer-base {
+  display: block;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+
+.work-shimmer-overlay {
+  display: none;
+}
+
+/* Opt into compositor-only shimmer strictly when motion is allowed and forced colors are off. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .work-shimmer[data-shimmer="active"] .work-shimmer-overlay {
+    --work-shimmer-width: 72px;
+    display: block;
+    position: absolute;
+    inset-block: 0;
+    left: calc(-1 * var(--work-shimmer-width));
+    right: auto;
+    width: calc(100% + var(--work-shimmer-width) + var(--work-shimmer-width));
+    pointer-events: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-mask-image: linear-gradient(
+      to right,
+      transparent 0,
+      rgb(0 0 0 / 12%) 11px,
+      rgb(0 0 0 / 55%) 25px,
+      black 36px,
+      rgb(0 0 0 / 55%) 47px,
+      rgb(0 0 0 / 12%) 61px,
+      transparent var(--work-shimmer-width),
+      transparent 100%
+    );
+    -webkit-mask-repeat: no-repeat;
+    mask-image: linear-gradient(
+      to right,
+      transparent 0,
+      rgb(0 0 0 / 12%) 11px,
+      rgb(0 0 0 / 55%) 25px,
+      black 36px,
+      rgb(0 0 0 / 55%) 47px,
+      rgb(0 0 0 / 12%) 61px,
+      transparent var(--work-shimmer-width),
+      transparent 100%
+    );
+    mask-repeat: no-repeat;
+    animation: work-shimmer-sweep 2.2s linear infinite;
+    animation-play-state: var(--work-shimmer-state, running);
+    will-change: var(--work-shimmer-will-change, transform);
+  }
+
+  .work-shimmer[data-shimmer="active"] .work-shimmer-counter {
+    display: block;
+    width: 100%;
+    animation: work-shimmer-counter 2.2s linear infinite;
+    animation-play-state: var(--work-shimmer-state, running);
+    will-change: var(--work-shimmer-will-change, transform);
+  }
+
+  .work-shimmer[data-shimmer="active"] .work-shimmer-aligned {
+    display: block;
+    width: calc(100% - var(--work-shimmer-width) - var(--work-shimmer-width));
+    margin-inline-start: var(--work-shimmer-width);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text);
+  }
+
+  .work-shimmer[data-shimmer="active"] .work-shimmer-aligned[data-shimmer-text]::before {
+    content: attr(data-shimmer-text);
+  }
+}
+
+/* Upgraded .working telemetry bar: calm step shimmer + tabular monospace elapsed timer. */
+.working[data-work-telemetry="running"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 24px;
+  min-inline-size: 0;
+  color: var(--text-2);
+  font-size: 12px;
+  margin: 4px 0 12px;
+}
+
+.working-status-label {
+  min-inline-size: 0;
+}
+
+.work-elapsed,
+.tool-group-duration {
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.working-elapsed {
+  margin-inline-start: 2px;
+}
+
+.tool-group-duration {
+  margin-inline-start: 4px;
+}
+
+.tool-group-label .work-shimmer,
+.tool-label .work-shimmer {
+  display: inline-grid;
+  max-inline-size: 100%;
+}
+
+.tool-label.has-shimmer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tool-label.has-shimmer > .work-shimmer {
+  flex: 0 1 auto;
+}
+
+.tool-label.has-shimmer > .tool-note {
+  margin-left: 0;
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Quiet horizontal hairline divider marking unread assistant messages on return. */
+.visit-watermark-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 8px;
+  user-select: none;
+  -webkit-user-select: none;
+  color: var(--text-3);
+}
+
+.visit-watermark-line {
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.visit-watermark-label {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .working[data-work-telemetry="running"] .working-dots i {
+    animation: none;
+    opacity: 0.72;
+  }
+}
+
+@media (forced-colors: active) {
+  .visit-watermark-line {
+    background: GrayText;
+  }
+
+  .visit-watermark-label {
+    color: CanvasText;
+  }
+}

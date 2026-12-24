@@ -276,6 +276,7 @@ await page.route('**/api/**', async route => {
     return json(pending);
   }
   if (url.pathname === '/api/quick-model') return route.fulfill({ json: { choice: null } });
+  if (url.pathname === '/api/writer/auth') return json({ providers: [], logins: [] });
   throw new Error(`Unexpected fixture request: ${url.pathname}`);
 });
 await page.route('**/review/**', route => reviewFailure ? route.fulfill({ status: 503, json: { error: 'Review server unavailable.' } }) : reviewStarting ? route.fulfill({ contentType: 'text/html', body: '<html><head></head><body><div id="root"></div></body></html>' }) : route.fulfill({ contentType: 'text/html', body: '<html lang="en"><head></head><body><div class="bar">Review round 1</div><main id="paper"><h2>Introduction</h2><p>PDF review fixture</p></main></body></html>' }));
@@ -349,7 +350,7 @@ try {
     await settingsButton.click();
     await page.clock.runFor(300);
     const about = settingsDialog.getByRole('button', { name: 'About Papilot', exact: true });
-    await checkPapilotMark(about.locator('.papilot-mark'), 18, theme, sidebarMark);
+    await checkPapilotMark(about.locator('.papilot-mark'), 16, theme, sidebarMark);
     await about.click();
     await checkPapilotMark(settingsDialog.locator('.settings-product .papilot-mark'), 52, theme, sidebarMark);
     await page.screenshot({ path: `test-results/papilot-mark-about-desktop-${theme}.png` });
@@ -357,7 +358,7 @@ try {
     await checkPapilotMark(settingsDialog.locator('.settings-product .papilot-mark'), 52, theme, sidebarMark);
     await page.screenshot({ path: `test-results/papilot-mark-about-mobile-${theme}.png` });
     await settingsDialog.getByRole('button', { name: 'Settings', exact: true }).click();
-    await checkPapilotMark(about.locator('.papilot-mark'), 18, theme, sidebarMark);
+    await checkPapilotMark(about.locator('.papilot-mark'), 16, theme, sidebarMark);
     await page.screenshot({ path: `test-results/papilot-mark-navigation-mobile-${theme}.png` });
     await closeSettings();
     await page.getByRole('button', { name: 'Show task list', exact: true }).click();
@@ -370,7 +371,7 @@ try {
   await page.clock.runFor(300);
   assert.equal(await settingsDialog.getByRole('button', { name: /^(Sharing|Sign out)$/ }).count(), 0, 'Single-user settings have no collaboration controls');
   await page.screenshot({ path: 'test-results/settings-general-desktop.png' });
-  for (const [label, file] of [['Appearance', 'appearance'], ['Notifications', 'notifications'], ['Keyboard shortcuts', 'shortcuts'], ['About Papilot', 'about']]) {
+  for (const [label, file] of [['Appearance', 'appearance'], ['Keyboard shortcuts', 'shortcuts'], ['About Papilot', 'about']]) {
     await settingsDialog.getByRole('button', { name: label, exact: true }).click();
     assert.equal(await settingsDialog.locator('.settings-content').evaluate(el => el.scrollWidth > el.clientWidth), false);
     await page.screenshot({ path: `test-results/settings-${file}-desktop.png` });
@@ -405,7 +406,7 @@ try {
   await settingsDialog.getByRole('searchbox', { name: 'Search settings' }).fill('');
   await page.screenshot({ path: 'test-results/settings-review-desktop.png' });
   const runtimeGroup = settingsDialog.locator('.settings-category-group').filter({ has: page.getByRole('heading', { name: 'Runtime', exact: true }) });
-  assert.deepEqual(await runtimeGroup.getByRole('button').allTextContents(), ['Git', 'Agents', 'LaTeX', 'Overleaf', 'Zotero']);
+  assert.deepEqual(await runtimeGroup.getByRole('button').allTextContents(), ['Git', 'Agents', 'LaTeX', 'Overleaf', 'Library']);
   await runtimeGroup.getByRole('button', { name: 'Agents', exact: true }).click();
   const diagnostics = settingsDialog;
   assert.equal(await diagnostics.getByRole('button', { name: 'Copy diagnostic summary' }).count(), 0);
@@ -415,12 +416,11 @@ try {
   diagnosticFailure = false;
   await diagnostics.getByRole('button', { name: 'Check again', exact: true }).click();
   await diagnostics.getByText('No installation details were returned. Run the checks again to refresh.', { exact: true }).waitFor();
-  await diagnostics.getByRole('button', { name: 'Close agent details' }).click();
+  await diagnostics.locator('.runtime-agent-detection').getByText('Installation & setup', { exact: true }).click();
   assert.deepEqual(diagnosticRequests, [{ projectId: task.projectId }, { projectId: task.projectId }]);
   assert.equal(await diagnostics.getByRole('heading', { name: 'Agent configuration', exact: true }).count(), 0);
-  assert.equal(await diagnostics.getByRole('button', { name: 'Check again', exact: true }).count(), 0);
   const agentCards = diagnostics.locator('.diagnostic-agent-card[data-agent]');
-  assert.deepEqual(await agentCards.locator('h4').allTextContents(), ['Codex', 'Claude', 'Papilot WriterBased on Pi', 'Pi', 'Cursor', 'Copilot', 'Grok', 'Antigravity', 'Kimi', 'GLM', 'ZCode', 'DeepSeek', 'Qwen', 'OpenCode', 'Qoder', 'CodeBuddy', 'WorkBuddy']);
+  assert.deepEqual(await agentCards.locator('.diagnostic-agent-name').allTextContents(), ['Papilot Writer', 'Codex', 'Claude', 'Pi', 'Cursor', 'Copilot', 'Grok', 'Antigravity', 'Kimi', 'GLM', 'ZCode', 'DeepSeek', 'Qwen', 'OpenCode', 'Qoder', 'CodeBuddy', 'WorkBuddy']);
   const availability = id => diagnostics.locator(`[data-agent="${id}"] .diagnostic-availability`);
   assert.equal(await availability('codex').innerText(), 'Ready');
   assert.equal(await availability('cursor').innerText(), 'Not detected');
@@ -446,14 +446,11 @@ try {
   snapshot.runtime.models = [...originalCatalog, ...Array.from({ length: 6 }, (_, index) => ({ id: `research-${index}`, name: index === 5 ? 'Research model with a longer display name' : `Research model ${index + 1}`, isDefault: false, efforts: [], defaultEffort: null }))];
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await codexCard.click();
-  await agentDetail.getByRole('button', { name: 'Show 2 more models', exact: true }).waitFor();
+  await expect(agentDetail.locator('.runtime-model-list .runtime-model-toggle')).toHaveCount(8);
   assert.equal(await codexCard.evaluate(element => element === document.activeElement), true, 'Opening the drawer keeps focus on its trigger');
-  assert.equal(await agentDetail.locator('.runtime-model-list button').count(), 6);
-  assert.deepEqual((await agentDetail.locator('.runtime-model-list button>span').allTextContents()).slice(0, 2), ['Fast model', 'Deep model']);
-  assert.equal(await agentDetail.locator('.runtime-model-list button').first().getAttribute('title'), 'fast-model');
-  await agentDetail.getByRole('button', { name: 'Show 2 more models', exact: true }).click();
-  assert.equal(await agentDetail.locator('.runtime-model-list button').count(), 8);
-  assert.equal(await codexCard.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual((await agentDetail.locator('.runtime-model-list .runtime-model-toggle>span').allTextContents()).slice(0, 2), ['Fast model', 'Deep model']);
+  assert.equal(await agentDetail.locator('.runtime-model-list .runtime-model-toggle').first().getAttribute('title'), 'fast-model');
+  assert.equal(await codexCard.getAttribute('aria-current'), 'true');
   assert.equal(await agentDetail.getByRole('meter').getAttribute('aria-valuenow'), '83');
   await agentDetail.getByText('12,418 credits', { exact: true }).waitFor();
   assert.equal(await agentDetail.getByText('papilot codex login', { exact: true }).isVisible(), false);
@@ -463,8 +460,6 @@ try {
   assert.equal(await page.locator('dialog[open]').count(), 1, 'Agent details stay in the settings page');
   await diagnostics.locator('.settings-content').evaluate(element => { element.scrollTop = 0; });
   await page.screenshot({ path: 'test-results/settings-agent-details-desktop.png', animations: 'disabled' });
-  await agentDetail.getByRole('button', { name: 'Show fewer models', exact: true }).click();
-  assert.equal(await agentDetail.locator('.runtime-model-list button').count(), 6);
   snapshot.runtime.models = originalCatalog;
   snapshot.runtime.usage.reached = true;
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
@@ -478,10 +473,6 @@ try {
   stateFailure = false;
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await agentDetail.getByRole('meter').waitFor();
-  await agentDetail.locator('#runtime-agent-title').focus();
-  await page.keyboard.press('Escape');
-  assert.equal(await agentDetail.count(), 0);
-  assert.equal(await codexCard.evaluate(element => element === document.activeElement), true);
   await diagnostics.getByRole('button', { name: 'Claude details', exact: true }).click();
   await agentDetail.getByText('Claude Max', { exact: true }).waitFor();
   await agentDetail.getByText('Usage not reported', { exact: true }).waitFor();
@@ -491,7 +482,6 @@ try {
   await agentDetail.getByText('Antigravity is not configured.', { exact: true }).waitFor();
   await agentDetail.locator('.runtime-agent-detection').getByText('Warning', { exact: true }).waitFor();
   await agentDetail.locator('.runtime-agent-detection .diagnostic-fix').filter({ hasText: 'Sign in to agy or choose another agent.' }).waitFor();
-  await agentDetail.getByRole('button', { name: 'Close agent details' }).click();
 
   await diagnostics.getByRole('button', { name: 'Cursor details', exact: true }).click();
   await agentDetail.getByText('Cursor SDK credentials were not detected.', { exact: true }).waitFor();
@@ -527,7 +517,6 @@ try {
   assert.equal(agentRefreshes.length, refreshesBeforeModel + 2);
   assert.equal(agentRefreshes.at(-1), 'cursor');
   snapshot.runtimes.cursor = originalCursor;
-  await agentDetail.getByRole('button', { name: 'Close agent details' }).click();
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await availability('cursor').getByText('Not detected', { exact: true }).waitFor();
   snapshot.runtimes.copilot = { installed: false, connected: false, authenticated: false, account: null, error: null, models: [] };
@@ -539,7 +528,6 @@ try {
   await agentDetail.locator('.runtime-agent-detection').getByText('Installation & setup', { exact: true }).click();
   await agentDetail.getByText(/PAPILOT_COPILOT_BIN/).waitFor();
   await page.screenshot({ path: 'test-results/copilot-setup.png', animations: 'disabled' });
-  await agentDetail.getByRole('button', { name: 'Close agent details' }).click();
   snapshot.runtimes.grok = { installed: false, connected: false, authenticated: false, account: null, error: null, models: [] };
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await availability('grok').getByText('Not detected', { exact: true }).waitFor();
@@ -549,7 +537,6 @@ try {
   await agentDetail.locator('.runtime-agent-detection').getByText('Installation & setup', { exact: true }).click();
   await agentDetail.getByText(/PAPILOT_GROK_BIN/).waitFor();
   await page.screenshot({ path: 'test-results/grok-setup.png', animations: 'disabled' });
-  await agentDetail.getByRole('button', { name: 'Close agent details' }).click();
   const checksBeforeLatex = diagnosticRequests.length;
   await diagnostics.getByRole('button', { name: 'LaTeX', exact: true }).click();
   await diagnostics.getByRole('heading', { name: 'MacTeX', exact: true }).waitFor();
@@ -595,7 +582,6 @@ try {
   await agentDetail.getByRole('meter').waitFor();
   assert.equal(await diagnostics.locator('.settings-content').evaluate(el => el.scrollWidth > el.clientWidth), false);
   await page.screenshot({ path: 'test-results/settings-agent-details-mobile.png', animations: 'disabled' });
-  await agentDetail.getByRole('button', { name: '关闭智能体详情' }).click();
   await page.locator('dialog[open]').getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: /关于 Papilot/ }).click();
   assert.equal(await page.getByRole('link', { name: /更新日志/ }).getAttribute('href'), 'https://github.com/PapilotAI/papilot/blob/main/CHANGELOG.md');
@@ -625,7 +611,7 @@ try {
   await page.emulateMedia({ colorScheme: 'light' });
   await themeIs('dark');
   assert.equal(await page.getByRole('textbox', { name: 'Instructions for Codex' }).inputValue(), 'Preserve this draft while changing appearance.');
-  assert.equal(await page.locator('.main').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(44, 44, 44)');
+  assert.equal(await page.locator('.main').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(0, 0, 0)');
   assert.equal(await page.locator('html').evaluate(el => getComputedStyle(el).colorScheme), 'dark');
   await page.reload();
   await settingsButton.click();
@@ -677,15 +663,15 @@ try {
     window.Notification = class { static permission = 'granted'; static requestPermission = async () => 'granted'; constructor(title, options) { window.shown.push({ title, body: options.body, tag: options.tag }); } close() {} };
   });
   await settingsButton.click();
-  await settingsDialog.getByRole('button', { name: 'Notifications', exact: true }).click();
-  const notifySwitch = settingsDialog.getByRole('switch', { name: 'Notifications' });
+  const notifySwitch = settingsDialog.getByRole('switch', { name: 'Notifications', exact: true });
   assert.equal(await notifySwitch.isChecked(), false);
-  for (const name of ['Input needed', 'Approval requests', 'Review ready', 'Task finished', 'Task errors']) {
-    assert.equal(await selectedValue(settingsDialog.getByRole('combobox', { name, exact: true })), 'push');
-  }
-  const reviewNotifications = settingsDialog.getByRole('combobox', { name: 'Review ready', exact: true });
-  await selectOption(reviewNotifications, 'off');
+  await expect(settingsDialog.locator('.settings-notification-event')).toHaveCount(0);
   await notifySwitch.check();
+  for (const name of ['Input needed', 'Approval requests', 'Review ready', 'Task finished', 'Task errors']) {
+    assert.equal(await settingsDialog.getByRole('switch', { name, exact: true }).isChecked(), true);
+  }
+  const reviewNotifications = settingsDialog.getByRole('switch', { name: 'Review ready', exact: true });
+  await reviewNotifications.uncheck();
   await settingsDialog.getByRole('button', { name: 'Send a test notification' }).click();
   await settingsDialog.getByText(/^Sent\./).waitFor();
   await closeSettings();
@@ -703,11 +689,11 @@ try {
   assert.equal((await page.evaluate(() => window.shown))[1].title, 'A task needs attention', 'Other scenarios still notify');
   await page.evaluate(() => { delete document.hasFocus; });
   await settingsButton.click();
-  await settingsDialog.getByRole('button', { name: 'Notifications', exact: true }).click();
   await notifySwitch.uncheck();
+  await expect(settingsDialog.locator('.settings-notification-event')).toHaveCount(0);
   await notifySwitch.check();
-  assert.equal(await selectedValue(reviewNotifications), 'off', 'The master switch preserves scenario choices');
-  await selectOption(reviewNotifications, 'push');
+  assert.equal(await reviewNotifications.isChecked(), false, 'The master switch preserves scenario choices');
+  await reviewNotifications.check();
   await closeSettings();
   await page.evaluate(() => { document.hasFocus = () => false; });
   fixtureTask.status = 'building';
@@ -719,18 +705,16 @@ try {
   assert.deepEqual((await page.evaluate(() => window.shown))[2], { title: 'Review ready · 3 changes to decide', body: 'Clarify the introduction', tag: 'papilot:fixture-task-0001' });
   await page.evaluate(() => { delete document.hasFocus; });
   await settingsButton.click();
-  await settingsDialog.getByRole('button', { name: 'Notifications', exact: true }).click();
-  await selectOption(reviewNotifications, 'off');
+  await reviewNotifications.uncheck();
   await page.reload();
   await settingsButton.click();
-  await settingsDialog.getByRole('button', { name: 'Notifications', exact: true }).click();
   assert.equal(await notifySwitch.isChecked(), true);
-  assert.equal(await selectedValue(reviewNotifications), 'off', 'Scenario choices survive reloads');
+  assert.equal(await reviewNotifications.isChecked(), false, 'Scenario choices survive reloads');
   // A change from another tab is reflected without reloading this one.
   const preferencesTab = await context.newPage();
   await preferencesTab.goto(`${origin}/favicon.png`);
   await preferencesTab.evaluate(() => localStorage.removeItem('papilot:notifications:review'));
-  await page.waitForFunction(() => document.querySelector('[role="combobox"][aria-label="Review ready"]').dataset.value === 'push');
+  await expect(reviewNotifications).toBeChecked();
   await preferencesTab.close();
   await page.screenshot({ path: 'test-results/settings-notifications-enabled-desktop.png' });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -1572,37 +1556,40 @@ try {
   await settingsTrigger.click();
   const search = agentSettings.getByRole('combobox', { name: 'Search models', exact: true });
   const models = agentSettings.getByRole('listbox', { name: 'Models', exact: true });
-  // A recent choice is listed again under its agent; the agent's own entry is the last.
   const option = name => models.getByRole('option', { name, exact: true }).last();
   const choose = name => option(name).click();
-  const groupNames = () => models.getByRole('group').evaluateAll(groups => groups.map(group => group.getAttribute('aria-label')));
-  const effortChoice = agentSettings.getByRole('slider', { name: 'Reasoning effort', exact: true });
-  const fastMode = agentSettings.getByRole('switch', { name: 'Fast mode' });
+  const railTab = name => agentSettings.getByRole('tab', { name: new RegExp(`^${name}(?:\\s·|$)`) });
+  const railNames = () => agentSettings.getByRole('tab').evaluateAll(tabs => tabs.map(tab => tab.getAttribute('data-rail')));
+  const effortGroup = agentSettings.getByRole('radiogroup', { name: 'Reasoning effort', exact: true });
+  const effortOption = name => effortGroup.getByRole('radio', { name: new RegExp(`^${name}(?:\\s|$)`) });
+  const speedGroup = agentSettings.getByRole('radiogroup', { name: 'Speed', exact: true });
   assert.equal(await search.evaluate(el => el === document.activeElement), true, 'typing searches right away');
-  assert.deepEqual(await groupNames(), ['Codex', 'Claude', 'Antigravity', 'Kimi']);
+  assert.deepEqual(await railNames(), ['favorites', 'codex', 'claude', 'antigravity', 'kimi']);
   assert.equal(await option('Fast model · Codex').getAttribute('aria-selected'), 'true');
+  await railTab('Antigravity').click();
   assert.deepEqual(await option('Default model · Antigravity').locator('small').allInnerTexts(), ['Unavailable']);
+  await railTab('Codex').click();
   // Without a choice, a task reasons at high effort, not the catalog default (Medium here).
   assert.match(await settingsTrigger.innerText(), /High/);
-  assert.equal(await fastMode.count(), 0);
+  assert.equal(await speedGroup.count(), 0);
   await choose('Deep model · Codex');
   assert.match(await settingsTrigger.innerText(), /High/);
-  await effortChoice.press('End');
-  assert.equal(await effortChoice.getAttribute('aria-valuetext'), 'Xhigh');
-  await fastMode.check();
+  await effortOption('Xhigh').click();
+  assert.equal(await effortOption('Xhigh').getAttribute('aria-checked'), 'true');
+  await speedGroup.getByRole('radio', { name: 'Fast', exact: true }).click();
   await search.press('Escape');
   await agentSettings.waitFor({ state: 'hidden' });
   assert.equal(await settingsTrigger.evaluate(el => el === document.activeElement), true);
   assert.match(await settingsTrigger.getAttribute('title'), /Codex.*Deep model.*Xhigh.*Fast/);
-  // Recent choices come first; a search covers every agent and Enter takes the first match.
+  // Favorites tab surfaces recent choices until starred; a search covers every agent and Enter takes the first match.
   await settingsTrigger.click();
-  assert.deepEqual(await groupNames(), ['Recent', 'Codex', 'Claude', 'Antigravity', 'Kimi']);
+  await railTab('Favorites').click();
   assert.deepEqual(await models.getByRole('group', { name: 'Recent', exact: true }).getByRole('option').evaluateAll(options => options.map(option => option.getAttribute('aria-label'))), ['Deep model · Codex']);
   await search.fill('haiku');
   assert.deepEqual(await models.getByRole('option').evaluateAll(options => options.map(option => option.getAttribute('aria-label'))), ['Haiku 5.5 · Claude']);
   await search.press('Enter');
   assert.deepEqual(await page.evaluate(() => [localStorage.getItem('papilot:agent'), localStorage.getItem('papilot:model:claude')]), ['claude', 'haiku']);
-  assert.match(await settingsTrigger.innerText(), /Claude\s*Haiku 5\.5/);
+  assert.match(await settingsTrigger.innerText(), /Haiku 5\.5/);
   await search.fill('no such model');
   await agentSettings.getByText('No models match “no such model”', { exact: true }).waitFor();
   await search.fill('claude');
@@ -1613,14 +1600,16 @@ try {
   await search.press('Enter');
   assert.equal(await option('Opus 5.5 · Claude').getAttribute('aria-selected'), 'true');
   await search.fill('');
-  assert.equal(await effortChoice.getAttribute('aria-valuetext'), 'High');
-  await effortChoice.press('Home');
-  assert.equal(await effortChoice.getAttribute('aria-valuetext'), 'Low');
+  await railTab('Claude').click();
+  assert.equal(await effortOption('High').getAttribute('aria-checked'), 'true');
+  await effortOption('Low').click();
+  assert.equal(await effortOption('Low').getAttribute('aria-checked'), 'true');
   await agentSettings.getByRole('button', { name: 'Model default', exact: true }).click();
-  assert.equal(await effortChoice.getAttribute('aria-valuetext'), 'Model default');
-  assert.equal(await fastMode.count(), 0);
+  assert.equal(await agentSettings.getByRole('button', { name: 'Model default', exact: true }).isDisabled(), true);
+  assert.equal(await speedGroup.count(), 0);
   await choose('Haiku 5.5 · Claude');
   // An agent that cannot be used says why, with Reconnect, inside the same menu.
+  await railTab('Antigravity').click();
   await choose('Default model · Antigravity');
   await agentSettings.getByRole('status').getByText('spawn agy ENOENT', { exact: true }).waitFor();
   assert.equal(await page.locator('.new-task-panel > .inline-error[role=status]').count(), 0);
@@ -1636,105 +1625,105 @@ try {
   // An agent that connects later offers its models with the next state.
   snapshot.runtimes.kimi = { connected: true, authenticated: true, account: 'Local Kimi configuration', error: null, models: [{ id: 'kimi/k3', name: 'K3', isDefault: true, efforts: ['low', 'high', 'max'], defaultEffort: 'high' }] };
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await railTab('Kimi').click();
   await option('K3 · Kimi').waitFor();
   await choose('K3 · Kimi');
-  assert.equal(await effortChoice.getAttribute('aria-valuetext'), 'High');
-  await effortChoice.press('End');
-  assert.deepEqual(await page.evaluate(() => [localStorage.getItem('papilot:agent'), localStorage.getItem('papilot:model:kimi'), JSON.parse(localStorage.getItem('papilot:model-preferences:' + JSON.stringify(['kimi', 'kimi/k3']))).effort]), ['kimi', 'kimi/k3', 'max']);
-  assert.equal(await fastMode.count(), 0);
+  assert.equal(await effortOption('High').getAttribute('aria-checked'), 'true');
+  await effortOption('Max').click();
+  // Selecting a runtime's current default stores "" so future host default changes follow automatically,
+  // while per-model preferences still persist under the resolved model ID.
+  assert.deepEqual(await page.evaluate(() => [localStorage.getItem('papilot:agent'), localStorage.getItem('papilot:model:kimi'), JSON.parse(localStorage.getItem('papilot:model-preferences:' + JSON.stringify(['kimi', 'kimi/k3']))).effort]), ['kimi', '', 'max']);
+  assert.equal(await speedGroup.count(), 0);
   await page.screenshot({ path: 'test-results/kimi-agent-settings.png', fullPage: true });
   // Only agents the host has are offered: one found later appears with the next state.
   snapshot.runtimes.qwen = { installed: false, connected: false, authenticated: false, account: null, error: null, models: [] };
   snapshot.runtimes.opencode = { installed: true, connected: true, authenticated: true, account: 'Local OpenCode configuration', error: null, models: [{ id: 'deepseek/deepseek-v4-pro', name: 'deepseek/DeepSeek V4 Pro', isDefault: true, efforts: ['low', 'high'], defaultEffort: null }] };
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await railTab('OpenCode').click();
   await option('deepseek/DeepSeek V4 Pro · OpenCode').waitFor();
-  assert.deepEqual((await groupNames()).filter(name => name !== 'Recent'), ['Codex', 'Claude', 'Antigravity', 'Kimi', 'OpenCode']);
+  assert.deepEqual(await railNames(), ['favorites', 'codex', 'claude', 'antigravity', 'kimi', 'opencode']);
   await page.screenshot({ path: 'test-results/detected-agent-settings.png', fullPage: true });
   snapshot.runtimes.copilot = { installed: true, connected: true, authenticated: true, account: 'Local Copilot configuration', error: null, models: [{ id: 'copilot-model', name: 'Copilot model', isDefault: true, efforts: ['low', 'high'], defaultEffort: 'low' }] };
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await railTab('Copilot').click();
   await option('Copilot model · Copilot').waitFor();
   await choose('Copilot model · Copilot');
-  assert.equal(await effortChoice.getAttribute('aria-valuetext'), 'High');
-  assert.deepEqual(await page.evaluate(() => [localStorage.getItem('papilot:agent'), localStorage.getItem('papilot:model:copilot')]), ['copilot', 'copilot-model']);
+  assert.equal(await effortOption('High').getAttribute('aria-checked'), 'true');
+  assert.deepEqual(await page.evaluate(() => [localStorage.getItem('papilot:agent'), localStorage.getItem('papilot:model:copilot')]), ['copilot', '']);
   assert.equal(await agentSettings.getByRole('group', { name: 'Copilot', exact: true }).locator('[data-brand=copilot]').count(), 1);
   await page.screenshot({ path: 'test-results/copilot-agent-settings.png', fullPage: true });
   snapshot.runtimes.grok = { installed: true, connected: true, authenticated: true, account: 'Local Grok configuration', error: null, models: [{ id: 'grok-model', name: 'Grok model', isDefault: true, efforts: ['low', 'high'], defaultEffort: 'low' }] };
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await railTab('Grok').click();
   await option('Grok model · Grok').waitFor();
   await choose('Grok model · Grok');
-  assert.equal(await effortChoice.getAttribute('aria-valuetext'), 'High');
-  assert.deepEqual(await page.evaluate(() => [localStorage.getItem('papilot:agent'), localStorage.getItem('papilot:model:grok')]), ['grok', 'grok-model']);
+  assert.equal(await effortOption('High').getAttribute('aria-checked'), 'true');
+  assert.deepEqual(await page.evaluate(() => [localStorage.getItem('papilot:agent'), localStorage.getItem('papilot:model:grok')]), ['grok', '']);
   assert.equal(await agentSettings.getByRole('group', { name: 'Grok', exact: true }).locator('[data-brand=grok]').count(), 1);
   await page.screenshot({ path: 'test-results/grok-agent-settings.png', fullPage: true });
   const claudeRuntime = structuredClone(snapshot.runtimes.claude);
   Object.assign(snapshot.runtimes.claude, { connected: false, authenticated: false, error: 'Claude needs an Anthropic API key: Start Papilot with ANTHROPIC_API_KEY set to use Claude.' });
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await railTab('Claude').click();
   await option('Haiku 5.5 · Claude').getByText('Unavailable', { exact: true }).waitFor();
   await choose('Haiku 5.5 · Claude');
   await agentSettings.getByRole('status').getByText('Claude needs an Anthropic API key', { exact: true }).waitFor();
   await agentSettings.getByText('Connection details', { exact: true }).click();
   await agentSettings.getByText(snapshot.runtimes.claude.error, { exact: true }).waitFor();
+  await railTab('Codex').click();
   await choose('Deep model · Codex');
   assert.equal(await agentSettings.locator('.agent-connection').count(), 0);
   assert.equal(await settingsTrigger.locator('.agent-status-mark').count(), 0);
   snapshot.runtimes.claude = claudeRuntime;
   assert.equal(await option('Deep model · Codex').getAttribute('aria-selected'), 'true');
-  assert.equal(await effortChoice.getAttribute('aria-valuetext'), 'Xhigh');
-  assert.equal(await fastMode.isChecked(), true);
+  assert.equal(await effortOption('Xhigh').getAttribute('aria-checked'), 'true');
+  assert.equal(await speedGroup.getByRole('radio', { name: 'Fast', exact: true }).getAttribute('aria-checked'), 'true');
   assert.deepEqual(await page.evaluate(() => [localStorage.getItem('papilot:agent'), localStorage.getItem('papilot:model:claude')]), ['codex', 'haiku']);
   await page.screenshot({ path: 'test-results/agent-settings.png', fullPage: true });
   await page.keyboard.press('Escape');
-  // Settings and the composer share reasoning levels, reset and saved choices.
+  // Default model & effort live in the composer picker rather than Settings → General.
   await settingsButton.click();
-  const defaultModel = settingsDialog.getByRole('combobox', { name: 'Default model', exact: true });
-  const defaultEffort = settingsDialog.getByRole('slider', { name: 'Default reasoning effort', exact: true });
-  assert.equal(await selectedValue(defaultModel), JSON.stringify(['codex', 'deep-model']));
-  assert.equal(await defaultEffort.getAttribute('aria-valuetext'), 'Xhigh');
-  await selectOption(defaultModel, JSON.stringify(['claude', 'haiku']));
-  assert.equal(await defaultEffort.getAttribute('max'), '2');
-  await defaultEffort.press('Home');
-  await defaultEffort.press('ArrowRight');
-  assert.equal(await defaultEffort.getAttribute('aria-valuetext'), 'Medium');
+  assert.equal(await settingsDialog.getByRole('combobox', { name: 'Default model', exact: true }).count(), 0);
+  assert.equal(await settingsDialog.getByRole('slider', { name: 'Default reasoning effort', exact: true }).count(), 0);
+  await closeSettings();
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await settingsTrigger.click();
+  await railTab('Claude').click();
+  await choose('Haiku 5.5 · Claude');
+  await effortOption('Medium').click();
+  assert.equal(await effortOption('Medium').getAttribute('aria-checked'), 'true');
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('papilot:model-preferences:' + JSON.stringify(['claude', 'haiku']))).effort), 'medium');
-  await selectOption(defaultModel, JSON.stringify(['antigravity', '']));
-  assert.equal(await defaultEffort.count(), 0);
-  await settingsDialog.getByText('This model uses its own reasoning settings.', { exact: true }).waitFor();
-  await selectOption(defaultModel, JSON.stringify(['codex', 'deep-model']));
-  assert.equal(await defaultEffort.getAttribute('aria-valuetext'), 'Xhigh');
+  await railTab('Antigravity').click();
+  await choose('Default model · Antigravity');
+  assert.equal(await effortGroup.count(), 0);
+  await railTab('Codex').click();
+  await choose('Deep model · Codex');
+  assert.equal(await effortOption('Xhigh').getAttribute('aria-checked'), 'true');
   // Ultra is offered only when it is in the runtime's model catalog.
   const originalEfforts = snapshot.runtime.models[1].efforts;
   snapshot.runtime.models[1].efforts = [...originalEfforts, 'max', 'ultra'];
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
-  await page.waitForFunction(() => document.querySelector('.settings-effort input')?.max === '5');
-  await defaultEffort.press('End');
-  assert.equal(await defaultEffort.getAttribute('aria-valuetext'), 'Ultra');
+  await effortOption('Ultra').waitFor();
+  await effortOption('Ultra').click();
+  assert.equal(await effortOption('Ultra').getAttribute('aria-checked'), 'true');
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('papilot:model-preferences:' + JSON.stringify(['codex', 'deep-model']))).effort), 'ultra');
-  await page.screenshot({ path: 'test-results/settings-effort-desktop.png', animations: 'disabled' });
-  await settingsDialog.getByRole('button', { name: 'Model default', exact: true }).click();
-  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('papilot:model-preferences:' + JSON.stringify(['codex', 'deep-model']))).effort), '');
-  assert.equal(await defaultEffort.getAttribute('aria-valuetext'), 'High');
-  assert.equal(await settingsDialog.getByRole('button', { name: 'Model default', exact: true }).isDisabled(), true);
-  await defaultEffort.press('End');
+  await page.keyboard.press('Escape');
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
-    assert.equal(await settingsDialog.locator('.settings-content').evaluate(el => el.scrollWidth > el.clientWidth), false);
-    await page.screenshot({ path: `test-results/settings-effort-${width}.png`, animations: 'disabled' });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   snapshot.runtime.models[1].efforts = originalEfforts;
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
-  await page.waitForFunction(() => document.querySelector('.settings-effort input')?.max === '3');
-  await defaultEffort.press('End');
-  await closeSettings();
+  await settingsTrigger.click();
+  await expect(effortOption('Ultra')).toHaveCount(0);
+  await effortOption('Xhigh').click();
+  await page.keyboard.press('Escape');
   await page.reload();
-  await settingsButton.click();
-  assert.equal(await selectedValue(defaultModel), JSON.stringify(['codex', 'deep-model']));
-  assert.equal(await defaultEffort.getAttribute('aria-valuetext'), 'Xhigh');
-  await closeSettings();
   await page.locator('.manuscript-link').click();
   await page.getByRole('tab', { name: 'New task', exact: true }).click();
   assert.match(await settingsTrigger.getAttribute('title'), /Codex.*Deep model.*Xhigh.*Fast/);
-  console.log('PASS: Default effort slider follows model capabilities, resets, persists, fits narrow screens and synchronizes with new tasks');
+  console.log('PASS: Composer effort follows model capabilities, persists across reload, fits narrow screens and synchronizes with new tasks');
   failCreate = false;
   await page.getByRole('button', { name: 'Start task' }).click();
   await page.waitForFunction(() => document.querySelector('.new-task-panel textarea')?.value === '');
@@ -1829,37 +1818,37 @@ try {
 
   const taskSearch = page.getByRole('searchbox', { name: 'Search tasks', exact: true });
   await taskSearch.fill('  SYMBOLS notation  ');
-  assert.equal(await page.locator('.task-link').count(), 1);
+  await expect(page.locator('.task-link')).toHaveCount(1);
   assert.match(await page.locator('.task-link').innerText(), /Check the notation/);
   await taskSearch.fill('technical meaning');
-  assert.equal(await page.locator('.task-link').count(), 2, 'search includes initial instructions');
+  await expect(page.locator('.task-link'), 'search includes initial instructions').toHaveCount(2);
   await taskSearch.fill('不存在的任务');
   await page.getByText('No matching tasks', { exact: true }).waitFor();
   await taskSearch.press('Escape');
-  assert.equal(await page.locator('.task-link').count(), 2);
+  await expect(page.locator('.task-link')).toHaveCount(2);
   const renamedMenu = page.getByRole('button', { name: `Task actions for ${secondTask.title}`, exact: true });
   archiveFailure = true;
   await renamedMenu.click(); await page.getByRole('menuitem', { name: 'Archive task', exact: true }).click();
   await page.getByRole('alert').filter({ hasText: 'Could not archive' }).waitFor();
-  assert.equal(await page.locator('.task-link').count(), 2, 'failed archive keeps the task visible');
+  await expect(page.locator('.task-link'), 'failed archive keeps the task visible').toHaveCount(2);
   await page.getByRole('button', { name: 'Dismiss error', exact: true }).click(); archiveFailure = false;
   await renamedMenu.click(); await page.getByRole('menuitem', { name: 'Archive task', exact: true }).click();
   await page.getByRole('button', { name: /^Check the notation/ }).waitFor({ state: 'hidden' });
   assert.equal(await page.locator('.task-link.active').innerText(), activeBeforeMenu, 'archiving another task preserves selection');
   await page.getByRole('button', { name: 'Show archived tasks', exact: true }).click();
-  assert.equal(await page.locator('.task-link').count(), 1);
-  await taskSearch.fill('symbols'); assert.equal(await page.locator('.task-link').count(), 1);
+  await expect(page.locator('.task-link')).toHaveCount(1);
+  await taskSearch.fill('symbols'); await expect(page.locator('.task-link')).toHaveCount(1);
   await page.getByRole('button', { name: 'Clear task search', exact: true }).click();
   await page.getByRole('button', { name: /^Check the notation/ }).click();
   await input.waitFor();
   await renamedMenu.click(); await page.getByRole('menuitem', { name: 'Restore task', exact: true }).click();
   await page.getByRole('button', { name: 'Show archived tasks', exact: true }).waitFor();
-  assert.equal(await page.locator('.task-link').count(), 2);
+  await expect(page.locator('.task-link')).toHaveCount(2);
   assert.match(await page.locator('.task-link.active').innerText(), /Check the notation/);
   await renamedMenu.click(); await page.getByRole('menuitem', { name: 'Archive task', exact: true }).click();
   await page.getByRole('heading', { name: 'Manuscript', exact: true }).waitFor();
   await page.reload(); await page.getByRole('button', { name: 'Show archived tasks', exact: true }).waitFor();
-  assert.equal(await page.locator('.task-link').count(), 1, 'archived tasks stay hidden after reload');
+  await expect(page.locator('.task-link'), 'archived tasks stay hidden after reload').toHaveCount(1);
   await page.getByRole('button', { name: 'Show archived tasks', exact: true }).click();
   await renamedMenu.click(); await page.getByRole('menuitem', { name: 'Restore task', exact: true }).click();
   await page.getByRole('button', { name: /^Clarify the introduction/ }).click(); await input.waitFor();
@@ -1991,7 +1980,7 @@ try {
       return containers.filter(selector => { const el = document.querySelector(selector); return el && el.clientWidth && el.scrollWidth > el.clientWidth + 1; });
     });
     assert.deepEqual(overflow, [], `overflow at ${width}px`);
-    const send = await page.getByRole('button', { name: 'Send instructions', exact: true }).boundingBox();
+    const send = await page.getByRole('button', { name: 'Queue message', exact: true }).boundingBox();
     assert.ok(send.x >= 0 && send.x + send.width <= width);
     if (width < 681) {
       await page.getByRole('button', { name: /Review/ }).first().click();
@@ -2219,10 +2208,11 @@ try {
 
   task.status = 'running';
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  assert.equal(await page.getByRole('button', { name: 'Queue message', exact: true }).isEnabled(), true);
+  await input.fill('');
   const pauseButton = page.locator('.composer').getByRole('button', { name: 'Pause task' });
   await pauseButton.waitFor();
   assert.equal(await page.locator('.panel-strip').getByRole('button', { name: 'Pause task' }).count(), 0);
-  assert.equal(await page.getByRole('button', { name: 'Send instructions', exact: true }).isEnabled(), true);
   await selectWorkspaceView('Review');
   await page.locator('.review-tools').getByRole('button', { name: 'Pause task' }).waitFor();
   await selectWorkspaceView('Split');
@@ -2232,6 +2222,7 @@ try {
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await pauseButton.waitFor();
   console.log('PASS: Pause sits in the composer while Codex works and moves to the review toolbar when the chat is hidden');
+  await input.fill('Draft to discard on delete.');
   await openDelete();
   const deleteDialog = page.getByRole('dialog', { name: 'Delete task?' });
   await deleteDialog.waitFor();

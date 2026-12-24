@@ -28,11 +28,11 @@
 .template-tools{display:flex;flex-direction:column;gap:12px;min-width:0;margin:0 0 16px}
 .template-browse{display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px;min-width:0}
 .template-formats{flex:none}
-/* Template types as a segmented control. */
-.template-groups{display:flex;align-self:flex-start;gap:0;max-width:100%;min-width:0;overflow-x:auto;padding:2px;border-radius:6px;background:var(--bg-muted)}
-.template-groups>.button.compact{flex:none;height:24px;padding:0 9px;border:0;border-radius:var(--r);background:transparent;font-size:12px;font-weight:500;color:var(--text-2)}
+/* Template types as a unified segmented control. */
+.template-groups{display:flex;align-self:flex-start;gap:2px;max-width:100%;min-width:0;overflow-x:auto;padding:2px;border-radius:var(--r-md);background:var(--bg-muted)}
+.template-groups>.button.compact{flex:none;height:var(--control-height-sm);padding:0 9px;border:0;border-radius:var(--r);background:transparent;font-size:var(--text-sm);font-weight:500;color:var(--text-2)}
 .template-groups>.button.compact:hover{background:transparent;color:var(--text)}
-.template-groups>.button[aria-pressed=true],.template-groups>.button[aria-pressed=true]:hover{background:var(--thumb);color:var(--text);box-shadow:0 0 0 1px var(--line)}
+.template-groups>.button[aria-pressed=true],.template-groups>.button[aria-pressed=true]:hover{background:var(--thumb);color:var(--text);box-shadow:var(--segmented-shadow)}
 .template-contribute{flex:none;margin-inline-start:auto}
 .template-contribute svg{flex:none}
 .template-more{grid-column:1/-1;justify-content:center;padding:4px 0}
@@ -55,7 +55,7 @@
 .template-card[aria-pressed=true] .template-thumb{box-shadow:0 0 0 2px var(--accent)}
 .template-card:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .template-thumb{display:flex;align-items:center;justify-content:center;overflow:hidden;background:var(--bg-muted);color:var(--text-3)}
-.template-thumb img{display:block;width:100%;height:100%;object-fit:cover;object-position:top;background:#fff}
+.template-thumb img{display:block;width:100%;height:100%;object-fit:cover;object-position:top;background:var(--pdf-page,#fff)}
 .template-name{font-size:12px;font-weight:500;line-height:1.4;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .template-meta{font-size:11px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .template-card.placeholder .template-thumb{animation:template-pulse 1.2s ease-in-out infinite alternate}

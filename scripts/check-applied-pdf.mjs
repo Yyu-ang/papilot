@@ -10,9 +10,10 @@ import { execFileSync } from 'node:child_process';
 import Fastify from 'fastify';
 import staticFiles from '@fastify/static';
 import { chromium, expect } from './playwright.mjs';
+import { reviewStrip } from './review-strip-fixture.mjs';
 import { readyRequirements } from './required-tools-fixture.mjs';
 import { annotateReviewState, rewriteReviewHtml } from '../src/server/review.ts';
-import * as mupdf from 'mupdf';
+import { PDFDict, PDFDocument, PDFName, PDFString } from 'pdf-lib';
 
 fs.mkdirSync('test-results', { recursive: true });
 const output = fs.mkdtempSync(path.resolve('test-results/issue-178-'));
@@ -35,17 +36,16 @@ try {
   const pdf = fs.readFileSync('tests/fixtures/outline.pdf');
   // A real replacement document: another page and a renamed bookmark, so
   // retaining the old reader cannot satisfy the update assertions.
-  const replacement = new mupdf.PDFDocument(pdf);
-  replacement.insertPage(-1, replacement.addPage([0, 0, 612, 792], 0, {}, ''));
-  replacement.getTrailer().get('Root', 'Outlines', 'First').put('Title', replacement.newString('Updated introduction'));
-  const bytes = replacement.saveToBuffer('');
-  const revisedPdf = Buffer.from(bytes.asUint8Array());
-  bytes.destroy(); replacement.destroy();
+  const replacement = await PDFDocument.load(pdf);
+  replacement.addPage([612, 792]);
+  const outlines = replacement.catalog.lookup(PDFName.of('Outlines'), PDFDict);
+  outlines.lookup(PDFName.of('First'), PDFDict).set(PDFName.of('Title'), PDFString.of('Updated introduction'));
+  const revisedPdf = Buffer.from(await replacement.save());
   const words = JSON.parse(fs.readFileSync('tests/fixtures/outline-words.json', 'utf8'));
   const task = { id: 'issue-178', projectId: 'paper', agent: 'codex', name: 'issue-178', title: 'Revise the introduction', instructions: '', worktree: '/tmp/issue-178', deferred: true, status: 'running', createdAt: 1, updatedAt: 1, review: { state: 'editing', round: null, counts: {} } };
   const snapshot = { version: '0.10.4', csrf: 'fixture', projects: [{ id: 'paper', name: 'Issue 178 reproduction', path: '/tmp/issue-178', createdAt: 1 }], tasks: [task], requests: [], runtime: { connected: true, authenticated: true, models: [] } };
   const manuscript = { git: { branch: 'main', files: [] }, annotations: [], build: { status: 'ready', key: 'baseline', current: true, pages: [[612, 792], [612, 792]] } };
-  const strip = (name, page = 1, top = 100) => ({ src: `${name}.svg`, clean: `${name}.svg`, width: 612, height: 35, page, label: String(page), top, left: 0, text: [{ chars: [{ text: `${name} paragraph`, rect: [60, 12, 250, 26] }] }] });
+  const strip = (name, page = 1, top = 100) => ({ src: `${name}.png`, clean: `${name}.png`, width: 612, height: 35, page, label: String(page), top, left: 0, text: [{ chars: [{ text: `${name} paragraph`, rect: [60, 12, 250, 26] }] }] });
   const makeDetail = (round = 1, pdfUrl = `${prefix}/files/full-v1.pdf`) => ({
     task: task.name, round, before: 'before', after: 'after', warnings: [], files: `${prefix}/files/`, pdf: pdfUrl, loose: [],
     sections: [{
@@ -98,7 +98,7 @@ try {
       report.pdfRequests.push(url.pathname + url.search);
       return route.fulfill({ contentType: 'application/pdf', body: relative.includes('full-v2') ? revisedPdf : pdf });
     }
-    if (relative.startsWith('/files/')) return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 612 35"><rect width="612" height="35" fill="white"/><text x="60" y="24" font-size="12">Revised paragraph.</text></svg>' });
+    if (relative.startsWith('/files/')) return route.fulfill(reviewStrip('Revised paragraph.', 612, 35, 12, 60, 24));
     if (relative.startsWith('/api/changes/rounds/')) return route.fulfill({ json: changesDetail });
     if (relative.startsWith('/api/changes/state')) return route.fulfill({ json: { task: 'changes', title: 'Uncommitted changes', csrf: 'fixture', closed: false, state: 'reviewing', latest: 1, round: 1, revision: 'after', decisions: { edit: 'pending', 'edit-2': 'pending' }, comments: {}, undo: null, job: null } });
     if (/\/rounds\/\d+$/.test(relative)) return route.fulfill({ json: detail });
@@ -221,7 +221,11 @@ try {
   await expect(pageNumber).toHaveValue('2');
   await reviewBar.getByRole('button', { name: 'Previous page', exact: true }).click();
   await expect(pageNumber).toHaveValue('1');
-  await reviewBar.getByRole('button', { name: 'Find in PDF', exact: true }).click();
+  const rail = page.getByRole('toolbar', { name: 'Marking tools' });
+  for (const name of ['Find in PDF', 'Crop margins', 'Anchors', 'Add anchor']) {
+    await expect(rail.getByRole('button', { name, exact: true })).toBeVisible();
+  }
+  await rail.getByRole('button', { name: 'Find in PDF', exact: true }).click();
   const search = page.getByRole('textbox', { name: 'Search the PDF', exact: true });
   await search.fill('Method');
   await expect(page.locator('.pdf-find-count')).toHaveText(/\d+ of [1-9]\d*/);

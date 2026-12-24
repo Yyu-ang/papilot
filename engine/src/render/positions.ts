@@ -1,4 +1,5 @@
 import { PdfDocument } from "./pdf.ts";
+import { decodeLineChars } from "../text-lines.ts";
 import type { Strip } from "../types.ts";
 
 // Where strips start on their page, for rounds rendered before strips
@@ -13,17 +14,18 @@ export function stripTops(pdf: string, strips: Strip[]) {
       if (strip.top !== undefined || strip.page < 1 || strip.page > document.length) continue;
       const page = document.page(strip.page - 1);
       found: for (const line of strip.text ?? []) {
-        if (line.chars.length < 3) continue;
+        const chars = decodeLineChars(line);
+        if (chars.length < 3) continue;
         for (const candidate of page.lines)
           if (
-            candidate.chars.length === line.chars.length &&
+            candidate.chars.length === chars.length &&
             candidate.chars.every(
               (char, i) =>
-                char.text === line.chars[i].text &&
-                Math.abs(char.rect[0] - line.chars[i].rect[0]) < 0.01,
+                char.text === chars[i].text &&
+                Math.abs(char.rect[0] - chars[i].rect[0]) < 0.01,
             )
           ) {
-            strip.top = Math.round((candidate.chars[0].rect[1] - line.chars[0].rect[1]) * 100) / 100;
+            strip.top = Math.round((candidate.chars[0].rect[1] - chars[0].rect[1]) * 100) / 100;
             break found;
           }
       }

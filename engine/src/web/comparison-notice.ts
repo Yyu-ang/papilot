@@ -15,6 +15,6 @@ export function unavailableComparisonMessage(reason: UnavailableComparisonReason
   }
 }
 
-export function sourceActionLabel(open: boolean, language?: Language): string {
-  return t(open ? "Hide LaTeX source" : "Show LaTeX source", undefined, language);
+export function sourceActionLabel(language?: Language): string {
+  return t("Show LaTeX source", undefined, language);
 }

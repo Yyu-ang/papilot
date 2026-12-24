@@ -6,17 +6,18 @@
 .shortcut-settings [data-tone=view]{--shortcut-color:var(--text-2);--shortcut-soft:var(--bg-active)}
 .shortcut-dot{display:inline-block;flex:none;width:6px;height:6px;border-radius:50%;background:var(--shortcut-color)}
 .shortcut-settings .settings-section-title+.settings-intro{margin:-6px 0 4px;font-size:11px;line-height:1.45}
-.shortcut-settings kbd{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:4px;background:var(--bg-muted);font:11px/1 var(--sans);color:var(--text-2);white-space:nowrap}
+.shortcut-settings kbd{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border:0;border-radius:var(--r-sm);background:color-mix(in srgb,var(--text) 7%,transparent);font:500 var(--text-xs)/1 var(--sans);color:var(--text-2);white-space:nowrap}
 /* The overview keyboard */
-.shortcut-overview{container-type:inline-size;padding-bottom:4px}
-.shortcut-overview-header{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:40px;padding:8px 0}
-.shortcut-overview-header h3{margin:0;font-size:12px;font-weight:500}
-.shortcut-overview-header p{margin:2px 0 0;font-size:11px;color:var(--text-2)}
+.shortcut-overview{container-type:inline-size;padding:12px var(--settings-card-padding) 8px;border:1px solid color-mix(in srgb,var(--line) 60%,transparent);border-radius:var(--settings-card-radius,var(--r-lg));background:color-mix(in srgb,var(--raised) 55%,transparent);box-shadow:0 1px 2px rgb(0 0 0/.02)}
+:root[data-theme="dark"] .shortcut-overview{background:color-mix(in srgb,var(--raised) 40%,transparent);box-shadow:none}
+.shortcut-overview-header{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:36px;padding:0 0 8px}
+.shortcut-overview-header h3{margin:0;font-size:13.5px;font-weight:600}
+.shortcut-overview-header p{margin:2px 0 0;font-size:12px;color:var(--text-2)}
 .shortcut-layout-label{display:inline-flex;align-items:center;height:20px;padding:0 6px;border-radius:var(--r);background:var(--bg-muted);color:var(--text-3);font-size:10px;letter-spacing:.5px}
-.shortcut-keyboard{display:grid;gap:clamp(3px,.7cqi,5px);max-width:680px;margin:4px auto 0;padding:clamp(6px,1.4cqi,10px);border-radius:var(--r-md);background:var(--bg-muted)}
+.shortcut-keyboard{display:grid;gap:clamp(3px,.7cqi,5px);width:100%;max-width:680px;margin:4px auto 0;padding:clamp(6px,1.4cqi,10px);border-radius:var(--r-md);background:var(--bg-muted)}
 .shortcut-keyboard-row{display:flex;gap:clamp(3px,.7cqi,5px);height:clamp(22px,5.4cqi,32px)}
 .shortcut-keycap{position:relative;display:flex;flex-basis:0;flex-shrink:1;min-width:0;align-items:center;justify-content:center;border-radius:4px;background:var(--bg);color:var(--text-3);font:clamp(8px,1.7cqi,11px)/1 var(--sans);box-shadow:0 0 0 .5px var(--line-strong),0 1px 0 var(--line-strong);transition:background-color .15s,box-shadow .15s,color .15s}
-.shortcut-keycap[data-key=Ctrl],.shortcut-keycap[data-key=Tab],.shortcut-keycap[data-key=CapsLock]{font-size:clamp(7px,1.4cqi,10px)}
+.shortcut-keycap[data-key=Ctrl],.shortcut-keycap[data-key=Tab],.shortcut-keycap[data-key=CapsLock]{font-size:clamp(6px,1.25cqi,10px)}
 .shortcut-keycap small{position:absolute;right:15%;top:12%;font-size:.65em}
 .shortcut-keycap.assigned,.shortcut-keycap.lit{background:var(--shortcut-soft);color:var(--shortcut-color);font-weight:500;box-shadow:0 0 0 .5px color-mix(in srgb,var(--shortcut-color) 35%,transparent),0 1px 0 color-mix(in srgb,var(--shortcut-color) 35%,transparent)}
 .shortcut-keycap.assigned i{position:absolute;bottom:10%;width:3px;height:3px;border-radius:50%;background:currentColor;opacity:.7}
@@ -37,12 +38,15 @@
 .shortcut-keyboard-choices button:hover{border-color:var(--line-hover);background:var(--bg-muted)}
 .shortcut-keyboard-choices kbd{margin-left:6px}
 /* Customizable shortcuts: a switch, the action, then its keys. */
-.shortcut-customize-header{padding:12px 0 0;border-top:1px solid var(--line);border-image:var(--settings-rule)}
-.shortcut-customize-header .settings-section-title{min-height:28px;padding:0;font-size:14px}
-.shortcut-customize-header .settings-intro{margin:0 0 8px;font-size:11px}
-.shortcut-group .settings-section-title{min-height:32px;padding-top:8px;font-size:11px;color:var(--text-2)}
-.shortcut-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;min-height:36px;padding:4px 0;transition:background-color .15s}
-.shortcut-row.highlighted{background:var(--accent-soft);box-shadow:calc(-1 * var(--settings-gutter)) 0 var(--accent-soft),var(--settings-gutter) 0 var(--accent-soft)}
+.shortcut-customize-header{padding:12px 0 0;border-top:0}
+.shortcut-customize-header .settings-section-title{min-height:0;padding:0 4px;font-size:15px}
+.shortcut-customize-header .settings-intro{margin:0 0 8px;padding:0 4px;font-size:12px}
+.shortcut-group .settings-section-title{min-height:0;padding:4px 4px 8px;font-size:12px;font-weight:600;color:var(--text-2)}
+.shortcut-list{border:1px solid var(--line);border-radius:var(--settings-card-radius);background:var(--raised);padding:0 var(--settings-card-padding);overflow:hidden;box-shadow:0 1px 2px rgb(0 0 0/.03)}
+:root[data-theme="dark"] .shortcut-list{box-shadow:none}
+.shortcut-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;min-height:46px;padding:10px 0;transition:background-color .15s}
+.shortcut-row+.shortcut-row{border-top:1px solid color-mix(in srgb,var(--line) 70%,transparent)}
+.shortcut-row.highlighted{background:var(--accent-soft);box-shadow:calc(-1 * var(--settings-card-padding)) 0 var(--accent-soft),var(--settings-card-padding) 0 var(--accent-soft)}
 .settings-dialog .shortcut-row>input.switch{margin:0}
 .shortcut-label{min-width:0;cursor:pointer;overflow-wrap:anywhere}
 .shortcut-label .settings-name{display:block;font-size:12px}
@@ -51,10 +55,12 @@
 .shortcut-key{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:4px;max-width:240px;min-width:40px;min-height:28px;padding:4px;border:1px solid transparent;border-radius:var(--r);color:var(--text-2);text-align:right;font-size:12px}
 .shortcut-key:hover{border-color:var(--line)}
 .shortcut-key.recording{padding:4px 8px;border-color:var(--accent);background:var(--bg);color:var(--accent)}
-/* Fixed shortcuts: a label and its keys. */
-.shortcut-system{padding-bottom:8px}
-.shortcut-system dl{margin:0}
-.shortcut-system dl>div{display:flex;align-items:center;justify-content:space-between;gap:24px;min-height:32px;padding:4px 0;font-size:12px}
+/* Fixed shortcuts: grouped card matching the rest of Settings. */
+.shortcut-system{padding-bottom:0}
+.shortcut-system dl{margin:0;border:1px solid var(--line);border-radius:var(--settings-card-radius);background:var(--raised);padding:0 var(--settings-card-padding);box-shadow:0 1px 2px rgb(0 0 0/.03)}
+:root[data-theme="dark"] .shortcut-system dl{box-shadow:none}
+.shortcut-system dl>div{display:flex;align-items:center;justify-content:space-between;gap:24px;min-height:44px;padding:8px 0;font-size:13px}
+.shortcut-system dl>div+div{border-top:1px solid color-mix(in srgb,var(--line) 70%,transparent)}
 .shortcut-system dt{color:var(--text)}
 .shortcut-system dd{display:flex;gap:4px;flex:none;margin:0}
 .shortcut-footer{display:flex;flex-direction:column;align-items:flex-start;gap:12px;padding-top:16px}

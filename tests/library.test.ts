@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import { DatabaseSync } from 'node:sqlite';
@@ -19,7 +20,7 @@ import type { ReviewSnapshot } from '../src/server/ai-review.ts';
 import type { CitingSentence, Task } from '../src/shared.ts';
 
 // A stand-in PDF: the header, then one line of text per line, with a form
-// feed between pages. The stand-in reader returns those lines, as MuPDF
+// feed between pages. The stand-in reader returns those lines, as PDFium
 // returns a real PDF's.
 const pdf = (...pages: string[]) => Buffer.from(`%PDF-1.4\n${pages.join('\n\f\n')}`);
 const snapshots = {
@@ -776,6 +777,32 @@ test('a PDF an agent found is downloaded by the library and kept only when it is
   } finally { library.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('library.addFromBytes enforces the same first-page verification and rejection checks as addFrom', async () => {
+  const dir = temporary('library-browser-bytes');
+  const library = new Library(dir, { snapshots, lookup, findZotero: () => null, sleep: async () => {} });
+  const girard = entry('girard', { title: 'Linear logic', author: 'Girard, Jean-Yves', year: '1987' });
+  try {
+    await assert.rejects(library.addFromBytes(Buffer.from('not a pdf'), girard, 'https://dl.acm.org/doi/pdf/10.1145/1'), /not a PDF/);
+    await assert.rejects(library.addFromBytes(pdf('Proofs and Types'), girard, 'https://dl.acm.org/doi/pdf/10.1145/1'), /shows neither the work's full title nor its DOI/);
+    // Scanned/empty PDF with no selectable text leaves no orphaned file.
+    await assert.rejects(library.addFromBytes(pdf(), girard, 'https://dl.acm.org/doi/pdf/10.1145/1'), /no selectable text/);
+    assert.deepEqual(fs.readdirSync(path.join(dir, 'files')), [], 'A refused browser PDF leaves no file');
+    // Malformed / credentialed / non-HTTP source URLs are stripped cleanly instead of stored.
+    const added = await library.addFromBytes(pdf('Linear Logic', 'Jean-Yves Girard'), girard, 'https://user:pass@dl.acm.org/doi/pdf/10.1145/1');
+    assert.equal(added.pages, 2);
+    const pdfOf = () => library.status([girard], { online: false, zotero: false }).entries['refs.bib#girard'].pdf;
+    assert.deepEqual({ source: pdfOf()?.source, url: pdfOf()?.url }, { source: 'agent', url: undefined });
+    await assert.rejects(library.addFromBytes(pdf('Linear Logic', 'Jean-Yves Girard'), girard), /girard already has a PDF/);
+    library.remove(girard);
+    await assert.rejects(library.addFromBytes(pdf('Linear Logic', 'Jean-Yves Girard'), girard), /took this PDF away/);
+    assert.equal(pdfOf(), null);
+    // A valid public source URL is stored on a fresh entry.
+    const other = entry('other', { title: 'Proofs and Types', author: 'Girard, Jean-Yves', year: '1989' });
+    await library.addFromBytes(pdf('Proofs and Types', 'Jean-Yves Girard'), other, 'https://dl.acm.org/doi/pdf/10.1145/2');
+    assert.equal(library.status([other], { online: false, zotero: false }).entries['refs.bib#other'].pdf?.url, 'https://dl.acm.org/doi/pdf/10.1145/2');
+  } finally { library.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a PDF an agent adds neither relabels another work\'s nor leaves the finder\'s copy behind', async () => {
   const home = temporary('library-agent-zotero'), dir = temporary('library-agent-race');
   const { data, base } = zotero(home);
@@ -999,4 +1026,668 @@ test('a check also suggests a library work for a sentence that cites nothing, an
     assert.deepEqual(h.asked.slice(2).map(item => item.what), ['check citations'], 'a dismissed sentence is not asked about again');
     assert.equal((await app.inject({ method: 'POST', url: '/api/projects/paper/citations/suggestions/dismiss?online=0', headers: h.headers, payload: {} })).statusCode, 400);
   } finally { await h.close(app); }
+});
+
+test('OpenAlex API key is verified, kept on the server, sent only to OpenAlex origins, and enables Content API PDF fallback', async () => {
+  const dir = temporary('library-openalex');
+  const seen: { url: string; auth: string | null }[] = [];
+  const fetch: NonNullable<ConstructorParameters<typeof Library>[1]['fetch']> = async (url, init) => {
+    const headers = init?.headers as Record<string, string> | undefined;
+    const auth = headers?.Authorization ?? null;
+    seen.push({ url, auth });
+    if (url === 'https://api.openalex.org/rate-limit') {
+      if (auth === 'Bearer OA_GOOD_KEY') {
+        return new Response(JSON.stringify({
+          api_key: 'OA_GOOD_KEY',
+          rate_limit: { daily_budget_usd: 1.0, daily_used_usd: 0.2, daily_remaining_usd: 0.8, prepaid_balance_usd: 4.5, resets_at: '2026-12-17T00:00:00.000Z' },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ error: 'Invalid API key' }), { status: 401, headers: { 'content-type': 'application/json' } });
+    }
+    if (url.startsWith('https://api.openalex.org/works/doi:10.1000%2Fblocked')) {
+      return new Response(JSON.stringify({
+        id: 'https://openalex.org/W2741809807',
+        title: 'Blocked by Publisher',
+        publication_year: 2024,
+        doi: 'https://doi.org/10.1000/blocked',
+        open_access: { is_oa: true, oa_url: 'https://publisher.example/blocked' },
+        best_oa_location: { pdf_url: 'https://publisher.example/blocked.pdf', landing_page_url: 'https://publisher.example/blocked', source: { type: 'journal' } },
+        locations: [{ pdf_url: 'https://publisher.example/blocked.pdf', landing_page_url: 'https://publisher.example/blocked', source: { type: 'journal' } }],
+        has_content: { pdf: true },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (url.startsWith('https://publisher.example/')) {
+      return new Response('<html>blocked</html>', { status: 403, headers: { 'content-type': 'text/html' } });
+    }
+    if (url === 'https://content.openalex.org/works/W2741809807.pdf') {
+      if (auth !== 'Bearer OA_GOOD_KEY') return new Response('unauthorized', { status: 401 });
+      return new Response(null, { status: 302, headers: { location: 'https://storage.example/cached-w2741809807.pdf' } });
+    }
+    if (url === 'https://storage.example/cached-w2741809807.pdf') {
+      return new Response(pdf('Blocked by Publisher', 'DOI: 10.1000/blocked'), { status: 200, headers: { 'content-type': 'application/pdf' } });
+    }
+    if (url.startsWith('https://api.openalex.org/works/doi:10.1000%2Ffree')) {
+      return new Response(JSON.stringify({
+        id: 'https://openalex.org/W999999',
+        title: 'Free Direct Copy',
+        publication_year: 2024,
+        doi: 'https://doi.org/10.1000/free',
+        open_access: { is_oa: true },
+        best_oa_location: { pdf_url: 'https://repo.example/free.pdf', source: { type: 'repository' } },
+        locations: [{ pdf_url: 'https://repo.example/free.pdf', source: { type: 'repository' } }],
+        has_content: { pdf: true },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (url === 'https://repo.example/free.pdf') {
+      return new Response(pdf('Free Direct Copy', '10.1000/free'), { status: 200, headers: { 'content-type': 'application/pdf' } });
+    }
+    return new Response('not found', { status: 404 });
+  };
+  const library = new Library(dir, { snapshots, lookup, fetch, sleep: async () => {} });
+  try {
+    assert.deepEqual(await library.openalexStatus(), { configured: false, savedAt: null, budget: null, problem: null });
+    await assert.rejects(() => library.connectOpenAlex('BAD_KEY'), /OpenAlex does not accept this key/);
+    const connected = await library.connectOpenAlex('OA_GOOD_KEY');
+    assert.equal(connected.configured, true);
+    assert.equal(connected.budget?.dailyRemainingUsd, 0.8);
+    assert.equal(connected.budget?.dailyBudgetUsd, 1.0);
+    assert.equal(connected.budget?.prepaidRemainingUsd, 4.5);
+    assert.equal(connected.problem, null);
+    assert.ok(!JSON.stringify(connected).includes('OA_GOOD_KEY'));
+
+    const blocked = entry('blocked', { doi: '10.1000/blocked', title: 'Blocked by Publisher' });
+    const free = entry('free', { doi: '10.1000/free', title: 'Free Direct Copy' });
+    library.status([blocked, free], { online: true, zotero: false, start: true });
+    await library.idle();
+    const after = library.status([blocked, free], { online: true, zotero: false, start: false });
+    assert.equal(after.entries['refs.bib#blocked'].pdf?.source, 'open-access');
+    assert.equal(after.entries['refs.bib#blocked'].pdf?.url, 'https://doi.org/10.1000/blocked');
+    assert.equal(after.entries['refs.bib#free'].pdf?.source, 'open-access');
+    // The free repository copy succeeds first without hitting content.openalex.org.
+    assert.ok(!seen.some(item => item.url === 'https://content.openalex.org/works/W999999.pdf'));
+    // Authorization header goes only to api.openalex.org and content.openalex.org, never to redirect targets or publishers.
+    for (const item of seen) {
+      const origin = new URL(item.url).origin;
+      if (origin === 'https://api.openalex.org' || origin === 'https://content.openalex.org') {
+        assert.ok(item.auth?.startsWith('Bearer '), item.url);
+      } else {
+        assert.equal(item.auth, null, `key must never leak to ${item.url}`);
+      }
+    }
+    assert.deepEqual(library.disconnectOpenAlex(), { configured: false, savedAt: null, budget: null, problem: null });
+  } finally { library.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('manual lookup: opening the library does not fetch online until Find PDFs is explicitly requested', async () => {
+  const dir = temporary('library-manual');
+  const fetched: string[] = [];
+  const fetch: NonNullable<ConstructorParameters<typeof Library>[1]['fetch']> = async url => {
+    fetched.push(url);
+    if (url === 'https://export.arxiv.org/pdf/2203.01835') {
+      return new Response(pdf('Gradual Typing for All, Again'), { status: 200, headers: { 'content-type': 'application/pdf' } });
+    }
+    if (url === 'https://export.arxiv.org/pdf/2401.00001') {
+      return new Response(pdf('Second ArXiv Work'), { status: 200, headers: { 'content-type': 'application/pdf' } });
+    }
+    return new Response('not found', { status: 404 });
+  };
+  const library = new Library(dir, { snapshots, lookup, fetch, sleep: async () => {} });
+  try {
+    const first = entry('gradual', { eprint: '2203.01835', archiveprefix: 'arXiv', title: 'Gradual Typing for All, Again' });
+    const second = entry('second', { eprint: '2401.00001', archiveprefix: 'arXiv', title: 'Second ArXiv Work' });
+    // Opening the library (start: false) makes zero network calls and leaves entries idle.
+    const opened = library.status([first, second], { online: true, zotero: false, start: false });
+    await library.idle();
+    assert.equal(fetched.length, 0);
+    assert.equal(opened.pending, 0);
+    assert.equal(opened.entries[first.id].find, null);
+    assert.equal(opened.entries[second.id].find, null);
+
+    // Asking to look up one entry fetches only that entry.
+    const single = library.status([first, second], { online: true, zotero: false, start: true, entry: first.id, retry: true });
+    assert.equal(single.pending, 1);
+    assert.ok(['waiting', 'searching'].includes(single.entries[first.id].find ?? ''));
+    assert.equal(single.entries[second.id].find, null);
+    await library.idle();
+    const afterSingle = library.status([first, second], { online: true, zotero: false, start: false });
+    assert.equal(afterSingle.entries[first.id].pdf?.source, 'arxiv');
+    assert.equal(afterSingle.entries[second.id].pdf, null);
+    assert.equal(afterSingle.entries[second.id].find, null);
+    assert.deepEqual(fetched, ['https://export.arxiv.org/pdf/2203.01835']);
+
+    // Asking to look up the rest fetches the remaining entry.
+    library.status([first, second], { online: true, zotero: false, start: true });
+    await library.idle();
+    const afterAll = library.status([first, second], { online: true, zotero: false, start: false });
+    assert.equal(afterAll.entries[second.id].pdf?.source, 'arxiv');
+  } finally { library.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('library HTTP routes keep GET read-only, isolate cross-project continuations, validate POST /library/find, and cover OpenAlex edge cases', async () => {
+  const dir = temporary('library-routes-manual'), paperA = path.join(dir, 'paperA'), paperB = path.join(dir, 'paperB');
+  fs.mkdirSync(paperA, { recursive: true });
+  fs.mkdirSync(paperB, { recursive: true });
+  fs.writeFileSync(path.join(paperA, 'main.tex'), '\\documentclass{article}\\begin{document}\\cite{wadler}\\cite{titled}\\bibliography{refs}\\end{document}\n');
+  fs.writeFileSync(path.join(paperA, 'refs.bib'), '@article{wadler, title={Linear types can change the world!}, author={Philip Wadler}, year={1990}, doi={10.1000/wadler}}\n@article{titled, title={Alpha Title Only Work}, author={Alice Smith}, year={2024}}\n');
+  fs.writeFileSync(path.join(paperB, 'main.tex'), '\\documentclass{article}\\begin{document}\\cite{titled}\\bibliography{refs}\\end{document}\n');
+  fs.writeFileSync(path.join(paperB, 'refs.bib'), '@article{titled, title={Beta Different Work}, author={Bob Jones}, year={2023}}\n');
+  execFileSync('git', ['init', '-q'], { cwd: paperA });
+  execFileSync('git', ['init', '-q'], { cwd: paperB });
+  const store = new Store(path.join(dir, 'state.sqlite'));
+  class Agent extends EventEmitter { ready = false; async request() { return {}; } start = async () => {}; respond() {} reject() {} close() {} }
+  const review = { url: 'http://unused', token: '', get: async () => ({ cursor: 0, feedback: [] }) as any, post: async () => ({ worktree: paperA }) as any };
+  const workspace = new Workspace(store, new Agent() as any, async () => review, { claude: new Agent() as any, antigravity: new Agent() as any });
+  store.saveProject({ id: 'paperA', name: 'Paper A', path: paperA, createdAt: 1 });
+  store.saveProject({ id: 'paperB', name: 'Paper B', path: paperB, createdAt: 2 });
+
+  // Isolated mocked ReferenceChecker — zero real network requests.
+  const checkerCalls: { ids: string[]; start: boolean; retry: boolean }[] = [];
+  const checkResults: Record<string, any> = {};
+  let releaseCheck!: () => void;
+  let checkGate: Promise<void> | null = new Promise<void>(resolve => { releaseCheck = resolve; });
+  let checkPending = new Set<string>();
+  const referenceChecker = {
+    lookup(inputs: { id: string; fields: Record<string, string> }[], start = false, retry = false) {
+      if (start) {
+        checkerCalls.push({ ids: inputs.map(item => item.id), start, retry });
+        for (const item of inputs) {
+          if (item.fields.title === 'Alpha Title Only Work') checkPending.add(item.id);
+        }
+      }
+      const checks: Record<string, any> = {};
+      for (const item of inputs) if (checkResults[item.fields.title]) checks[item.id] = checkResults[item.fields.title];
+      return { checks, pending: checkPending.size };
+    },
+    async idle() {
+      if (checkGate) await checkGate;
+      checkResults['Alpha Title Only Work'] = verified('10.1000/alpha');
+      checkPending.clear();
+    },
+  };
+
+  const fetched: { url: string; auth: string | null }[] = [];
+  let releaseRateLimit: (() => void) | null = null;
+  let blockAnon = false;
+  const fetch: NonNullable<ConstructorParameters<typeof Library>[1]['fetch']> = async (url, init) => {
+    const auth = (init?.headers as Record<string, string> | undefined)?.Authorization ?? null;
+    fetched.push({ url, auth });
+    if (url === 'https://api.openalex.org/rate-limit') {
+      if (releaseRateLimit === null && auth === 'Bearer SLOW_OA') {
+        await new Promise<void>(resolve => { releaseRateLimit = resolve; });
+      }
+      return auth === 'Bearer GOOD_OA' || auth === 'Bearer SLOW_OA'
+        ? new Response(JSON.stringify({ api_key: auth.slice(7), rate_limit: { daily_budget_usd: 1.0, daily_used_usd: 0.0, daily_remaining_usd: 1.0, prepaid_balance_usd: 2.5, resets_at: '2026-12-17T00:00:00.000Z' } }), { status: 200, headers: { 'content-type': 'application/json' } })
+        : new Response('bad', { status: 401 });
+    }
+    if (blockAnon && !auth && url.startsWith('https://api.openalex.org/works/')) {
+      return new Response('rate limited', { status: 429, headers: { 'retry-after': '120' } });
+    }
+    if (url.startsWith('https://api.openalex.org/works/doi:10.1000%2Falpha')) {
+      return new Response(JSON.stringify({
+        id: 'https://openalex.org/W111111', title: 'Alpha Title Only Work', publication_year: 2024, doi: 'https://doi.org/10.1000/alpha',
+        open_access: { is_oa: true }, best_oa_location: { pdf_url: 'https://repo.example/alpha.pdf', source: { type: 'repository' } },
+        locations: [{ pdf_url: 'https://repo.example/alpha.pdf', source: { type: 'repository' } }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (url === 'https://repo.example/alpha.pdf') {
+      return new Response(pdf('Alpha Title Only Work', '10.1000/alpha'), { status: 200, headers: { 'content-type': 'application/pdf' } });
+    }
+    return new Response('not found', { status: 404 });
+  };
+  const library = new Library(path.join(dir, 'library'), { snapshots, lookup, fetch, findZotero: () => null, sleep: async () => {} });
+  const app = await buildApp({ listener: { kind: 'local', port: 7274, publicOrigin: '', owner: '' }, store, workspace, manuscripts: new Manuscripts(), csrf: 'token', serialGit: gitQueue(), dist: null, version: 'test', connectReview: async () => review, library, referenceChecker });
+  const headers = { host: '127.0.0.1:7274', origin: 'http://127.0.0.1:7274', 'x-papilot-token': 'token' };
+  try {
+    // GET /library?online=1 triggers zero external calls to Library or ReferenceChecker.
+    const opened = (await app.inject({ method: 'GET', url: '/api/projects/paperA/library?online=1', headers })).json();
+    await library.idle();
+    assert.equal(fetched.length, 0);
+    assert.equal(checkerCalls.length, 0);
+    assert.equal(opened.library.pending, 0);
+    assert.equal(opened.library.entries['refs.bib#wadler'].find, null);
+
+    // Malformed POST /library/find payloads (including absent body and JSON null) return 400 and unknown entry IDs return 404.
+    assert.equal((await app.inject({ method: 'POST', url: '/api/projects/paperA/library/find', headers })).statusCode, 400, 'absent body');
+    assert.equal((await app.inject({ method: 'POST', url: '/api/projects/paperA/library/find', payload: 'null', headers: { ...headers, 'content-type': 'application/json' } })).statusCode, 400, 'JSON null body');
+    for (const bad of [{ entry: null }, { entry: 42 }, { entry: '' }, { entry: '   ' }, { retry: 'yes' }, { online: 'yes' }, ['refs.bib#wadler']]) {
+      assert.equal((await app.inject({ method: 'POST', url: '/api/projects/paperA/library/find', payload: bad, headers })).statusCode, 400, JSON.stringify(bad));
+    }
+    assert.equal((await app.inject({ method: 'POST', url: '/api/projects/paperA/library/find', payload: { entry: 'refs.bib#missing' }, headers })).statusCode, 404);
+    const offlineFind = (await app.inject({ method: 'POST', url: '/api/projects/paperA/library/find', payload: { online: false }, headers })).json();
+    assert.equal(offlineFind.library.entries['refs.bib#wadler'].find, 'off');
+    assert.equal(fetched.length, 0);
+    assert.equal(checkerCalls.length, 0);
+
+    // Anonymous 429 Retry-After on /works does not block validating and saving a new OpenAlex API key.
+    blockAnon = true;
+    await app.inject({ method: 'POST', url: '/api/projects/paperA/library/find', payload: { entry: 'refs.bib#wadler', retry: true }, headers });
+    await library.idle();
+    blockAnon = false;
+    assert.equal((await app.inject({ method: 'POST', url: '/api/library/openalex/key', payload: { key: 'GOOD_OA' }, headers: { ...headers, 'x-papilot-token': 'wrong' } })).statusCode, 403);
+    assert.equal((await app.inject({ method: 'POST', url: '/api/library/openalex/key', payload: { key: 'BAD_OA' }, headers })).statusCode, 400);
+    const saved = (await app.inject({ method: 'POST', url: '/api/library/openalex/key', payload: { key: 'GOOD_OA' }, headers })).json();
+    assert.equal(saved.configured, true);
+    assert.equal(saved.budget.prepaidRemainingUsd, 2.5);
+    assert.deepEqual((await app.inject({ method: 'POST', url: '/api/library/openalex/key/remove', payload: {}, headers })).json(), { configured: false, savedAt: null, budget: null, problem: null });
+
+    // Removing the key while an earlier connection is still validating prevents the delayed connection from re-saving it.
+    const slowConnect = library.connectOpenAlex('SLOW_OA');
+    while (!releaseRateLimit) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(library.disconnectOpenAlex().configured, false);
+    (releaseRateLimit as () => void)();
+    assert.equal((await slowConnect).configured, false);
+    assert.equal((await library.openalexStatus(false)).configured, false);
+
+    // Re-connect GOOD_OA so authenticated OpenAlex requests proceed immediately despite the earlier anonymous 429 backoff.
+    assert.equal((await app.inject({ method: 'POST', url: '/api/library/openalex/key', payload: { key: 'GOOD_OA' }, headers })).json().configured, true);
+
+    // Project A starts a lookup for title-only `refs.bib#titled` while Project B opens GET with a different work under the same BibTeX ID.
+    const startedA = (await app.inject({ method: 'POST', url: '/api/projects/paperA/library/find', payload: { entry: 'refs.bib#titled' }, headers })).json();
+    assert.equal(startedA.library.entries['refs.bib#titled'].find, 'waiting');
+    const fetchedBeforeB = fetched.length;
+    const openedB = (await app.inject({ method: 'GET', url: '/api/projects/paperB/library?online=1', headers })).json();
+    assert.equal(openedB.library.entries['refs.bib#titled'].find, null);
+    assert.equal(openedB.library.pending, 0);
+    assert.equal(fetched.length, fetchedBeforeB, 'Project B GET must not start online lookups or steal Project A continuation');
+
+    // Even if `titled` already gets a verified DOI while `check.idle()` still waits on an unrelated check,
+    // Project A's GET continues to report pending > 0 (stable continuation key) so polling never stops early.
+    checkResults['Alpha Title Only Work'] = verified('10.1000/alpha');
+    const midPollA = (await app.inject({ method: 'GET', url: '/api/projects/paperA/library?online=1&poll=1', headers })).json();
+    assert.equal(midPollA.library.entries['refs.bib#titled'].find, 'waiting');
+    assert.ok(midPollA.library.pending > 0);
+
+    // Releasing Project A's ReferenceChecker finishes Project A's continuation in the background without needing a GET poll.
+    releaseCheck();
+    checkGate = null;
+    await library.idle();
+    const afterA = (await app.inject({ method: 'GET', url: '/api/projects/paperA/library?online=1', headers })).json();
+    assert.equal(afterA.library.entries['refs.bib#titled'].pdf?.source, 'open-access');
+    const afterB = (await app.inject({ method: 'GET', url: '/api/projects/paperB/library?online=1', headers })).json();
+    assert.equal(afterB.library.entries['refs.bib#titled'].pdf, null);
+    assert.ok(!fetched.some(item => item.url.includes('Beta')));
+
+    // Bulk POST /library/find only asks ReferenceChecker about works that still lack a PDF.
+    checkerCalls.length = 0;
+    await app.inject({ method: 'POST', url: '/api/projects/paperA/library/find', payload: {}, headers });
+    await library.idle();
+    assert.deepEqual(checkerCalls.map(call => call.ids), [['refs.bib#wadler']]);
+  } finally {
+    await app.close(); workspace.close(); store.close(); library.stop();
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test('explicit Find PDFs preserves lookup intent through Zotero first sync and rejected Zotero matches', async () => {
+  const home = temporary('library-zotero-fallback'), dir = temporary('library-zotero-fallback-data');
+  const { data, base } = zotero(home), location = { dataDir: data, base };
+  const fetched: string[] = [];
+  const fetch: NonNullable<ConstructorParameters<typeof Library>[1]['fetch']> = async url => {
+    fetched.push(url);
+    if (url === 'https://export.arxiv.org/pdf/2203.01835') {
+      return new Response(pdf('Gradual Typing for All, Again', 'arXiv:2203.01835 online copy'), { status: 200, headers: { 'content-type': 'application/pdf' } });
+    }
+    return new Response('not found', { status: 404 });
+  };
+  const library = new Library(dir, { snapshots, lookup, fetch, findZotero: () => location, sleep: async () => {} });
+  try {
+    const gradual = entry('gradual2022', { eprint: '2203.01835', archiveprefix: 'arXiv', title: 'Gradual Typing for All, Again' });
+    // First attach local Zotero copy and reject it ("Not this work").
+    library.status([gradual], { online: false, zotero: true, start: false });
+    await library.idle();
+    assert.equal(library.status([gradual], { online: false, zotero: true, start: false }).entries[gradual.id].pdf?.source, 'zotero');
+    library.remove(gradual);
+
+    // Recreate a fresh Library pointing at the same data dir so `declined` in-memory map is empty while `rejected` DB remembers the Zotero PDF hash.
+    library.stop();
+    const reopened = new Library(dir, { snapshots, lookup, fetch, findZotero: () => location, sleep: async () => {} });
+    try {
+      const started = reopened.status([gradual], { online: true, zotero: true, start: true, entry: gradual.id, retry: true, scope: 'paper' });
+      assert.equal(started.entries[gradual.id].find, 'waiting');
+      await reopened.idle();
+      const after = reopened.status([gradual], { online: true, zotero: true, start: false, scope: 'paper' });
+      assert.equal(after.entries[gradual.id].pdf?.source, 'arxiv', 'rejected Zotero match must fall back to explicit online lookup');
+      assert.deepEqual(fetched, ['https://export.arxiv.org/pdf/2203.01835']);
+    } finally { reopened.stop(); }
+  } finally { fs.rmSync(home, { recursive: true, force: true }); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('Zotero cloud: GET stays network-free, single-entry POST scopes remote downloads, and duplicate DOIs during firstSync settle without hanging', async () => {
+  const dir = temporary('library-zotero-firstsync');
+  let releaseSync!: () => void;
+  let syncGate: Promise<void> | null = null;
+  const asked: string[] = [];
+  const fetch: NonNullable<ConstructorParameters<typeof Library>[1]['fetch']> = async url => {
+    asked.push(url);
+    if (url === 'https://api.zotero.org/keys/current') {
+      return new Response(JSON.stringify({ userID: 42, username: 'researcher', access: { user: { library: true } } }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (url.startsWith('https://api.zotero.org/users/42/items?')) {
+      if (syncGate) await syncGate;
+      return new Response(JSON.stringify([
+        { data: { key: 'ITEM1', itemType: 'journalArticle', title: 'Shared DOI Work', DOI: '10.1000/shared', date: '2024', citationKey: 'shared1' } },
+        { data: { key: 'ATT1', itemType: 'attachment', parentItem: 'ITEM1', linkMode: 'imported_file', contentType: 'application/pdf', filename: 'shared.pdf', md5: 'md5shared' } },
+        { data: { key: 'ITEM2', itemType: 'journalArticle', title: 'Other Cloud Work', DOI: '10.1000/other', date: '2024', citationKey: 'other1' } },
+        { data: { key: 'ATT2', itemType: 'attachment', parentItem: 'ITEM2', linkMode: 'imported_file', contentType: 'application/pdf', filename: 'other.pdf', md5: 'md5other' } },
+      ]), { status: 200, headers: { 'content-type': 'application/json', 'last-modified-version': '1', 'total-results': '4' } });
+    }
+    if (url.startsWith('https://api.zotero.org/users/42/deleted?')) {
+      return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (url === 'https://api.zotero.org/users/42/items/ATT1/file') {
+      // Missing from Zotero storage -> must fall back online cleanly for both duplicate entries.
+      return new Response('not found', { status: 404 });
+    }
+    if (url === 'https://api.zotero.org/users/42/items/ATT2/file') {
+      return new Response(pdf('Other Cloud Work', '10.1000/other'), { status: 200, headers: { 'content-type': 'application/pdf' } });
+    }
+    if (url.startsWith('https://api.openalex.org/works/doi:10.1000%2Fshared')) {
+      return new Response(JSON.stringify({
+        id: 'https://openalex.org/W555555', title: 'Shared DOI Work', publication_year: 2024, doi: 'https://doi.org/10.1000/shared',
+        open_access: { is_oa: true }, best_oa_location: { pdf_url: 'https://repo.example/shared.pdf', source: { type: 'repository' } },
+        locations: [{ pdf_url: 'https://repo.example/shared.pdf', source: { type: 'repository' } }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (url === 'https://repo.example/shared.pdf') {
+      return new Response(pdf('Shared DOI Work', '10.1000/shared'), { status: 200, headers: { 'content-type': 'application/pdf' } });
+    }
+    return new Response('not found', { status: 404 });
+  };
+  const library = new Library(dir, { snapshots, lookup, fetch, findZotero: () => null, sleep: async () => {} });
+  try {
+    const dupA = entry('sharedA', { doi: '10.1000/shared', title: 'Shared DOI Work' });
+    const dupB = entry('sharedB', { doi: '10.1000/shared', title: 'Shared DOI Work' });
+    const other = entry('other1', { doi: '10.1000/other', title: 'Other Cloud Work' });
+
+    // Gate the first Zotero sync right when connectZotero triggers it.
+    syncGate = new Promise<void>(resolve => { releaseSync = resolve; });
+    await library.connectZotero('ZOTEROKEY');
+    // Explicit bulk start during firstSync with TWO entries sharing the same DOI.
+    const started = library.status([dupA, dupB], { online: true, zotero: true, start: true, scope: 'paper' });
+    assert.equal(started.entries[dupA.id].find, 'waiting');
+    assert.equal(started.entries[dupB.id].find, 'waiting');
+    releaseSync();
+    syncGate = null;
+    // Must not hang when both entries share the deduplicated Zotero job, and must fall back online.
+    await library.idle();
+    const afterSync = library.status([dupA, dupB, other], { online: true, zotero: true, start: false, scope: 'paper' });
+    assert.equal(afterSync.entries[dupA.id].pdf?.source, 'open-access');
+    assert.equal(afterSync.entries[dupB.id].pdf?.source, 'open-access');
+    assert.equal(afterSync.entries[other.id].pdf, null);
+    assert.equal(afterSync.entries[other.id].find, null);
+    assert.ok(!asked.some(url => url.includes('ATT2/file')), 'read-only GET must not download Zotero cloud PDFs');
+
+    // Read-only GET must not fire syncZotero or remote downloads either.
+    const askedBeforeGet = asked.length;
+    library.status([dupA, dupB, other], { online: true, zotero: true, start: false, scope: 'paper' });
+    await library.idle();
+    assert.equal(asked.length, askedBeforeGet, 'GET (start: false) triggers zero Zotero cloud network calls');
+
+    // Single-entry POST for dupA must NOT download unrelated Zotero cloud PDF for `other`.
+    const askedBeforeSingle = asked.length;
+    library.status([dupA, other], { online: true, zotero: true, start: true, entry: dupA.id, scope: 'paper' });
+    await library.idle();
+    assert.ok(!asked.slice(askedBeforeSingle).some(url => url.includes('ATT2/file')), 'single-entry POST must not download unrelated Zotero remote matches');
+
+    // Explicit single-entry POST for `other` DOES download its Zotero cloud PDF.
+    library.status([dupA, other], { online: true, zotero: true, start: true, entry: other.id, scope: 'paper' });
+    await library.idle();
+    assert.equal(library.status([dupA, other], { online: true, zotero: true, start: false, scope: 'paper' }).entries[other.id].pdf?.source, 'zotero');
+
+    // Replacement account queued behind an active sync settles cleanly on stop() without hanging idle().
+    syncGate = new Promise<void>(resolve => { releaseSync = resolve; });
+    await library.connectZotero('ZOTEROKEY2');
+    await library.connectZotero('ZOTEROKEY3');
+    library.status([entry('fresh', { doi: '10.1000/fresh', title: 'Fresh Work' })], { online: true, zotero: true, start: true, scope: 'paper' });
+    library.stop();
+    releaseSync();
+    await library.idle();
+  } finally { try { library.stop(); } catch { /* already stopped */ } fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('Zotero cloud: incremental sync finds newly added PDF on first click and supports Zotero-only lookups (online: false)', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-zotero-inc-'));
+  const asked: string[] = [];
+  let version = 1;
+  const fetch: typeof globalThis.fetch = async (input) => {
+    const url = String(input);
+    asked.push(url);
+    if (url.startsWith('https://api.zotero.org/keys/')) {
+      return new Response(JSON.stringify({ userID: 42, username: 'researcher', access: { user: { library: true } } }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (url.startsWith('https://api.zotero.org/users/42/items?')) {
+      const items = version === 1
+        ? [{ data: { key: 'ITEM0', itemType: 'journalArticle', title: 'Old Work', DOI: '10.1000/old', date: '2020' } }]
+        : version === 2
+          ? [
+            { data: { key: 'ITEM_INC', itemType: 'journalArticle', title: 'Newly Synced Work', DOI: '10.1000/inc', date: '2024' } },
+            { data: { key: 'ATT_INC', itemType: 'attachment', parentItem: 'ITEM_INC', linkMode: 'imported_file', contentType: 'application/pdf', filename: 'inc.pdf', md5: 'md5inc' } },
+          ]
+          : [
+            { data: { key: 'ITEM_OFF', itemType: 'journalArticle', title: 'Zotero Only Work', DOI: '10.1000/zonly', date: '2024' } },
+            { data: { key: 'ATT_OFF', itemType: 'attachment', parentItem: 'ITEM_OFF', linkMode: 'imported_file', contentType: 'application/pdf', filename: 'zonly.pdf', md5: 'md5zonly' } },
+          ];
+      return new Response(JSON.stringify(items), { status: 200, headers: { 'content-type': 'application/json', 'last-modified-version': String(version), 'total-results': String(items.length) } });
+    }
+    if (url.startsWith('https://api.zotero.org/users/42/deleted?')) {
+      return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (url === 'https://api.zotero.org/users/42/items/ATT_INC/file') {
+      return new Response(pdf('Newly Synced Work', '10.1000/inc'), { status: 200, headers: { 'content-type': 'application/pdf' } });
+    }
+    if (url === 'https://api.zotero.org/users/42/items/ATT_OFF/file') {
+      return new Response(pdf('Zotero Only Work', '10.1000/zonly'), { status: 200, headers: { 'content-type': 'application/pdf' } });
+    }
+    if (url.startsWith('https://api.openalex.org/')) {
+      return new Response(JSON.stringify({ id: 'https://openalex.org/W999', title: 'Paywalled', open_access: { is_oa: false }, locations: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response('not found', { status: 404 });
+  };
+  const library = new Library(dir, { snapshots, lookup, fetch, findZotero: () => null, sleep: async () => {} });
+  try {
+    // Initial sync populates cache (version 1) without the new PDFs.
+    await library.connectZotero('ZOTEROKEY');
+    await library.idle();
+    const inc = entry('inc', { doi: '10.1000/inc', title: 'Newly Synced Work' });
+    const zonly = entry('zonly', { doi: '10.1000/zonly', title: 'Zotero Only Work' });
+    const missing = entry('missing', { doi: '10.1000/missing', title: 'Not In Zotero' });
+
+    // Version 2 adds ITEM_INC + ATT_INC on Zotero cloud.
+    version = 2;
+    const askedBeforeInc = asked.length;
+    const incStart = library.status([inc], { online: true, zotero: true, start: true, scope: 'paper' });
+    assert.equal(incStart.entries[inc.id].find, 'waiting');
+    assert.equal(incStart.zoteroCloud, true);
+    await library.idle();
+    const afterInc = library.status([inc], { online: true, zotero: true, start: false, scope: 'paper' });
+    assert.equal(afterInc.entries[inc.id].pdf?.source, 'zotero', 'incremental Zotero sync must deliver newly added PDF on first click');
+    assert.ok(!asked.slice(askedBeforeInc).some(u => u.includes('openalex.org')), 'must not query OpenAlex when incremental Zotero sync provides the PDF');
+
+    // Version 3 adds ITEM_OFF + ATT_OFF; lookup with online: false uses Zotero cloud only.
+    version = 3;
+    const askedBeforeZOnly = asked.length;
+    const zStart = library.status([zonly, missing], { online: false, zotero: true, start: true, scope: 'paper' });
+    assert.equal(zStart.entries[zonly.id].find, 'waiting');
+    assert.equal(zStart.entries[missing.id].find, 'waiting');
+    assert.equal(zStart.zoteroCloud, true);
+    // Mid-flight read-only poll with online: false keeps reporting waiting while continuation runs.
+    const midPoll = library.status([zonly, missing], { online: false, zotero: true, start: false, poll: true, scope: 'paper' });
+    assert.ok(midPoll.pending > 0, 'online: false poll must observe active Zotero continuation');
+    await library.idle();
+    const afterZOnly = library.status([zonly, missing], { online: false, zotero: true, start: false, scope: 'paper' });
+    assert.equal(afterZOnly.entries[zonly.id].pdf?.source, 'zotero', 'online: false Find must still download Zotero cloud PDFs');
+    assert.equal(afterZOnly.entries[missing.id].find, 'off', 'unmatched entry stays off when online: false');
+    assert.ok(!asked.slice(askedBeforeZOnly).some(u => u.includes('openalex.org')), 'online: false must make zero OpenAlex/online calls');
+  } finally { library.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('Zotero cloud: incremental sync replaces stale cached attachment and newly verified DOIs check Zotero before OpenAlex', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-zotero-r5-'));
+  const asked: string[] = [];
+  let version = 1;
+  const fetch: typeof globalThis.fetch = async (input) => {
+    const url = String(input);
+    asked.push(url);
+    if (url.startsWith('https://api.zotero.org/keys/')) {
+      return new Response(JSON.stringify({ userID: 42, username: 'researcher', access: { user: { library: true } } }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (url.startsWith('https://api.zotero.org/users/42/items?')) {
+      const items = version === 1
+        ? [
+          { data: { key: 'ITEM_REP', itemType: 'journalArticle', title: 'Replaced Attachment Work', DOI: '10.1000/rep', date: '2024' } },
+          { data: { key: 'ATT_OLD', itemType: 'attachment', parentItem: 'ITEM_REP', linkMode: 'imported_file', contentType: 'application/pdf', filename: 'old.pdf', md5: 'md5old' } },
+          { data: { key: 'ITEM_SHORT', itemType: 'journalArticle', title: 'Deep Sets Full Zotero Title', DOI: '10.1000/deepsets', date: '2017' } },
+          { data: { key: 'ATT_SHORT', itemType: 'attachment', parentItem: 'ITEM_SHORT', linkMode: 'imported_file', contentType: 'application/pdf', filename: 'deepsets.pdf', md5: 'md5short' } },
+        ]
+        : [
+          { data: { key: 'ATT_NEW', itemType: 'attachment', parentItem: 'ITEM_REP', linkMode: 'imported_file', contentType: 'application/pdf', filename: 'new.pdf', md5: 'md5new' } },
+        ];
+      return new Response(JSON.stringify(items), { status: 200, headers: { 'content-type': 'application/json', 'last-modified-version': String(version), 'total-results': String(items.length) } });
+    }
+    if (url.startsWith('https://api.zotero.org/users/42/deleted?')) {
+      return new Response(JSON.stringify({ items: version === 1 ? [] : ['ATT_OLD'] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (url === 'https://api.zotero.org/users/42/items/ATT_OLD/file') {
+      return new Response('gone', { status: 404 });
+    }
+    if (url === 'https://api.zotero.org/users/42/items/ATT_NEW/file') {
+      return new Response(pdf('Replaced Attachment Work', '10.1000/rep'), { status: 200, headers: { 'content-type': 'application/pdf' } });
+    }
+    if (url === 'https://api.zotero.org/users/42/items/ATT_SHORT/file') {
+      return new Response(pdf('Deep Sets', '10.1000/deepsets'), { status: 200, headers: { 'content-type': 'application/pdf' } });
+    }
+    if (url.startsWith('https://api.openalex.org/')) {
+      return new Response(JSON.stringify({ id: 'https://openalex.org/W888', title: 'Paywalled', open_access: { is_oa: false }, locations: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response('not found', { status: 404 });
+  };
+  const library = new Library(dir, { snapshots, lookup, fetch, findZotero: () => null, sleep: async () => {} });
+  try {
+    // Version 1 populates cache with ATT_OLD for ITEM_REP and ATT_SHORT for ITEM_SHORT.
+    await library.connectZotero('ZOTEROKEY');
+    await library.idle();
+
+    // Version 2 replaces ATT_OLD with ATT_NEW on Zotero cloud.
+    version = 2;
+    const rep = entry('rep', { doi: '10.1000/rep', title: 'Replaced Attachment Work' });
+    const askedBeforeRep = asked.length;
+    library.status([rep], { online: true, zotero: true, start: true, entry: rep.id, scope: 'paper' });
+    await library.idle();
+    const afterRep = library.status([rep], { online: true, zotero: true, start: false, scope: 'paper' });
+    assert.equal(afterRep.entries[rep.id].pdf?.source, 'zotero', 'must download replacement attachment ATT_NEW on first click');
+    assert.ok(!asked.slice(askedBeforeRep).some(u => u.includes('ATT_OLD/file')), 'must not fetch stale ATT_OLD before incremental sync finishes');
+    assert.ok(!asked.slice(askedBeforeRep).some(u => u.includes('openalex.org')), 'must not fall back to OpenAlex when replacement attachment succeeds');
+
+    // Unchecked short-title entry reports find: null on read-only GET so bulk Find PDFs remains available,
+    // and only becomes 'unidentified' after verification still produces no identifiers.
+    const shortTitle = entry('short', { title: 'Deep Sets' });
+    const beforeShort = library.status([shortTitle], { online: true, zotero: true, start: false, scope: 'paper' });
+    assert.equal(beforeShort.entries[shortTitle.id].find, null, 'unchecked short-title entry must stay unsearched (null) on GET');
+    const unverifiedShort = library.status([{ ...shortTitle, check: { status: 'unverified', via: 'title', checked: 1, differences: [], unavailable: [] } }], { online: true, zotero: true, start: false, scope: 'paper' });
+    assert.equal(unverifiedShort.entries[shortTitle.id].find, 'unidentified', 'verified-miss short-title entry without identifiers reports unidentified');
+
+    // Short-title entry with no DOI/author/year initially has no known IDs; once verified with DOI 10.1000/deepsets,
+    // continuation must check Zotero before falling back to OpenAlex.
+    const shortCheck = {
+      status: 'verified' as const,
+      via: 'title' as const,
+      checked: 1,
+      differences: [],
+      unavailable: [],
+      record: { source: 'crossref' as const, title: 'Deep Sets', authors: ['Zaheer'], year: 2017, venue: 'NeurIPS', doi: '10.1000/deepsets', url: 'https://doi.org/10.1000/deepsets' },
+    };
+    const askedBeforeShort = asked.length;
+    library.status([shortTitle], {
+      online: true, zotero: true, start: true, entry: shortTitle.id, scope: 'paper',
+      waitForCheck: async () => ({ [shortTitle.id]: shortCheck }),
+    });
+    await library.idle();
+    const afterShort = library.status([{ ...shortTitle, check: shortCheck }], { online: true, zotero: true, start: false, scope: 'paper' });
+    assert.equal(afterShort.entries[shortTitle.id].pdf?.source, 'zotero', 'short-title entry must match Zotero via newly verified DOI');
+    assert.ok(!asked.slice(askedBeforeShort).some(u => u.includes('openalex.org')), 'newly verified DOI matching Zotero must not query OpenAlex');
+  } finally { library.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('Zotero: a rejected or broken local PDF falls through to a refreshed cloud attachment sharing its DOI', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-zotero-shadow-'));
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home, { recursive: true });
+  const { data } = zotero(home);
+  // Corrupt the local attachment for 10.1145/3341716 so the local Zotero copy is declined.
+  fs.writeFileSync(path.join(data, 'storage', 'ATT00001', 'Zhao 2019.pdf'), 'not a pdf');
+  const cloudBytes = pdf('A Mechanical Formalization of Higher-Ranked Polymorphic Type Inference', '10.1145/3341716', 'cloud copy');
+  const cloudHash = createHash('sha256').update(cloudBytes).digest('hex');
+  const asked: string[] = [];
+  let version = 1;
+  const fetch: typeof globalThis.fetch = async (input) => {
+    const url = String(input);
+    asked.push(url);
+    if (url.startsWith('https://api.zotero.org/keys/')) {
+      return new Response(JSON.stringify({ userID: 42, username: 'researcher', access: { user: { library: true } } }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (url.startsWith('https://api.zotero.org/users/42/items?')) {
+      const items = version === 1
+        ? [{ data: { key: 'ITEM0', itemType: 'journalArticle', title: 'Other', DOI: '10.1000/other', date: '2020' } }]
+        : [
+          { data: { key: 'ITEM_CLOUD', itemType: 'journalArticle', title: 'A Mechanical Formalization of Higher-Ranked Polymorphic Type Inference', DOI: '10.1145/3341716', date: '2019' } },
+          { data: { key: 'ATT_CLOUD', itemType: 'attachment', parentItem: 'ITEM_CLOUD', linkMode: 'imported_file', contentType: 'application/pdf', filename: 'zhao-cloud.pdf', md5: 'md5cloud' } },
+        ];
+      return new Response(JSON.stringify(items), { status: 200, headers: { 'content-type': 'application/json', 'last-modified-version': String(version), 'total-results': String(items.length) } });
+    }
+    if (url.startsWith('https://api.zotero.org/users/42/deleted?')) {
+      return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (url === 'https://api.zotero.org/users/42/items/ATT_CLOUD/file') {
+      return new Response(cloudBytes, { status: 200, headers: { 'content-type': 'application/pdf' } });
+    }
+    if (url.startsWith('https://api.openalex.org/')) {
+      return new Response(JSON.stringify({ id: 'https://openalex.org/W777', title: 'Paywalled', open_access: { is_oa: false }, locations: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response('not found', { status: 404 });
+  };
+  const library = new Library(path.join(dir, 'lib'), { snapshots, lookup, fetch, findZotero: () => findZotero(home, 'darwin', {}), sleep: async () => {} });
+  try {
+    await library.connectZotero('ZOTEROKEY');
+    await library.idle();
+    version = 2;
+    const zhao = entry('zhaoMechanical2019', { doi: '10.1145/3341716', title: 'A Mechanical Formalization of Higher-Ranked Polymorphic Type Inference' });
+    const askedBefore = asked.length;
+    library.status([zhao], { online: false, zotero: true, start: true, entry: zhao.id, scope: 'paper' });
+    await library.idle();
+    const after = library.status([zhao], { online: false, zotero: true, start: false, scope: 'paper' });
+    assert.ok(asked.slice(askedBefore).includes('https://api.zotero.org/users/42/items/ATT_CLOUD/file'), 'must download cloud attachment ATT_CLOUD after broken local PDF is declined');
+    assert.equal(after.entries[zhao.id].pdf?.source, 'zotero', 'must fall through broken local Zotero item to cloud attachment sharing its DOI');
+    assert.equal(after.entries[zhao.id].pdf?.hash, cloudHash, 'linked PDF must be the downloaded cloud copy, not the broken local file');
+    assert.ok(!asked.slice(askedBefore).some(u => u.includes('openalex.org')), 'must not query OpenAlex');
+  } finally { library.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('libraryReport shares a single post-check lookup across multiple title-only continuations', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-shared-check-'));
+  const dataDir = path.join(dir, 'data');
+  const paperDir = path.join(dir, 'paper');
+  fs.mkdirSync(paperDir, { recursive: true });
+  execFileSync('git', ['init'], { cwd: paperDir, stdio: 'ignore' });
+  fs.writeFileSync(path.join(paperDir, 'main.tex'), '\\documentclass{article}\\begin{document}\\cite{a,b,c,d,e}\\bibliography{refs}\\end{document}\n');
+  fs.writeFileSync(path.join(paperDir, 'refs.bib'), ['a', 'b', 'c', 'd', 'e'].map(k => `@article{${k}, title={Title ${k}}, author={Author ${k}}, year={2024}}`).join('\n'));
+  const fetch: typeof globalThis.fetch = async () => new Response('not found', { status: 404 });
+  const library = new Library(dataDir, { snapshots, lookup, fetch, findZotero: () => null, sleep: async () => {} });
+  let releaseCheck!: () => void;
+  const checkGate = new Promise<void>(resolve => { releaseCheck = resolve; });
+  let postIdleLookups = 0;
+  let idleDone = false;
+  const fakeChecker = {
+    lookup(inputs: any[], start: boolean) {
+      if (idleDone && !start) postIdleLookups++;
+      return { checks: {}, pending: idleDone ? 0 : inputs.length };
+    },
+    async idle() { await checkGate; idleDone = true; },
+  };
+  try {
+    const started = await libraryReport(paperDir, { online: true, zotero: false, start: true, checker: fakeChecker }, library);
+    assert.equal(started.library.pending, 5);
+    releaseCheck();
+    await library.idle();
+    assert.equal(postIdleLookups, 1, 'all 5 title-only continuations must share a single post-check lookup');
+  } finally { library.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

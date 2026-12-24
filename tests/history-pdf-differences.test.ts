@@ -4,22 +4,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { mupdf } from '../engine/src/render/pdf.ts';
+import { pdfBytes } from '../engine/tests/pdf.ts';
 import type { BuildInfo, Rect } from '../engine/src/types.ts';
 import { PdfReader } from '../src/server/pdf-reader.ts';
 
 function pdf(root: string, name: string, pages: string[]): BuildInfo {
-  const document = new mupdf.PDFDocument(), font = new mupdf.Font('Helvetica'), ref = document.addSimpleFont(font);
   const file = path.join(root, name + '.pdf');
-  try {
-    for (const contents of pages) {
-      const page = document.addPage([0, 0, 300, 300], 0, { Font: { F: ref } }, contents);
-      document.insertPage(-1, page);
-      page.destroy();
-    }
-    const bytes = document.saveToBuffer('');
-    try { fs.writeFileSync(file, bytes.asUint8Array()); } finally { bytes.destroy(); }
-  } finally { ref.destroy(); font.destroy(); document.destroy(); }
+  fs.writeFileSync(file, pdfBytes(pages, [300, 300]));
   return { pdf: file, root, cwd: root, key: name, tree: name, warnings: [], seconds: 0, targets: ['full'] };
 }
 const line = (text: string, y = 230) => `BT /F 12 Tf 30 ${y} Td (${text}) Tj ET\n`;
@@ -31,6 +22,9 @@ test('cancelling history comparisons releases their worker and leaves other PDF 
   const before = pdf(root, 'before', [line('First result.')]), after = pdf(root, 'after', [line('Revised result.')]);
   const compare = (signal?: AbortSignal) => reader.differences(before, after, 'main.tex', '', signal);
   const active = new AbortController(), queued = new AbortController();
+  // Drain any startup worker notification queued on nextTick (e.g. tsx loader on Node 24)
+  // before listening for the comparison worker created below.
+  await new Promise<void>(resolve => setImmediate(resolve));
   const started = once(process, 'worker');
   const first = compare(active.signal);
   const [worker] = await started;

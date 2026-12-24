@@ -19,6 +19,7 @@ const devVersion = '0.7.0-dev.' + 'a'.repeat(40), channels = [];
 fs.mkdirSync('test-results', { recursive: true });
 try {
   const context = await browser.newContext({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } });
+  await context.addInitScript(() => { localStorage.setItem('papilot:setup-seen', '1'); });
   await context.route('**/api/**', route => {
     const pathname = new URL(route.request().url()).pathname;
     if (pathname === '/api/runtime/requirements') return route.fulfill({ json: readyRequirements });
@@ -81,12 +82,12 @@ try {
   assert.equal(await page.locator('.update-badge').count(), 0);
   await expect(page.locator('.brand-version')).toHaveText('v0.7.0');
   await page.getByRole('button', { name: '设置', exact: true }).click();
-  await page.getByRole('button', { name: '版本更新', exact: true }).click();
-  const settingsDialog = page.getByRole('dialog', { name: '版本更新', exact: true });
+  const settingsDialog = page.getByRole('dialog', { name: '设置', exact: true });
   const channel = settingsDialog.getByRole('combobox', { name: '更新通道', exact: true });
   await expect(channel).toHaveAttribute('data-value', 'stable');
   await settingsDialog.getByRole('button', { name: '检查更新', exact: true }).click();
-  await expect(settingsDialog.getByText('你已在使用此通道的最新版本。', { exact: true })).toBeVisible();
+  await expect(settingsDialog.locator('.update-current-status')).toContainText('已是最新版本');
+  assert.equal(await settingsDialog.locator('.update-status').count(), 0, 'Up to date renders inline without a nested status card');
   await selectOption(channel, 'dev');
   await expect(settingsDialog.getByText('0.7.0-dev.aaaaaaa', { exact: true })).toBeVisible();
   assert.equal(installs.length, 2, 'changing channels only checks; it never installs automatically');
@@ -105,7 +106,6 @@ try {
   await Promise.all([page.waitForNavigation(), page.evaluate(() => window.dispatchEvent(new Event('online')))]);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole('button', { name: '设置', exact: true }).click();
-  await page.getByRole('button', { name: '版本更新', exact: true }).click();
   await expect(channel).toHaveAttribute('data-value', 'dev');
   await selectOption(channel, 'stable');
   await settingsDialog.getByRole('button', { name: '立即更新', exact: true }).click();
@@ -135,7 +135,6 @@ try {
   update = { currentVersion: '0.8.0', latestVersion: null, phase: 'idle', checkedAt: null, error: null, canUpdate: false, downloadUrl: 'https://github.com/PapilotAI/papilot/releases' };
   await page.reload();
   await page.getByRole('button', { name: '设置', exact: true }).click();
-  await page.getByRole('button', { name: '版本更新', exact: true }).click();
   await expect(settingsDialog.getByRole('button', { name: '检查更新', exact: true })).toBeVisible();
   assert.equal(await channel.count(), 0, 'The development desktop app runs its checkout');
   assert.equal(await settingsDialog.getByText(/npm/).count(), 0);
@@ -144,9 +143,9 @@ try {
   update = { currentVersion: '0.8.0', latestVersion: '0.8.0', phase: 'idle', checkedAt: Date.now(), error: null, canUpdate: true, channel: 'stable' };
   await page.reload();
   await page.getByRole('button', { name: '设置', exact: true }).click();
-  await page.getByRole('button', { name: '版本更新', exact: true }).click();
   await expect(settingsDialog.getByRole('button', { name: '检查更新', exact: true })).toBeVisible();
-  await expect(settingsDialog.getByText('你已在使用此通道的最新版本。', { exact: true })).toBeVisible();
+  await expect(settingsDialog.locator('.update-current-status')).toContainText('已是最新版本');
+  assert.equal(await settingsDialog.locator('.update-status').count(), 0, 'Up to date renders inline without a nested status card');
   assert.equal(await settingsDialog.getByRole('link', { name: '下载桌面版更新', exact: true }).count(), 0, 'An up-to-date desktop app offers nothing to download');
   assert.equal(await settingsDialog.getByText(/npm/).count(), 0);
   update.error = 'Could not check for updates. Try again when connected.';
@@ -166,7 +165,6 @@ try {
   await page.screenshot({ path: 'test-results/desktop-installer-dialog.png' });
   await dialog.getByRole('button', { name: '稍后', exact: true }).click();
   await page.getByRole('button', { name: '设置', exact: true }).click();
-  await page.getByRole('button', { name: '版本更新', exact: true }).click();
   await expect(settingsDialog.getByRole('link', { name: '下载桌面版更新', exact: true })).toBeVisible();
   await expect(settingsDialog.locator('#update-latest-version')).toContainText('0.9.0');
   await expect(channel).toBeVisible();
@@ -178,7 +176,6 @@ try {
   update = { currentVersion: '0.8.0', latestVersion: '0.9.0', phase: 'available', checkedAt: Date.now(), error: null, canUpdate: true, channel: 'stable', downloadUrl: directUrl, releaseNotesUrl: downloadUrl };
   await page.reload();
   await page.getByRole('button', { name: '设置', exact: true }).click();
-  await page.getByRole('button', { name: '版本更新', exact: true }).click();
   await expect(settingsDialog.getByRole('link', { name: '下载桌面版更新', exact: true })).toHaveAttribute('href', directUrl);
   await expect(settingsDialog.getByRole('link', { name: '更新日志', exact: true })).toHaveAttribute('href', downloadUrl);
   await settingsDialog.screenshot({ path: 'test-results/desktop-direct-download.png', animations: 'disabled' });
@@ -221,7 +218,6 @@ try {
     update = { currentVersion: '0.9.0', latestVersion: null, phase: 'idle', checkedAt: null, error: null, canUpdate: false, packageManager };
     await page.reload();
     await page.getByRole('button', { name: '设置', exact: true }).click();
-    await page.getByRole('button', { name: '版本更新', exact: true }).click();
     await expect(settingsDialog.getByText(notice, { exact: true })).toBeVisible();
     await expect(settingsDialog.locator('.update-current-version code')).toHaveText('0.9.0');
     assert.equal(await settingsDialog.getByRole('button', { name: '检查更新', exact: true }).count(), 0, 'There is nothing to check');

@@ -1,10 +1,11 @@
 /* The task switcher, as a dialog: a 48px header with its shortcut, 32px
    rows with the chosen one selected, and the keys in a footer. */
-.workspace-switcher{width:min(480px,calc(100vw - 32px));max-height:calc(100dvh - 48px);padding:0;border:0;border-radius:var(--r-xl);background:var(--raised);color:var(--text);box-shadow:var(--float);overflow:hidden}
-.workspace-switcher::backdrop{background:var(--scrim)}
+.workspace-switcher{width:min(480px,calc(100vw - 32px));max-height:calc(100dvh - 48px);padding:0;border:1px solid color-mix(in srgb,var(--text) 10%,transparent);border-radius:var(--r-2xl);background:var(--raised);color:var(--text);box-shadow:var(--float);overflow:hidden}
+.workspace-switcher:modal{overscroll-behavior:contain}
+.workspace-switcher::backdrop{background:var(--scrim);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);overflow:hidden;overscroll-behavior:contain}
 .workspace-switcher header{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;padding:0 16px;border-bottom:1px solid var(--line)}
 .workspace-switcher h2{margin:0;font:500 14px/1.45 var(--sans)}
-.workspace-switcher kbd{height:18px;padding:0 4px;border-radius:4px;background:var(--bg-muted);font:11px/18px var(--sans);color:var(--text-2);white-space:nowrap}
+.workspace-switcher kbd{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:var(--r-sm);background:color-mix(in srgb,var(--text) 7%,transparent);font:500 11px/1 var(--sans);color:var(--text-2);white-space:nowrap}
 .workspace-switcher-list{max-height:min(400px,55dvh);overflow:auto;padding:8px;outline:none}
 .workspace-switcher .workspace-switcher-list:focus{outline:none}
 .workspace-destination{display:flex;align-items:center;gap:8px;min-height:32px;padding:0 8px;border-radius:var(--r);font-size:12px;cursor:pointer;color:var(--text)}

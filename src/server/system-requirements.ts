@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { execFile } from 'node:child_process';
+import { MANAGED_GIT_VERSION, gitAssetFor } from '../../bin/git-assets.mjs';
 import type { SystemRequirements } from '../shared.ts';
 
 type Probe = (file: string, args: string[], env: NodeJS.ProcessEnv, timeout: number) => Promise<boolean | 'timeout'>;
@@ -43,11 +44,24 @@ export async function checkSystemRequirements(env = process.env, platform = proc
     ...['pdflatex', 'xelatex', 'lualatex'].map(name => available(name)),
   ]);
   const engine = engines.find(result => result.ok) || engines.find(result => result.failureReason === 'timeout') || engines.find(result => result.failureReason) || { ok: false };
-  return { platform, checks: [{ id: 'git', ...git }, { id: 'latexmk', ...latexmk }, { id: 'synctex', ...synctex }, { id: 'tex-engine', ...engine }] };
+  const supported = Boolean(gitAssetFor(platform, process.arch));
+  const managedActive = Boolean(git.ok && env.PAPILOT_MANAGED_GIT_DIR);
+  return {
+    platform,
+    checks: [{ id: 'git', ...git }, { id: 'latexmk', ...latexmk }, { id: 'synctex', ...synctex }, { id: 'tex-engine', ...engine }],
+    gitInstall: {
+      supported,
+      ...(git.ok ? { source: managedActive ? 'managed' as const : 'system' as const } : {}),
+      ...(managedActive ? { version: MANAGED_GIT_VERSION } : {}),
+    },
+  };
 }
 
 // Concurrent tabs share the probe; an explicit retry always gets fresh results.
 let pending: Promise<SystemRequirements> | undefined;
+export function clearSystemRequirementsCache() {
+  pending = undefined;
+}
 export function systemRequirements() {
   return pending ||= checkSystemRequirements().finally(() => { pending = undefined; });
 }

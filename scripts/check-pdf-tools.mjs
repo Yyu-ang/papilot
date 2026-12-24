@@ -166,7 +166,7 @@ try {
   await page.mouse.move(1000, 250);
   await page.emulateMedia({ colorScheme: 'dark' });
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expect(expand()).toHaveCSS('background-color', 'rgb(51, 51, 51)');
+  await expect(expand()).toHaveCSS('background-color', 'rgb(17, 17, 17)');
   await page.screenshot({ path: 'test-results/pdf-tools-collapsed-dark.png' });
   await expand().focus();
   await page.keyboard.press('Enter');
@@ -485,6 +485,11 @@ try {
   await expect.poll(() => notes.length).toBe(6);
   assert.equal(notes[5].kind, 'delete');
   await expect(tool('Redo')).toBeDisabled();
+  // Focusing the sidebar must never undo manuscript annotations.
+  await page.locator('#task-sidebar .manuscript-link').focus();
+  await page.keyboard.press('ControlOrMeta+z');
+  await page.waitForTimeout(150);
+  assert.equal(notes.length, 6, 'sidebar focus must not undo manuscript annotations');
 
   // The hand drags the pages; Space borrows it and a tap still turns the page.
   await page.setViewportSize({ width: 1440, height: 600 });

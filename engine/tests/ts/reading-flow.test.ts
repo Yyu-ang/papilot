@@ -1,5 +1,6 @@
+import { pdfBytes } from "../pdf.ts";
 import { afterEach, expect, it } from "vitest";
-import { mupdf, PdfDocument } from "../../src/render/pdf.ts";
+import { PdfDocument } from "../../src/render/pdf.ts";
 import {
   allDifferences,
   shownBy,
@@ -14,9 +15,7 @@ import type { Build } from "../../src/render/locate.ts";
 const documents: PdfDocument[] = [];
 afterEach(() => documents.splice(0).forEach((document) => document.close()));
 function build(pages: string[][]) {
-  const raw = new mupdf.PDFDocument(),
-    font = new mupdf.Font("Helvetica"),
-    ref = raw.addSimpleFont(font);
+  const streams: string[] = [];
   for (const lines of pages) {
     const content =
       "BT /F 12 Tf 40 500 Td 20 TL " +
@@ -27,21 +26,9 @@ function build(pages: string[][]) {
         )
         .join("\n") +
       " ET";
-    const page = raw.addPage(
-      [0, 0, 600, 600],
-      0,
-      { Font: { F: ref } },
-      content,
-    );
-    raw.insertPage(-1, page);
-    page.destroy();
+    streams.push(content);
   }
-  const buffer = raw.saveToBuffer(""),
-    document = new PdfDocument(buffer.asUint8Array());
-  buffer.destroy();
-  ref.destroy();
-  font.destroy();
-  raw.destroy();
+  const document = new PdfDocument(pdfBytes(streams));
   documents.push(document);
   return { document } as Build;
 }
@@ -169,26 +156,12 @@ it("does not erase an unmatched literal line-end hyphen because another word sha
   ).toEqual(["-"]);
 });
 it("extracts a glyph once when independently positioned text lines overlap", () => {
-  const raw = new mupdf.PDFDocument(),
-    font = new mupdf.Font("Helvetica"),
-    ref = raw.addSimpleFont(font),
-    page = raw.addPage(
-      [0, 0, 600, 600],
-      0,
-      { Font: { F: ref } },
-      "BT /F 12 Tf 40 520 Td (The preceding line reaches the small script) Tj ET " +
+  const document = new PdfDocument(pdfBytes([
+    "BT /F 12 Tf 40 520 Td (The preceding line reaches the small script) Tj ET " +
         "BT /F 12 Tf 40 500 Td (The base x) Tj ET " +
         "BT /F 8 Tf 105 520 Td (2) Tj ET",
-    );
-  raw.insertPage(-1, page);
-  const buffer = raw.saveToBuffer(""),
-    document = new PdfDocument(buffer.asUint8Array());
+  ]));
   documents.push(document);
-  buffer.destroy();
-  page.destroy();
-  ref.destroy();
-  font.destroy();
-  raw.destroy();
   expect(
     words({ document } as Build).glyphs.filter((g) => g.text === "2"),
   ).toHaveLength(1);

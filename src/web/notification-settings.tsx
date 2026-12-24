@@ -1,10 +1,9 @@
 import { useState } from 'react';
-import { ChipSelect } from './chip-select.tsx';
 import { Icon } from './icons.tsx';
 import { t } from './i18n.ts';
 import { nativeNotifications, nativeNotificationSound, setNotificationEvent, setNotificationSound, setNotifications, testNotification, useNotifications, type NotificationEvent } from './notifications.ts';
 
-export function NotificationSettings() {
+export function NotificationSettings({ embedded = false }: { embedded?: boolean }) {
   const events: { event: NotificationEvent; label: string; detail: string }[] = [
     { event: 'input', label: t('Input needed'), detail: t('Notify me when an agent asks me a question.') },
     { event: 'approval', label: t('Approval requests'), detail: t('Notify me when an agent needs my approval to continue.') },
@@ -31,8 +30,9 @@ export function NotificationSettings() {
     try { setTest(await testNotification() ? 'sent' : 'failed'); }
     finally { setTesting(false); }
   }
-  return <div className="settings-page">
-    <section className="settings-card">
+  const content = <section id="settings-notifications" aria-labelledby="settings-notifications-heading">
+    <h3 id="settings-notifications-heading" className="settings-section-title">{t('Notifications')}</h3>
+    <div className="settings-card">
       <div className="settings-row settings-notifications">
         <div className="settings-text">
           <label className="settings-name" htmlFor="settings-notify">{t('Notifications')}</label>
@@ -40,7 +40,7 @@ export function NotificationSettings() {
         </div>
         <input id="settings-notify" type="checkbox" role="switch" className="switch" aria-describedby="settings-notify-detail" checked={on} disabled={asking || (Boolean(blocked) && !on)} onChange={event => void toggle(event.target.checked)}/>
       </div>
-      {nativeNotificationSound && <div className="settings-row">
+      {nativeNotificationSound && <div className="settings-row settings-toggle">
         <div className="settings-text">
           <label className="settings-name" htmlFor="settings-notify-sound">{t('Play a sound')}</label>
           <p id="settings-notify-sound-detail">{t('Play the system notification sound.')}</p>
@@ -60,15 +60,14 @@ export function NotificationSettings() {
           ? test === 'sent' ? t('Sent. If nothing appeared, allow notifications and sounds for Papilot in your system settings.') : t('Papilot could not show the notification. Check your system notification settings.')
           : test === 'sent' ? t('Sent. If nothing appeared, allow notifications for this browser in your system settings.') : t('This browser could not show the notification.')}</span>}
       </div>}
-    </section>
-    <section aria-labelledby="settings-notify-events">
-      <h3 id="settings-notify-events" className="settings-section-title">{t('Notify me about')}</h3>
-      <div className="settings-card">
-        {events.map(({ event, label, detail }) => <div key={event} className="settings-row settings-notification-event">
-          <div className="settings-text"><span className="settings-name">{label}</span><p>{detail}</p></div>
-          <ChipSelect label={label} value={notifications.events[event] ? 'push' : 'off'} options={[{ value: 'push', label: t('Push') }, { value: 'off', label: t('Off') }]} onChange={value => setNotificationEvent(event, value === 'push')}/>
-        </div>)}
-      </div>
-    </section>
-  </div>;
+      {on && events.map(({ event, label, detail }) => <div key={event} className="settings-row settings-toggle settings-notification-event">
+        <div className="settings-text">
+          <label className="settings-name" htmlFor={`settings-notify-${event}`}>{label}</label>
+          <p id={`settings-notify-${event}-detail`}>{detail}</p>
+        </div>
+        <input id={`settings-notify-${event}`} type="checkbox" role="switch" className="switch" aria-describedby={`settings-notify-${event}-detail`} checked={notifications.events[event]} onChange={change => setNotificationEvent(event, change.target.checked)}/>
+      </div>)}
+    </div>
+  </section>;
+  return embedded ? content : <div className="settings-page">{content}</div>;
 }

@@ -1,4 +1,5 @@
 import type { Block, RoundDetail, Strip } from '../../engine/src/types.ts';
+import { lineRect } from '../../engine/src/text-lines.ts';
 
 const focusedMarks = (image: Strip, focus: Set<string>) => (image.marks || []).filter(mark => mark.kind !== 'context' && focus.has(mark.unit));
 
@@ -10,8 +11,9 @@ export function noteComparisonCrop(image: Strip, focus: string[]) {
   let top = Math.max(0, Math.min(...marks.map(mark => mark.rect[1])) - 24);
   let bottom = Math.min(image.height, Math.max(...marks.map(mark => mark.rect[3])) + 24);
   for (const line of image.text || []) {
-    if (!line.chars.length) continue;
-    const low = Math.min(...line.chars.map(char => char.rect[1])), high = Math.max(...line.chars.map(char => char.rect[3]));
+    const rect = lineRect(line);
+    if (!rect) continue;
+    const low = rect[1], high = rect[3];
     if (low < bottom && high > top) { top = Math.max(0, Math.min(top, low)); bottom = Math.min(image.height, Math.max(bottom, high)); }
   }
   return { top, height: Math.max(1, bottom - top) };

@@ -343,13 +343,16 @@ function placeTip(card: HTMLElement | null, cell: Element, title: string[], deta
   const rect = cell.getBoundingClientRect();
   const x = rect.left + rect.width / 2 - box.left;
   // The tip is at most two thirds of the card wide (CSS), so anchoring it by
-  // thirds keeps it inside the card wherever the cell is.
-  return { x, y: rect.top - box.top, align: x < box.width / 3 ? 'start' : x > (box.width * 2) / 3 ? 'end' : 'center', title, detail };
+  // thirds keeps it inside the card wherever the cell is. Storing x as a
+  // percentage also keeps it inside the card during a resize frame before
+  // ResizeObserver clears it.
+  const xPct = box.width > 0 ? Math.max(0, Math.min(100, (x / box.width) * 100)) : 50;
+  return { x: xPct, y: rect.top - box.top, align: x < box.width / 3 ? 'start' : x > (box.width * 2) / 3 ? 'end' : 'center', title, detail };
 }
 
 function HeatTooltip({ tip }: { tip: HeatTip | null }) {
   if (!tip) return null;
-  return <div className="activity-heat-tip" data-align={tip.align} aria-hidden="true" style={{ '--tip-x': `${tip.x}px`, '--tip-y': `${tip.y}px` } as CSSProperties}>
+  return <div className="activity-heat-tip" data-align={tip.align} aria-hidden="true" style={{ '--tip-x': `${tip.x}%`, '--tip-y': `${tip.y}px` } as CSSProperties}>
     <strong>{tip.title.map((part, index) => <span key={index}>{part}</span>)}</strong>
     <span>{tip.detail}</span>
   </div>;
@@ -761,12 +764,6 @@ export function ActivitySettings({ load, initialProjectId }: { load: LoadActivit
     {!error && loading && !report && (
       <div className="activity-status-banner" role="status">
         <span>{t('Loading workspace statistics…')}</span>
-      </div>
-    )}
-
-    {!error && report && emptyWorkspace && (
-      <div className="activity-status-banner" role="status">
-        <span>{t('No workspace activity recorded in this period yet. Token usage, agent runs, review decisions and PDF annotations appear here automatically.')}</span>
       </div>
     )}
 

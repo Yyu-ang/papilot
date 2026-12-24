@@ -1,9 +1,7 @@
-import { cleanupSshDescriptor, createRuntime, ensureSinglePaper, finishRuntimeShutdown, resumeTasks, RUNTIME_SHUTDOWN_TIMEOUT_MS } from './runtime.ts';
-import assert from 'node:assert/strict';
+import { createRuntime, ensureSinglePaper, resumeTasks, RUNTIME_SHUTDOWN_TIMEOUT_MS } from './runtime.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { createRequire } from 'node:module';
 import { ROOT, DATA, PORT, PUBLIC_ORIGIN, OWNER, VERSION } from './paths.ts';
 import { buildApp, gitQueue } from './app.ts';
 import { readHostChromeConfig } from './host-chrome.ts';
@@ -14,39 +12,55 @@ import { Updates, type DesktopInstallerAsset, type DesktopInstallerBridge } from
 import { readJson } from '../../bin/installation.mjs';
 import { DESKTOP_ASSET_SUFFIXES, UpdateCanceledError, type DesktopAssetKey } from '../../bin/update-download.mjs';
 import { desktopDemo } from './desktop-demo.ts';
+import { ensureManagedGitOnStartup } from './managed-git.ts';
+import { CliRpcServer } from './cli-rpc.ts';
+import { createCliDispatcher } from './cli-handlers.ts';
+import type { LibraryAccess, PaperTools } from './paper-tools.ts';
 
-const sshToken = process.env.PAPILOT_SSH_TOKEN, sshBuild = process.env.PAPILOT_SSH_BUILD;
-delete process.env.PAPILOT_SSH_TOKEN;
-delete process.env.PAPILOT_SSH_BUILD;
-const sshLockLost = new AbortController();
-let sshDescriptor: string | undefined, releaseSsh: (() => void) | undefined;
-if (sshToken) {
-  assert(/^[a-f0-9]{64}$/.test(sshToken), 'Invalid PAPILOT_SSH_TOKEN');
-  assert(sshBuild && /^[a-f0-9]{64}$/.test(sshBuild), 'Invalid PAPILOT_SSH_BUILD');
-  fs.mkdirSync(DATA, { recursive: true, mode: 0o700 });
-  const { lockSync } = createRequire(import.meta.url)('proper-lockfile') as {
-    lockSync: (file: string, options: { lockfilePath: string; stale: number; update: number; onCompromised(error: Error): void }) => () => void;
-  };
-  releaseSsh = lockSync(DATA, {
-    lockfilePath: path.join(DATA, 'server.lock'), stale: 120000, update: 10000,
-    onCompromised(error) {
-      console.error('Lost the SSH server lock. Shutting down.', error);
-      releaseSsh = undefined;
-      sshLockLost.abort();
-    },
-  });
-  sshDescriptor = path.join(DATA, 'connection.json');
+// Acquire exclusive DATA directory ownership BEFORE any side-effecting runtime
+// initialization (SQLite migrations, Changes directory cleanup, single-paper or
+// demo registration, and even update probes) so a second process can never corrupt
+// a running instance.
+let connectOwnerLock: { release: () => void } | null = null;
+{
+  const lockAttempt = acquireConnectOwnershipLock(DATA, { kind: 'server', port: PORT });
+  if (!lockAttempt.ok) {
+    if (lockAttempt.error) {
+      console.error(`Cannot start Papilot: could not acquire ownership lock for ${DATA} (${lockAttempt.error}).`);
+    } else {
+      const holder = lockAttempt.holder;
+      const detail = holder?.kind === 'cli'
+        ? `a \`papilot ${holder.command || 'cli'}\` process (pid ${holder.pid})`
+        : holder?.pid ? `another Papilot process (pid ${holder.pid})` : 'another Papilot operation';
+      console.error(`Cannot start Papilot: ${detail} currently holds ownership for ${DATA}. Wait for it to finish and try again.`);
+    }
+    process.exit(1);
+  }
+  connectOwnerLock = lockAttempt.lock;
 }
 
 // One TeX pool for this installation: the review engines this server starts
 // inherit the folder, so their builds and the manuscript's share two slots.
 process.env.PAPILOT_TEX_POOL ||= path.join(DATA, 'tex-pool');
-const { store, workspace, manuscripts, changes } = await createRuntime(DATA);
+// If the user previously downloaded Papilot's lightweight Git fallback and the
+// host still has no system Git, activate it before starting the runtime.
+let runtime: Awaited<ReturnType<typeof createRuntime>>;
+let prepareDemo: (() => Promise<void>) | undefined;
 const singlePaperPath = process.env.PAPILOT_SINGLE_PAPER?.trim();
-if (singlePaperPath) await ensureSinglePaper(workspace, singlePaperPath, process.env.PAPILOT_SINGLE_PAPER_NAME);
 const hostChrome = readHostChromeConfig(process.env);
 const desktop = process.env.PAPILOT_DESKTOP === '1';
-const prepareDemo = desktop && !singlePaperPath ? await desktopDemo(ROOT, DATA, store, workspace, manuscripts).catch(error => console.error('Could not prepare the demo paper:', error)) : undefined;
+try {
+  await ensureManagedGitOnStartup(DATA);
+  runtime = await createRuntime(DATA);
+  if (singlePaperPath) await ensureSinglePaper(runtime.workspace, singlePaperPath, process.env.PAPILOT_SINGLE_PAPER_NAME);
+  prepareDemo = desktop && !singlePaperPath
+    ? await desktopDemo(ROOT, DATA, runtime.store, runtime.workspace, runtime.manuscripts).catch(error => { console.error('Could not prepare the demo paper:', error); return undefined; })
+    : undefined;
+} catch (error) {
+  connectOwnerLock?.release();
+  throw error;
+}
+const { store, workspace, manuscripts, changes } = runtime;
 // Packaged desktop updates hand activation to Electron. npm updates belong
 // to the web server.
 const bundleRoot = desktop && process.send ? process.env.PAPILOT_DESKTOP_BUNDLE : undefined, fingerprint = process.env.PAPILOT_DESKTOP_FINGERPRINT || '';
@@ -129,10 +143,7 @@ const shared = {
   store, workspace, manuscripts, changes, updates, updateInstance, csrf: randomBytes(32).toString('base64url'), serialGit: gitQueue(),
   dist: fs.existsSync(path.join(ROOT, 'dist/index.html')) ? path.join(ROOT, 'dist') : null, version: VERSION,
 };
-let sshLastRequest = Date.now();
-let sshLastRelay = 0;
-const localListener = { kind: 'local' as const, port: PORT, publicOrigin: PUBLIC_ORIGIN, owner: OWNER,
-  ...(sshToken ? { ssh: { token: sshToken, touched: (heartbeat: boolean) => { sshLastRequest = Date.now(); if (heartbeat) sshLastRelay = sshLastRequest; } } } : {}) };
+const localListener = { kind: 'local' as const, port: PORT, publicOrigin: PUBLIC_ORIGIN, owner: OWNER };
 const headless = isHeadlessEnvironment(process.env);
 if (headless && process.env.PAPILOT_HEADLESS !== '1') {
   process.env.PAPILOT_HEADLESS = '1';
@@ -164,78 +175,81 @@ const clearServerRuntimeFile = () => {
     // Already removed or replaced by another process.
   }
 };
-// Acquire shared Connect ownership lock before ConnectService reads Connect files so
-// server startup and offline CLI mutations (`papilot connect login|link|unlink|logout`)
-// never race on the same data folder.
-let connectOwnerLock: { release: () => void } | null = null;
-if (!sshToken && !process.env.PAPILOT_UPDATE_PROBE && !hostChrome && !singlePaperPath) {
-  const lockAttempt = acquireConnectOwnershipLock(DATA, { kind: 'server', port: PORT });
-  if (!lockAttempt.ok) {
-    if (lockAttempt.error) {
-      console.error(`Cannot start Papilot: could not acquire Connect ownership lock for ${DATA} (${lockAttempt.error}).`);
-    } else {
-      const holder = lockAttempt.holder;
-      const detail = holder?.kind === 'cli'
-        ? `a \`papilot connect ${holder.command || 'command'}\` process (pid ${holder.pid})`
-        : holder?.pid ? `another Papilot process (pid ${holder.pid})` : 'another Papilot Connect operation';
-      console.error(`Cannot start Papilot: ${detail} currently holds Connect ownership for ${DATA}. Wait for it to finish and try again.`);
-    }
-    process.exit(1);
-  }
-  connectOwnerLock = lockAttempt.lock;
-}
-writeServerRuntimeFile(PORT, null);
-const connectEnv = readEnvWithFilesAndData(ROOT, DATA, process.env);
-const connect = !sshToken && !hostChrome && !singlePaperPath
-  ? new ConnectService({
-    dataDir: DATA,
-    version: VERSION,
-    label: connectEnv.PAPILOT_CONNECT_LABEL,
-    env: connectEnv,
-    config: readConnectPublicConfig(connectEnv),
-    getLocalOrigin: () => `http://127.0.0.1:${localListener.port}`,
-  })
-  : undefined;
-const app = await buildApp({ ...shared, ...(connect ? { connect } : {}), listener: localListener });
-const busy = () => workspace.busyForUpdate || manuscripts.busyForUpdate || changes.busyForUpdate || shared.serialGit.busy;
-if (sshToken) {
-  app.post('/api/ssh/replace', { config: { csrf: false } }, (request, reply) => {
-    if (request.headers['x-papilot-ssh-control'] !== 'replace') return reply.code(403).send();
-    if (busy() || Date.now() - sshLastRelay < 25000) return reply.code(409).send();
-    reply.raw.once('finish', shutdown);
-    return { ok: true };
+let cliRpc: CliRpcServer | null = null;
+let app: Awaited<ReturnType<typeof buildApp>> | null = null;
+let connect: ConnectService | undefined;
+let localUrl: string;
+try {
+  writeServerRuntimeFile(PORT, null);
+  const connectEnv = readEnvWithFilesAndData(ROOT, DATA, process.env);
+  connect = !hostChrome && !singlePaperPath
+    ? new ConnectService({
+      dataDir: DATA,
+      version: VERSION,
+      label: connectEnv.PAPILOT_CONNECT_LABEL,
+      env: connectEnv,
+      config: readConnectPublicConfig(connectEnv),
+      getLocalOrigin: () => `http://127.0.0.1:${localListener.port}`,
+    })
+    : undefined;
+  let cliWired: { paperTools: PaperTools; library: LibraryAccess; syncDocument: (projectId: string) => void } | null = null;
+  app = await buildApp({
+    ...shared,
+    ...(connect ? { connect } : {}),
+    listener: localListener,
+    onCliReady: wired => { cliWired = wired; },
   });
-}
 
-// Agent SDKs and the PDF engine load before the first request, not in the
-// middle of one. Managed web hosts and single-paper sessions bind immediately
-// and warm in the background so cold container startup stays fast.
-const fastStart = Boolean(hostChrome || singlePaperPath || process.env.PAPILOT_FAST_START === '1');
-if (!process.env.PAPILOT_UPDATE_PROBE && !fastStart) await Promise.race([Promise.all([workspace.preload(), manuscripts.warm()]), new Promise(resolve => setTimeout(resolve, 5000).unref())]);
-const localUrl = await app.listen({ host: '127.0.0.1', port: PORT }).catch(error => {
-  if (!desktop || error.code !== 'EADDRINUSE') {
-    clearServerRuntimeFile();
-    connectOwnerLock?.release();
-    releaseSsh?.();
-    throw error;
-  }
-  return app.listen({ host: '127.0.0.1', port: 0 }).catch(inner => {
-    clearServerRuntimeFile();
-    connectOwnerLock?.release();
-    releaseSsh?.();
-    throw inner;
+  // Agent SDKs and the PDF engine load before the first request, not in the
+  // middle of one. Managed web hosts and single-paper sessions bind immediately
+  // and warm in the background so cold container startup stays fast.
+  const fastStart = Boolean(hostChrome || singlePaperPath || process.env.PAPILOT_FAST_START === '1');
+  if (!process.env.PAPILOT_UPDATE_PROBE && !fastStart) await Promise.race([Promise.all([workspace.preload(), manuscripts.warm()]), new Promise(resolve => setTimeout(resolve, 5000).unref())]);
+  localUrl = await app.listen({ host: '127.0.0.1', port: PORT }).catch(error => {
+    if (!desktop || error.code !== 'EADDRINUSE') throw error;
+    return app!.listen({ host: '127.0.0.1', port: 0 });
   });
-});
-// Desktop requests an OS-assigned port. Keep Host/Origin checks exact after bind.
-localListener.port = Number(new URL(localUrl).port);
-writeServerRuntimeFile(localListener.port, connect?.identity.environmentId ?? null);
+  // Desktop requests an OS-assigned port. Keep Host/Origin checks exact after bind.
+  localListener.port = Number(new URL(localUrl).port);
+  writeServerRuntimeFile(localListener.port, connect?.identity.environmentId ?? null);
 
-store.recover();
-if (sshDescriptor && !sshLockLost.signal.aborted) {
-  const pending = `${sshDescriptor}.${process.pid}`;
-  fs.writeFileSync(pending, JSON.stringify({ token: sshToken, build: sshBuild, instance: shared.desktopInstance, port: localListener.port }), { mode: 0o600 });
-  fs.renameSync(pending, sshDescriptor);
-  setInterval(() => { if (Date.now() - sshLastRequest >= 15 * 60000 && !busy()) shutdown(); }, 30000).unref();
+  // Start dedicated loopback CLI RPC server (never published during update probes).
+  if (!process.env.PAPILOT_UPDATE_PROBE && cliWired) {
+    const wired = cliWired as { paperTools: PaperTools; library: LibraryAccess; syncDocument: (projectId: string) => void };
+    cliRpc = new CliRpcServer({
+      dataDir: DATA,
+      runtimeKind: desktop ? 'desktop' : 'server',
+      dispatch: createCliDispatcher({
+        store,
+        workspace,
+        manuscripts,
+        changes,
+        paperTools: wired.paperTools,
+        library: wired.library,
+        updates,
+        serialGit: shared.serialGit,
+        getUiOrigin: () => `http://127.0.0.1:${localListener.port}`,
+        syncDocument: wired.syncDocument,
+      }),
+    });
+    await cliRpc.start().catch(error => {
+      console.warn(`Papilot CLI RPC failed to start: ${error instanceof Error ? error.message : String(error)}`);
+      cliRpc = null;
+    });
+  }
+
+  store.recover();
+  resumeTasks(store, workspace);
+} catch (error) {
+  await Promise.allSettled([
+    cliRpc ? cliRpc.close() : Promise.resolve(),
+    app ? app.close() : Promise.resolve(),
+    connect ? connect.close() : Promise.resolve(),
+  ]);
+  try { store.close(); } catch { /* ignore */ }
+  clearServerRuntimeFile();
+  connectOwnerLock?.release();
+  throw error;
 }
 console.log(`Papilot is running at ${localUrl}${PUBLIC_ORIGIN ? `\nRemote: ${PUBLIC_ORIGIN}` : ''}`);
 if (headless && !process.env.PAPILOT_UPDATE_PROBE) {
@@ -247,31 +261,26 @@ if (headless && !process.env.PAPILOT_UPDATE_PROBE) {
   }
 }
 if (!process.env.PAPILOT_UPDATE_PROBE) {
+  const fastStart = Boolean(hostChrome || singlePaperPath || process.env.PAPILOT_FAST_START === '1');
   if (fastStart) void manuscripts.warm().catch(() => undefined);
   void workspace.connect();
   if (connect) void connect.startOnBoot().catch(() => undefined);
   updates.start();
 }
-resumeTasks(store, workspace);
 let shuttingDown = false;
-if (sshLockLost.signal.aborted) shutdown();
-else sshLockLost.signal.addEventListener('abort', shutdown, { once: true });
 function shutdown() {
   if (shuttingDown) return; shuttingDown = true; updates.close();
   const agentsClosed = workspace.close();
   const connectClosed = connect ? connect.close() : Promise.resolve();
+  const cliClosed = cliRpc ? cliRpc.close() : Promise.resolve();
   void manuscripts.stop().catch(() => undefined);
-  finishRuntimeShutdown({
-    close: Promise.allSettled([agentsClosed, connectClosed, app.close()]),
-    onClosed: () => store.close(),
-    cleanup: () => {
-      clearServerRuntimeFile();
-      connectOwnerLock?.release();
-      if (sshDescriptor && sshToken) cleanupSshDescriptor(sshDescriptor, sshToken, releaseSsh);
-    },
-    exit: code => process.exit(code),
-    timeoutMs: RUNTIME_SHUTDOWN_TIMEOUT_MS,
-  });
+  const releaseAndExit = () => {
+    clearServerRuntimeFile();
+    connectOwnerLock?.release();
+    process.exit(0);
+  };
+  void Promise.allSettled([agentsClosed, connectClosed, cliClosed, app ? app.close() : Promise.resolve()]).then(() => { store.close(); releaseAndExit(); });
+  setTimeout(() => releaseAndExit(), RUNTIME_SHUTDOWN_TIMEOUT_MS).unref();
 }
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, shutdown);
 if (process.platform !== 'win32') process.on('SIGHUP', shutdown);

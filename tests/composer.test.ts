@@ -1,6 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ComposerDraft, reviewInstructions, sendsMessage, taskTitle, unsentReviewFeedback, type Message } from '../src/web/composer.ts';
+import {
+  ComposerDraft,
+  INITIAL_PROMPT_HISTORY_STATE,
+  isCaretOnFirstLine,
+  isCaretOnLastLine,
+  isImeComposing,
+  isInteractiveComposerTarget,
+  resetPromptHistory,
+  resolveComposerEscapeAction,
+  reviewInstructions,
+  sendsMessage,
+  stepPromptHistory,
+  taskTitle,
+  unsentReviewFeedback,
+  type Message,
+} from '../src/web/composer.ts';
 
 test('review submission includes accepted and rejected decisions, with confirmed delivery taking precedence', () => {
   const review = { state: 'done', round: 1, counts: { pending: 0, accepted: 1, rejected: 2, commented: 0 } };
@@ -162,6 +177,12 @@ test('Enter sends from a hardware keyboard but never while composing text', () =
   assert.equal(sendsMessage({ ...key, isComposing: true }, false), false);
   assert.equal(sendsMessage({ ...key, keyCode: 229 }, false), false);
   assert.equal(sendsMessage({ ...key, key: 'a' }, false), false);
+  // Mod+Enter preference requires Cmd/Ctrl+Enter so plain Enter inserts a newline.
+  assert.equal(sendsMessage(key, false, 'mod-enter'), false);
+  assert.equal(sendsMessage({ ...key, shiftKey: true }, false, 'mod-enter'), false);
+  assert.equal(sendsMessage({ ...key, metaKey: true }, false, 'mod-enter'), true);
+  assert.equal(sendsMessage({ ...key, ctrlKey: true }, false, 'mod-enter'), true);
+  assert.equal(sendsMessage({ ...key, metaKey: true, isComposing: true }, false, 'mod-enter'), false);
 });
 
 test('a skill can run without text, and a draft without a skill cannot', async () => {
@@ -191,4 +212,117 @@ test('feedback-only retry identity survives reload without consuming typed instr
   const reopened = create();
   await reopened.submit('feedback', async message => assert.equal(message.requestKey, key));
   assert.equal(reopened.text, 'Next instruction');
+});
+
+test('isCaretOnFirstLine and isCaretOnLastLine handle single-line, multi-line, and boundary offsets', () => {
+  assert.equal(isCaretOnFirstLine('', 0), true);
+  assert.equal(isCaretOnLastLine('', 0), true);
+
+  const single = 'Tighten the introduction';
+  assert.equal(isCaretOnFirstLine(single, 0), true);
+  assert.equal(isCaretOnFirstLine(single, 10), true);
+  assert.equal(isCaretOnFirstLine(single, single.length), true);
+  assert.equal(isCaretOnLastLine(single, 0), true);
+  assert.equal(isCaretOnLastLine(single, 10), true);
+  assert.equal(isCaretOnLastLine(single, single.length), true);
+
+  const multi = 'Line one\nLine two\nLine three';
+  // Positions 0..8 are on line 1 (8 is right before the first \n).
+  assert.equal(isCaretOnFirstLine(multi, 0), true);
+  assert.equal(isCaretOnFirstLine(multi, 8), true);
+  assert.equal(isCaretOnFirstLine(multi, 9), false);
+  assert.equal(isCaretOnFirstLine(multi, multi.length), false);
+
+  // Positions 18..end are on line 3 (17 is the second \n, 18 is 'L' of Line three).
+  assert.equal(isCaretOnLastLine(multi, 0), false);
+  assert.equal(isCaretOnLastLine(multi, 17), false);
+  assert.equal(isCaretOnLastLine(multi, 18), true);
+  assert.equal(isCaretOnLastLine(multi, multi.length), true);
+
+  // Out-of-bounds positions clamp cleanly.
+  assert.equal(isCaretOnFirstLine(multi, -5), true);
+  assert.equal(isCaretOnLastLine(multi, 999), true);
+});
+
+test('stepPromptHistory navigates backward/forward, preserves live draft, clamps oldest, and resets on edit', () => {
+  const entries = ['First prompt', 'Second prompt', 'Third prompt'];
+
+  // Empty history or inactive ArrowDown returns null.
+  assert.equal(stepPromptHistory({ direction: 'backward', state: INITIAL_PROMPT_HISTORY_STATE, value: 'draft', entries: [] }), null);
+  assert.equal(stepPromptHistory({ direction: 'forward', state: INITIAL_PROMPT_HISTORY_STATE, value: 'draft', entries }), null);
+
+  // Backward saves in-progress draft and recalls newest entry.
+  const step1 = stepPromptHistory({ direction: 'backward', state: INITIAL_PROMPT_HISTORY_STATE, value: 'My draft', entries });
+  assert.ok(step1);
+  assert.equal(step1.value, 'Third prompt');
+  assert.equal(step1.changed, true);
+
+  // Continue backward to second and first, then clamp at oldest boundary.
+  const step2 = stepPromptHistory({ direction: 'backward', state: step1.state, value: step1.value, entries });
+  assert.ok(step2);
+  assert.equal(step2.value, 'Second prompt');
+  assert.equal(step2.changed, true);
+
+  const step3 = stepPromptHistory({ direction: 'backward', state: step2.state, value: step2.value, entries });
+  assert.ok(step3);
+  assert.equal(step3.value, 'First prompt');
+  assert.equal(step3.changed, true);
+
+  const clamped = stepPromptHistory({ direction: 'backward', state: step3.state, value: step3.value, entries });
+  assert.ok(clamped);
+  assert.equal(clamped.value, 'First prompt');
+  assert.equal(clamped.changed, false);
+
+  // Step forward back to newest, then one more restores the saved draft and resets state.
+  const fwd1 = stepPromptHistory({ direction: 'forward', state: clamped.state, value: clamped.value, entries });
+  assert.equal(fwd1?.value, 'Second prompt');
+  const fwd2 = stepPromptHistory({ direction: 'forward', state: fwd1!.state, value: fwd1!.value, entries });
+  assert.equal(fwd2?.value, 'Third prompt');
+  const restored = stepPromptHistory({ direction: 'forward', state: fwd2!.state, value: fwd2!.value, entries });
+  assert.ok(restored);
+  assert.equal(restored.value, 'My draft');
+  assert.equal(restored.changed, true);
+  assert.deepEqual(restored.state, resetPromptHistory());
+
+  // Manual edit while browsing exits history mode so ArrowDown does not discard edits.
+  const recalled = stepPromptHistory({ direction: 'backward', state: INITIAL_PROMPT_HISTORY_STATE, value: '', entries });
+  assert.equal(recalled?.value, 'Third prompt');
+  assert.equal(stepPromptHistory({ direction: 'forward', state: recalled!.state, value: 'Third prompt edited', entries }), null);
+
+  // Draft equal to newest entry skips duplicate on first ArrowUp and returns cleanly on ArrowDown.
+  const skipDup = stepPromptHistory({ direction: 'backward', state: INITIAL_PROMPT_HISTORY_STATE, value: 'Third prompt', entries });
+  assert.equal(skipDup?.value, 'Second prompt');
+  const backToDup = stepPromptHistory({ direction: 'forward', state: skipDup!.state, value: skipDup!.value, entries });
+  assert.equal(backToDup?.value, 'Third prompt');
+});
+
+test('IME composition guard and Escape hierarchy protect CJK input and user drafts', () => {
+  assert.equal(isImeComposing({ isComposing: false, keyCode: 13 }), false);
+  assert.equal(isImeComposing({ isComposing: true, keyCode: 13 }), true);
+  assert.equal(isImeComposing({ isComposing: false, keyCode: 229 }), true);
+
+  // Composing blocks Escape completely.
+  assert.equal(resolveComposerEscapeAction({ composing: true, menuOpen: true, editingQueued: true }), 'none');
+  // Skill menu takes priority over queued edit cancel.
+  assert.equal(resolveComposerEscapeAction({ composing: false, menuOpen: true, editingQueued: true }), 'close-menu');
+  // Without menu open, Escape cancels queued edit.
+  assert.equal(resolveComposerEscapeAction({ composing: false, menuOpen: false, editingQueued: true }), 'cancel-edit');
+  // Normal typing state returns 'none' so user drafts are never lost.
+  assert.equal(resolveComposerEscapeAction({ composing: false, menuOpen: false, editingQueued: false }), 'none');
+});
+
+test('isInteractiveComposerTarget identifies interactive controls, popovers, and cards vs empty card padding', () => {
+  const fakeButton = { closest: (sel: string) => sel.includes('button') ? {} : null };
+  const fakePopoverHeader = { closest: (sel: string) => sel.includes('[popover]') ? {} : null };
+  const fakeReviewDraft = { closest: (sel: string) => sel.includes('.review-draft') ? {} : null };
+  const fakeSkillChip = { closest: (sel: string) => sel.includes('.skill-chip') ? {} : null };
+  const fakePadding = { closest: () => null };
+  const fakeTextNodeInLink = { parentElement: { closest: (sel: string) => sel.includes('a,') ? {} : null } };
+  assert.equal(isInteractiveComposerTarget(fakeButton as unknown as EventTarget), true);
+  assert.equal(isInteractiveComposerTarget(fakePopoverHeader as unknown as EventTarget), true);
+  assert.equal(isInteractiveComposerTarget(fakeReviewDraft as unknown as EventTarget), true);
+  assert.equal(isInteractiveComposerTarget(fakeSkillChip as unknown as EventTarget), true);
+  assert.equal(isInteractiveComposerTarget(fakePadding as unknown as EventTarget), false);
+  assert.equal(isInteractiveComposerTarget(fakeTextNodeInLink as unknown as EventTarget), true);
+  assert.equal(isInteractiveComposerTarget(null), false);
 });

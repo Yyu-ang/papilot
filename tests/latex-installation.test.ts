@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { detectLatex, detectPhitex } from '../src/server/latex-installation.ts';
+import { detectLatex, detectPhitex, detectTypst } from '../src/server/latex-installation.ts';
 
 test('LaTeX detection identifies the active distribution and associates macOS receipts with its binary', { skip: process.platform === 'win32' && 'file links need Windows Developer Mode' }, async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-tex-'));
@@ -66,5 +66,69 @@ test('PhiTeX detection reads the version of the phitex on PATH, and runs nothing
     const probe = async (file: string, args: string[]) => { assert.equal(file, executable); assert.deepEqual(args, ['--version']); return 'phitex 1.0.4\nCopyright 2026'; };
     assert.equal(await detectPhitex(env, process.platform, probe), '1.0.4');
     assert.equal(await detectPhitex(env, process.platform, async () => null), null);
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('Typst detection reads version and resolved path when typst is on PATH, and runs nothing without one', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-typst-'));
+  try {
+    const env = { PATH: directory }, executable = path.join(directory, process.platform === 'win32' ? 'typst.exe' : 'typst');
+    assert.equal(await detectTypst(env, process.platform, async () => { throw new Error('No commands should run when Typst is absent'); }), null);
+    fs.writeFileSync(executable, '', { mode: 0o755 });
+    const probe = async (file: string, args: string[]) => { assert.equal(file, executable); assert.deepEqual(args, ['--version']); return 'typst 0.13.1 (8ace67d9)'; };
+    assert.deepEqual(await detectTypst(env, process.platform, probe), { version: '0.13.1', path: fs.realpathSync(executable) });
+    assert.equal(await detectTypst(env, process.platform, async () => null), null);
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('Typst detection honors quoted Windows Path entries and matches direct libuv .com/.exe lookup', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-typst-win-'));
+  try {
+    // Extensionless files and .cmd/.bat shims cannot be spawned directly by Typst preview.
+    fs.writeFileSync(path.join(directory, 'typst'), 'non-runnable', { mode: 0o755 });
+    fs.writeFileSync(path.join(directory, 'typst.cmd'), '@echo typst 0.14.0', { mode: 0o755 });
+    fs.writeFileSync(path.join(directory, 'typst.bat'), '@echo typst 0.14.0', { mode: 0o755 });
+    assert.equal(
+      await detectTypst({ Path: `"${directory}"`, PATHEXT: '.CMD;.BAT;.EXE' }, 'win32', async () => {
+        throw new Error('Shims must not be probed for direct Typst execution');
+      }),
+      null,
+    );
+
+    // Direct Windows spawn ignores PATHEXT (even if .EXE is omitted) and finds typst.exe.
+    const exe = path.join(directory, 'typst.exe');
+    fs.writeFileSync(exe, '', { mode: 0o755 });
+    const probedExe: string[] = [];
+    const exeResult = await detectTypst({ Path: `"${directory}"`, PATHEXT: '.CMD;.BAT' }, 'win32', async (file, args) => {
+      probedExe.push(file);
+      assert.deepEqual(args, ['--version']);
+      return 'typst 0.14.0 (abcdef)';
+    });
+    assert.deepEqual(probedExe, [exe]);
+    assert.deepEqual(exeResult, { version: '0.14.0', path: fs.realpathSync(exe) });
+
+    // libuv checks .com before .exe regardless of PATHEXT order.
+    const com = path.join(directory, 'typst.com');
+    fs.writeFileSync(com, '', { mode: 0o755 });
+    const probedCom: string[] = [];
+    const comResult = await detectTypst({ Path: `"${directory}"`, PATHEXT: '.EXE;.COM' }, 'win32', async (file, args) => {
+      probedCom.push(file);
+      assert.deepEqual(args, ['--version']);
+      return 'typst 0.14.1 (fedcba)';
+    });
+    assert.deepEqual(probedCom, [com]);
+    assert.deepEqual(comResult, { version: '0.14.1', path: fs.realpathSync(com) });
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('Typst detection resolves POSIX symlinks to their real executable path', { skip: process.platform === 'win32' }, async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-typst-link-'));
+  try {
+    const target = path.join(directory, 'typst-real');
+    const link = path.join(directory, 'typst');
+    fs.writeFileSync(target, '', { mode: 0o755 });
+    fs.symlinkSync(target, link);
+    const result = await detectTypst({ PATH: directory }, 'darwin', async () => 'typst 0.15.1 (123456)');
+    assert.deepEqual(result, { version: '0.15.1', path: fs.realpathSync(target) });
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });

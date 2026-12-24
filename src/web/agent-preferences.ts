@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from 'react';
-import { AGENT_IDS, defaultTaskPermissions, type AgentId, type AgentModel, type RuntimeStatus, type TaskPermissions } from '../shared.ts';
+import { AGENT_IDS, defaultTaskPermissions, normalizeFavoriteModels, type AgentId, type AgentModel, type FavoriteModel, type RuntimeStatus, type TaskPermissions } from '../shared.ts';
 import { browserStorage } from './storage.ts';
 
 type Storage = Pick<typeof browserStorage, 'getItem' | 'setItem' | 'removeItem'>;
 export interface ModelPreferences { effort: string | null; serviceTier: string }
 const modelKey = (agent: AgentId, model: string) => 'papilot:model-preferences:' + JSON.stringify([agent, model]);
 const permissionKey = (agent: AgentId) => 'papilot:permissions:' + agent;
+const FAVORITES_KEY = 'papilot:favorite-models';
 
 // Older versions kept one effort/Fast choice per agent. Keep it with the
 // selected model (or the host default), before another model is selected.
@@ -44,10 +45,22 @@ export function saveModelPreferences(agent: AgentId, model: string, value: Model
 }
 export function readPermissionPreference(agent: AgentId, runtime?: RuntimeStatus, storage: Storage = browserStorage): TaskPermissions {
   const value = storage.getItem(permissionKey(agent));
-  return value && runtime?.permissionOptions?.some(option => option.value === value) ? value : defaultTaskPermissions(runtime?.permissionOptions);
+  // Preserve any saved choice—including while capabilities are still loading—instead
+  // of substituting the default and escalating a queued task at startup.
+  return value || defaultTaskPermissions(runtime?.permissionOptions);
 }
 export function savePermissionPreference(agent: AgentId, value: TaskPermissions, storage: Storage = browserStorage) {
   storage.setItem(permissionKey(agent), value); changed();
+}
+export function readFavoriteModels(storage: Storage = browserStorage): FavoriteModel[] {
+  try { return normalizeFavoriteModels(JSON.parse(storage.getItem(FAVORITES_KEY) || '[]'), null); }
+  catch { return []; }
+}
+export function saveFavoriteModels(models: FavoriteModel[], storage: Storage = browserStorage) {
+  const normalized = normalizeFavoriteModels(models, null);
+  if (normalized.length) storage.setItem(FAVORITES_KEY, JSON.stringify(normalized));
+  else storage.removeItem(FAVORITES_KEY);
+  changed();
 }
 export function useAgentPreferenceChanges() {
   useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => revision);

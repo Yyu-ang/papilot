@@ -3,7 +3,7 @@
 .problems-button{position:relative}
 .problems-count{position:absolute;top:-4px;right:-5px;min-width:16px;height:16px;padding:0 4px;box-sizing:border-box;border:0;border-radius:8px;background:var(--bg-active);color:var(--text-2);box-shadow:0 0 0 2px var(--bg);font:600 10px/16px var(--sans);text-align:center;font-variant-numeric:tabular-nums;pointer-events:none}
 .problems-button[data-severity=error]{color:var(--red)}
-.problems-button[data-severity=error] .problems-count{background:var(--red);color:#fff}
+.problems-button[data-severity=error] .problems-count{background:var(--red);color:var(--red-fg,#fff)}
 
 /* The log is a popover: a 40px header, sections of rows, and a footer, split
    by full-width rules. */
@@ -43,7 +43,7 @@
 .problems-repair p{margin:6px 0 0;font-weight:500;color:var(--text)}
 
 /* A jump marks the problem for a moment, then gets out of the way. */
-.problem-flash{position:absolute;z-index:3;border-radius:3px;outline:2px solid color-mix(in srgb,var(--primary) 70%,transparent);outline-offset:1px;background:color-mix(in srgb,var(--primary) 16%,transparent);pointer-events:none;animation:problem-flash 2.2s var(--ease) forwards}
+.problem-flash{position:absolute;z-index:3;border-radius:3px;outline:2px solid color-mix(in srgb,var(--accent) 70%,transparent);outline-offset:1px;background:color-mix(in srgb,var(--accent) 16%,transparent);pointer-events:none;animation:problem-flash 2.2s var(--ease) forwards}
 @keyframes problem-flash{0%,55%{opacity:1}100%{opacity:0}}
 
 @media(max-width:680px){

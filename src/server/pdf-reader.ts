@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import type { Annotation, GitPdfComparison, PageReadingLayout, SourcePlace } from '../shared.ts';
 import type { BuildInfo } from '../../engine/src/types.ts';
@@ -25,17 +26,40 @@ export class PdfReader {
   private reader: PdfReadWorker;
   private sectionReader: PdfReadWorker;
   private comparisonReader: PdfReadWorker;
+  private svgReader: PdfReadWorker;
   private comparisonQueue = Promise.resolve();
   private stopped = false;
   // Retain only plain outline/assignment data when the PDF worker goes idle.
   // Twenty recent builds bounds history, matching other manuscript caches.
   private sectionDocuments = new Map<string, SectionDocument>();
+  // Bounded cache of rendered vector SVG pages for side-by-side review.
+  private svgCache = new Map<string, Promise<string | null>>();
   constructor(idleMs = 30000) {
     this.reader = new PdfReadWorker(idleMs);
     // Even the first trace/outline read can be expensive on a long paper.
     // Section analysis must never queue in front of an interactive location.
     this.sectionReader = new PdfReadWorker(idleMs);
     this.comparisonReader = new PdfReadWorker(idleMs);
+    this.svgReader = new PdfReadWorker(idleMs);
+  }
+
+  /** Renders one 0-based page of a PDF to pure vector SVG in its own worker
+   *  lane, cached by file stamp so side-by-side scrolling stays sharp and instant. */
+  svgPage(pdf: string, page: number): Promise<string | null> {
+    if (this.stopped) return Promise.reject(new Error('The server is shutting down.'));
+    let stamp = '';
+    try { const stat = fs.statSync(pdf); stamp = `${stat.size}:${stat.mtimeMs}`; } catch { return Promise.resolve(null); }
+    const key = `${pdf}\0${stamp}\0${page}`;
+    let pending = this.svgCache.get(key);
+    if (!pending) {
+      pending = this.svgReader.call<string | null>('svgPage', { pdf, page });
+      const created = pending;
+      void pending.catch(() => { if (this.svgCache.get(key) === created) this.svgCache.delete(key); });
+    }
+    this.svgCache.delete(key);
+    this.svgCache.set(key, pending);
+    if (this.svgCache.size > 64) this.svgCache.delete(this.svgCache.keys().next().value!);
+    return pending;
   }
 
   /** The text under a marked region of a PDF page and the source lines it
@@ -45,7 +69,7 @@ export class PdfReader {
    *  open PDF and SyncTeX index as `locate`. */
   placePassage(request: PassageRequest): Promise<SourcePlace | null> { return this.call('placePassage', request); }
   differences(before: BuildInfo, after: BuildInfo, main: string, sourceDir: string, signal?: AbortSignal): Promise<GitPdfComparison['differences']> {
-    // MuPDF cannot process a cancellation message during a synchronous diff.
+    // PDFium cannot process a cancellation message during a synchronous diff.
     // Give it one worker, with only the active job posted so terminating it
     // never interrupts another comparison or an interactive outline read.
     return new Promise((resolve, reject) => {
@@ -148,7 +172,8 @@ export class PdfReader {
   async stop() {
     this.stopped = true;
     this.sectionDocuments.clear();
-    await Promise.all([this.reader.stop(), this.sectionReader.stop(), this.comparisonReader.stop(), this.comparisonQueue]);
+    this.svgCache.clear();
+    await Promise.all([this.reader.stop(), this.sectionReader.stop(), this.comparisonReader.stop(), this.svgReader.stop(), this.comparisonQueue]);
   }
 }
 
