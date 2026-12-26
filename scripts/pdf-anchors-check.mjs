@@ -435,10 +435,16 @@ export async function checkPdfAnchors(page, { switchDocument, recompile }) {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('.manuscript-view-selector').getByRole('button', { name: 'PDF', exact: true }).click();
   await expect(slots).toBeHidden(); await expect(quickAdd).toBeVisible();
+  // PDF.js hides the text layer while refitting the mobile viewport. Capture needs a readable line.
+  await expect(box.locator('.textLayer span').filter({ hasText: 'Introduction' }).first()).toBeInViewport();
   await quickAdd.click(); await expect(menu).toBeVisible();
+  const mobileRows = menu.locator('.pdf-anchor-row');
+  await expect(mobileRows).toHaveCount(saved.length + 1);
   assert.equal((await stored()).length, saved.length + 1);
-  await menu.locator('.pdf-anchor-row').last().locator('.pdf-anchor-remove').click();
-  await expect(menu.locator('.pdf-anchor-row')).toHaveCount(saved.length); await menu.press('Escape');
+  await mobileRows.last().locator('.pdf-anchor-remove').click();
+  await expect(mobileRows).toHaveCount(saved.length);
+  assert.deepEqual(await stored(), saved);
+  await menu.press('Escape');
   await box.focus(); await page.keyboard.press('b'); await expect(menu).toBeVisible(); await menu.press('Escape');
   // Browsers without focusgroup still expose one tab stop and arrow navigation.
   await page.addInitScript(() => { delete HTMLElement.prototype.focusGroup; });
