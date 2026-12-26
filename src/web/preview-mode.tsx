@@ -1,3 +1,5 @@
+import { ActionMenu } from './action-menu.tsx';
+import { Icon } from './icons.tsx';
 import { t } from './i18n.ts';
 import type { ManuscriptBuild, PreviewMode } from '../shared.ts';
 
@@ -21,10 +23,17 @@ export function previewModeDescription(mode: PreviewMode) {
 }
 
 export function PreviewModeSelector({ mode, disabled, onChange }: { mode: PreviewMode; disabled?: boolean; onChange: (mode: PreviewMode) => void }) {
-  return <div className="view-selector preview-mode-selector" role="group" aria-label={t('Preview mode')}>
-    {PREVIEW_MODES.map(value => <button key={value} type="button" data-preview-mode={value} aria-pressed={mode === value} disabled={disabled} title={previewModeDescription(value)}
-      onClick={() => { if (mode !== value) onChange(value); }}>{previewModeLabel(value)}</button>)}
-  </div>;
+  const choose = (value: PreviewMode) => { if (mode !== value) onChange(value); };
+  return <>
+    <div className="preview-mode-selector" role="group" aria-label={t('Preview mode')}>
+      {PREVIEW_MODES.map(value => <button key={value} type="button" data-preview-mode={value} aria-pressed={mode === value} disabled={disabled} title={previewModeDescription(value)}
+        onClick={() => choose(value)}>{previewModeLabel(value)}</button>)}
+    </div>
+    <ActionMenu className="icon-button preview-mode-menu" label={t('Preview mode')} title={previewModeDescription(mode)} disabled={disabled}
+      actions={PREVIEW_MODES.map(value => ({ label: previewModeLabel(value), title: previewModeDescription(value), checked: mode === value, select: () => choose(value) }))}>
+      <Icon name="bolt" size={16}/>
+    </ActionMenu>
+  </>;
 }
 
 export interface PreviewState {
