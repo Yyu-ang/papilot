@@ -169,6 +169,17 @@ test('vector figures become images instead of vanishing', () => {
     'other objects are still removed');
 });
 
+test('converted vector figures use only the converter asset and layout attributes', () => {
+  const html = sanitizeHtml(
+    '<object type="image/svg+xml" src="wrong.svg" data="figure.svg" onload="bad()" srcset="wrong.svg 2x"></object>' +
+    '<embed type="image/svg+xml" data="wrong.svg" src="second.svg" onerror="bad()">' +
+    '<embed type="image/svg+xml" src="javascript:bad()">' +
+    '<object type="image/svg+xml" data="https://example.invalid/remote.svg"></object>',
+    file => '/asset/' + file);
+  assert.deepEqual(html.match(/src="[^"]*"/g), ['src="/asset/figure.svg"', 'src="/asset/second.svg"']);
+  assert.doesNotMatch(html, /wrong|bad|srcset|remote|onload|onerror/);
+});
+
 test('sanitizer holds against parser-level bypasses', () => {
   const assetUrl = (relpath: string) => `/asset?path=${encodeURIComponent(relpath)}`;
   const html = sanitizeHtml(

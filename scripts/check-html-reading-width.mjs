@@ -240,7 +240,21 @@ const frameMetrics = async page => {
       return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right,
         width: rect.width, height: rect.height };
     };
+    const edgesReachable = box => {
+      const cells = box?.querySelectorAll('tr:first-child > *');
+      if (!cells?.length) return false;
+      const saved = box.scrollLeft;
+      box.scrollLeft = 0;
+      const left = cells[0].getBoundingClientRect().left;
+      box.scrollLeft = box.scrollWidth;
+      const right = cells[cells.length - 1].getBoundingClientRect().right;
+      box.scrollLeft = saved;
+      const bounds = box.getBoundingClientRect();
+      return left >= bounds.left - 1 && right <= bounds.right + 1;
+    };
     const resized = {
+      edges: edgesReachable(tableBox) && edgesReachable(document.querySelector('#resized-table .papilot-scroll')),
+      naturalWidth: document.querySelector('#resized-figure img')?.naturalWidth,
       before: boxOf('#before-resized'), tableFigure: boxOf('#resized-table'),
       table: boxOf('#resized-table table'), caption: boxOf('#resized-table figcaption'),
       between: boxOf('#between-resized'), figure: boxOf('#resized-figure'),
@@ -310,6 +324,10 @@ const assertHtmlLayout = async (page, label) => {
   assert.ok(['auto', 'scroll'].includes(metrics.equationOverflowX), `${label}: wide equation scrolls horizontally (${metrics.equationOverflowX})`);
   const resized = metrics.resized;
   assert.ok(resized.table && resized.image, `${label}: resized table and figure render`);
+  assert.ok(resized.edges, `${label}: first and last columns are reachable`);
+  assert.ok(resized.naturalWidth > 0, `${label}: the SVG image decodes`);
+  if (resized.table.width > metrics.clientWidth + 1)
+    assert.ok(resized.tableScrolls, `${label}: oversized resized table scrolls`);
   assert.ok(resized.table.top >= resized.before.bottom - 1 && resized.caption.top >= resized.before.bottom - 1,
     `${label}: resized table does not overlap the paragraph before it (${JSON.stringify(resized)})`);
   assert.ok(resized.table.bottom <= resized.between.top + 1,

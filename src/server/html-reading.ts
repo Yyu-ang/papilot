@@ -488,11 +488,12 @@ function sanitizedDocument(html: string, assetUrl: (relpath: string) => string) 
       // run script the way an embedded document could.
       if (child.tagName === 'object' || child.tagName === 'embed') {
         const type = child.attrs.find(attr => attr.name === 'type')?.value.trim().toLowerCase();
-        const data = child.attrs.find(attr => attr.name === 'data' || attr.name === 'src')?.value;
-        if (type === 'image/svg+xml' && data && !DANGEROUS_URL.test(data)) {
+        const source = child.tagName === 'object' ? 'data' : 'src';
+        const data = child.attrs.find(attr => attr.name === source)?.value.trim();
+        if (type === 'image/svg+xml' && data && !ABSOLUTE_URL.test(data) && !/[\x00-\x1f\\]/.test(data)) {
           child.tagName = 'img';
           child.nodeName = 'img';
-          child.attrs = child.attrs.filter(attr => !['type', 'data'].includes(attr.name));
+          child.attrs = child.attrs.filter(attr => ['id', 'class', 'width', 'height', 'alt', 'title'].includes(attr.name));
           child.attrs.push({ name: 'src', value: data });
           if (!child.attrs.some(attr => attr.name === 'alt')) child.attrs.push({ name: 'alt', value: '' });
           child.childNodes = [];
