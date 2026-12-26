@@ -937,7 +937,7 @@ export class Manuscripts extends EventEmitter {
   async seedPreview(projectId: string, root: string, tree: string, pdf: string, previewOnly?: () => boolean) {
     const { PdfDocument } = await engine(), key = await this.rememberPreview(root, tree, pdf), pages = await pageSizes(PdfDocument, pdf);
     this.builds.set(projectId, { tree, status: 'ready', key, pdf, root, sourceDir: '', pages, previewOnly,
-      requestedMode: this.previewModeValue(), mode: 'standard', quality: 'final',
+      mode: 'standard', quality: 'final',
       builtAt: (await fs.promises.stat(pdf)).mtimeMs, problems: [], problemsKey: key });
     // Not remembered with the builds: once released, edited sources must not
     // be paired with the bundled preview.

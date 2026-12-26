@@ -31,6 +31,8 @@ for (const installed of [true, false]) test(`packaged demo remains ready when Gi
     assert.equal(project.demo, true, 'Auto-seeded desktop demo is marked so first-run onboarding still opens');
     const state = await manuscripts.state(project.id, project.path);
     assert.equal(state.build.status, 'ready'); assert.equal(state.build.current, true);
+    assert.equal(state.build.mode, 'standard');
+    assert.equal(state.build.quality, 'final');
     assert.ok(fs.existsSync(path.join(project.path, '.gitignore')));
     assert.equal(fs.existsSync(path.join(source, '.gitignore')), false, 'The bundle stays unchanged');
     const restarted = new Manuscripts();
