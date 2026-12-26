@@ -2586,7 +2586,7 @@
   "Smaller text": "글자 작게",
   "Something went wrong": "문제가 발생했습니다",
   "The HTML reading view could not be built.": "HTML 읽기 보기를 만들 수 없습니다.",
-  "This view stopped working. Reloading usually fixes it; your papers and notes are saved on the server.": "이 화면이 작동을 멈췄습니다. 새로고침하면 대개 해결됩니다. 논문과 메모는 서버에 저장되어 있습니다.",
+  "This view stopped working. Reloading usually fixes it.": "이 화면이 작동을 멈췄습니다. 새로고침하면 대개 해결됩니다.",
   "Try building again": "다시 만들기",
   "Updating Papilot…": "Papilot 업데이트 중…",
   "Updating the HTML reading view…": "HTML 읽기 보기를 업데이트하는 중…",

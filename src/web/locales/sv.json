@@ -2586,7 +2586,7 @@
   "Smaller text": "Mindre text",
   "Something went wrong": "Något gick fel",
   "The HTML reading view could not be built.": "HTML-läsvyn kunde inte skapas.",
-  "This view stopped working. Reloading usually fixes it; your papers and notes are saved on the server.": "Den här vyn slutade fungera. Omladdning brukar lösa det; dina artiklar och anteckningar är sparade på servern.",
+  "This view stopped working. Reloading usually fixes it.": "Den här vyn slutade fungera. Omladdning brukar lösa det.",
   "Try building again": "Skapa igen",
   "Updating Papilot…": "Uppdaterar Papilot…",
   "Updating the HTML reading view…": "Uppdaterar HTML-läsvyn…",

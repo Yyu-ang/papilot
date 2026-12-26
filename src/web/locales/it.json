@@ -2586,7 +2586,7 @@
   "Smaller text": "Testo più piccolo",
   "Something went wrong": "Qualcosa è andato storto",
   "The HTML reading view could not be built.": "Impossibile generare la vista di lettura HTML.",
-  "This view stopped working. Reloading usually fixes it; your papers and notes are saved on the server.": "Questa vista ha smesso di funzionare. Ricaricare di solito risolve; i tuoi articoli e le tue note sono salvati sul server.",
+  "This view stopped working. Reloading usually fixes it.": "Questa vista ha smesso di funzionare. Ricaricare di solito risolve.",
   "Try building again": "Genera di nuovo",
   "Updating Papilot…": "Aggiornamento di Papilot…",
   "Updating the HTML reading view…": "Aggiornamento della vista di lettura HTML…",

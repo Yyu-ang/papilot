@@ -2586,7 +2586,7 @@
   "Smaller text": "文字を小さく",
   "Something went wrong": "問題が発生しました",
   "The HTML reading view could not be built.": "HTML閲覧ビューを構築できませんでした。",
-  "This view stopped working. Reloading usually fixes it; your papers and notes are saved on the server.": "この表示は動作を停止しました。再読み込みで通常は直ります。論文とメモはサーバーに保存されています。",
+  "This view stopped working. Reloading usually fixes it.": "この表示は動作を停止しました。再読み込みで通常は直ります。",
   "Try building again": "再度構築する",
   "Updating Papilot…": "Papilot を更新しています…",
   "Updating the HTML reading view…": "HTML閲覧ビューを更新しています…",
