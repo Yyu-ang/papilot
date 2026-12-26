@@ -158,7 +158,7 @@ function chooseCandidate(text: string, candidates: [number, number][], span: Tex
   if (!candidates.length) return unplaced();
   if (candidates.length === 1) return { span: candidates[0]!, precision: matched };
   const scores = candidates.map(([start, end]) => contextScore(text, start, end, span));
-  const bestScore = Math.max(...scores);
+  const bestScore = scores.reduce((best, score) => Math.max(best, score));
   if (bestScore > 0) {
     const leaders = candidates.filter((_, index) => scores[index] === bestScore);
     if (leaders.length === 1) return { span: leaders[0]!, precision: matched };
@@ -166,7 +166,7 @@ function chooseCandidate(text: string, candidates: [number, number][], span: Tex
   }
   if (span && preferProximity) {
     const distances = candidates.map(([start]) => Math.abs(start - span.start));
-    const bestDistance = Math.min(...distances);
+    const bestDistance = distances.reduce((best, distance) => Math.min(best, distance));
     const nearest = candidates.filter((_, index) => distances[index] === bestDistance);
     if (nearest.length === 1) {
       return { span: nearest[0]!, precision: matched === 'exact' ? 'approximate' : matched };
