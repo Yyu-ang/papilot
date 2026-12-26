@@ -54,11 +54,6 @@
     "textHash": "efb61a4eee7be140a4c1dc06f1be237b0504d8dae40e01595b71d04bb6a60aaa",
     "model": "gemini-4-argon-medium"
   },
-  "AI review accepts review instructions only. Start an editing task to send notes, skills or attachments.": {
-    "revision": "d70a1292c165c96c2bf3284e131f319ad0be38950cb44fd9ac94f2e9bc268018",
-    "textHash": "1f55aa1bd3c10ceabdb4dc1e48e3810ee8845fad0f7624c7f22da24641e7e793",
-    "model": "gemini-4-argon-medium"
-  },
   "AI review creates PDF notes only. It cannot publish manuscript changes.": {
     "revision": "83051f6d3180749ea4f87a1e4ea877a997f37f80f3771ef8a4c9c6c3f18a993b",
     "textHash": "b1201b8db39588f1b82a4e0e19bd8ad3da21aa6e2e03276d5411dbbe46ed3478",
@@ -72,11 +67,6 @@
   "AI review uses manuscript PDF notes, not change decisions.": {
     "revision": "5eeadffa64afeb22be3b42dd40f4c5070cb739bcf860ea80a6d0b71a2b25b13b",
     "textHash": "ebb4680ff68d5dca02c13392892c1193c75a58cf75a5eb8db18248e757ace99f",
-    "model": "gemini-4-argon-medium"
-  },
-  "AI review uses the manuscript PDF. Start a separate editing task to send notes or attachments.": {
-    "revision": "fc033c2e3a8e9b6ce2130ce63c06d62defc328d8c682aa9dcb21d238470045f2",
-    "textHash": "c78bcc78d215918172c3431c105d5a1da9d2e4e142dab638fb3562bd41b34397",
     "model": "gemini-4-argon-medium"
   },
   "Accepted changes are already in the manuscript.": {
@@ -1433,11 +1423,6 @@
     "textHash": "04181fcc6ad3e4c1e59d7dfd646ad6bbf22c6c98bd449b3169906e692c500d29",
     "model": "gemini-4-argon-medium"
   },
-  "Send attachments with a message, separately from review feedback.": {
-    "revision": "f1bf10dd74bff0c4225afa70b5ce23d3f3941ca674b3a09949b64229935a0b12",
-    "textHash": "e36dde68ba5c034c8248890c81c3f38d8b956e21881f1864a5a8529e60835b7e",
-    "model": "gemini-4-argon-medium"
-  },
   "Send collaboration settings to update.": {
     "revision": "1756154c100cfec905775c8b0aae64f40c5e3cad6a178f1d22a93960c9cbade1",
     "textHash": "1288c3fcdc38f2962709c8b5de6a3de0a588f6531d033c25af4b67bae4e49228",
@@ -2620,5 +2605,215 @@
     "revision": "33569e953276fc53a122d8e37c37fe3f92e00693a3c32c4e3b9e326f81dbd1b3",
     "textHash": "02e1c405cb378e3ad6c83d633465c4e19199cc8829bc0594d51847226202d142",
     "model": "codex-manual"
+  },
+  "Remote MCP is turned off in Settings.": {
+    "revision": "a1b62399799d847ccaff39d3d2d26d76443361bc4c940e77943ee0c64874b4d7",
+    "textHash": "49c08f9a99ad2e1b35fd6713dc9d8b0fa916001a975e50e17244b21c073dc601",
+    "model": "codex"
+  },
+  "This MCP endpoint is local only. Outside connectors connect through the Edge.": {
+    "revision": "3f78e68c981a0b5c5f203258a00241e0c0ba0c67abc8daa65b2ed87a7b15ba7c",
+    "textHash": "514e0b4052aacbcf461a074fde091eb3581404ef4d9bde62f8736b543821f1d3",
+    "model": "codex"
+  },
+  "MCP settings are only available on this computer.": {
+    "revision": "ae83cb00b3d07379433355f36af13e5211b741ca06a1d33c1fe15a1236eb1040",
+    "textHash": "486189424865e2198a98745cdeb92cf7af55d67ea8256dac85b8e060d97c151b",
+    "model": "codex"
+  },
+  "Send edgeOrigin as a string.": {
+    "revision": "4ce255accce188a7d820a6a6a36c1ca57c0b1079746575ef5ab758cb240806c3",
+    "textHash": "35e60cd8a01551b706872c14c07590ef5e8021e3557d3963ac49bd90606cd9fe",
+    "model": "codex"
+  },
+  "Send workspaceAllPapers as true or false.": {
+    "revision": "af2b2fd921706a363075a3893a500268c76073d85cf1c3456e12510a887c4d32",
+    "textHash": "dd3305adf515249ea907107da0372dcb26f20b3f7a0d84fde1d565713dc33235",
+    "model": "codex"
+  },
+  "Send workspaceRootIds as an array of paper project IDs.": {
+    "revision": "4c1a46a405feacedeea767d5c4e1ecb203ed1872c92e3426be87e6ba4d6aa220",
+    "textHash": "14a8da9b1adf76e41be565de3d2df19b9b7facd08cc78f48275e713b0d9aceff",
+    "model": "codex"
+  },
+  "Send expiresAt as a finite future epoch-millisecond time, or omit it for the default 30-day expiry.": {
+    "revision": "171fefe76448fac6794caa734903c6d70266e018c019fdf6fb97d8f3f1d3c08b",
+    "textHash": "07fb53aedacbbebfc0ea0205b70f71eb922c24f77f3d69aee5717d311e901c4b",
+    "model": "codex"
+  },
+  "Send requestId of the pending connector request.": {
+    "revision": "71f2a2914a740a9b848bff2e18a9b055a392159d1046dbbe78519fa2d4aed4b2",
+    "textHash": "2cde09e4d380161f6905ed67e4ca91416f002d55cd29be3d396e510cf2a2d4ba",
+    "model": "codex"
+  },
+  "The code is 6 digits.": {
+    "revision": "9f5600b879881a0d63567feb8902c2c8d5bc3e58674a2804274292cf405d461d",
+    "textHash": "de6ae50bf13c1165bbf9fca1f677fd74578491db4edf2f8249680c68bbb020aa",
+    "model": "codex"
+  },
+  "The Edge origin must be https (http is allowed only for localhost development).": {
+    "revision": "9c6a64cc8469f30dae5210c47d42a9570f25cf33ef9b7ff5bef347797be31d3c",
+    "textHash": "e7dfe8d5ecf0e44c146230214376e02e1336f9a5a11431d68b1973c1cc9f73ad",
+    "model": "codex"
+  },
+  "The Edge origin must not carry credentials, a query or a fragment.": {
+    "revision": "b2a5eaa479480f41d2ca6d8f343207018a85a21206888c7399ca214897617394",
+    "textHash": "13a104956e6ce865ce09c27721e8bbd39434bfe9cb97e6c4eed32d8bf39af814",
+    "model": "codex"
+  },
+  "Invalid pairing address.": {
+    "revision": "e70e956b5e38eb3ee7a715db88fdc49a788619d4efb2883f2e22b2aaac324125",
+    "textHash": "0fbd9da8d9f1edbea45acae60642337541b7def8b0f759c576df76c43a6de93c",
+    "model": "codex"
+  },
+  "Invalid pairing address; expected {edge_origin}/pair#{pairing_id}.": {
+    "revision": "bbe33a0fcfca26ac59d80b644767bcaf29f25f621797358524644a84084c0630",
+    "textHash": "636729c16d5951bd2bbb2b9e8adce135bed461a3eeb1fe85e2b79efc279bee3a",
+    "model": "codex"
+  },
+  "This computer is not enrolled with an Edge yet. Run worker bootstrap or worker connect first.": {
+    "revision": "036a2016411a5e530449096d7ef7b184916eb93520be3701105a10d944a8efd3",
+    "textHash": "0a653e304a2f1f44eeb9966c59d9a32e32e911cd45c14287a562eb4eed43ec66",
+    "model": "codex"
+  },
+  "The pairing code is 6 digits.": {
+    "revision": "989584d9acab8aa5768748c2870899c026a99f2884dcfd6a81673ca75d03696d",
+    "textHash": "999c4f954b74a413109d9ab80904f2f632febecc0c7cbe5f7a52cd083dbf736d",
+    "model": "codex"
+  },
+  "The Edge issued no device secret (direct_only/enforce mode); Papilot enrolls on the bearer route with an Ed25519 self-claim and cannot use this Edge yet.": {
+    "revision": "d5c902ef928d4d2f9a980b48eaaa91a5bfe94a29060092ece4a1e93c92722ada",
+    "textHash": "37d31874a8101db921362b1107d32803cca6c5df1de3f97ad055a2b48a2b595a",
+    "model": "codex"
+  },
+  "The Edge returned no usable auth challenge.": {
+    "revision": "24518fe1bcb86f380bdb5e711049b99c56daf23d942de8953d0e164291d3f33c",
+    "textHash": "d5f8685e942b057f49eabcba365ec895217996b0ba72d77d2105516bb18bf322",
+    "model": "codex"
+  },
+  "The Edge returned no pairing.": {
+    "revision": "0ecaf03b91e626e927a0519ce4a657855c6e3cebf9786de5d6bdd2b1dc581f83",
+    "textHash": "19b6992cf46b68ec8284d41de707295d9675ba5bb2bd006364f63bc2b4aad782",
+    "model": "codex"
+  },
+  "The project was closed.": {
+    "revision": "0c5c176f4eed20b4a705acfbb5e483ba2cfc5cfdc2cabec6f9de55da766738e5",
+    "textHash": "8bcff296561917f2157dd2ea5a008b65d88fc90de102ca482ea1550fbdd5851d",
+    "model": "codex"
+  },
+  "Expected a full-quality PDF.": {
+    "revision": "95663bbb7edfd782240c617f4666300def4de09b64219614a308d54f778fdc77",
+    "textHash": "9b5fd597b9003f71065faebef94c06cb7e93e6900842416f8e3f8913d6320bcc",
+    "model": "codex"
+  },
+  "This session is limited to the configured workspace roots.": {
+    "revision": "f3fc41c12859a6914d095c06302b91459eb7b535dcea608e54b6c592e38c7512",
+    "textHash": "b8a9b305bb80b72421fe4f0a2703dcfadba726d4b3d33d4f1d54d99fbf072c5e",
+    "model": "codex"
+  },
+  "No manuscript note has this ID. List annotations again.": {
+    "revision": "335aac6d8ea913f174f30e1817823cd2e40dd30693529b9f6576184177bc0d86",
+    "textHash": "5dc405a208c0bbc59325a8a5e7cbb985cd504103d404948b1bbdcfef1db9593f",
+    "model": "codex"
+  },
+  "This note has been deleted. It cannot be resolved or unresolved.": {
+    "revision": "b860fd54d9b1a584a142bb91b2ce2acbf84144068672ec7d346f926681edc3c7",
+    "textHash": "bac4b45e185da3c09059e0a250c742a3fc9eb1077b9f5b3a8b3cb5f2bd24285c",
+    "model": "codex"
+  },
+  "This note has already been sent to a Papilot task and cannot be resolved here.": {
+    "revision": "6ce7c67f7503a7416f929cc94633992b042d95fda066fd9ef57135053be0b861",
+    "textHash": "c73ea57d9d589e824c1e9d073b53c3e956fa6196e5f948a79aee48e20aaeba34",
+    "model": "codex"
+  },
+  "This annotation changed. List annotations again before resolving it.": {
+    "revision": "523d7fbcd974c63d1f0c007e36fd3e5349f5b1565c8003b01a4bdfffe1fa238a",
+    "textHash": "9ef6c90e4cfc9d5973f109a20a369f9b5034ea4d973b834dbe8494b23e310bb8",
+    "model": "codex"
+  },
+  "Expiry must be a finite future epoch-millisecond time.": {
+    "revision": "fa57618a7f90c0dc140c9bd85127b44ba2be6d02f238da2019ea303eb45a443f",
+    "textHash": "6a1c3a91f12dfb8b1c73b3f3c80bc56a21ebe404acc65052584d1231fa5040dd",
+    "model": "codex"
+  },
+  "Workspace root must be a non-empty path": {
+    "revision": "93fd49f12a8b83639a634b5219f6da89d3a9f37cd1d1a166169b56fa3a9ca3ce",
+    "textHash": "7e7c2f6072a11cc05e5b2d57f464eb99c042f2a96d4ec8b717487dd2087ae61b",
+    "model": "codex"
+  },
+  "Tool arguments must be an object": {
+    "revision": "4b82d18d24facf515b689f340366d2d48be60d650227f4e150cdcad4d319d052",
+    "textHash": "f7be59859b8004017413888cadee68101bbeabe5466425a0fbba6b972ffedb6a",
+    "model": "codex"
+  },
+  "Path must not contain NUL bytes": {
+    "revision": "3d9e9b4fa2f447819941ea820c183e2b67550894de7348862f1d694ba2703337",
+    "textHash": "8eda1140f8ba3fbf62f7a1fc4503bbc3b72edc5d178c453b82c5a49cb7266fbe",
+    "model": "codex"
+  },
+  "Path must not be the project root itself": {
+    "revision": "a42cd9a2281e04cc07561ed83e765f1f0d3214a1e3310eb3fc2a5f040c281299",
+    "textHash": "757be526d7f962af345d2c95ad186bf44ed9d88255167289976be1a91399224d",
+    "model": "codex"
+  },
+  "\"query\" must not be empty": {
+    "revision": "f68b39a79b79a33e7db2ed624533da60e14787af0e032839969cdf78db052c20",
+    "textHash": "56283cacfc00a6593b179392a71c3b9215a5e5b63b4f9621887dede69fba7e07",
+    "model": "codex"
+  },
+  "\"oldText\" must not be empty": {
+    "revision": "74453982656afdc9eca1b2c4538919d524108b03d30aa8d9790ccc662256f56c",
+    "textHash": "bed9de1d2cd439726309a83aa3547fb48891d23933404d85012edfaf0a9230af",
+    "model": "codex"
+  },
+  "\"patch\" must not be empty": {
+    "revision": "6c70dad71b11c8e82a95496b36ae73138e6c5fd31e69fadd9472bdbbba4bb1b4",
+    "textHash": "6fe89b406ddb576cef51224e9075bcf376367c3386384897714acf31db572d4c",
+    "model": "codex"
+  },
+  "git apply timed out": {
+    "revision": "b929d952db3c49fc6ca7eda5586e92f1d6a5d17b8dc00cffeded9508fef619bb",
+    "textHash": "e5aece62a45bed5681ed27896a13603261c7183d0db7d15ecaba1b128718fedb",
+    "model": "codex"
+  },
+  "Cannot move a directory into itself": {
+    "revision": "08ce5c0bb5020a42cbaa290915cc856bbe3a648aeb303ed54f6f29c1b7d34acc",
+    "textHash": "cb3fce34792ca8ef4746a7c603fe6660f5463b8a8fe77b358f7b584b2828bc23",
+    "model": "codex"
+  },
+  "\"args\" must be an array of strings": {
+    "revision": "0bb0c309de02be60728bb9623550a195faa5974b51801f38aa2df0c1ac0daeee",
+    "textHash": "99df2a808a630b36d4e640cd7b71b2c6889432a422ebdbfee7dc24106204aa46",
+    "model": "codex"
+  },
+  "\"command\" must not be empty": {
+    "revision": "a9e5b368cd0617a8c3f02996df2caf2a7477fffa28a6616ff69580bfd21eb90f",
+    "textHash": "14bca9092c166709160fb9fd00f3de95e8d7b74b31e8f115e836924571c6aaf4",
+    "model": "codex"
+  },
+  "\"args\" must not be empty": {
+    "revision": "4cd10824187b223e251c658f0df043a88205f038bdc0785d345f7a0de0d706fd",
+    "textHash": "f0ba5028c7f787747d6869f3537fd96eb5d8b96bb0160d45dae1e803f2a23b79",
+    "model": "codex"
+  },
+  "Git arguments must not contain NUL bytes": {
+    "revision": "bfb64d52733f713c21e7ed37d5cf921658b788b1947e4f021d0508d8a42aaa55",
+    "textHash": "9c92a0218acf768741ff776a0ca78d54b2827c04926be79dd39d267bff412bdc",
+    "model": "codex"
+  },
+  "Missing git subcommand": {
+    "revision": "8fdf48c1da11d70232d683de142c866c7639844cbb1c2b88ac115044897812bd",
+    "textHash": "06c34ac0143e5675971176783dc2b3031a73ad30cb1fc2971067d500b76e3b93",
+    "model": "codex"
+  },
+  "Unsafe workspace roots: HOME directory is not set; cannot verify HOME ancestry or protected-path safety.": {
+    "revision": "02a503c2bc03217a51f02df3c1f71090681ea97236c3498f4990e33e84072904",
+    "textHash": "64738d9e655c5550b8cbb03a4ed4d7ae6eefc7d0b7ab64e63dd01e1640a75803",
+    "model": "codex"
+  },
+  "Workspace roots must be paper project IDs.": {
+    "revision": "bb03113effea8fe54c2e056d29ee4626b6229daa899752b7b752dbe23082130c",
+    "textHash": "7820d40b57e5798aae8b8e932092b40176ad9d0d2d0d4840c2e0b20010cba1f3",
+    "model": "codex"
   }
 }
