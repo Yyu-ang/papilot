@@ -48,9 +48,17 @@ jobs:
           ANDROID_SERIAL: emulator-5554
         run: |
           image='system-images;android-36;google_apis;x86_64'
-          sdkmanager "$image" emulator
-          echo no | avdmanager create avd -n papilot -k "$image" -d pixel_6
-          sudo setfacl -m "u:$USER:rw" /dev/kvm
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$tools/sdkmanager" "$image" emulator platform-tools
+          echo no | "$tools/avdmanager" create avd -n papilot -k "$image" -d pixel_6
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          test -x "$ANDROID_HOME/platform-tools/adb"
+          test -x "$ANDROID_HOME/emulator/emulator"
+          test -c /dev/kvm
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          fi
+          "$ANDROID_HOME/emulator/emulator" -accel-check
           "$ANDROID_HOME/emulator/emulator" -avd papilot -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -port 5554 &
           trap 'adb emu kill || true' EXIT
           adb wait-for-device
