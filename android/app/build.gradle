@@ -23,10 +23,6 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
-    // Fixed signing identity for distributed APKs, supplied via environment
-    // so no key or password lives in the repo. Without these variables the
-    // build falls back to the machine-local debug key, whose signature
-    // changes per machine and makes upgrades fail to install.
     signingConfigs {
         papilot {
             def keystorePath = System.getenv('PAPILOT_KEYSTORE')
@@ -42,11 +38,6 @@ android {
         }
     }
     buildTypes {
-        debug {
-            if (System.getenv('PAPILOT_KEYSTORE')) {
-                signingConfig signingConfigs.papilot
-            }
-        }
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'

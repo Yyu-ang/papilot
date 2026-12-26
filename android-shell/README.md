@@ -7,9 +7,9 @@ server address (for example `http://192.0.2.10:7275` on a private
 network; remembered in `localStorage`, auto-connected on later launches).
 No server is prefilled: the list starts empty and only holds addresses the
 user added. The launcher follows the system language (Chinese or English),
-and a server can be saved even when its health check fails. A LAN server can
-reject the cross-origin health probe from the launcher (https://localhost)
-before pairing. If you trust the address, choose **Open anyway** to open the
+and a server can be saved even when its health check fails. The HTTPS
+launcher checks HTTPS servers only. It warns about unencrypted
+HTTP addresses and skips the mixed-content probe. If you trust the address, choose **Open anyway** to open the
 server and follow its pairing instructions. This does not grant access or
 bypass server authorization. The server supplies the workspace after login.
 
@@ -25,10 +25,10 @@ Layout:
   server may save downloads. Blob decoding streams on a background worker
   with a size cap and failure cleanup. File picking comes from Capacitor's
   `BridgeWebChromeClient`.
-- `../capacitor.config.json` — app id/name, `webDir`, cleartext and
-  `allowNavigation: ["*"]` so the WebView may navigate to the user's server
-  (private-network http or a Connect https address) instead of handing the
-  URL to an external browser.
+- Only saved server origins and the local launcher can load in the main
+  WebView. External web links tapped by the user open in the browser.
+  Redirects to unsaved origins are blocked. HTTPS pages cannot load HTTP
+  subresources.
 - `www/index.html` — the launcher page.
 - This folder's `package.json` — Capacitor dependencies, kept out of the root
   package so the server install stays unchanged. The generated
@@ -40,16 +40,16 @@ Layout:
 `.github/workflows/android.yml` runs on pull requests touching the shell and
 on pushes to `main`, and can also be started manually (Actions → Android →
 Run workflow). It runs the Android unit tests, builds the debug APK on a
-GitHub runner, and uploads it as the `papilot-android-apk` workflow
-artifact; it does not publish a release. For a distributable APK,
-set the repository secrets `PAPILOT_KEYSTORE_BASE64` (the fixed keystore,
-base64-encoded), `PAPILOT_KEYSTORE_PASSWORD`, and optionally
-`PAPILOT_KEY_ALIAS`; the workflow then signs with that key. Without the
-secrets it falls back to the runner's debug key — usable as a smoke test,
-but its signature changes per runner, so never distribute that build:
-Android refuses to install it over a previous version. Download the
-artifact from the workflow run and share the APK file directly (sideload);
-there is no store listing.
+GitHub runner, checks the launcher in an Android 16 emulator, and uploads
+the APK as the `papilot-android-apk` workflow
+artifact; it does not publish a release. The debug APK always uses the
+local debug key. Never distribute it or use it to upgrade a release build.
+
+To repeat the smoke test, install the debug APK in a fresh emulator, set
+`ANDROID_SERIAL` to its emulator serial, and run `node android-shell/smoke.mjs`
+from the repository root with adb on PATH. It uses a local HTTP fixture and
+adb reverse. It exercises a saved server, rejected navigation, cold start,
+and deletion. It does not test a physical LAN or Connect authentication.
 
 The app version lives in two places that must stay in sync:
 `android-shell/package.json` (`version`) and `android/app/build.gradle`
@@ -68,6 +68,8 @@ cd android
 # APK: app/build/outputs/apk/debug/app-debug.apk
 ```
 
+## Build locally (release APK)
+
 Distributed APKs must be signed with the fixed Papilot key, not the
 machine-local debug key: a changed signature makes Android refuse to install
 over the previous version. Point the build at the keystore via environment
@@ -77,7 +79,8 @@ over the previous version. Point the build at the keystore via environment
 export PAPILOT_KEYSTORE=/path/to/papilot-signing.keystore
 export PAPILOT_KEYSTORE_PASSWORD=...   # key password defaults to this
 export PAPILOT_KEY_ALIAS=papilot       # optional, this is the default
-./gradlew --no-daemon assembleDebug
+./gradlew --no-daemon assembleRelease
+# Without a configured key the release APK is unsigned.
 ```
 
 On low-memory machines add `-Dorg.gradle.jvmargs=-Xmx1024m

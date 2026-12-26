@@ -15,6 +15,8 @@ import android.view.ViewParent;
 import android.webkit.CookieManager;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.URLUtil;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.Toast;
@@ -28,6 +30,7 @@ import androidx.webkit.WebMessageCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebViewClient;
 import com.getcapacitor.WebViewListener;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -96,7 +99,34 @@ public class MainActivity extends BridgeActivity {
         webView.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
         webView.getSettings().setAllowFileAccess(false);
         webView.getSettings().setAllowContentAccess(false);
+        webView.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         webView.clearCache(true);
+        getBridge().setWebViewClient(new BridgeWebViewClient(getBridge()) {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                String target = request.getUrl().toString();
+                if (ServerOrigins.isLauncher(target)) return super.shouldOverrideUrlLoading(view, request);
+                if (ServerOrigins.isRegisteredServer(target, registeredOrigins())) return false;
+                // Hand only deliberate external web links to the system browser.
+                if (request.isForMainFrame() && request.hasGesture() && !request.isRedirect()
+                        && ServerOrigins.originOf(target) != null) {
+                    return super.shouldOverrideUrlLoading(view, request);
+                }
+                return true;
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                // Form POSTs skip shouldOverrideUrlLoading. Cleartext resources also require a saved origin.
+                String target = request.getUrl().toString();
+                if ((request.isForMainFrame() || "http".equals(request.getUrl().getScheme()))
+                        && !ServerOrigins.isLauncher(target)
+                        && !ServerOrigins.isRegisteredServer(target, registeredOrigins())) {
+                    return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", null, null);
+                }
+                return super.shouldInterceptRequest(view, request);
+            }
+        });
         // A killed renderer (memory pressure while a PDF renders) otherwise
         // leaves a permanent white screen. Keep the last URL before the crash,
         // remove the dead WebView, and recreate the activity with a new one.

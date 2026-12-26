@@ -248,6 +248,7 @@
       badAddrDetail: '例如 192.0.2.10:7275，或 https://… 的 Connect 地址。',
       testing: '正在测试连接…', testOk: '连接成功',
       testOkDetail: 'Papilot v{v} · 延迟 {ms}ms，可以保存了。',
+      cleartext: 'HTTP 未加密，仅限可信局域网。启动器不会预检 HTTP 服务，请打开后确认连接。',
       testFail: '未能确认服务器状态',
       testFailAnyway: '可以点「仍然保存」先存下，之后再连。',
       reasonTimeout: '连接超时。检查电脑是否开机、Papilot 是否在运行，局域网地址要先连上同一网络。',
@@ -279,6 +280,7 @@
       badAddrDetail: 'For example 192.0.2.10:7275, or an https:// Connect address.',
       testing: 'Testing connection…', testOk: 'Connection works',
       testOkDetail: 'Papilot v{v} · {ms} ms. You can save it now.',
+      cleartext: 'HTTP is unencrypted. Use only on a trusted LAN. Open the server to check the connection.',
       testFail: 'Could not verify server status',
       testFailAnyway: 'You can still tap “Save anyway” and connect later.',
       reasonTimeout: 'Connection timed out. Check that the computer is on, Papilot is running, and this phone is on the same network for a LAN address.',
@@ -359,7 +361,7 @@
     try {
       var url = new URL(value);
       if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname) return '';
-      if (url.username || url.password) return '';
+      if (url.username || url.password || url.origin === 'https://localhost') return '';
       if (url.pathname !== '/' && url.pathname !== '') return '';
       if (url.search || url.hash) return '';
       return url.protocol + '//' + url.host;
@@ -431,12 +433,13 @@
         state.textContent = t.online + ' · v' + r.version + ' · ' + r.ms + 'ms';
       } else {
         dot.className = 'dot off';
-        state.textContent = t.offline;
+        state.textContent = r.reason === 'cleartext' ? t.cleartext : t.offline;
       }
     });
   }
 
   function checkHealth(url, timeoutMs) {
+    if (url.startsWith('http:')) return Promise.resolve({ ok: false, reason: 'cleartext' });
     var started = performance.now();
     var ctrl = ('AbortController' in window) ? new AbortController() : null;
     var timer = ctrl && setTimeout(function () { ctrl.abort(); }, timeoutMs);
@@ -455,6 +458,7 @@
       });
   }
   function reasonText(r, url) {
+    if (r.reason === 'cleartext') return t.cleartext;
     if (r.reason === 'timeout') return t.reasonTimeout;
     if (r.reason === 'refused') return t.reasonRefused;
     if (r.reason === 'not-papilot') return t.reasonNotPapilot;
@@ -547,7 +551,7 @@
     var srv;
     if (editingId) {
       srv = servers.find(function (s) { return s.id === editingId; });
-      if (srv) { srv.name = name; srv.url = url; }
+      if (srv) { if (srv.url !== url) srv.lastUsed = 0; srv.name = name; srv.url = url; }
     } else {
       srv = servers.find(function (s) { return s.url === url; });
       if (srv) srv.name = name;
@@ -574,12 +578,13 @@
     $('ov-msg').textContent = t.confirming;
     checkHealth(srv.url, 9000).then(function (r) {
       if (connecting !== srv) return;
+      if (r.reason === 'cleartext' && srv.lastUsed) return navigate(srv);
       if (r.ok) {
         $('ov-msg').textContent = fmt(t.connected, { v: r.version });
         setTimeout(function () { navigate(srv); }, 350);
       } else {
         $('ov-icon').hidden = true; $('ov-err').hidden = false; $('ov-bar').hidden = true;
-        $('ov-retry').hidden = false; $('ov-open').hidden = false;
+        $('ov-retry').hidden = r.reason === 'cleartext'; $('ov-open').hidden = false;
         $('ov-title').textContent = fmt(t.connectFail, { name: srv.name });
         $('ov-msg').textContent = reasonText(r, srv.url);
       }
