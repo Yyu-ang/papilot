@@ -70,6 +70,22 @@ test('a changed figure cannot inherit a region annotation merely because its tex
   assert.equal(moved?.page, 1);
 });
 
+test('a clipped final glyph still follows the complete verified quote', async () => {
+  const saved = note('glide over');
+  const text = 'glide over the water in this long and distinctive passage.';
+  saved.rect[2] -= 4 / 600;
+  const move = () => placeAnnotation(saved, pages(page(text)), pages(page(text, 80)));
+  assert.equal((await move())?.rect[2], 60 / 600);
+  assert.equal(await placeAnnotation(saved, pages(page(text)), pages(page(text, 80), page(text, 90))), null);
+  saved.quote = 'glide oven';
+  assert.equal(await move(), null);
+  saved.quote = 'glide over';
+  saved.rect[2] = 55 / 600; // Only touches the left edge of the final glyph.
+  assert.equal(await move(), null);
+  saved.rect[2] = 54 / 600;
+  assert.equal(await move(), null);
+});
+
 test('a truncated stored quote still preserves the full highlighted passage', async () => {
   const text = 'A uniquely marked sentence that is longer than its stored preview.';
   const saved = { ...note(text), quote: text.slice(0, 18) };

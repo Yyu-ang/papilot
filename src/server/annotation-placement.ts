@@ -110,8 +110,15 @@ export async function placeAnnotation(note: Annotation, previous: AnnotationPage
   const clips = note.rects.map(([l, t, r, b]): Rect => [x + l * (right - x), y + t * (bottom - y), x + r * (right - x), y + b * (bottom - y)]);
   const selected = old.glyphs.flatMap((glyph, index) => clips.some(clip => contains(clip, glyph.rect)) ? [index] : []);
   if (!selected.length) return null;
-  const start = selected[0], end = selected.at(-1)! + 1;
-  const needle = old.text.slice(start, end), quote = normalize(note.quote);
+  const start = selected[0], last = selected.at(-1)!, quote = normalize(note.quote);
+  let end = last + 1;
+  // A browser selection can stop inside the final glyph, just before its centre.
+  const tail = old.glyphs[end];
+  if (tail && tail.line === old.glyphs[last].line && quote.length === end - start + 1
+      && old.text.startsWith(quote, start)
+      && clips.some(clip => contains(clip, old.glyphs[last].rect) && clip[2] > tail.rect[0]
+        && clip[2] <= tail.rect[2] && clip[1] < tail.rect[3] && clip[3] > tail.rect[1])) end++;
+  const needle = old.text.slice(start, end);
   // The stored quote can be truncated; the original PDF retains the full range.
   if (!quote || !needle.startsWith(quote)) return null;
   const before = old.text.slice(Math.max(0, start - 32), start), after = old.text.slice(end, end + 32);
