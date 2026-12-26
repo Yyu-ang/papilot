@@ -792,6 +792,7 @@ function prepareDocument(doc: Document, size: number, wide: boolean, handlers: (
     // placed in the parent page, so the frame's offset is added here.
     let timer: ReturnType<typeof setTimeout> | undefined;
     const offerSelection = () => {
+      if (frame()?.contentDocument !== doc) return;
       const selection = doc.getSelection(), quote = selection?.toString().replace(/\s+/g, ' ').trim() || '';
       const node = selection?.anchorNode;
       const element = node instanceof Element ? node : node?.parentElement;
@@ -1427,6 +1428,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   }, [projectId, buildKey, retry]);
 
   const onFrameLoad = () => {
+    setOffer(null);
     applyToFrame();
     // Which anchors this document still holds can only be read once it loads.
     refreshRelocated();
