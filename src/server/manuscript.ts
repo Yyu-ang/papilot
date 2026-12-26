@@ -23,7 +23,7 @@ import { SynctexIndex } from '../../engine/src/render/synctex.ts';
 import { collectProblems, countProblems, typstProblems, locateProblems, scrubLog, sortProblems, syncViewFrom, type PassageRequest, type StoredProblem } from './build-problems.ts';
 import { parseLatexRepair } from './latex-repair.ts';
 import { MEMORY_PATHS } from './memory.ts';
-import { MARKDOWN_FILE } from './documents.ts';
+import { MARKDOWN_FILE, readOrigin } from './documents.ts';
 import { followLines, sourceExcerpt, type LineOp, type Located } from './note-location.ts';
 // Where a note comes from in the source, worked out in the PDF reader's worker.
 export { anchor, followLines, parseSynctex, settleLines, sourceExcerpt, type Anchor } from './note-location.ts';
@@ -230,6 +230,7 @@ export function parseStatus(output: string, numstat: string): Omit<GitStatus, 'h
 }
 
 export async function gitStatus(root: string): Promise<GitStatus> {
+  const origin = readOrigin(root);
   const [status, numstat, head, remotes] = await Promise.all([
     git(root, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'], { GIT_OPTIONAL_LOCKS: '0' }),
     git(root, ['diff', '--numstat', '-z', 'HEAD']).catch(() => ''),
@@ -262,6 +263,11 @@ export async function gitStatus(root: string): Promise<GitStatus> {
   const merging = mergeHead && dir
     ? { head: mergeHead, message: readText(path.join(dir, 'MERGE_MSG')).split('\n')[0] || 'Merge', conflicts: await unmergedConflicts(root, status) }
     : null;
+  // Do not attach a newer document revision to a Git listing that started before the edit.
+  if (origin) {
+    const file = parsed.files.find(item => item.unstaged && item.path === path.basename(origin.file));
+    if (file && readOrigin(root)?.synced === origin.synced) file.revision = origin.synced;
+  }
   return { ...parsed, head: hash ? { hash, subject, date: Number(time) * 1000 } : null, remote: Boolean(remotes.trim()), merging };
 }
 const REGULAR_MODES = new Set(['000000', '100644', '100755']);
@@ -465,8 +471,9 @@ export async function gitStage(root: string, paths: string[], stage: boolean) {
 // Discard what the Changes list shows for these files, as an editor's source
 // control does: a tracked file returns to its staged version, or the last
 // commit, and an untracked file is deleted. Staged changes stay.
-export async function gitDiscard(root: string, paths: string[]) {
+export async function gitDiscard(root: string, paths: string[], beforeWrite?: () => void) {
   const status = await gitStatus(root);
+  beforeWrite?.();
   if (status.merging) throw new Error('Finish or abort the merge before discarding changes.');
   const files = status.files.filter(item => paths.includes(item.path) && item.unstaged);
   if (!files.length) throw new Error('Select at least one changed file.');
