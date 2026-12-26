@@ -25,7 +25,7 @@ import { parseLatexRepair } from './latex-repair.ts';
 import { MEMORY_PATHS } from './memory.ts';
 import { MARKDOWN_FILE } from './documents.ts';
 import { followLines, sourceExcerpt, type LineOp, type Located } from './note-location.ts';
-import { watchManuscript, type ManuscriptWatch } from './manuscript-watch.ts';
+import { WATCH_MAX_WAIT_MS, watchManuscript, type ManuscriptWatch } from './manuscript-watch.ts';
 // Where a note comes from in the source, worked out in the PDF reader's worker.
 export { anchor, followLines, parseSynctex, settleLines, sourceExcerpt, type Anchor } from './note-location.ts';
 
@@ -946,20 +946,46 @@ function unexplainedErrors(details: string[], problems: StoredProblem[]) {
 // `problems` come from the last finished build. They are placed on the PDF
 // named `problemsKey`; a failed build has no PDF of its own to place them on.
 interface Build {
-  tree: string; status: ManuscriptBuild['status']; key?: string; pdf?: string; root?: string; cwd?: string; sourceDir?: string; pages?: [number, number][]; builtAt?: number; error?: string; progress?: BuildProgress;
+  tree: string; treeOrder?: number; slotKey?: string; forced?: boolean; status: ManuscriptBuild['status']; key?: string; pdf?: string; root?: string; cwd?: string; sourceDir?: string; pages?: [number, number][]; builtAt?: number; error?: string; progress?: BuildProgress;
   problems?: StoredProblem[]; problemsKey?: string; log?: string; logFolder?: string; previewOnly?: () => boolean;
   failureId?: string; failedAt?: number; failedProject?: BuildProject;
   // Stops the compilation when the paper compiles another document instead.
   stop?: AbortController;
 }
 
+interface WatchEntry {
+  root: string; dirty: boolean; dirtyAt: number; generation: number; lastSnapshot: number;
+  healthy: boolean; retryAt: number; closed: boolean; pending?: { tree: string; order: number }; watch?: ManuscriptWatch;
+}
 
+interface RootWatch {
+  watch: ManuscriptWatch;
+  subscribers: Map<string, { entry: WatchEntry; wrapper: ManuscriptWatch }>;
+}
+
+interface BuildSlot {
+  key: string;
+  root: string;
+  document?: string;
+  build: Build;
+  sessions: Set<string>;
+  closed?: boolean;
+}
+
+// One watcher and one compiler per root/document, even when a paper has
+// several document sessions open on the same working tree.
+const WATCH_UNHEALTHY_POLL_MS = 1000;
+function canonicalRoot(root: string) {
+  const resolved = path.resolve(root);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
 
 export class Manuscripts extends EventEmitter {
   private reviewSnapshots = new ReviewSnapshots();
   // Notes are located and placed on PDFs off the event loop.
   private pdfReader = new PdfReader();
   private builds = new Map<string, Build>();
+  private buildSlots = new Map<string, BuildSlot>();
   private repairs = new WeakMap<Build, Promise<BuildRepairResult>>();
   // When each paper's view last asked for its manuscript: the build of a
   // manuscript on screen compiles in the foreground, others behind it.
@@ -980,32 +1006,128 @@ export class Manuscripts extends EventEmitter {
   private located = new WeakMap<StoredProblem[], Promise<BuildProblem[]>>();
   // One working-tree snapshot per paper at a time; a request made meanwhile
   // waits for the next one, which sees every edit made before it was asked.
-  private snapshots = new Map<string, { current: Promise<string>; next?: Promise<string> }>();
+  private snapshots = new Map<string, { current: Promise<{ tree: string; order: number }>; next?: Promise<{ tree: string; order: number }> }>();
+  private snapshotOrder = 0;
   // Per paper, the speculative build that is running and the one wanted next.
   // The manuscript as applying a task would write it, compiling: a newer
   // prediction cancels it.
   private speculation = new Map<string, AbortController>();
   // Papers watched for edits made outside Papilot, by paper/session id.
   // `dirty` means the watcher saw a change no snapshot has taken in yet;
-  // `lastSnapshot` bounds how long a clean watcher lets a state read skip
-  // its working-tree snapshot before one runs anyway as a fallback.
-  private watchers = new Map<string, { root: string; dirty: boolean; generation: number; lastSnapshot: number; healthy: boolean; watch?: ManuscriptWatch }>();
+  // `dirtyAt` is the first event of that burst, matching the debounce's
+  // maxWait; `lastSnapshot` bounds how long a clean watcher lets a state
+  // read skip its working-tree snapshot before one runs as a fallback.
+  private watchers = new Map<string, WatchEntry>();
+  private rootWatches = new Map<string, RootWatch>();
   private watchOptions: { debounceMs?: number; maxWaitMs?: number };
   private snapshotFallbackMs: number;
+  private watchSettleMs: number;
   private watchingEnabled: boolean;
   // Every open event stream listens for builds.
   constructor(options: { watchDebounceMs?: number; watchMaxWaitMs?: number; snapshotFallbackMs?: number; watch?: boolean } = {}) {
     super(); this.setMaxListeners(0);
     this.watchOptions = { debounceMs: options.watchDebounceMs, maxWaitMs: options.watchMaxWaitMs };
     this.snapshotFallbackMs = options.snapshotFallbackMs ?? 30_000;
+    this.watchSettleMs = (options.watchMaxWaitMs ?? WATCH_MAX_WAIT_MS) + 1000;
     this.watchingEnabled = options.watch !== false;
+  }
+  // Move an accessed paper to the end so eviction drops the least recently
+  // used session, not merely the one inserted first.
+  private touchWatch(projectId: string, entry: WatchEntry) {
+    this.watchers.delete(projectId);
+    this.watchers.set(projectId, entry);
+  }
+  private watchActive(projectId: string, entry: WatchEntry) {
+    return !entry.closed && this.watchers.get(projectId) === entry;
+  }
+  private unsubscribeRoot(rootKey: string, projectId: string, entry: WatchEntry, wrapper: ManuscriptWatch) {
+    const shared = this.rootWatches.get(rootKey);
+    if (!shared) return;
+    const subscription = shared.subscribers.get(projectId);
+    if (subscription && subscription.entry === entry && subscription.wrapper === wrapper) shared.subscribers.delete(projectId);
+    if (entry.watch === wrapper) entry.watch = undefined;
+    if (!shared.subscribers.size) {
+      this.rootWatches.delete(rootKey);
+      void shared.watch.close().catch(() => undefined);
+    }
+  }
+  private notifyRootDirty(rootKey: string) {
+    const shared = this.rootWatches.get(rootKey);
+    if (!shared) return;
+    for (const [projectId, { entry }] of [...shared.subscribers]) {
+      if (!this.watchActive(projectId, entry)) { shared.subscribers.delete(projectId); continue; }
+      entry.pending = undefined;
+      if (!entry.dirty) entry.dirtyAt = Date.now();
+      entry.dirty = true; entry.generation++;
+    }
+  }
+  private notifyRootSettled(rootKey: string) {
+    const shared = this.rootWatches.get(rootKey);
+    if (!shared) return;
+    for (const [projectId, { entry }] of [...shared.subscribers]) {
+      if (!this.watchActive(projectId, entry)) { shared.subscribers.delete(projectId); continue; }
+      void this.refresh(projectId, entry.root).catch(() => undefined);
+    }
+  }
+  private notifyRootError(rootKey: string) {
+    const shared = this.rootWatches.get(rootKey);
+    if (!shared) return;
+    this.rootWatches.delete(rootKey);
+    void shared.watch.close().catch(() => undefined);
+    for (const [projectId, { entry }] of [...shared.subscribers]) {
+      if (!this.watchActive(projectId, entry)) continue;
+      // Fall back to polling until a client read after retryAt reopens the
+      // watcher. There is no background retry timer, so a deleted directory
+      // does not spin forever while nobody is looking at the paper.
+      entry.healthy = false; entry.retryAt = Date.now() + this.snapshotFallbackMs;
+      entry.pending = undefined;
+      entry.watch = undefined;
+    }
+    shared.subscribers.clear();
+  }
+  private openWatch(projectId: string, entry: WatchEntry) {
+    if (!this.watchingEnabled) return;
+    const rootKey = canonicalRoot(entry.root);
+    let shared = this.rootWatches.get(rootKey);
+    if (!shared) {
+      try {
+        const watch = watchManuscript(entry.root,
+          () => this.notifyRootDirty(rootKey),
+          () => this.notifyRootSettled(rootKey),
+          () => this.notifyRootError(rootKey),
+          this.watchOptions);
+        shared = { watch, subscribers: new Map() };
+        this.rootWatches.set(rootKey, shared);
+      } catch {
+        entry.watch = undefined; entry.healthy = false; entry.retryAt = Date.now() + this.snapshotFallbackMs;
+        return;
+      }
+    }
+    const recovering = !entry.healthy && !entry.watch;
+    const wrapper: ManuscriptWatch = {
+      close: async () => { this.unsubscribeRoot(rootKey, projectId, entry, wrapper); },
+    };
+    shared.subscribers.set(projectId, { entry, wrapper });
+    entry.healthy = true;
+    entry.watch = wrapper;
+    if (recovering) {
+      // The watcher was unavailable: take one fresh snapshot on the next
+      // client read instead of trusting events missed while it was down.
+      entry.dirty = false; entry.dirtyAt = 0; entry.pending = undefined; entry.lastSnapshot = 0;
+    }
   }
   private ensureWatch(projectId: string, root: string) {
     const existing = this.watchers.get(projectId);
-    if (existing?.root === root) return existing;
-    if (existing?.watch) void existing.watch.close().catch(() => undefined);
-    const entry: { root: string; dirty: boolean; generation: number; lastSnapshot: number; healthy: boolean; watch?: ManuscriptWatch } =
-      { root, dirty: false, generation: 0, lastSnapshot: 0, healthy: this.watchingEnabled };
+    if (existing && !existing.closed && canonicalRoot(existing.root) === canonicalRoot(root)) {
+      existing.root = root;
+      this.touchWatch(projectId, existing);
+      // Watcher recovery is deliberately client-driven: the next read after
+      // retryAt retries, while fallback polling remains bounded in the meantime.
+      if (this.watchingEnabled && !existing.healthy && !existing.watch && Date.now() >= existing.retryAt) this.openWatch(projectId, existing);
+      return existing;
+    }
+    if (existing) this.closeWatch(projectId);
+    const entry: WatchEntry = { root, dirty: false, dirtyAt: 0, generation: 0, lastSnapshot: 0, healthy: this.watchingEnabled, retryAt: 0, closed: false };
     this.watchers.set(projectId, entry);
     // Import probes and document sessions come and go; bound the watchers
     // to the papers most recently looked at. An evicted paper falls back
@@ -1015,30 +1137,26 @@ export class Manuscripts extends EventEmitter {
       if (oldest === projectId) break;
       this.closeWatch(oldest);
     }
-    if (this.watchingEnabled) {
-      try {
-        entry.watch = watchManuscript(root,
-          () => { entry.dirty = true; entry.generation++; },
-          () => { void this.refresh(projectId, root).catch(() => undefined); },
-          () => { entry.healthy = false; },
-          this.watchOptions);
-      } catch { entry.healthy = false; }
-    }
+    this.openWatch(projectId, entry);
     return entry;
   }
   private closeWatch(projectId: string) {
     const entry = this.watchers.get(projectId);
     this.watchers.delete(projectId);
-    if (entry?.watch) void entry.watch.close().catch(() => undefined);
+    if (!entry) return;
+    entry.closed = true;
+    entry.pending = undefined;
+    const watch = entry.watch; entry.watch = undefined;
+    if (watch) void watch.close().catch(() => undefined);
   }
   // A snapshot that also settles the watcher: edits the watcher reported
   // before it started are in the tree, so the paper is clean until the
   // next event. An edit reported while it ran stays dirty.
   private async snapshotTree(projectId: string, root: string) {
     const entry = this.watchers.get(projectId), generation = entry?.generation;
-    const tree = await this.snapshot(root);
-    if (entry && entry.generation === generation) { entry.dirty = false; entry.lastSnapshot = Date.now(); }
-    return tree;
+    const { tree, order } = await this.snapshotResult(root);
+    if (entry && !entry.closed && entry.generation === generation) { entry.dirty = false; entry.dirtyAt = 0; entry.pending = undefined; entry.lastSnapshot = Date.now(); }
+    return { tree, order };
   }
   private sessions = new Map<string, { projectId: string; document: string }>();
   /** An explicit document has its own preview without changing the repository's
@@ -1161,11 +1279,76 @@ export class Manuscripts extends EventEmitter {
   get busyForUpdate() { return this.activeRepairs > 0 || this.reviewSnapshots.busy || [...this.builds.values()].some(build => build.status === 'building'); }
   busyForProject(id: string) { return [id, ...this.projectSessions(id)].some(key => this.builds.get(key)?.status === 'building'); }
   private projectSessions(id: string) { return [...this.sessions].filter(([, session]) => session.projectId === id).map(([key]) => key); }
+  private liveSlotSessions(slot: BuildSlot) {
+    const live: string[] = [];
+    for (const sessionId of [...slot.sessions]) {
+      if (this.builds.get(sessionId) === slot.build) live.push(sessionId);
+      else slot.sessions.delete(sessionId);
+    }
+    return live;
+  }
+  private slotActive(slot: BuildSlot, build = slot.build) {
+    return !slot.closed && this.buildSlots.get(slot.key) === slot && slot.build === build;
+  }
+  private publishSlot(slot: BuildSlot, event = 'change') {
+    for (const sessionId of this.liveSlotSessions(slot)) {
+      // A listener for an earlier subscriber may have removed a later one.
+      if (this.builds.get(sessionId) !== slot.build) continue;
+      this.emit(event, sessionId);
+    }
+  }
+  private retireSlot(slot: BuildSlot) {
+    if (slot.closed) return;
+    if (this.buildSlots.get(slot.key) === slot) this.buildSlots.delete(slot.key);
+    slot.closed = true;
+    for (const sessionId of [...slot.sessions]) {
+      if (this.builds.get(sessionId) === slot.build) this.builds.delete(sessionId);
+    }
+    slot.sessions.clear();
+    slot.build.stop?.abort();
+  }
+  private assignSession(slot: BuildSlot, sessionId: string, root: string, document?: string) {
+    slot.sessions.add(sessionId);
+    this.builds.set(sessionId, slot.build);
+    this.roots.set(sessionId, root);
+    const projectId = this.sessions.get(sessionId)?.projectId || sessionId;
+    this.roots.set(projectId, root);
+    if (document !== undefined) this.documents.set(sessionId, document);
+  }
+  private previewFallback(source: Build) {
+    return {
+      key: source.key, pdf: source.pdf, root: source.root, cwd: source.cwd, sourceDir: source.sourceDir,
+      pages: source.pages, builtAt: source.builtAt, problems: source.problems, problemsKey: source.problemsKey,
+      log: source.log, logFolder: source.logFolder,
+    };
+  }
   forgetProject(id: string) {
-    for (const key of [id, ...this.projectSessions(id)]) {
+    const keys = [id, ...this.projectSessions(id)];
+    const builds = new Set<Build>();
+    const slots = new Set<BuildSlot>();
+    for (const slot of this.buildSlots.values()) {
+      if (keys.some(key => slot.sessions.has(key))) slots.add(slot);
+    }
+    for (const key of keys) {
       this.closeWatch(key);
-      this.builds.get(key)?.stop?.abort(); this.builds.delete(key); this.documents.delete(key);
+      const build = this.builds.get(key);
+      if (build) {
+        builds.add(build);
+        const slot = build.slotKey ? this.buildSlots.get(build.slotKey) : undefined;
+        if (slot) slots.add(slot);
+      }
+      this.builds.delete(key); this.documents.delete(key);
       this.speculation.get(key)?.abort(); this.speculation.delete(key); this.sessions.delete(key); this.roots.delete(key); this.viewed.delete(key);
+    }
+    for (const slot of slots) {
+      for (const key of keys) slot.sessions.delete(key);
+      this.liveSlotSessions(slot);
+      // Shared compilations continue for remaining subscribers; the last one
+      // leaving retires the slot and cancels the compiler.
+      if (!slot.sessions.size) this.retireSlot(slot);
+    }
+    for (const build of builds) {
+      if (![...this.builds.values()].includes(build)) build.stop?.abort();
     }
   }
 
@@ -1223,18 +1406,24 @@ export class Manuscripts extends EventEmitter {
 
   // The working tree as a Git tree. Requests made while a snapshot runs share
   // the next one, which starts when it ends and so sees every edit made
-  // before they asked.
-  private snapshot(root: string): Promise<string> {
-    const entry = this.snapshots.get(root);
-    if (entry) return entry.next ??= entry.current.then(() => undefined, () => undefined).then(() => this.takeSnapshot(root));
-    return this.takeSnapshot(root);
+  // before they asked. Each snapshot carries a monotonically increasing order
+  // so an older async result can never replace a newer build.
+  private snapshotResult(root: string): Promise<{ tree: string; order: number }> {
+    const key = canonicalRoot(root);
+    const entry = this.snapshots.get(key);
+    if (entry) return entry.next ??= entry.current.then(() => undefined, () => undefined).then(() => this.takeSnapshot(key, root));
+    return this.takeSnapshot(key, root);
   }
-  private takeSnapshot(root: string) {
-    const current = workingTree(root);
-    this.snapshots.set(root, { current });
+  private snapshot(root: string): Promise<string> {
+    return this.snapshotResult(root).then(result => result.tree);
+  }
+  private takeSnapshot(key: string, root: string): Promise<{ tree: string; order: number }> {
+    const order = ++this.snapshotOrder;
+    const current = workingTree(root).then(tree => ({ tree, order }));
+    this.snapshots.set(key, { current });
     void current.then(() => undefined, () => undefined).then(() => {
-      const entry = this.snapshots.get(root);
-      if (entry?.current === current && !entry.next) this.snapshots.delete(root);
+      const entry = this.snapshots.get(key);
+      if (entry?.current === current && !entry.next) this.snapshots.delete(key);
     });
     return current;
   }
@@ -1257,9 +1446,9 @@ export class Manuscripts extends EventEmitter {
   }
 
   async state(projectId: string, root: string, rebuild = false): Promise<{ git: GitStatus; build: ManuscriptBuild }> {
-    const current = this.builds.get(projectId), building = current?.status === 'building';
+    const current = this.builds.get(projectId), wasBuilding = current?.status === 'building';
     this.viewed.set(projectId, Date.now());
-    if (building) void engine().then(({ reprioritize }) => reprioritize()).catch(() => undefined);
+    if (wasBuilding) void engine().then(({ reprioritize }) => reprioritize()).catch(() => undefined);
     if (current?.previewOnly) {
       const matches = current.previewOnly();
       const error = rebuild || !matches ? 'Install Git to compile changes to the example paper.' : undefined;
@@ -1267,41 +1456,78 @@ export class Manuscripts extends EventEmitter {
         build: { status: error ? 'failed' : 'ready', key: current.key, pages: current.pages, builtAt: current.builtAt, current: matches, error } };
     }
     // Polling an in-flight build needs its status, not another source snapshot.
-    // Once it finishes, the next read checks for edits made during compilation.
-    // Between builds the paper's watcher reports outside edits and starts
-    // their compile itself, so a clean watcher lets this read reuse the
-    // build's tree instead of snapshotting the whole working tree on every
-    // poll; a snapshot still runs when the watcher is dirty or unhealthy,
-    // and at least every snapshotFallbackMs in case an event was missed.
+    // Watched edits arrive after the debounce and supersede the build; snapshot
+    // polling below remains for an unavailable watcher and as a bounded check
+    // for missed events. Between builds a clean watcher lets this read reuse
+    // the build's tree instead of snapshotting the whole working tree on every
+    // poll, while a dirty one waits for its debounce instead of bypassing it.
     const watch = this.ensureWatch(projectId, root);
-    let tree = building ? current.tree
-      : !rebuild && current && watch.healthy && !watch.dirty && Date.now() - watch.lastSnapshot < this.snapshotFallbackMs ? current.tree
-      : await this.snapshotTree(projectId, root);
+    const now = Date.now();
+    const unhealthyPollMs = Math.min(this.snapshotFallbackMs, WATCH_UNHEALTHY_POLL_MS);
+    const pollMs = watch.healthy ? this.snapshotFallbackMs : unhealthyPollMs;
+    let tree: string, order: number, deferred = false;
+    if (!rebuild && wasBuilding && current) {
+      const age = now - watch.lastSnapshot;
+      const check = watch.healthy ? (!watch.dirty && age >= this.snapshotFallbackMs) : age >= unhealthyPollMs;
+      if (check) ({ tree, order } = await this.snapshotTree(projectId, root));
+      else { tree = current.tree; order = current.treeOrder ?? 0; }
+    } else if (!rebuild && current && watch.healthy && watch.dirty && now - watch.dirtyAt < this.watchSettleMs) {
+      // An edit burst is still inside its debounce: observe the current tree
+      // for this read, but leave starting the compile to the watcher timer.
+      if (watch.pending === undefined) watch.pending = await this.snapshotResult(root);
+      ({ tree, order } = watch.pending);
+      deferred = true;
+    } else if (!rebuild && current && (!watch.healthy || !watch.dirty) && now - watch.lastSnapshot < pollMs) {
+      tree = current.tree; order = current.treeOrder ?? 0;
+    } else {
+      ({ tree, order } = await this.snapshotTree(projectId, root));
+    }
+    const building = this.builds.get(projectId)?.status === 'building';
     const status = await this.gitStatus(root, building, building ? undefined : tree);
     let build = this.builds.get(projectId);
-    if (building && build?.status !== 'building') {
+    if (wasBuilding && build?.status !== 'building') {
       // The in-flight build settled while this poll waited on gitStatus;
       // inspect the working tree now instead of reporting the old build as current.
-      tree = await this.snapshotTree(projectId, root);
+      ({ tree, order } = await this.snapshotTree(projectId, root));
       build = this.builds.get(projectId);
     }
-    if (!build || (build.status !== 'building' && (build.tree !== tree || rebuild))) build = this.start(projectId, root, tree, build, rebuild);
+    // A snapshot/read that began before a newer build must never replace it.
+    if (build && build.tree !== tree && (build.treeOrder ?? 0) > order) {
+      tree = build.tree; order = build.treeOrder ?? order; deferred = false;
+    }
+    // A deferred burst reports a pending compile without starting it early,
+    // keeping the old PDF addressable while the observed tree is exposed.
+    const pending = Boolean(build && deferred && build.tree !== tree && build.status !== 'building');
+    const active = this.watchActive(projectId, watch);
+    if (!active && !build) {
+      return { git: status, build: { status: 'failed', current: false, tree, error: 'The project was closed.' } };
+    }
+    const forceRestart = rebuild && (!build || build.tree !== tree || build.status !== 'building' || !build.forced);
+    if (active && (!build || (!pending && (build.tree !== tree || forceRestart)))) {
+      build = this.start(projectId, root, tree, build, rebuild, undefined, order);
+    }
+    if (!build) return { git: status, build: { status: 'failed', current: false, tree, error: 'The project was closed.' } };
     const { status: state, key, pages, builtAt, failedAt, error, failureId } = build, document = key ? this.documentOf(projectId, key) : undefined;
-    return { git: status, build: { status: state, key, ...(document ? { document } : {}), pages, builtAt, failedAt, error, failureId, tree: build.tree, current: build.tree === tree && state === 'ready', problems: build.problems && countProblems(build.problems), ...(state === 'building' && build.progress ? { progress: build.progress } : {}) } };
+    return { git: status, build: { status: pending ? 'building' : state, key, ...(document ? { document } : {}), pages, builtAt, failedAt, error, failureId, tree: pending ? tree : build.tree, current: !pending && build.tree === tree && state === 'ready' && !(watch.healthy && watch.dirty), problems: build.problems && countProblems(build.problems), ...(!pending && state === 'building' && build.progress ? { progress: build.progress } : {}) } };
   }
-
   /** Compiles the working tree if it changed, without waiting for anyone to
    *  look: after a commit, an applied task or a Git action, the PDF is on its
    *  way before the manuscript is opened. */
   async refresh(projectId: string, root: string) {
     this.statuses.delete(root);
-    this.ensureWatch(projectId, root);
-    const tree = await this.snapshotTree(projectId, root), build = this.builds.get(projectId);
+    const watch = this.ensureWatch(projectId, root);
+    const { tree, order } = await this.snapshotTree(projectId, root), build = this.builds.get(projectId);
+    // The project may have been forgotten or its watcher replaced while the
+    // snapshot ran; do not revive it for a stale callback.
+    if (!this.watchActive(projectId, watch)) return;
     // Latest wins: an edit that lands mid-compile supersedes the running
     // build instead of queueing behind it, so a burst of saves compiles
     // only the newest tree. The superseded build keeps its PDF on screen
-    // through `previous`, and its cancellation leaves no cache folder.
-    if (!build || build.tree !== tree) this.start(projectId, root, tree, build);
+    // through previous, and its cancellation leaves no cache folder.
+    if (!build || build.tree !== tree) {
+      if (build && (build.treeOrder ?? 0) > order) return;
+      this.start(projectId, root, tree, build, false, undefined, order);
+    }
   }
 
   /** After Papilot itself wrote into the working tree: the tree it is now,
@@ -1309,12 +1535,13 @@ export class Manuscripts extends EventEmitter {
    *  recognizes the build of its write by this tree. */
   async written(projectId: string, root: string) {
     this.statuses.delete(root);
-    this.ensureWatch(projectId, root);
-    const tree = await this.snapshotTree(projectId, root), build = this.builds.get(projectId);
-    if (!build || build.tree !== tree) this.start(projectId, root, tree, build);
+    const watch = this.ensureWatch(projectId, root);
+    const { tree, order } = await this.snapshotTree(projectId, root), build = this.builds.get(projectId);
+    if (this.watchActive(projectId, watch) && (!build || build.tree !== tree) && !(build && (build.treeOrder ?? 0) > order)) {
+      this.start(projectId, root, tree, build, false, undefined, order);
+    }
     return tree;
   }
-
   /** Compiles in the background what the manuscript will be once the given
    *  files are written into the working tree, such as a reviewed task that is
    *  about to be applied. When that happens, the build of the working tree is
@@ -1398,53 +1625,224 @@ export class Manuscripts extends EventEmitter {
    *  is not an earlier version of that one, so it does not stay while the
    *  new document compiles. */
   async documentChanged(projectId: string, root: string, document: string) {
-    const tree = await this.snapshot(root), previous = this.builds.get(projectId);
+    const watch = this.ensureWatch(projectId, root);
+    const { tree, order } = await this.snapshotResult(root);
+    if (!this.watchActive(projectId, watch)) return;
+    const previous = this.builds.get(projectId);
     if (previous?.key && previous.pdf) this.oldPdfs.set(`${root}:${previous.key}`, previous.pdf);
-    previous?.stop?.abort();
     // A speculative build of the document no longer compiled is not wanted either.
     this.speculation.get(projectId)?.abort(); this.speculation.delete(projectId);
+    const slot = previous?.slotKey ? this.buildSlots.get(previous.slotKey) : undefined;
     this.builds.delete(projectId);
+    this.documents.delete(projectId);
+    if (slot) {
+      slot.sessions.delete(projectId);
+      this.liveSlotSessions(slot);
+      // Only the last subscriber leaving this document cancels its shared build.
+      if (!slot.sessions.size) this.retireSlot(slot);
+    } else if (previous && ![...this.builds.values()].includes(previous)) {
+      previous.stop?.abort();
+    }
     this.documents.set(projectId, document);
     this.emit('build-settings', projectId);
-    this.start(projectId, root, tree);
+    this.start(projectId, root, tree, undefined, false, undefined, order);
+  }
+
+  private buildSlotKey(root: string, document: string) {
+    return `${canonicalRoot(root)}\0${document}`;
+  }
+
+  private adoptSlot(slot: BuildSlot, build: Build, root: string, tree: string, order: number, force: boolean, tested: boolean, project: BuildProject, previous: Build | undefined): { previous?: Build } | null {
+    const slotKey = this.buildSlotKey(root, project.main);
+    const incomingSessions = this.liveSlotSessions(slot);
+    if (!incomingSessions.length) {
+      this.retireSlot(slot);
+      return null;
+    }
+    if (slot.key === slotKey && this.buildSlots.get(slotKey) === slot) {
+      slot.root = root; slot.document = project.main;
+      for (const sessionId of incomingSessions) this.assignSession(slot, sessionId, root, project.main);
+      return { previous };
+    }
+    let target = this.buildSlots.get(slotKey);
+    if (!target || target.closed || target === slot) {
+      if (this.buildSlots.get(slot.key) === slot) this.buildSlots.delete(slot.key);
+      slot.key = slotKey; slot.root = root; slot.document = project.main;
+      build.slotKey = slotKey;
+      this.buildSlots.set(slotKey, slot);
+      for (const sessionId of incomingSessions) this.assignSession(slot, sessionId, root, project.main);
+      return { previous };
+    }
+    // Two provisional starts resolved to the same root/document: keep one slot
+    // and move every still-valid session to its winning build.
+    const targetSessions = this.liveSlotSessions(target);
+    if (!targetSessions.length) {
+      this.retireSlot(target);
+      if (this.buildSlots.get(slot.key) === slot) this.buildSlots.delete(slot.key);
+      slot.key = slotKey; slot.root = root; slot.document = project.main;
+      build.slotKey = slotKey;
+      this.buildSlots.set(slotKey, slot);
+      for (const sessionId of incomingSessions) this.assignSession(slot, sessionId, root, project.main);
+      return { previous };
+    }
+    const existing = target.build;
+    const existingOrder = existing.treeOrder ?? 0;
+    let incomingWins = false;
+    if (existing.tree !== tree) incomingWins = existingOrder <= order;
+    else if (tested) incomingWins = existingOrder <= order;
+    else if (force) incomingWins = !(existing.status === 'building' && existing.forced) && existingOrder <= order;
+    // A non-forced request for the same tree joins the shared build.
+    if (!incomingWins) {
+      if (!target.document) target.document = project.main;
+      for (const sessionId of incomingSessions) this.assignSession(target, sessionId, root, target.document);
+      if (!existing.pdf && build.pdf) Object.assign(existing, this.previewFallback(build));
+      this.retireSlot(slot);
+      this.publishSlot(target);
+      return null;
+    }
+    // The incoming build supersedes the target slot's build. Abort the old
+    // compiler before changing ownership so its completion cannot publish.
+    if (existing.key && existing.pdf) this.oldPdfs.set(`${root}:${existing.key}`, existing.pdf);
+    if (existing.status === 'building') existing.stop?.abort();
+    if (!build.pdf && existing.pdf) Object.assign(build, this.previewFallback(existing));
+    else if (existing.pdf && (existing.builtAt ?? 0) > (build.builtAt ?? 0)) Object.assign(build, this.previewFallback(existing));
+    for (const sessionId of targetSessions) {
+      if (this.builds.get(sessionId) !== existing) continue;
+      this.assignSession(slot, sessionId, root, project.main);
+    }
+    for (const sessionId of incomingSessions) this.assignSession(slot, sessionId, root, project.main);
+    this.retireSlot(target);
+    if (slot.key !== slotKey && this.buildSlots.get(slot.key) === slot) this.buildSlots.delete(slot.key);
+    slot.key = slotKey; slot.root = root; slot.document = project.main;
+    build.slotKey = slotKey;
+    this.buildSlots.set(slotKey, slot);
+    this.publishSlot(slot);
+    const fallback = existing.pdf ? existing : previous?.pdf ? previous : existing;
+    return { previous: fallback };
   }
 
   // Keep the previous pages visible while a newer working tree compiles.
-  private start(projectId: string, root: string, tree: string, previous?: Build, force = false, tested?: { project: BuildProject; result: BuildInfo; pages: [number, number][] }) {
-    // A build of an older tree that is still running is superseded; its
-    // async completion sees it is no longer current and changes nothing.
-    if (previous?.status === 'building') previous.stop?.abort();
-    if (previous?.key && previous.pdf) this.oldPdfs.set(`${root}:${previous.key}`, previous.pdf);
-    const build: Build = { tree, status: 'building', stop: new AbortController(), key: previous?.key, pdf: previous?.pdf, root: previous?.root, cwd: previous?.cwd, sourceDir: previous?.sourceDir, pages: previous?.pages, builtAt: previous?.builtAt, problems: previous?.problems, problemsKey: previous?.problemsKey, log: previous?.log, logFolder: previous?.logFolder };
-    this.builds.set(projectId, build);
-    this.roots.set(projectId, root);
-    this.roots.set(this.sessions.get(projectId)?.projectId || projectId, root);
-    this.emit('change', projectId);
+  private start(projectId: string, root: string, tree: string, previous?: Build, force = false, tested?: { project: BuildProject; result: BuildInfo; pages: [number, number][] }, order = previous?.treeOrder ?? 0) {
+    const requestedDocument = this.sessions.get(projectId)?.document;
+    let slot: BuildSlot | undefined;
+    const previousSlot = previous?.slotKey ? this.buildSlots.get(previous.slotKey) : undefined;
+    if (previousSlot && !previousSlot.closed && previousSlot.build === previous) slot = previousSlot;
+    if (!slot) {
+      const candidate = this.buildSlots.get(this.buildSlotKey(root, requestedDocument ?? ''));
+      if (candidate && !candidate.closed) slot = candidate;
+    }
+    const current = slot?.build;
+    const join = (target: BuildSlot, build: Build) => {
+      this.liveSlotSessions(target);
+      const watch = this.watchers.get(projectId);
+      // Only a still-registered session can join. A forgotten session must not
+      // be resurrected into the shared build by a late caller.
+      if (!watch || !this.watchActive(projectId, watch)) return build;
+      this.assignSession(target, projectId, root, requestedDocument ?? target.document);
+      this.publishSlot(target);
+      return build;
+    };
+    // An older snapshot must not replace a build of a newer working tree.
+    if (slot && (slot.build.treeOrder ?? 0) > order) return join(slot, slot.build);
+    if (slot && current && current.tree === tree && !tested) {
+      // Concurrent force requests coalesce onto an already forced build for
+      // the same tree. Any other force request replaces the slot's build.
+      const coalesceForce = force && current.status === 'building' && current.forced;
+      if (!force || coalesceForce) return join(slot, current);
+    }
+    if (!slot) {
+      const key = this.buildSlotKey(root, requestedDocument ?? '');
+      slot = { key, root, document: requestedDocument, build: undefined as unknown as Build, sessions: new Set(), closed: false };
+      this.buildSlots.set(key, slot);
+    }
+    const oldBuild = slot.build;
+    if (oldBuild) {
+      // A build of an older tree that is still running is superseded; its
+      // async completion sees its slot/build is stale and changes nothing.
+      if (oldBuild.status === 'building') oldBuild.stop?.abort();
+      if (oldBuild.key && oldBuild.pdf) this.oldPdfs.set(`${root}:${oldBuild.key}`, oldBuild.pdf);
+    } else if (previous?.status === 'building') {
+      previous.stop?.abort();
+    }
+    const base = oldBuild ?? previous;
+    const build: Build = {
+      tree, treeOrder: order, slotKey: slot.key, forced: force, status: 'building', stop: new AbortController(),
+      key: base?.key, pdf: base?.pdf, root: base?.root, cwd: base?.cwd, sourceDir: base?.sourceDir,
+      pages: base?.pages, builtAt: base?.builtAt, problems: base?.problems, problemsKey: base?.problemsKey,
+      log: base?.log, logFolder: base?.logFolder,
+    };
+    slot.build = build;
+    slot.root = root;
+    if (requestedDocument !== undefined) slot.document ??= requestedDocument;
+    const kept = new Set<string>([projectId]);
+    for (const sessionId of slot.sessions) {
+      if (oldBuild ? this.builds.get(sessionId) === oldBuild : sessionId === projectId) kept.add(sessionId);
+    }
+    slot.sessions = kept;
+    for (const sessionId of [...kept]) {
+      this.assignSession(slot, sessionId, root, requestedDocument ?? slot.document);
+    }
+    previous = base;
+    this.publishSlot(slot);
     void (async () => {
       let project: BuildProject | undefined;
       try {
         const { Builder, Repo, loadProject, PdfDocument } = await engine();
-        project = tested?.project ?? loadProject(root, undefined, this.sessions.get(projectId)?.document);
-        if (this.builds.get(projectId) === build) this.documents.set(projectId, project.main);
+        if (!this.slotActive(slot, build)) return;
+        // Use the document captured when the session asked, not a later lookup:
+        // the initiating session may already have been forgotten while other
+        // subscribers still share this slot.
+        project = tested?.project ?? loadProject(root, undefined, requestedDocument);
+        if (!this.slotActive(slot, build)) return;
+        const adopted = this.adoptSlot(slot, build, root, tree, order, force, Boolean(tested), project, previous);
+        if (!adopted) return;
+        previous = adopted.previous;
+        if (!this.slotActive(slot, build)) return;
+        for (const sessionId of this.liveSlotSessions(slot)) {
+          this.documents.set(sessionId, project.main);
+          this.roots.set(sessionId, root);
+          this.roots.set(this.sessions.get(sessionId)?.projectId || sessionId, root);
+        }
         const startedAt = Date.now();
         const sizes = (pdf: string) => pageSizes(PdfDocument, pdf);
+        const liveSessions = () => this.liveSlotSessions(slot);
         // A pass that latexmk follows with more work already shows the edit;
         // its pages replace the previous PDF while references settle.
         const pass = async (preview: { pdf: string; root: string; cwd?: string }) => {
-          if (this.builds.get(projectId) !== build || build.status !== 'building') return;
+          if (!this.slotActive(slot, build) || build.status !== 'building') return;
           const pages = await sizes(preview.pdf), key = createHash('sha256').update(preview.pdf).digest('hex').slice(0, 16);
-          if (this.builds.get(projectId) !== build || build.status !== 'building') return;
+          if (!this.slotActive(slot, build) || build.status !== 'building') return;
           this.oldPdfs.set(`${root}:${key}`, preview.pdf);
-          this.remember(projectId, key, preview.pdf, preview.root, project!.source_dir || '', project!.main, preview.cwd);
+          for (const sessionId of liveSessions()) {
+            this.remember(sessionId, key, preview.pdf, preview.root, project!.source_dir || '', project!.main, preview.cwd);
+          }
           Object.assign(build, { key, pdf: preview.pdf, root: preview.root, cwd: preview.cwd, sourceDir: project!.source_dir || '', pages, builtAt: Date.now() });
-          this.emit('change', projectId);
+          this.publishSlot(slot);
         };
-        const result = tested?.result ?? await new Builder(project, new Repo(root)).build(tree, ['full'], null, { force, signal: build.stop!.signal, priority: () => Date.now() - (this.viewed.get(projectId) ?? 0) < 15000 ? 'foreground' : 'normal', pass: (preview: { pdf: string; root: string; cwd?: string }) => void pass(preview).catch(() => undefined), progress: (progress: Omit<BuildProgress, 'startedAt'>) => { if (this.builds.get(projectId) === build) build.progress = { ...progress, startedAt }; } });
+        const result = tested?.result ?? await new Builder(project, new Repo(root)).build(tree, ['full'], null, {
+          force,
+          signal: build.stop!.signal,
+          priority: () => {
+            const viewed = liveSessions().reduce((latest, sessionId) => Math.max(latest, this.viewed.get(sessionId) ?? 0), 0);
+            return viewed && Date.now() - viewed < 15000 ? 'foreground' : 'normal';
+          },
+          pass: (preview: { pdf: string; root: string; cwd?: string }) => void pass(preview).catch(() => undefined),
+          progress: (progress: Omit<BuildProgress, 'startedAt'>) => {
+            if (!this.slotActive(slot, build) || build.status !== 'building') return;
+            build.progress = { ...progress, startedAt };
+            this.publishSlot(slot);
+          },
+        });
+        if (!this.slotActive(slot, build)) return;
         // A Markdown document's build is its source, rendered as a page without pages.
         const pages = tested?.pages ?? (project.format === 'markdown' ? [] : await sizes(result.pdf));
+        if (!this.slotActive(slot, build)) return;
         const key = previewKey(result.key, result.pdf, result.root);
-        this.remember(projectId, key, result.pdf, result.root, project!.source_dir || '', project!.main, result.cwd);
-        if (this.builds.get(projectId) !== build) return;
+        const sessions = liveSessions();
+        if (!sessions.length) { this.retireSlot(slot); return; }
+        for (const sessionId of sessions) {
+          this.remember(sessionId, key, result.pdf, result.root, project!.source_dir || '', project!.main, result.cwd);
+        }
         const log = project!.format === 'typst'
           ? path.join(path.dirname(result.root), 'typst.log')
           : project!.format === 'latex'
@@ -1455,11 +1853,16 @@ export class Manuscripts extends EventEmitter {
         if (project!.format !== 'latex') problems = typstProblems(result.warnings, { cwd: result.cwd, root: result.root, sourceDir: project!.source_dir || '' });
         else try { problems = collectProblems(await fs.promises.readFile(log), { cwd: result.cwd, root: result.root, sourceDir: project!.source_dir || '', outDir: path.dirname(result.pdf) }); } catch { /* A build without a readable log reports no problems. */ }
         problems.push(...unexplainedErrors(result.errors || [], problems).map((message): StoredProblem => ({ kind: 'error', severity: 'error', message: scrubLog(message, path.dirname(result.root)) })));
+        if (!this.slotActive(slot, build)) return;
         Object.assign(build, { status: 'ready', key, pdf: result.pdf, root: result.root, cwd: result.cwd, sourceDir: project!.source_dir || '', pages, builtAt: Date.now(), error: undefined, problems, problemsKey: key, log: log && fs.existsSync(log) ? log : undefined, logFolder: path.dirname(result.root) });
         // Place the problems now, so the list is ready when someone opens it.
-        if (problems.length) void this.problems(projectId).catch(() => undefined);
+        if (problems.length) {
+          const target = liveSessions()[0];
+          if (target) void this.problems(target).catch(() => undefined);
+        }
+        this.publishSlot(slot);
       } catch (error) {
-        if (this.builds.get(projectId) !== build) return;
+        if (!this.slotActive(slot, build)) return;
         const detail = error as { message?: string; details?: string[]; log?: string };
         const message = [detail.message, ...(detail.details || [])].filter(Boolean).join('\n') || 'The manuscript could not be compiled.';
         // The engine keeps latexmk's transcript and the TeX log of a failed
@@ -1483,8 +1886,9 @@ export class Manuscripts extends EventEmitter {
         Object.assign(build, { key: previous?.key, pdf: previous?.pdf, root: previous?.root, cwd: previous?.cwd, sourceDir: previous?.sourceDir, pages: previous?.pages, builtAt: previous?.builtAt });
         const shown = build.problemsKey && build.problemsKey === build.key ? (build.problems || []).filter(problem => problem.severity !== 'error') : [];
         Object.assign(build, { status: 'failed', failureId: randomUUID(), failedAt: Date.now(), failedProject: project, error: message, problems: [...problems, ...shown], problemsKey: shown.length ? build.problemsKey : undefined, log: detail.log && fs.existsSync(detail.log) ? detail.log : undefined, logFolder });
+        if (!this.slotActive(slot, build)) return;
+        this.publishSlot(slot);
       }
-      this.emit('change', projectId);
     })();
     return build;
   }

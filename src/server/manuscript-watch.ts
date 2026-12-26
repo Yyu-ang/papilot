@@ -1,4 +1,4 @@
-import chokidar from 'chokidar';
+import fs from 'node:fs';
 import path from 'node:path';
 
 /** How long an external edit burst must settle before it compiles, and the
@@ -47,7 +47,12 @@ export interface ManuscriptWatch {
  *  at once through `onDirty`, so a state read knows its snapshot is stale,
  *  and again through `onSettled` once the burst debounces. A watcher error
  *  is reported through `onError`; the caller then falls back to polling
- *  snapshots, so a filesystem that cannot be watched still works. */
+ *  snapshots, so a filesystem that cannot be watched still works.
+ *
+ * Node's recursive native watcher is used directly: chokidar 4 with
+ * persistent:false does not attach an error listener to its native watcher,
+ * so removing a watched folder threw EPERM as an uncaught exception on
+ * Windows instead of reaching this error path. */
 export function watchManuscript(
   root: string,
   onDirty: () => void,
@@ -56,16 +61,32 @@ export function watchManuscript(
   options: { debounceMs?: number; maxWaitMs?: number } = {},
 ): ManuscriptWatch {
   const debounced = debounceLatest(onSettled, options.debounceMs, options.maxWaitMs);
-  const watcher = chokidar.watch(root, {
-    ignoreInitial: true,
-    // The server's other handles keep the process alive; a watcher alone
-    // must not hold a test or a CLI invocation open.
-    persistent: false,
-    ignored: (file: string) => ignoredWatchPath(root, file),
+  let closed = false;
+  const fail = () => {
+    if (closed) return;
+    closed = true;
+    debounced.cancel();
+    try { watcher.close(); } catch { /* Already closed. */ }
+    onError();
+  };
+  const watcher = fs.watch(root, { recursive: true, persistent: false }, (_event, filename) => {
+    if (closed) return;
+    // Windows reports the removed root directory as a rename burst instead
+    // of an error; stop watching so the caller can fall back to polling.
+    if (!fs.existsSync(root)) { fail(); return; }
+    if (filename) {
+      const file = path.resolve(root, filename.toString());
+      if (ignoredWatchPath(root, file)) return;
+    }
+    onDirty(); debounced.schedule();
   });
-  watcher.on('all', () => { onDirty(); debounced.schedule(); });
-  watcher.on('error', () => { debounced.cancel(); onError(); });
+  watcher.on('error', fail);
   return {
-    close: async () => { debounced.cancel(); await watcher.close(); },
+    close: async () => {
+      if (closed) return;
+      closed = true;
+      debounced.cancel();
+      watcher.close();
+    },
   };
 }

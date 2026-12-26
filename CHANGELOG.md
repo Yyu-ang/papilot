@@ -85,7 +85,7 @@ Notable changes to Papilot, newest first. The format follows [Keep a Changelog](
 
 ### Changed
 
-- The manuscript preview now watches the paper for edits made in other editors and compiles them after a short debounce, instead of snapshotting the whole working tree on every poll; polling remains as a fallback. An edit that lands while a compile is running supersedes it, and the uncommitted-changes comparison reuses the preview's cached builds instead of compiling the same sources again under a dated cache key.
+- The manuscript preview watches the paper for edits made in other editors when the platform watcher is available and falls back to snapshot polling otherwise. Watched edits compile after a short debounce with a bounded maximum wait; a compile still running for an older tree is superseded when a newer tree is detected. The uncommitted-changes comparison pins one build date for both sides and reuses its dated builds on the same day, so date-dependent commands do not create false PDF differences; ordinary preview caches keep their existing undated keys.
 - HTML reading conversion is prewarmed in the background when a paper opens, so switching to HTML view no longer waits for the first conversion.
 - Scroll-fade masks are skipped on WebViews without standard `mask-image` support, fixing solid black blocks in Settings on older WebViews.
 
