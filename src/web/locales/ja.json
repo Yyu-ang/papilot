@@ -1,4 +1,10 @@
 {
+  "The marked words are an approximate match in the HTML view.": "マークされた語句は HTML ビューでのおおよその一致です。",
+  "The marked words were not found in this passage; the whole passage is marked instead.": "この段落でマークされた語句が見つからなかったため、代わりに段落全体をマークしています。",
+  "This note is anchored approximately in the HTML view.": "このノートは HTML ビューではおおよその位置に固定されています。",
+  "This note is not located in the HTML view; use the PDF to find it.": "このノートは HTML ビューで見つかりませんでした。PDF で確認してください。",
+  "This quote appears in more than one passage; showing one possible location. Use the PDF to confirm.": "この引用は複数の箇所にあります。候補の 1 つを表示しています。PDF で確認してください。",
+  "This quote appears more than once in this passage; its exact words are not highlighted. Use the PDF to distinguish them.": "この引用はこの段落に複数回あります。正確な語句はハイライトされません。PDF で区別してください。",
   "A Fast Preview draft cannot be exported. Wait for the full-quality PDF.": "Fast Preview のドラフトはエクスポートできません。フル品質の PDF をお待ちください。",
   "Adaptive": "アダプティブ",
   "Adaptive: show the Fast Preview at once, then compile the full-quality PDF automatically.": "アダプティブ：Fast Preview をすぐに表示し、その後フル品質の PDF を自動でコンパイルします。",

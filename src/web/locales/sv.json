@@ -1,4 +1,10 @@
 {
+  "The marked words are an approximate match in the HTML view.": "De markerade orden är en ungefärlig matchning i HTML-vyn.",
+  "The marked words were not found in this passage; the whole passage is marked instead.": "De markerade orden hittades inte i detta stycke; hela stycket markeras i stället.",
+  "This note is anchored approximately in the HTML view.": "Denna anteckning är ungefärligt förankrad i HTML-vyn.",
+  "This note is not located in the HTML view; use the PDF to find it.": "Denna anteckning kunde inte lokaliseras i HTML-vyn; leta i PDF:en.",
+  "This quote appears in more than one passage; showing one possible location. Use the PDF to confirm.": "Detta citat visas på flera ställen; en möjlig plats visas. Bekräfta i PDF:en.",
+  "This quote appears more than once in this passage; its exact words are not highlighted. Use the PDF to distinguish them.": "Detta citat visas flera gånger i detta stycke; de exakta orden markeras inte. Skilj dem åt i PDF:en.",
   "A Fast Preview draft cannot be exported. Wait for the full-quality PDF.": "Ett Fast Preview-utkast kan inte exporteras. Vänta på PDF:en i full kvalitet.",
   "Adaptive": "Adaptiv",
   "Adaptive: show the Fast Preview at once, then compile the full-quality PDF automatically.": "Adaptiv: visa Fast Preview direkt och kompilera sedan automatiskt PDF:en i full kvalitet.",

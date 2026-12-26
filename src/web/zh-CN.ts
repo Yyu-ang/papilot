@@ -994,4 +994,10 @@ export const zhCN: Record<string, string> = {
   'Wider': '更宽',
   'Width presets': '宽度档位',
   '{width} rem': '{width} rem',
+  "The marked words are an approximate match in the HTML view.": "标记的词句只是 HTML 视图中的近似匹配。",
+  "The marked words were not found in this passage; the whole passage is marked instead.": "没有在这段中找到标记的词句，改为标记整段。",
+  "This note is anchored approximately in the HTML view.": "这条批注在 HTML 视图中的位置是近似的。",
+  "This note is not located in the HTML view; use the PDF to find it.": "这条批注未能在 HTML 视图里定位，请在 PDF 中查找。",
+  "This quote appears in more than one passage; showing one possible location. Use the PDF to confirm.": "这段引文在多处出现，当前显示其中一个可能的位置，请在 PDF 中确认。",
+  "This quote appears more than once in this passage; its exact words are not highlighted. Use the PDF to distinguish them.": "这段引文在本段出现多次，未高亮具体词句，请在 PDF 中区分。",
 };

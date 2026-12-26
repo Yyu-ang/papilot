@@ -7,7 +7,7 @@ import { applyHtmlReadingWidth, toggleHtmlReadingWidth, useHtmlReadingWidth } fr
 import { ReadingWidthHandles } from './reading-width.tsx';
 import { migrateHtmlAnchors, pdfAnchorsKey, readPdfAnchors, savePdfAnchors, type PdfAnchor } from './pdf-anchors.ts';
 import { findInSegments, type FindSegment } from './html-find.ts';
-import { clearWordMarks, elementText, paintWordMarks, selectionSpan, spanFromCaret, type TextSpan, type WordNote } from './html-note-span.ts';
+import { clearWordMarks, elementText, locateSpanMatch, paintWordMarks, selectionSpan, spanFromCaret, type SpanMatchPrecision, type TextSpan, type WordNote } from './html-note-span.ts';
 import { AGENT_NAMES, isTaskReviewNote, type Annotation, type EvidenceMark, type HtmlReadingState, type InFlightMark, type MarkKind } from '../shared.ts';
 import { CitedSentence, VerdictLabel, verdictName, type EvidenceActions } from './evidence-marks.tsx';
 import type { NoteGroup } from '../note-groups.ts';
@@ -148,13 +148,17 @@ pre{overflow-x:auto}
 [data-papilot-file][data-papilot-lines]:active{background:color-mix(in srgb,${accent} 14%,transparent)}
 .papilot-annotated{background:color-mix(in srgb,${accent} 4%,transparent)}
 .papilot-annotated-element{box-shadow:inset 3px 0 ${accent};padding-left:.45em}
+.papilot-annotated-approximate{box-shadow:inset 3px 0 #d97706;padding-left:.45em}
+.papilot-annotated-ambiguous{box-shadow:inset 3px 0 #d97706;padding-left:.45em;background:color-mix(in srgb,#d97706 7%,transparent)}
 mark.papilot-note{background:color-mix(in srgb,${accent} 28%,transparent);color:inherit;padding:0;border-radius:2px;cursor:pointer}
 mark.papilot-note-group{background:color-mix(in srgb,#eab308 38%,transparent)}
 mark.papilot-note-delete{background:color-mix(in srgb,#dc2626 18%,transparent);text-decoration:line-through;text-decoration-thickness:2px}
 mark.papilot-note-point{background:transparent;box-shadow:inset 0 -2px ${accent};border-radius:0}
+mark.papilot-note-approx{background:color-mix(in srgb,#d97706 22%,transparent);border-bottom:1px dashed #d97706}
 mark.papilot-note-active{background:color-mix(in srgb,${accent} 48%,transparent);outline:2px solid ${accent};outline-offset:1px}
 .papilot-note-math{background:color-mix(in srgb,${accent} 28%,transparent);border-radius:2px;cursor:pointer}
 .papilot-note-math.papilot-note-delete{background:color-mix(in srgb,#dc2626 18%,transparent)}
+.papilot-note-math.papilot-note-approx{outline:1px dashed #d97706;outline-offset:1px}
 [data-papilot-notes]::after{content:attr(data-papilot-notes);display:inline-block;margin-left:.5em;padding:.05em .45em;
   border-radius:999px;background:${accent};color:#fff;font-size:.72em;font-weight:600;vertical-align:super;white-space:nowrap}
 .papilot-changed{box-shadow:inset 3px 0 #d97706;padding-left:.45em}
@@ -403,13 +407,16 @@ function overlapElement(note: NoteLike, candidates: Candidate[]): Element | null
     || a.text.length - b.text.length || a.order - b.order);
   return pool[0]!.element;
 }
-function quoteElement(note: NoteLike, candidates: Candidate[], preferUnstamped: boolean): Element | null {
+interface QuotePlacement { element: Element; ambiguous: boolean }
+interface NotePlacement { element: Element; ambiguous: boolean }
+function quoteElement(note: NoteLike, candidates: Candidate[], preferUnstamped: boolean): QuotePlacement | null {
   // A bibliography quote leads with its citation key and a sticky point's
   // with the tap marker; neither is in the element's text.
   const quote = normalizeText((note.quote || '').replace(/^\[@[^\]]+\]\s*/, '').replace(/\u2038/g, ' '));
   const compact = quote.replace(/ /g, '');
   if (compact.length < 4) return null;
-  let best: Candidate | null = null, bestScore = 0;
+  const scored: { candidate: Candidate; score: number; gap: number }[] = [];
+  let best: Candidate | null = null, bestScore = 0, bestGap = Infinity;
   for (const candidate of candidates) {
     const text = candidate.compact;
     if (text.length < 4) continue;
@@ -439,24 +446,32 @@ function quoteElement(note: NoteLike, candidates: Candidate[], preferUnstamped: 
     if (preferUnstamped ? !candidate.anchor : candidate.anchor) score *= 1.02;
     const gap = candidate.anchor && note.source && sameFile(candidate.anchor.file, note.source.file)
       ? lineGap(candidate.anchor.lines, note.source.lines) : Infinity;
-    const bestGap = best?.anchor && note.source && sameFile(best.anchor.file, note.source.file)
-      ? lineGap(best.anchor.lines, note.source.lines) : Infinity;
+    scored.push({ candidate, score, gap });
     if (!best || score > bestScore * 1.01
       || (score >= bestScore * 0.99 && (gap < bestGap
         || (gap === bestGap && (candidate.text.length < best.text.length
           || (candidate.text.length === best.text.length && candidate.order < best.order)))))) {
-      best = candidate; bestScore = Math.max(bestScore, score);
+      best = candidate; bestScore = Math.max(bestScore, score); bestGap = gap;
     }
   }
-  return best?.element ?? null;
+  if (!best) return null;
+  // Two equally good passages (same score, source distance and text size)
+  // are an ambiguous quote: keep the first for display, but tell the
+  // reader rather than silently pretending it is the only match.
+  const ambiguous = scored.some(entry => entry.candidate !== best
+    && Math.abs(entry.score - bestScore) <= bestScore * 0.01
+    && entry.gap === bestGap && entry.candidate.text.length === best.text.length);
+  return { element: best.element, ambiguous };
 }
-function elementForNote(note: NoteLike, candidates: Candidate[]): Element | null {
+function elementForNoteDetailed(note: NoteLike, candidates: Candidate[]): NotePlacement | null {
   const borrowed = Boolean(note.anchorPrecision && note.anchorPrecision !== 'exact');
   if (borrowed) {
     // The quote names the real target; the borrowed anchor is only a
     // fallback when the quoted text is nowhere in this document.
-    return quoteElement(note, candidates, true) ?? overlapElement(note, candidates)
-      ?? nearestElement(note, candidates);
+    const quoted = quoteElement(note, candidates, true);
+    if (quoted) return quoted;
+    const overlap = overlapElement(note, candidates) ?? nearestElement(note, candidates);
+    return overlap ? { element: overlap, ambiguous: false } : null;
   }
   const overlap = overlapElement(note, candidates);
   if (overlap) {
@@ -464,10 +479,16 @@ function elementForNote(note: NoteLike, candidates: Candidate[]): Element | null
     // must not hide a passage the quote names exactly, as with the
     // title heading stamped from \title under a \maketitle anchor.
     const containerOnly = [...overlap.querySelectorAll('[data-papilot-file][data-papilot-lines]')].length > 0;
-    if (!containerOnly) return overlap;
-    return quoteElement(note, candidates, false) ?? overlap;
+    if (!containerOnly) return { element: overlap, ambiguous: false };
+    return quoteElement(note, candidates, false) ?? { element: overlap, ambiguous: false };
   }
-  return quoteElement(note, candidates, false) ?? nearestElement(note, candidates);
+  const quoted = quoteElement(note, candidates, false);
+  if (quoted) return quoted;
+  const nearest = nearestElement(note, candidates);
+  return nearest ? { element: nearest, ambiguous: false } : null;
+}
+function elementForNote(note: NoteLike, candidates: Candidate[]): Element | null {
+  return elementForNoteDetailed(note, candidates)?.element ?? null;
 }
 function nearestElement(note: NoteLike, candidates: Candidate[]): Element | null {
   if (!note.source) return null;
@@ -484,12 +505,17 @@ function nearestElement(note: NoteLike, candidates: Candidate[]): Element | null
   return best?.element ?? null;
 }
 /** Every note's element in this document, by note id. */
+function assignNotePlacements(notes: Annotation[], candidates: Candidate[]): Map<string, NotePlacement> {
+  const assigned = new Map<string, NotePlacement>();
+  for (const note of notes) {
+    const placement = elementForNoteDetailed(note, candidates);
+    if (placement) assigned.set(note.id, placement);
+  }
+  return assigned;
+}
 function assignNotes(notes: Annotation[], candidates: Candidate[]): Map<string, Element> {
   const assigned = new Map<string, Element>();
-  for (const note of notes) {
-    const element = elementForNote(note, candidates);
-    if (element) assigned.set(note.id, element);
-  }
+  for (const [id, placement] of assignNotePlacements(notes, candidates)) assigned.set(id, placement.element);
   return assigned;
 }
 /** Notes placed on an element, inside it, or on a container around it. */
@@ -1219,10 +1245,13 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     // with every render.
     let wordMarksChanged = clearWordMarks(doc);
     const candidates = candidatesFor(doc);
+    const placements = assignNotePlacements(current, candidates);
+    const ambiguousNotes = new Set<string>();
     const byElement = new Map<Element, Annotation[]>();
-    for (const [id, element] of assignNotes(current, candidates)) {
+    for (const [id, placement] of placements) {
+      if (placement.ambiguous) ambiguousNotes.add(id);
       const note = current.find(item => item.id === id)!;
-      byElement.set(element, [...(byElement.get(element) || []), note]);
+      byElement.set(placement.element, [...(byElement.get(placement.element) || []), note]);
     }
     const flightByElement = new Map<Element, InFlightMark>();
     for (const mark of flying) {
@@ -1243,11 +1272,22 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       const wordNotes: WordNote[] = [...placed,
         ...extras.map((entry, index) => ({ id: `local-${index}`, quote: entry.quote,
           textSpan: entry.textSpan, kind: entry.kind, group: entry.group }))];
-      const painted = wordNotes.length ? paintWordMarks(element, wordNotes, activeId) : new Set<string>();
+      const wordPaint = wordNotes.length ? paintWordMarks(element, wordNotes, activeId)
+        : { painted: new Set<string>(), match: new Map<string, SpanMatchPrecision>() };
+      const painted = wordPaint.painted;
       if (painted.size) wordMarksChanged = true;
       const elementLevel = wordNotes.some(note => !painted.has(note.id));
+      const ambiguous = placed.some(note => ambiguousNotes.has(note.id))
+        || wordNotes.some(note => wordPaint.match.get(note.id) === 'ambiguous');
+      const approximate = !ambiguous && (placed.some(note => note.anchorPrecision && note.anchorPrecision !== 'exact')
+        || wordNotes.some(note => {
+          const precision = wordPaint.match.get(note.id);
+          return precision === 'approximate' || precision === 'unplaced';
+        }));
       element.classList.toggle('papilot-annotated', count > 0);
       element.classList.toggle('papilot-annotated-element', elementLevel);
+      element.classList.toggle('papilot-annotated-approximate', approximate);
+      element.classList.toggle('papilot-annotated-ambiguous', ambiguous);
       if (count > 0) element.setAttribute('data-papilot-notes', `\u270e ${count}`);
       else element.removeAttribute('data-papilot-notes');
       if (placed.length) element.setAttribute('data-papilot-note-ids',
@@ -1767,8 +1807,13 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     const doc = frame.current?.contentDocument;
     if (!doc?.body) return;
     // The same element its badge sits on, however it was matched there.
-    const element = elementForNote(note, candidatesFor(doc));
-    if (!element) return;
+    const placement = elementForNoteDetailed(note, candidatesFor(doc));
+    if (!placement) {
+      setJumpNotice(t('This note is not located in the HTML view; use the PDF to find it.'));
+      return;
+    }
+    if (placement.ambiguous) setJumpNotice(t('This quote appears in more than one passage; showing one possible location. Use the PDF to confirm.'));
+    const element = placement.element;
     goElement(element);
     element.classList.add('papilot-active');
     setTimeout(() => syncMarks(), 1600);
@@ -2422,6 +2467,25 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
 
   const noteText = (note: Annotation) => note.kind === 'delete' ? markText(note)
     : note.comment || (note.group ? t('Highlighted in {group}', { group: groupName(note.group) }) : note.quote);
+  const noteMatchHint = (note: Annotation) => {
+    const doc = frame.current?.contentDocument;
+    if (!doc?.body) return '';
+    const placement = elementForNoteDetailed(note, candidatesFor(doc));
+    if (!placement) return t('This note is not located in the HTML view; use the PDF to find it.');
+    if (placement.ambiguous) return t('This quote appears in more than one passage; showing one possible location. Use the PDF to confirm.');
+    const normalized = elementText(placement.element).normalized.text;
+    const quoteLength = note.quote.replace(/^\[@[^\]]+\]\s*/, '').replace(/\s+/g, ' ').trim().length;
+    const wholeElement = !note.textSpan && note.kind !== 'point' && quoteLength >= normalized.length * 0.92;
+    const tooLong = !note.textSpan && note.kind !== 'point' && quoteLength > normalized.length;
+    if (!wholeElement && !tooLong) {
+      const match = locateSpanMatch(normalized, note.quote, note.textSpan);
+      if (match.precision === 'ambiguous') return t('This quote appears more than once in this passage; its exact words are not highlighted. Use the PDF to distinguish them.');
+      if (match.precision === 'approximate') return t('The marked words are an approximate match in the HTML view.');
+      if (match.precision === 'unplaced') return t('The marked words were not found in this passage; the whole passage is marked instead.');
+    }
+    if (note.anchorPrecision && note.anchorPrecision !== 'exact') return t('This note is anchored approximately in the HTML view.');
+    return '';
+  };
   const noteEditForm = (note: Annotation) => editingNote?.id === note.id && <span className="html-reading-note-edit">
     <textarea rows={2} autoFocus value={editingNote.value} readOnly={sheetLocked || busyNote === note.id}
       aria-label={t('Edit')} placeholder={note.kind === 'delete' ? t('Replace with… (leave empty to delete)') : t('Write a note…')}
@@ -2646,7 +2710,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         <ul>{draftNotes.map(note => <li key={note.id} className={note.id === active ? 'active' : undefined}>
           <span className="html-reading-note-number" aria-hidden="true">{noteNumber(note)}</span>
           {editingNote?.id === note.id ? noteEditForm(note)
-            : <><span className="html-reading-note-text">{stampChip(note)}{noteText(note)}</span>{noteTools(note)}</>}
+            : <><span className="html-reading-note-text">{stampChip(note)}{noteText(note)}
+              {noteMatchHint(note) && <small className="html-reading-note-match">{noteMatchHint(note)}</small>}</span>{noteTools(note)}</>}
         </li>)}</ul>
       </div>}
       <HtmlNoteInput key={draft.opened} value={comment} disabled={sheetLocked || saving} pendingRef={typelessPending}
@@ -2673,6 +2738,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       {suggestion.quote && <blockquote className="html-reading-quote">{suggestion.quote}</blockquote>}
       {editingNote?.id === suggestion.id ? noteEditForm(suggestion)
         : <p className="html-reading-suggestion-text">{noteText(suggestion)}</p>}
+      {noteMatchHint(suggestion) && <p className="html-reading-note-match" role="status">{noteMatchHint(suggestion)}</p>}
       {saveError && <p className="inline-error" role="alert">{saveError}</p>}
       <div className="html-reading-sheet-actions">
         {noteTools(suggestion)}

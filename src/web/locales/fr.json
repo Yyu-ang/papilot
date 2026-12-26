@@ -1,4 +1,10 @@
 {
+  "The marked words are an approximate match in the HTML view.": "Les mots marqués sont une correspondance approximative dans la vue HTML.",
+  "The marked words were not found in this passage; the whole passage is marked instead.": "Les mots marqués sont introuvables dans ce passage ; le passage entier est marqué à la place.",
+  "This note is anchored approximately in the HTML view.": "Cette note est ancrée de façon approximative dans la vue HTML.",
+  "This note is not located in the HTML view; use the PDF to find it.": "Cette note n'a pas pu être localisée dans la vue HTML ; recherchez-la dans le PDF.",
+  "This quote appears in more than one passage; showing one possible location. Use the PDF to confirm.": "Cette citation apparaît dans plusieurs passages ; une position possible est affichée. Confirmez-la dans le PDF.",
+  "This quote appears more than once in this passage; its exact words are not highlighted. Use the PDF to distinguish them.": "Cette citation apparaît plusieurs fois dans ce passage ; les mots exacts ne sont pas surlignés. Distinguez-les dans le PDF.",
   "A Fast Preview draft cannot be exported. Wait for the full-quality PDF.": "Un brouillon Fast Preview ne peut pas être exporté. Attendez le PDF en pleine qualité.",
   "Adaptive": "Adaptatif",
   "Adaptive: show the Fast Preview at once, then compile the full-quality PDF automatically.": "Adaptatif : affiche immédiatement Fast Preview, puis compile automatiquement le PDF en pleine qualité.",

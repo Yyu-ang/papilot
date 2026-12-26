@@ -3891,3 +3891,85 @@ test('HTML changes refuse decisions during a merge and keep a lock message', asy
     assert.ok(git('ls-files', '-u', 'main.md').length > 0, 'unmerged index entry is intact');
   } finally { await f.close(); fs.rmSync(base, { recursive: true, force: true }); }
 });
+test('HTML and PDF notes keep one shared lifecycle across modes', async () => {
+  const f = await fixture();
+  const paper = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-html-lifecycle-'));
+  try {
+    fs.writeFileSync(path.join(paper, 'main.tex'),
+      '\\section{Introduction}\nRepeated passage about tunnels and segments.\n');
+    f.store.saveProject({ id: 'thesis', name: 'Thesis', path: paper, createdAt: 1 });
+    f.manuscripts.state = async () => ({ git: { branch: 'main', upstream: null, ahead: 0, behind: 0, files: [], head: null }, build: { key: 'pdf-key', status: 'ready', current: true } });
+    f.manuscripts.reanchor = async (_id, _root, notes) => notes;
+    f.manuscripts.noteSections = async () => ({ sections: [], contexts: {}, unplaced: 0 });
+    f.manuscripts.paperBuild = () => ({ pdf: path.join(paper, 'main.pdf'), root: paper, cwd: undefined, sourceDir: '', builtAt: 1, pages: 9, key: 'pdf-key' });
+    f.manuscripts.placePassage = async () => ({ page: 2, rect: [0.1, 0.2, 0.9, 0.3], rects: [[0.1, 0.2, 0.9, 0.3]], narrowed: true });
+    f.manuscripts.locate = async (_id, _key, _page, _rect, _rects, selected = '') => ({ quote: selected, source: { file: 'main.tex', lines: [2, 2] } });
+    const post = (url: string, payload: Record<string, unknown>) =>
+      f.local.inject({ method: 'POST', url, headers: f.as, payload });
+    const manuscript = () => f.local.inject({ url: '/api/projects/thesis/manuscript', headers: LOCAL });
+
+    // HTML -> PDF: the note is created in HTML reading, gets its source at once
+    // and is placed on the PDF build afterwards.
+    const html = await post('/api/projects/thesis/annotations', {
+      key: 'html-key', source: { file: 'main.tex', lines: [2, 2] },
+      quote: 'Repeated passage about tunnels and segments.', comment: 'From HTML.',
+      textSpan: { start: 0, end: 42 },
+    });
+    assert.equal(html.statusCode, 200, html.body);
+    const htmlId = html.json().id;
+    await until(() => f.store.annotation('thesis', htmlId).key === 'pdf-key');
+    assert.equal((await manuscript()).json().annotations.find((note: Annotation) => note.id === htmlId)?.page, 2);
+
+    // PDF -> HTML: the PDF note is created with page geometry, then finds its
+    // source by quote and shares the same note list and id with HTML.
+    const pdf = await post('/api/projects/thesis/annotations', {
+      key: 'pdf-key', page: 1, rect: [0.1, 0.1, 0.4, 0.2],
+      quote: 'Repeated passage about tunnels and segments.', comment: 'From PDF.',
+    });
+    assert.equal(pdf.statusCode, 200, pdf.body);
+    const pdfId = pdf.json().id;
+    await until(() => f.store.annotation('thesis', pdfId).source !== null);
+    const listed = (await manuscript()).json().annotations;
+    assert.deepEqual(listed.map((note: Annotation) => note.id).sort(), [htmlId, pdfId].sort(),
+      'both modes return the same shared note ids');
+
+    // Edits made from one mode are visible to the other; the edit never
+    // changes the shared anchor or the note id.
+    const edited = await post(`/api/projects/thesis/annotations/${htmlId}`, { comment: 'Edited in PDF.' });
+    assert.equal(edited.statusCode, 200, edited.body);
+    assert.equal((await manuscript()).statusCode, 200);
+    assert.equal(f.store.annotation('thesis', htmlId).comment, 'Edited in PDF.');
+    assert.equal(f.store.annotation('thesis', htmlId).source?.file, 'main.tex');
+
+    // Recompile / refresh keeps the same note records and their annotations.
+    const refreshed = await manuscript();
+    assert.equal(refreshed.statusCode, 200);
+    assert.ok(refreshed.json().annotations.some((note: Annotation) => note.id === htmlId && note.comment === 'Edited in PDF.'));
+    assert.ok(refreshed.json().annotations.some((note: Annotation) => note.id === pdfId && note.source?.file === 'main.tex'));
+
+    // Delete from HTML and refresh: the note is gone until restored, and the
+    // restore brings back the same id and comment.
+    const deleted = await post(`/api/projects/thesis/annotations/${htmlId}/delete`, {});
+    assert.equal(deleted.statusCode, 200, deleted.body);
+    assert.ok(!(await manuscript()).json().annotations.some((note: Annotation) => note.id === htmlId));
+    const restored = await post(`/api/projects/thesis/annotations/${htmlId}/restore`, {});
+    assert.equal(restored.statusCode, 200, restored.body);
+    assert.ok((await manuscript()).json().annotations.some((note: Annotation) => note.id === htmlId && note.comment === 'Edited in PDF.'));
+    const deletePdf = await post(`/api/projects/thesis/annotations/${pdfId}/delete`, {});
+    assert.equal(deletePdf.statusCode, 200, deletePdf.body);
+    assert.ok(!(await manuscript()).json().annotations.some((note: Annotation) => note.id === pdfId));
+
+    // A failed placement never drops the note: it stays readable with the
+    // same id, at quote precision, and HTML can still load it.
+    f.manuscripts.placePassage = async () => { throw new Error('PDF build unavailable'); };
+    const fallback = await post('/api/projects/thesis/annotations', {
+      key: 'html-key', source: { file: 'main.tex', lines: [2, 2] },
+      quote: 'Repeated passage about tunnels and segments.', comment: 'Still saved.', anchorPrecision: 'exact',
+    });
+    assert.equal(fallback.statusCode, 200, fallback.body);
+    await until(() => f.store.annotation('thesis', fallback.json().id).anchorPrecision === 'quote');
+    const kept = (await manuscript()).json().annotations.find((note: Annotation) => note.id === fallback.json().id);
+    assert.equal(kept.comment, 'Still saved.');
+    assert.equal(kept.source?.file, 'main.tex');
+  } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
+});

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildNormalized, locateSpan, piecesForSpan, spanFromCaret, spanFromSelection } from '../src/web/html-note-span.ts';
+import { buildNormalized, locateSpan, locateSpanMatch, piecesForSpan, spanFromCaret, spanFromSelection } from '../src/web/html-note-span.ts';
 import { readTextSpan } from '../src/shared.ts';
 
 const segments = (...texts: string[]) => texts.map(text => ({ text }));
@@ -60,6 +60,7 @@ test('stored offsets win when they still validate', () => {
   const text = 'the ring and the ring again';
   const span = { start: 17, end: 21, before: 'the ring and the ', after: ' again' };
   assert.deepEqual(locateSpan(text, 'ring', span), [17, 21]);
+  assert.deepEqual(locateSpanMatch(text, 'ring', span), { span: [17, 21], precision: 'exact' });
 });
 
 test('drifted offsets re-anchor by quote and context, not first match', () => {
@@ -68,24 +69,51 @@ test('drifted offsets re-anchor by quote and context, not first match', () => {
   // second ring.
   const span = { start: 9, end: 13, before: 'the ring and the ', after: ' again' };
   assert.deepEqual(locateSpan(text, 'ring', span), [17, 21]);
+  assert.deepEqual(locateSpanMatch(text, 'ring', span), { span: [17, 21], precision: 'exact' });
 });
 
-test('a PDF quote locates by context, then by first match', () => {
+test('repeated quotes without context are ambiguous, never the first match', () => {
   const text = 'load and load and load';
-  assert.deepEqual(locateSpan(text, 'load'), [0, 4]);
+  assert.deepEqual(locateSpanMatch(text, 'load'), { span: null, precision: 'ambiguous' });
+  assert.equal(locateSpan(text, 'load'), null, 'an ambiguous quote is not silently placed on the first copy');
   const span = { start: 0, end: 4, before: 'load and ', after: ' and load' };
   // Offsets validate against the quote, so they stand; with the offsets
   // invalidated by a longer element, context picks the middle load.
+  assert.deepEqual(locateSpanMatch(text, 'load', span), { span: [0, 4], precision: 'exact' });
   const drifted = { ...span, start: 900, end: 904 };
-  assert.deepEqual(locateSpan(text, 'load', drifted), [9, 13]);
+  assert.deepEqual(locateSpanMatch(text, 'load', drifted), { span: [9, 13], precision: 'exact' });
+});
+
+test('a repeated sentence across paragraphs stays ambiguous until context or reflowed offsets disambiguate it', () => {
+  const repeated = 'The segment joints govern the longitudinal stiffness of the ring.';
+  const text = `Intro paragraph. ${repeated} Middle paragraph. ${repeated}`;
+  assert.deepEqual(locateSpanMatch(text, repeated), { span: null, precision: 'ambiguous' },
+    'two identical paragraphs are not resolved by document order');
+  const at = text.lastIndexOf(repeated);
+  const second = {
+    start: at, end: at + repeated.length,
+    before: text.slice(Math.max(0, at - 32), at),
+    after: text.slice(at + repeated.length, at + repeated.length + 32),
+  };
+  assert.deepEqual(locateSpanMatch(text, repeated, second),
+    { span: [at, at + repeated.length], precision: 'exact' });
+  // After a recompile reflows the passage and shifts the stored offsets,
+  // the stored context still picks the second copy instead of the first.
+  const shifted = { ...second, start: 0, end: repeated.length };
+  assert.deepEqual(locateSpanMatch(text, repeated, shifted),
+    { span: [at, at + repeated.length], precision: 'exact' });
 });
 
 test('folded matching survives PDF hyphenation, accents and case', () => {
   const text = 'The Café lining deforms under load.';
   const found = locateSpan(text, 'cafe lining');
   assert.equal(text.slice(found![0], found![1]), 'Café lining');
+  assert.equal(locateSpanMatch(text, 'cafe lining').precision, 'approximate');
   const hyphen = locateSpan('segmental lining behaviour', 'segmen- tal lining');
   assert.ok(hyphen, 'a hyphenated quote still lands');
+  assert.equal(locateSpanMatch('segmental lining behaviour', 'segmen- tal lining').precision, 'approximate');
+  // A folded quote repeated without context is ambiguous too.
+  assert.equal(locateSpanMatch('Café lining and café lining', 'cafe lining').precision, 'ambiguous');
 });
 
 test('a long quote matches on its opening when the tail differs', () => {
@@ -93,6 +121,8 @@ test('a long quote matches on its opening when the tail differs', () => {
   const found = locateSpan(text, 'alpha beta gamma delta epsilon zeta eta theta iota kappa');
   assert.ok(found);
   assert.equal(found![0], 0);
+  assert.equal(locateSpanMatch(text, 'alpha beta gamma delta epsilon zeta eta theta iota kappa').precision, 'approximate',
+    'a prefix match is reported as approximate');
 });
 
 test('a point quote highlights the word after the marker', () => {
@@ -102,6 +132,14 @@ test('a point quote highlights the word after the marker', () => {
   const stored = locateSpan(text, 'the segment ‸ lining cracks',
     { start: 12, end: 18, before: 'the segment ', after: ' cracks here' });
   assert.deepEqual(stored, [12, 18]);
+  assert.equal(locateSpanMatch(text, 'the segment ‸ lining cracks').precision, 'exact');
+});
+
+test('a repeated point quote without context is ambiguous', () => {
+  const text = 'the segment ‸ lining cracks here and the segment ‸ lining cracks there';
+  const match = locateSpanMatch(text, 'the segment ‸ lining cracks');
+  assert.equal(match.precision, 'ambiguous');
+  assert.equal(match.span, null);
 });
 
 test('a bibliography quote drops its citation key', () => {
@@ -112,6 +150,7 @@ test('a bibliography quote drops its citation key', () => {
 
 test('unlocatable quotes return null for element-level display', () => {
   assert.equal(locateSpan('nothing alike here', 'completely different words'), null);
+  assert.equal(locateSpanMatch('nothing alike here', 'completely different words').precision, 'unplaced');
   assert.equal(locateSpan('', 'word'), null);
   assert.equal(locateSpan('short', ''), null);
 });

@@ -1,4 +1,10 @@
 {
+  "The marked words are an approximate match in the HTML view.": "표시된 단어는 HTML 보기에서 대략적인 일치입니다.",
+  "The marked words were not found in this passage; the whole passage is marked instead.": "이 단락에서 표시된 단어를 찾지 못해 대신 단락 전체를 표시했습니다.",
+  "This note is anchored approximately in the HTML view.": "이 노트는 HTML 보기에서 대략적으로 고정되었습니다.",
+  "This note is not located in the HTML view; use the PDF to find it.": "이 노트는 HTML 보기에서 찾을 수 없습니다. PDF에서 확인하세요.",
+  "This quote appears in more than one passage; showing one possible location. Use the PDF to confirm.": "이 인용문은 여러 위치에 나타납니다. 가능한 위치 하나를 표시했습니다. PDF에서 확인하세요.",
+  "This quote appears more than once in this passage; its exact words are not highlighted. Use the PDF to distinguish them.": "이 인용문은 이 단락에 여러 번 나타납니다. 정확한 단어는 강조되지 않습니다. PDF에서 구분하세요.",
   "A Fast Preview draft cannot be exported. Wait for the full-quality PDF.": "Fast Preview 초안은 내보낼 수 없습니다. 전체 품질 PDF를 기다려 주세요.",
   "Adaptive": "적응형",
   "Adaptive: show the Fast Preview at once, then compile the full-quality PDF automatically.": "적응형: Fast Preview를 즉시 표시한 뒤 전체 품질 PDF를 자동으로 컴파일합니다.",

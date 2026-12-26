@@ -116,3 +116,15 @@ test('the bibliography command and PDF search fragments come from the quote and 
   assert.equal(fragments[0], 'Longitudinal stiffness of segmental tunnel rings');
   assert.ok(fragments.every(fragment => !fragment.includes('Cited by')));
 });
+
+test('a quote repeated across paragraphs is not silently anchored to the first copy', async t => {
+  const { root, write } = paper(t);
+  const repeated = 'The segment joints govern the longitudinal stiffness of the tunnel ring.';
+  write('sections/intro.tex',
+    'First paragraph introduces the model.\n' + repeated + '\n' +
+    'A paragraph between the two copies.\n' + repeated + '\n');
+  assert.equal(await findQuoteSource(root, repeated), null,
+    'without PDF geometry or SyncTeX a repeated quote stays unanchored instead of picking the first copy');
+  // A unique sentence in the same paper still anchors normally.
+  assert.deepEqual((await findQuoteSource(root, 'A paragraph between the two copies.'))?.lines, [3, 3]);
+});

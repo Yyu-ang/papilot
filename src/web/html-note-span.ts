@@ -6,6 +6,9 @@
 // of context on each side, and locating tries the offsets first, then
 // the quote disambiguated by that context, then a folded/fuzzy match
 // for quotes that came from the PDF (hyphenation, accents, ligatures).
+// An ambiguous match is never resolved by document order: the caller is
+// told it is ambiguous (or approximate) so the note is never silently
+// highlighted at the wrong repeated passage.
 // Everything here is pure text work; html-reading.tsx owns the DOM.
 
 import type { Annotation, TextSpan } from '../shared.ts';
@@ -17,6 +20,12 @@ export const SPAN_CONTEXT = 32;
 
 /** The one normalization quotes and offsets share: collapse whitespace. */
 export const normalizeSpanText = (value: string) => value.replace(/\s+/g, ' ').trim();
+
+export type SpanMatchPrecision = 'exact' | 'approximate' | 'ambiguous' | 'unplaced';
+export interface SpanMatch {
+  span: [number, number] | null;
+  precision: SpanMatchPrecision;
+}
 
 export interface SpanSegment { text: string }
 export interface NormalizedText {
@@ -139,17 +148,37 @@ function contextScore(text: string, start: number, end: number, span?: TextSpan)
   return score + tail;
 }
 
-function bestOccurrence(text: string, needle: string, span?: TextSpan): [number, number] | null {
-  const found = occurrences(text, needle);
-  if (!found.length) return null;
-  let best = found[0]!, bestScore = -1;
-  for (const at of found) {
-    const score = contextScore(text, at, at + needle.length, span);
-    // The stored offset breaks remaining ties toward the original spot.
-    const near = span ? -Math.min(Math.abs(at - span.start), 999) / 1000 : 0;
-    if (score + near > bestScore) { best = at; bestScore = score + near; }
+const unplaced = (): SpanMatch => ({ span: null, precision: 'unplaced' });
+
+/** Pick one of the candidate ranges, using stored context before stored
+ *  offsets. Equal candidates without distinguishing context are reported
+ *  as ambiguous instead of taking the first one in document order. */
+function chooseCandidate(text: string, candidates: [number, number][], span: TextSpan | undefined,
+  matched: SpanMatchPrecision, preferProximity: boolean): SpanMatch {
+  if (!candidates.length) return unplaced();
+  if (candidates.length === 1) return { span: candidates[0]!, precision: matched };
+  const scores = candidates.map(([start, end]) => contextScore(text, start, end, span));
+  const bestScore = Math.max(...scores);
+  if (bestScore > 0) {
+    const leaders = candidates.filter((_, index) => scores[index] === bestScore);
+    if (leaders.length === 1) return { span: leaders[0]!, precision: matched };
+    return { span: null, precision: 'ambiguous' };
   }
-  return [best, best + needle.length];
+  if (span && preferProximity) {
+    const distances = candidates.map(([start]) => Math.abs(start - span.start));
+    const bestDistance = Math.min(...distances);
+    const nearest = candidates.filter((_, index) => distances[index] === bestDistance);
+    if (nearest.length === 1) {
+      return { span: nearest[0]!, precision: matched === 'exact' ? 'approximate' : matched };
+    }
+  }
+  return { span: null, precision: 'ambiguous' };
+}
+
+function bestOccurrence(text: string, needle: string, span: TextSpan | undefined,
+  matched: SpanMatchPrecision = 'exact'): SpanMatch {
+  const candidates = occurrences(text, needle).map(at => [at, at + needle.length] as [number, number]);
+  return chooseCandidate(text, candidates, span, matched, true);
 }
 
 // Case, accents, punctuation and spacing differences (a PDF quote's
@@ -174,9 +203,9 @@ function foldWithMap(value: string): { text: string; map: number[] } {
   return { text, map };
 }
 
-function foldedOccurrence(text: string, quote: string, span?: TextSpan): [number, number] | null {
+function foldedOccurrence(text: string, quote: string, span?: TextSpan): SpanMatch {
   const foldedText = foldWithMap(text), foldedQuote = foldWithMap(quote).text;
-  if (foldedQuote.length < 2) return null;
+  if (foldedQuote.length < 2) return unplaced();
   // The whole quote, then its opening words: a quote capped at 500
   // characters, or one whose tail the HTML renders differently, still
   // lands on its opening.
@@ -184,19 +213,14 @@ function foldedOccurrence(text: string, quote: string, span?: TextSpan): [number
     if (needle.length < 8 && needle !== foldedQuote) continue;
     const found = occurrences(foldedText.text, needle);
     if (!found.length) continue;
-    let best = found[0]!, bestScore = -1;
-    for (const at of found) {
+    const candidates = found.map(at => {
       const start = foldedText.map[at]!;
-      const score = contextScore(text, start, start + needle.length, span)
-        + (span ? -Math.min(Math.abs(start - span.start), 999) / 1000 : 0);
-      if (score > bestScore) { best = at; bestScore = score; }
-    }
-    const start = foldedText.map[best]!;
-    const lastFolded = best + needle.length - 1;
-    let end = foldedText.map[lastFolded]! + 1;
-    // A prefix match highlights only the words it actually matched.
-    if (needle === foldedQuote) end = Math.min(text.length, end);
-    return [start, end];
+      const lastFolded = at + needle.length - 1;
+      let end = foldedText.map[lastFolded]! + 1;
+      if (needle === foldedQuote) end = Math.min(text.length, end);
+      return [start, end] as [number, number];
+    });
+    return chooseCandidate(text, candidates, span, 'approximate', true);
   }
   // Spacing itself differs (a PDF quote's hyphenated line break splits a
   // word the HTML keeps whole): match with spaces removed entirely.
@@ -206,23 +230,31 @@ function foldedOccurrence(text: string, quote: string, span?: TextSpan): [number
   });
   const compactQuote = foldedQuote.replace(/ /g, '');
   if (compactQuote.length >= 8) {
-    const at = compactText.text.indexOf(compactQuote.slice(0, 80));
-    if (at >= 0) {
-      const start = compactText.map[at]!;
-      const end = compactText.map[at + Math.min(compactQuote.length, 80) - 1]! + 1;
-      return [start, Math.min(text.length, end)];
+    const needle = compactQuote.slice(0, 80);
+    const found = occurrences(compactText.text, needle);
+    if (found.length) {
+      const candidates = found.map(at => {
+        const start = compactText.map[at]!;
+        const end = compactText.map[at + needle.length - 1]! + 1;
+        return [start, Math.min(text.length, end)] as [number, number];
+      });
+      return chooseCandidate(text, candidates, span, 'approximate', true);
     }
   }
-  return null;
+  return unplaced();
 }
 
 /** A sticky point's quote carries ‸ between the words around the tap;
  *  the highlighted word is the one after the marker (or before it). */
-function pointOccurrence(text: string, quote: string): [number, number] | null {
+function pointOccurrence(text: string, quote: string, span?: TextSpan): SpanMatch {
   const marker = quote.indexOf('\u2038');
-  if (marker < 0) return null;
+  if (marker < 0) return unplaced();
   const head = normalizeSpanText(quote.slice(0, marker)).slice(-60);
   const tail = normalizeSpanText(quote.slice(marker + 1)).slice(0, 60);
+  const candidates: [number, number][] = [];
+  const add = (range: [number, number] | null) => {
+    if (range && !candidates.some(([start, end]) => start === range[0] && end === range[1])) candidates.push(range);
+  };
   const wordAt = (at: number): [number, number] | null => {
     const rest = text.slice(at);
     const after = /^\s*([\p{L}\p{N}]+)/u.exec(rest);
@@ -234,31 +266,33 @@ function pointOccurrence(text: string, quote: string): [number, number] | null {
     for (const at of occurrences(text, head)) {
       const gap = text.slice(at + head.length, at + head.length + tail.length + 2);
       if (gap.replace(/^\s+/, '').startsWith(tail.slice(0, 24)))
-        return wordAt(at + head.length);
+        add(wordAt(at + head.length));
     }
+    if (candidates.length) return chooseCandidate(text, candidates, span, 'exact', true);
   }
   if (tail) {
-    const at = text.indexOf(tail.slice(0, 40));
-    if (at >= 0) return wordAt(at);
+    for (const at of occurrences(text, tail.slice(0, 40))) add(wordAt(at));
+    if (candidates.length) return chooseCandidate(text, candidates, span, 'exact', true);
   }
   if (head) {
-    const at = text.lastIndexOf(head.slice(-40));
-    if (at >= 0) return wordAt(at + head.slice(-40).length);
+    const needle = head.slice(-40);
+    for (const at of occurrences(text, needle)) add(wordAt(at + needle.length));
   }
-  return null;
+  return chooseCandidate(text, candidates, span, 'exact', true);
 }
 
 /**
- * Where a note's words sit in `text` (an element's normalized text), or
- * null when they cannot be placed and the note stays element-level.
- * Order, after Hypothesis: stored offsets when they still validate
- * (the slice is the quote, or the stored context still surrounds it),
- * then the quote disambiguated by context, then folded/fuzzy matching.
- * A bibliography quote's citation key and a point quote's marker are
- * not part of the element's text.
+ * Where a note's words sit in `text` (an element's normalized text), with
+ * how precisely they were matched. Order, after Hypothesis: stored offsets
+ * when they still validate (the slice is the quote, or the stored context
+ * still surrounds it), then the quote disambiguated by context, then
+ * folded/fuzzy matching. Repeated quotes without stored offsets or
+ * distinguishing context are ambiguous, never resolved to the first hit.
+ * A bibliography quote's citation key and a point quote's marker are not
+ * part of the element's text.
  */
-export function locateSpan(text: string, quote: string, span?: TextSpan): [number, number] | null {
-  if (!text) return null;
+export function locateSpanMatch(text: string, quote: string, span?: TextSpan): SpanMatch {
+  if (!text) return unplaced();
   const cleaned = normalizeSpanText((quote || '').replace(/^\[@[^\]]+\]\s*/, ''));
   const isPoint = cleaned.includes('\u2038');
   if (span && span.start >= 0 && span.end > span.start && span.end <= text.length) {
@@ -267,24 +301,30 @@ export function locateSpan(text: string, quote: string, span?: TextSpan): [numbe
     const contextWanted = (span.before?.length || 0) + (span.after?.length || 0);
     if (slice === cleaned || cleaned.startsWith(slice) || slice.startsWith(cleaned)
       || (contextWanted > 0 && context >= Math.min(contextWanted, 8))
-      || (isPoint && slice.trim())) return [span.start, span.end];
+      || (isPoint && slice.trim())) return { span: [span.start, span.end], precision: 'exact' };
   }
   if (isPoint) {
-    const point = pointOccurrence(text, cleaned);
-    if (point) return point;
+    const point = pointOccurrence(text, cleaned, span);
+    if (point.span || point.precision === 'ambiguous') return point;
   }
   if (cleaned.length >= 2) {
     const exact = bestOccurrence(text, cleaned, span);
-    if (exact) return exact;
+    if (exact.span || exact.precision === 'ambiguous') return exact;
     // A quote longer than the element (a region over several passages,
     // capped at 500) may still open inside this element.
     if (cleaned.length > text.length) {
-      const opening = bestOccurrence(text, cleaned.slice(0, Math.min(120, text.length)).trimEnd(), span);
-      if (opening) return opening;
+      const opening = bestOccurrence(text, cleaned.slice(0, Math.min(120, text.length)).trimEnd(), span, 'approximate');
+      if (opening.span || opening.precision === 'ambiguous') return opening;
     }
     return foldedOccurrence(text, cleaned, span);
   }
-  return null;
+  return unplaced();
+}
+
+/** Compatibility wrapper: the matched range, or null when unplaced or
+ *  ambiguous (use locateSpanMatch to tell those apart). */
+export function locateSpan(text: string, quote: string, span?: TextSpan): [number, number] | null {
+  return locateSpanMatch(text, quote, span).span;
 }
 
 // --- Word-level marks ---
@@ -328,12 +368,19 @@ export function selectionSpan(element: Element, range: Range): TextSpan | undefi
   return spanFromSelection(normalized, startSegment, startOffset, endSegment, endOffset);
 }
 export type WordNote = Pick<Annotation, 'id' | 'quote' | 'textSpan' | 'kind' | 'group'>;
-/** Wrap each note's located words in marks; returns the ids painted at
- *  word level. The rest (region, whole passage, unlocatable quote) stay
- *  element-level. Formula and SVG text cannot hold a mark without
- *  breaking its rendering, so the formula element itself is highlighted. */
-export function paintWordMarks(element: Element, notes: WordNote[], activeId: string): Set<string> {
-  const painted = new Set<string>();
+export interface WordPaintResult {
+  /** Notes painted at word level. */
+  painted: Set<string>;
+  /** How each note's words matched (absent for whole-element marks). */
+  match: Map<string, SpanMatchPrecision>;
+}
+/** Wrap each note's located words in marks; returns the painted ids and
+ *  each note's match precision. The rest (region, whole passage, ambiguous
+ *  or unlocatable quote) stay element-level. Formula and SVG text cannot
+ *  hold a mark without breaking its rendering, so the formula element
+ *  itself is highlighted. */
+export function paintWordMarks(element: Element, notes: WordNote[], activeId: string): WordPaintResult {
+  const result: WordPaintResult = { painted: new Set(), match: new Map() };
   const doc = element.ownerDocument;
   for (const note of notes) {
     // Recollect per note: wrapping splits text nodes, and the next
@@ -344,13 +391,17 @@ export function paintWordMarks(element: Element, notes: WordNote[], activeId: st
     // mark): it stays element-level rather than highlighting its opening.
     const quoteLength = note.quote.replace(/^\[@[^\]]+\]\s*/, '').replace(/\s+/g, ' ').trim().length;
     if (!note.textSpan && note.kind !== 'point' && quoteLength > normalized.text.length) continue;
-    const located = locateSpan(normalized.text, note.quote, note.textSpan);
-    if (!located) continue;
-    const [start, end] = located;
+    const located = locateSpanMatch(normalized.text, note.quote, note.textSpan);
+    if (!located.span) {
+      result.match.set(note.id, located.precision);
+      continue;
+    }
+    const [start, end] = located.span;
     // A span covering (nearly) the whole element is a region or
     // whole-passage mark; the element bar says that better than a
     // paragraph-long highlight.
     if (end - start >= normalized.text.length * 0.92) continue;
+    result.match.set(note.id, located.precision);
     const pieces = piecesForSpan(normalized, start, end).reverse();
     let wrapped = false;
     for (const piece of pieces) {
@@ -359,6 +410,7 @@ export function paintWordMarks(element: Element, notes: WordNote[], activeId: st
       if (formula) {
         formula.classList.add('papilot-note-math');
         if (note.kind === 'delete') formula.classList.add('papilot-note-delete');
+        if (located.precision === 'approximate') formula.classList.add('papilot-note-approx');
         const ids = (formula.getAttribute('data-papilot-note-mark') || '').split(' ').filter(Boolean);
         if (!ids.includes(note.id)) formula.setAttribute('data-papilot-note-mark', [...ids, note.id].join(' '));
         wrapped = true;
@@ -370,15 +422,17 @@ export function paintWordMarks(element: Element, notes: WordNote[], activeId: st
       const mark = doc.createElement('mark');
       mark.className = 'papilot-note'
         + (note.kind === 'delete' ? ' papilot-note-delete' : note.kind === 'point' ? ' papilot-note-point' : note.group ? ' papilot-note-group' : '')
+        + (located.precision === 'approximate' ? ' papilot-note-approx' : '')
         + (note.id === activeId ? ' papilot-note-active' : '');
       mark.dataset.papilotNoteId = note.id;
+      if (located.precision === 'approximate') mark.title = 'Approximate match';
       target.replaceWith(mark);
       mark.append(target);
       wrapped = true;
     }
-    if (wrapped) painted.add(note.id);
+    if (wrapped) result.painted.add(note.id);
   }
-  return painted;
+  return result;
 }
 /** Remove every word mark, restoring the original text nodes (no
  *  normalize: find ranges pointing into them keep their nodes). */
@@ -389,10 +443,9 @@ export function clearWordMarks(doc: Document): boolean {
     cleared = true;
   }
   for (const formula of doc.querySelectorAll('.papilot-note-math')) {
-    formula.classList.remove('papilot-note-math', 'papilot-note-delete');
+    formula.classList.remove('papilot-note-math', 'papilot-note-delete', 'papilot-note-approx');
     formula.removeAttribute('data-papilot-note-mark');
     cleared = true;
   }
   return cleared;
 }
-

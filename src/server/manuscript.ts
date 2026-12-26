@@ -232,12 +232,21 @@ export async function findQuoteSource(root: string, quote: string): Promise<{ fi
     streams.push({ file, abs, stream, lineOf });
   }
   // The whole quote anywhere beats its head somewhere earlier in the walk.
+  // A quote repeated in the source is left unanchored rather than guessed
+  // at its first copy: without PDF geometry or SyncTeX there is nothing to
+  // tell the copies apart, and locating the wrong paragraph is worse than
+  // keeping the quote-only anchor.
   for (const wanted of needles) {
+    const matches: { file: string; abs: string; lines: [number, number] }[] = [];
     for (const { file, abs, stream, lineOf } of streams) {
-      const at = stream.indexOf(wanted);
-      if (at < 0) continue;
-      const lines: [number, number] = [lineOf[at], lineOf[at + wanted.length - 1]];
-      return { file, lines, excerpt: sourceExcerpt(abs, lines) };
+      for (let at = stream.indexOf(wanted); at >= 0; at = stream.indexOf(wanted, at + 1)) {
+        matches.push({ file, abs, lines: [lineOf[at], lineOf[at + wanted.length - 1]] });
+        if (matches.length > 1) return null;
+      }
+    }
+    if (matches.length === 1) {
+      const found = matches[0]!;
+      return { file: found.file, lines: found.lines, excerpt: sourceExcerpt(found.abs, found.lines) };
     }
   }
   return null;
