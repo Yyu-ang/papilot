@@ -431,6 +431,7 @@ test('queue REST endpoints return 404/409 appropriately and validate PATCH paylo
   const f = createFixture();
   const manuscripts = Object.assign(new EventEmitter(), {
     busyForUpdate: false,
+    previewModeValue: () => 'standard',
     document: async () => 'main.tex',
     state: async () => ({ build: { key: '' }, annotations: [] }),
     refresh: async () => {},
@@ -982,6 +983,7 @@ test('pause blocks waiting lock enqueue, partial feedback overlap is not duplica
   const validBuildKey = '0123456789abcdef';
   const manuscripts = Object.assign(new EventEmitter(), {
     busyForUpdate: false,
+    previewModeValue: () => 'standard',
     document: async () => 'main.tex',
     state: async () => ({ build: { key: validBuildKey }, annotations: [] }),
     compiled: () => ({ pdf: null }),

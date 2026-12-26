@@ -463,7 +463,8 @@ export class RemoteWorkspace {
 
   private realRoot(): string {
     try {
-      return realpathSync(this.root);
+      // Match fs.promises.realpath below, including Windows short names.
+      return realpathSync.native(this.root);
     } catch {
       return this.root;
     }
