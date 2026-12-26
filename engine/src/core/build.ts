@@ -942,7 +942,7 @@ export class Builder {
     try {
       for (;;) {
         try {
-          result = await this.compile(rev, tree, key, targets, seed, date, dated, continuation, tikzDirectories, progress, run, signal, pastErrors, options.perlEnv);
+          result = await this.compile(rev, tree, key, targets, seed, date, dated, continuation, tikzDirectories, progress, run, signal, pastErrors, options.perlEnv, context);
           break;
         } catch (error) {
           if (error instanceof Cancelled || signal?.aborted) throw error;
@@ -1071,6 +1071,7 @@ export class Builder {
     signal?: AbortSignal,
     pastErrors = false,
     perlEnv?: NodeJS.ProcessEnv,
+    context = "",
   ): Promise<BuildInfo> {
     const p = this.project,
       haltOnError = p.halt_on_error && !pastErrors,
@@ -1113,7 +1114,7 @@ export class Builder {
     // A manual recompilation, or a retry after leftover state broke a build,
     // starts clean (start is then null).
     if (p.compiler === "phitex" && !partial)
-      return this.compilePhitex(tree, key, source, cwd, out, main, included, tikzDirectories, date, start === null, haltOnError, progress, scheduled, signal);
+      return this.compilePhitex(tree, key, source, cwd, out, main, included, tikzDirectories, date, start === null, haltOnError, progress, scheduled, signal, context);
     // Preview outputs carry across days. A dated comparison can still use
     // older auxiliary state, but TeX must refresh the date on its pages.
     // Pages of other targets, such as a chapter build's full seed, are never
@@ -1519,6 +1520,7 @@ export class Builder {
     progress?: (progress: BuildProgress) => void,
     scheduled?: Active,
     signal?: AbortSignal,
+    context = "",
   ): Promise<BuildInfo> {
     const p = this.project,
       folder = path.dirname(source),
@@ -1545,13 +1547,76 @@ export class Builder {
       catch (error) { if (signal?.aborted) return await abandon(); throw error; }
       signal?.removeEventListener("abort", release);
       if (signal?.aborted) return await abandon();
+      // `context` covers the compiler choice, engine version, SELF and
+      // selected environment; the working folder itself is already keyed by
+      // the project signature. Include the effective date, entry, engine
+      // binary, the `phitex` executable itself (an upgrade changes what it
+      // writes, even for the same TeX engine) and its version, halt setting
+      // and included/tikz inputs. Everything that can change the PDF or
+      // companion files must match the published marker.
+      const executableIdentity = async (command: string) => {
+          const found = which(command);
+          if (!found) return "";
+          const stat = await fs.promises.stat(found).catch(() => null);
+          return stat ? `${found}:${stat.size}:${Math.round(stat.mtimeMs)}` : found;
+        },
+        engineVersion = which(p.engine) ? await commandVersion(p.engine).catch(() => "") : "",
+        phitexExecutable = await executableIdentity("phitex"),
+        phitexVersion = await commandVersion("phitex").catch(() => ""),
+        env = { ...process.env, ...date },
+        fingerprint = hash(JSON.stringify([
+          context,
+          tree,
+          date.SOURCE_DATE_EPOCH,
+          date.FORCE_SOURCE_DATE ?? null,
+          p.engine,
+          engineVersion,
+          phitexExecutable,
+          phitexVersion,
+          p.main,
+          main,
+          file,
+          haltOnError,
+          process.platform,
+          ...[...included].sort(),
+          ...[...tikzDirectories].sort(),
+          ...["TEXINPUTS", "BIBINPUTS", "BSTINPUTS", "TEXMFHOME", "TEXMFVAR", "TEXMFCNF", "OSFONTDIR", "FONTCONFIG_FILE"].map((name) => process.env[name] ?? ""),
+        ]));
       const work = await this.phitexFolder(),
         workSource = path.join(work.folder, "src"),
         workCwd = path.join(workSource, path.relative(source, cwd)),
         workOut = path.join(workCwd, "build"),
         workPdf = path.join(workOut, job + ".pdf"),
-        env = { ...process.env, ...date };
+        workLog = path.join(workOut, job + ".log"),
+        workSynctex = path.join(workOut, job + ".synctex.gz"),
+        marker = path.join(work.folder, "phitex-success.json"),
+        outputs = [workPdf, workLog, workSynctex],
+        outputNames = outputs.map((output) => path.basename(output));
+      // A successful build's outputs are only reusable while all of its
+      // required artifacts are present and their contents still match the
+      // SHA-256 digests recorded in its marker. A digest, not a size: a file
+      // replaced or corrupted at the same size must not be accepted.
+      const artifactDigests = async () => {
+        const digests: Record<string, string> = {};
+        for (const output of outputs) {
+          const stat = await fs.promises.stat(output).catch(() => null);
+          if (!stat?.isFile() || stat.size <= 0) return null;
+          digests[path.basename(output)] = createHash("sha256").update(await fs.promises.readFile(output)).digest("hex");
+        }
+        return digests;
+      };
+      const artifactsMatch = (recorded: unknown, digests: Record<string, string> | null) => {
+        if (!digests || !recorded || typeof recorded !== "object") return false;
+        const map = recorded as Record<string, unknown>;
+        return Object.keys(map).length === outputNames.length && outputNames.every((name) => typeof map[name] === "string" && map[name] === digests[name]);
+      };
       try {
+        const markerData = readJson<{ fingerprint?: unknown; artifacts?: unknown } | null>(marker, null),
+          marked = markerData?.fingerprint === fingerprint;
+        // A marker speaks only for the attempt that published it. Invalidate
+        // it before touching the working copy or compiling, so failure,
+        // cancellation or an exception can never be reused later.
+        await fs.promises.rm(marker, { force: true });
         // A clean build starts from a fresh copy of the sources, without
         // PhiTeX's saved state of the document or anything TeX wrote.
         if (clean && fs.existsSync(path.join(workCwd, main))) {
@@ -1559,7 +1624,8 @@ export class Builder {
           await fs.promises.rm(workSource, { recursive: true, force: true });
         }
         if (signal?.aborted) return await abandon();
-        await this.syncPhitex(work.folder, source, tree);
+        const synced = await this.syncPhitex(work.folder, source, tree),
+          reuseOutputs = !clean && !synced && marked && artifactsMatch(markerData?.artifacts, await artifactDigests());
         await this.tracePhitex(work.folder, path.join(workCwd, main), path.join(cwd, main));
         // TeX cannot create folders: those of included files' .aux and of
         // TikZ's external pictures must exist, as in latexmk's builds.
@@ -1568,44 +1634,101 @@ export class Builder {
           ...[...tikzDirectories].flatMap((directory) => [prepareBuildDirectory(workSource, path.join(workCwd, directory)), prepareBuildDirectory(workSource, path.join(workOut, directory))]),
         ]);
         if (progress) progressReader(progress, writtenPages(path.join(workOut, job + ".log")));
-        // PhiTeX leaves an output whose bytes did not change as it is. The
-        // PDF and log are removed, so that only this build's can be read.
-        await Promise.all([workPdf, path.join(workOut, job + ".log")].map((name) => fs.promises.rm(name, { force: true })));
-        const log = await fs.promises.open(transcript, "w");
-        let writing = Promise.resolve();
-        ran = now();
-        try {
-          await runAsync("phitex", ["build", "--engine", p.engine, "--synctex", "-o", "build", file], {
-            cwd: workCwd,
-            env,
-            timeout: 1800000,
-            signal,
-            started: (child) => {
-              lease.attach(child);
-              if (!scheduled) return;
-              scheduled.child = child;
-              schedule();
-            },
-            output: (chunk) => {
-              writing = writing.then(() => log.write(chunk)).then(() => undefined, () => undefined);
-            },
-          });
-        } catch (error) {
-          failure = error as Error;
-        } finally {
-          if (scheduled) { scheduled.child = undefined; scheduled.paused = false; scheduled.lease = undefined; schedule(); }
-          lease.detach();
-          await lease.release();
-          await writing;
-          await log.close();
+        // When the source tree and build context are unchanged, the working
+        // folder holds this build's complete successful outputs: skip the
+        // (expensive) `phitex build` invocation and reuse them, mirroring
+        // latexmk's `reused` handling. A changed tree, clean build or missing
+        // companion artifact runs PhiTeX.
+        if (!reuseOutputs) {
+          // PhiTeX leaves an output whose bytes did not change as it is. Every
+          // required output is removed, so that only this build's can be read.
+          await Promise.all(outputs.map((name) => fs.promises.rm(name, { force: true })));
+          const log = await fs.promises.open(transcript, "w");
+          let writing = Promise.resolve();
+          ran = now();
+          try {
+            await runAsync("phitex", ["build", "--engine", p.engine, "--synctex", "-o", "build", file], {
+              cwd: workCwd,
+              env,
+              timeout: 1800000,
+              signal,
+              started: (child) => {
+                lease.attach(child);
+                if (!scheduled) return;
+                scheduled.child = child;
+                schedule();
+              },
+              output: (chunk) => {
+                writing = writing.then(() => log.write(chunk)).then(() => undefined, () => undefined);
+              },
+            });
+          } catch (error) {
+            failure = error as Error;
+          } finally {
+            if (scheduled) { scheduled.child = undefined; scheduled.paused = false; scheduled.lease = undefined; schedule(); }
+            lease.detach();
+            await lease.release();
+            await writing;
+            await log.close();
+          }
+          if (failure instanceof Cancelled) return await abandon();
+        } else {
+          ran = now();
         }
-        if (failure instanceof Cancelled) return await abandon();
-        fresh = fs.existsSync(workPdf);
+        fresh = reuseOutputs ? true : fs.existsSync(workPdf);
         for (const output of await filesIn(workOut)) await clone(output, path.join(out, path.relative(workOut, output)));
         await fs.promises.writeFile(path.join(folder, "papilot-trace.tex"), OUTLINE_TRACE + "\n");
         await Promise.all([path.join(out, job + ".synctex.gz"), path.join(out, job + ".papilot"), texLog].map((name) => relocate(name, work.folder, folder)));
         const time = new Date();
         await fs.promises.utimes(work.folder, time, time).catch(() => undefined);
+        const logBytes = await fs.promises.readFile(texLog).catch(() => Buffer.alloc(0)),
+          logText = unwrapLog(logBytes, logEncoding).join("\n"),
+          transcriptText = await fs.promises.readFile(transcript, "utf8").catch(() => ""),
+          // PhiTeX, like latexmk -f, continues past errors and reports them with
+          // its exit status.
+          past = !haltOnError && !fatalLog(logBytes) && failure instanceof ProcessError && / failed \(\d+\)$/.test(failure.message) && fresh,
+          errors = past ? compilerDiagnostics(logText, transcriptText) : [];
+        // As with latexmk, errors in generated files left from earlier builds
+        // fail this one, so that it is retried clean.
+        if ((failure && !past) || !fresh || (!clean && auxiliaryDiagnostics(errors))) {
+          const kept = path.join(p.state, "logs", key + ".log"),
+            details = compilerDiagnostics(logText, transcriptText);
+          await fs.promises.mkdir(path.dirname(kept), { recursive: true });
+          await fs.promises.writeFile(
+            kept,
+            Buffer.concat([
+              Buffer.from(transcriptText, "utf8"),
+              ...(logBytes.length ? [Buffer.from("\n\n--- TeX log ---\n", "utf8"), logBytes] : []),
+            ]),
+          );
+          await fs.promises.rm(folder, { recursive: true, force: true });
+          throw new BuildError(
+            failure?.message.includes("ENOENT") ? PHITEX_MISSING : "LaTeX failed to compile.",
+            details.length ? details : transcriptText.split("\n").slice(-25),
+            kept,
+            isTransientBuildFailure(failure),
+          );
+        }
+        // Publish atomically only after the build was accepted and every
+        // required output is complete: errored, failed or cancelled attempts
+        // (and older caches without this marker) are never reused.
+        if (!failure && fresh) {
+          const digests = await artifactDigests();
+          if (digests) await writeJsonAsync(marker, { fingerprint, artifacts: digests });
+        }
+        const result: BuildInfo = {
+          key,
+          tree,
+          targets: ["full"],
+          root: source,
+          cwd,
+          pdf,
+          seconds: Math.round((now() - ran) * 10) / 10,
+          warnings: warnings(logText),
+          ...(past ? { errors: errors.length ? errors : transcriptText.split("\n").slice(-25) } : {}),
+        };
+        await writeJsonAsync(path.join(folder, "result.json"), result);
+        return result;
       } finally {
         await work.release();
       }
@@ -1614,47 +1737,6 @@ export class Builder {
       if (scheduled?.lease === lease) scheduled.lease = undefined;
       await lease.release();
     }
-    const logBytes = await fs.promises.readFile(texLog).catch(() => Buffer.alloc(0)),
-      logText = unwrapLog(logBytes, logEncoding).join("\n"),
-      transcriptText = await fs.promises.readFile(transcript, "utf8").catch(() => ""),
-      // PhiTeX, like latexmk -f, continues past errors and reports them with
-      // its exit status.
-      past = !haltOnError && !fatalLog(logBytes) && failure instanceof ProcessError && / failed \(\d+\)$/.test(failure.message) && fresh,
-      errors = past ? compilerDiagnostics(logText, transcriptText) : [];
-    // As with latexmk, errors in generated files left from earlier builds
-    // fail this one, so that it is retried clean.
-    if ((failure && !past) || !fresh || (!clean && auxiliaryDiagnostics(errors))) {
-      const kept = path.join(p.state, "logs", key + ".log"),
-        details = compilerDiagnostics(logText, transcriptText);
-      await fs.promises.mkdir(path.dirname(kept), { recursive: true });
-      await fs.promises.writeFile(
-        kept,
-        Buffer.concat([
-          Buffer.from(transcriptText, "utf8"),
-          ...(logBytes.length ? [Buffer.from("\n\n--- TeX log ---\n", "utf8"), logBytes] : []),
-        ]),
-      );
-      await fs.promises.rm(folder, { recursive: true, force: true });
-      throw new BuildError(
-        failure?.message.includes("ENOENT") ? PHITEX_MISSING : "LaTeX failed to compile.",
-        details.length ? details : transcriptText.split("\n").slice(-25),
-        kept,
-        isTransientBuildFailure(failure),
-      );
-    }
-    const result: BuildInfo = {
-      key,
-      tree,
-      targets: ["full"],
-      root: source,
-      cwd,
-      pdf,
-      seconds: Math.round((now() - ran) * 10) / 10,
-      warnings: warnings(logText),
-      ...(past ? { errors: errors.length ? errors : transcriptText.split("\n").slice(-25) } : {}),
-    };
-    await writeJsonAsync(path.join(folder, "result.json"), result);
-    return result;
   }
   /** A PhiTeX working folder that no other build is using, locked. One per
    *  build running at once: the TeX pool bounds how many there are. */
@@ -1692,11 +1774,11 @@ export class Builder {
   /** Makes the working folder's copy of the sources that of `tree`, which
    *  `source` holds, replacing only the files that differ, so that PhiTeX
    *  reads only those again. What TeX wrote there stays. */
-  private async syncPhitex(work: string, source: string, tree: string) {
+  private async syncPhitex(work: string, source: string, tree: string): Promise<boolean> {
     const state = path.join(work, "papilot.json"),
       copy = path.join(work, "src"),
       previous = readJson<{ tree?: unknown } | null>(state, null)?.tree;
-    if (previous === tree && fs.existsSync(copy)) return;
+    if (previous === tree && fs.existsSync(copy)) return false;
     await fs.promises.mkdir(work, { recursive: true });
     await writeJsonAsync(state, { tree: null });
     let synced = false;
@@ -1721,6 +1803,7 @@ export class Builder {
       if (!cloned) await fs.promises.cp(source, copy, { recursive: true, verbatimSymlinks: true, force: true });
     }
     await writeJsonAsync(state, { tree });
+    return true;
   }
   // Removes builds unused for `maxAge` seconds, except those in `keep` and the
   // two newest of each set of targets, which the next build continues from.
