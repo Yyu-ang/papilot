@@ -1,3 +1,4 @@
+import { disabledLan } from './connection-fixtures.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -37,6 +38,7 @@ try {
         if (choice) { chosen.push(choice); compiler.compiler = choice; }
         return route.fulfill({ json: compiler });
       }
+      if (pathname === '/api/lan') return route.fulfill({ json: disabledLan });
       if (pathname === '/api/state') return route.fulfill({ json: state });
       if (pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
       if (pathname === '/api/runtime/requirements') return route.fulfill({ json: { platform: 'win32', checks: ['git', 'latexmk', 'synctex', 'tex-engine'].map(id => ({ id, ok: false })) } });

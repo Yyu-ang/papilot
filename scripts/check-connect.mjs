@@ -1,3 +1,4 @@
+import { disabledLan } from './connection-fixtures.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -79,6 +80,7 @@ try {
 
     await context.route('**/api/**', route => {
       const pathname = new URL(route.request().url()).pathname;
+      if (pathname === '/api/lan') return route.fulfill({ json: disabledLan });
       if (pathname === '/api/state') return route.fulfill({ json: state });
       if (pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
       return route.fulfill({ json: {} });
@@ -290,6 +292,7 @@ try {
 
     await context.route('**/api/**', route => {
       const pathname = new URL(route.request().url()).pathname;
+      if (pathname === '/api/lan') return route.fulfill({ json: disabledLan });
       if (pathname === '/api/state') return route.fulfill({ json: makeState() });
       if (pathname === '/api/connect/oauth/session') {
         return route.fulfill({
@@ -625,6 +628,7 @@ try {
 
     await context.route('**/api/**', route => {
       const pathname = new URL(route.request().url()).pathname;
+      if (pathname === '/api/lan') return route.fulfill({ json: disabledLan });
       if (pathname === '/api/state') return route.fulfill({ json: state });
       if (pathname === '/api/connect/oauth/session') {
         return route.fulfill({
@@ -744,6 +748,7 @@ try {
       const pathname = new URL(route.request().url()).pathname;
       const method = route.request().method();
       const dpopHeader = route.request().headers()['dpop'] || '';
+      if (pathname === '/api/lan') return route.fulfill({ json: disabledLan });
       if (pathname === '/api/state') {
         if (!remoteAuthenticated) {
           return route.fulfill({
@@ -877,6 +882,7 @@ try {
     let switchRequest = null;
     await context.route('**/api/**', route => {
       const pathname = new URL(route.request().url()).pathname;
+      if (pathname === '/api/lan') return route.fulfill({ json: disabledLan });
       if (pathname === '/api/state') {
         if (offline) {
           return route.fulfill({
@@ -939,6 +945,7 @@ try {
     await context.route('**/api/**', route => {
       const pathname = new URL(route.request().url()).pathname;
       if (pathname.startsWith('/api/connect/')) connectRequests.push(pathname);
+      if (pathname === '/api/lan') return route.fulfill({ json: disabledLan });
       if (pathname === '/api/state') {
         return route.fulfill({
           json: {
