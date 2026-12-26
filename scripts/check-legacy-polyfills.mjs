@@ -191,6 +191,7 @@ try {
 
   assert.deepEqual(errors, [], `page errors: ${errors.join('; ')}`);
   await page.screenshot({ path: 'test-results/legacy-polyfills.png' });
+  await context.unrouteAll({ behavior: 'wait' });
   await context.close();
   console.log('legacy polyfills check passed');
 } finally {
