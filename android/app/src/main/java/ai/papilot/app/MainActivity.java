@@ -263,17 +263,26 @@ public class MainActivity extends BridgeActivity {
                 for (int i = 0; i < urls.length(); i++) list.add(urls.optString(i, ""));
             }
             Set<String> origins = ServerOrigins.originsOf(list);
-            SharedPreferences.Editor editor = getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
-            if (origins.isEmpty()) editor.remove(PREF_SERVER_ORIGINS);
-            else editor.putStringSet(PREF_SERVER_ORIGINS, origins);
+            String approved = ServerOrigins.originOf(payload.optString("approved", ""));
             String requestId = payload.optString("requestId", "");
             String target = payload.optString("target", "");
             // Serialize saves and revocations, including across activity recreation.
             originWrites.execute(() -> {
+                // A stale WebView snapshot after process death must never grant a revoked origin again.
+                Set<String> allowed = registeredOrigins();
+                if (approved != null) allowed.add(approved);
+                origins.retainAll(allowed);
+                SharedPreferences.Editor editor = getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
+                if (origins.isEmpty()) editor.remove(PREF_SERVER_ORIGINS);
+                else editor.putStringSet(PREF_SERVER_ORIGINS, origins);
                 boolean saved = editor.commit();
-                if (requestId.isEmpty() || !saved || !ServerOrigins.isRegisteredServer(target, origins)) return;
+                if (requestId.isEmpty() || !saved) return;
                 runOnUiThread(() -> {
-                    if (!isFinishing() && !isDestroyed() && ServerOrigins.isRegisteredServer(target, registeredOrigins())) {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (target.isEmpty()) {
+                        replyProxy.postMessage(new JSONArray().put(requestId).put(new JSONArray(origins)).toString());
+                    } else if (ServerOrigins.isRegisteredServer(target, origins)
+                            && ServerOrigins.isRegisteredServer(target, registeredOrigins())) {
                         replyProxy.postMessage(requestId);
                     }
                 });

@@ -248,7 +248,7 @@
       badAddrDetail: '例如 192.0.2.10:7275，或 https://… 的 Connect 地址。',
       testing: '正在测试连接…', testOk: '连接成功',
       testOkDetail: 'Papilot v{v} · 延迟 {ms}ms，可以保存了。',
-      syncFailure: '无法确认安卓应用已保存此地址。请重试。',
+      syncFailure: '安卓应用无法确认此地址。请编辑服务器并重新保存。',
       cleartext: 'HTTP 未加密，仅限可信局域网。启动器不会预检 HTTP 服务，请打开后确认连接。',
       testFail: '未能确认服务器状态',
       testFailAnyway: '可以点「仍然保存」先存下，之后再连。',
@@ -281,7 +281,7 @@
       badAddrDetail: 'For example 192.0.2.10:7275, or an https:// Connect address.',
       testing: 'Testing connection…', testOk: 'Connection works',
       testOkDetail: 'Papilot v{v} · {ms} ms. You can save it now.',
-      syncFailure: 'Android could not confirm the saved address. Please retry.',
+      syncFailure: 'Android could not confirm the address. Edit the server and save it again.',
       cleartext: 'HTTP is unencrypted. Use only on a trusted LAN. Open the server to check the connection.',
       testFail: 'Could not verify server status',
       testFailAnyway: 'You can still tap “Save anyway” and connect later.',
@@ -316,27 +316,12 @@
 
   function load() {
     try {
-      var raw = localStorage.getItem(KEY);
-      if (raw) {
-        var parsed = JSON.parse(raw);
-        // Earlier builds shipped a prefilled server; drop that entry so
-        // only servers the user added themselves remain.
-        var kept = parsed.filter(function (srv) { return srv.id !== 'preset-office'; });
-        if (kept.length !== parsed.length) {
-          var dropped = parsed.filter(function (srv) { return srv.id === 'preset-office'; })[0];
-          if (dropped && localStorage.getItem(OLD_KEY) === dropped.url) localStorage.removeItem(OLD_KEY);
-          save(kept);
-        }
-        return kept;
-      }
-    } catch (e) { /* fall through */ }
-    var list = [];
-    try {
-      var old = localStorage.getItem(OLD_KEY);
-      if (old) list.push({ id: 'migrated', name: t.myServer, url: old, lastUsed: Date.now() });
-    } catch (e) { /* ignore */ }
-    save(list);
-    return list;
+      localStorage.removeItem(OLD_KEY);
+      var list = JSON.parse(localStorage.getItem(KEY) || '[]');
+      return list.filter(function (srv) {
+        return srv && srv.id !== 'preset-office' && typeof srv.url === 'string' && normalize(srv.url) === srv.url;
+      });
+    } catch (e) { return []; }
   }
   function save(list) {
     try { localStorage.setItem(KEY, JSON.stringify(list)); return true; }
@@ -358,9 +343,9 @@
     } catch (e) { /* not running in the Android shell */ }
     return false;
   }
-  function syncServers(requestId, target) {
+  function syncServers(requestId, target, approved) {
     return bridgeSend({
-      type: 'syncServers', requestId: requestId, target: target,
+      type: 'syncServers', requestId: requestId, target: target, approved: approved,
       urls: servers.map(function (srv) { return srv.url; })
     });
   }
@@ -396,10 +381,21 @@
     bad: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--red)" stroke-width="2.2" stroke-linecap="round" style="flex:none;margin-top:1px"><circle cx="12" cy="12" r="9.5" stroke-width="1.8"/><path d="M12 7.5V13M12 16.5v.5"/></svg>'
   };
 
-  function render() {
+  function render(approved) {
     cancelConnect();
+    clearTimeout(listTimer);
+    serversEl.inert = true;
+    listRequest = String(++nextRequest);
+    function failed() {
+      listRequest = null;
+      serversEl.textContent = t.syncFailure;
+    }
+    if (!syncServers(listRequest, '', typeof approved === 'string' ? approved : undefined)) return failed();
+    listTimer = setTimeout(failed, 5000);
+  }
+  function drawServers() {
+    serversEl.inert = false;
     $('count').textContent = servers.length ? fmt(t.count, { n: servers.length }) : '';
-    syncServers();
     serversEl.innerHTML = '';
     if (!servers.length) {
       serversEl.innerHTML = '<div class="empty">' + ICONS.empty + t.empty + '</div>';
@@ -572,7 +568,7 @@
       else { srv = { id: 's' + Date.now(), name: name, url: url, lastUsed: 0 }; servers.push(srv); }
     }
     if (!saveServers()) return;
-    closeForm(); render();
+    closeForm(); render(url);
     if (srv && verified) connect(srv);
   });
   $('delete-btn').addEventListener('click', function () {
@@ -614,7 +610,7 @@
     render();
   });
   $('ov-retry').addEventListener('click', function () { if (connecting) connect(connecting.srv); });
-  var nextRequest = 0;
+  var nextRequest = 0, listRequest, listTimer;
   function current(attempt) {
     return connecting === attempt && servers.includes(attempt.srv) && attempt.url === attempt.srv.url;
   }
@@ -633,6 +629,21 @@
     autoTimer = setTimeout(failed, 5000);
   }
   if (window.PapilotShell) PapilotShell.onmessage = function (event) {
+    if (event.data.startsWith('[')) {
+      var reply = JSON.parse(event.data);
+      if (reply[0] !== listRequest) return;
+      clearTimeout(listTimer);
+      listRequest = null;
+      var allowed = reply[1].map(function (url) { return new URL(url).origin; });
+      var kept = servers.filter(function (srv) { return allowed.includes(srv.url); });
+      if (kept.length !== servers.length) {
+        servers = kept;
+        save(servers);
+        if (connecting && !current(connecting)) cancelConnect();
+      }
+      drawServers();
+      return;
+    }
     var attempt = connecting;
     if (!attempt || !attempt.requestId || event.data !== attempt.requestId || !current(attempt)) return;
     clearTimeout(autoTimer);
@@ -640,7 +651,7 @@
     var srv = attempt.srv;
     srv.lastUsed = Date.now();
     if (!saveServers()) return;
-    try { localStorage.setItem(OLD_KEY, srv.url); sessionStorage.setItem(OLD_KEY + '.launched', '1'); } catch (e) { /* ignore */ }
+    try { sessionStorage.setItem(OLD_KEY + '.launched', '1'); } catch (e) { /* ignore */ }
     // Cache-bust the shell navigation: a WebView that cached an older
     // index.html would keep loading that build's assets after a server
     // update, however fresh the server is.
@@ -673,7 +684,10 @@
     $('ov-title').textContent = fmt(t.connecting, { name: recent.name });
     $('ov-addr').textContent = recent.url;
     $('ov-msg').textContent = t.autoMsg;
-    autoTimer = setTimeout(function () { connect(recent); }, 900);
+    autoTimer = setTimeout(function () {
+      if (listRequest) return cancelConnect();
+      connect(recent);
+    }, 900);
     connecting = { srv: recent, url: recent.url };
   }
 })();

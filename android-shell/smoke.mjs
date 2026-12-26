@@ -65,7 +65,9 @@ try {
     document.querySelector('#f-url').value = '${origin}';
     document.querySelector('#test-btn').click()`);
   await until(() => evaluate("!document.querySelector('#save-btn').disabled"));
-  await evaluate("document.querySelector('#save-btn').click();document.querySelector('.card').click()");
+  await evaluate("document.querySelector('#save-btn').click()");
+  await until(() => evaluate("!!document.querySelector('.card')"));
+  await evaluate("document.querySelector('.card').click()");
   await until(() => evaluate("!document.querySelector('#ov-open').hidden"));
   await evaluate("document.querySelector('#ov-open').click()");
   await until(workspace);
@@ -83,8 +85,20 @@ try {
   await evaluate('history.back()');
   await until(() => evaluate("location.origin === 'https://localhost' && !!document.querySelector('.card')"));
   await evaluate("document.querySelector('.card .icon-btn').click(); document.querySelector('#delete-btn').click()");
-  await until(() => !adb('shell', 'run-as', app, 'cat', 'shared_prefs/papilot_shell.xml').includes(origin));
-  console.log('Deleted server revoked in native preferences');
+  await until(() => evaluate("!!document.querySelector('#servers .empty')"));
+  disconnect();
+  adb('shell', 'am', 'force-stop', app);
+  await launch();
+  await until(() => evaluate("!!document.querySelector('#servers .empty')"));
+  assert.ok(!adb('shell', 'run-as', app, 'cat', 'shared_prefs/papilot_shell.xml').includes(origin));
+  console.log('Deleted server revoked after immediate force-stop');
+  // Replay stale WebView data without a native grant. Neither storage format may restore access.
+  await evaluate(`localStorage.setItem('papilot.serverUrl', '${origin}');
+    localStorage.setItem('papilot.servers.v1', JSON.stringify([{id:'stale', url:'${origin}', lastUsed:Date.now()}]));
+    location.reload()`);
+  await until(() => evaluate("!localStorage.getItem('papilot.serverUrl') && localStorage.getItem('papilot.servers.v1') === '[]' && !!document.querySelector('#servers .empty')"));
+  assert.ok(!adb('shell', 'run-as', app, 'cat', 'shared_prefs/papilot_shell.xml').includes(origin));
+  console.log('Stale server list and migration key rejected');
   // No HTTP fixture serves TLS. Stub only the health response to exercise the delayed HTTPS launch.
   await evaluate(`window.fetch = async () => ({ ok: true, json: async () => ({ name: 'Papilot', version: 'fixture' }) });
     document.querySelector('#add-toggle').click();
