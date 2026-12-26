@@ -846,7 +846,9 @@ test('force starts a new compile on a ready shared slot and concurrent forces co
 
 test('force supersedes a building non-forced shared slot and old output cannot overwrite it', { timeout: 30000 }, async () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-force-building-')), root = path.join(base, 'paper');
-  const stub = compilerStub(base, { behaviors: { first: { delayMs: 1200 } } }), restorePath = stub.install();
+  // Both compilers see the same tree. Only release the replacement after the old process exits.
+  const hold = path.join(base, 'release');
+  const stub = compilerStub(base, { behaviors: { first: { holdFile: hold } } }), restorePath = stub.install();
   const manuscripts = new Manuscripts({ watch: false });
   try {
     fs.mkdirSync(root);
@@ -865,6 +867,10 @@ test('force supersedes a building non-forced shared slot and old output cannot o
     assert.equal(internal.builds.get('paper')?.forced, true);
     await waitUntil(() => stubCounts(stub).started === 2, 'forced compile did not start');
     await waitUntil(() => !processAlive(firstStart.pid), 'superseded compiler did not exit', 5000);
+    const replacement = stub.events().filter(event => event.kind === 'start')[1];
+    assert.notEqual(replacement.pid, firstStart.pid);
+    assert.equal(stubCounts(stub).done, 0, 'a compiler finished before release');
+    fs.writeFileSync(hold, '');
     const final = await untilReady(manuscripts, 'paper', root);
     assert.equal(final.status, 'ready', final.error);
     assert.equal(internal.builds.get('paper')?.forced, true);
@@ -874,6 +880,8 @@ test('force supersedes a building non-forced shared slot and old output cannot o
     const counts = stubCounts(stub);
     assert.equal(counts.cancelled, 1);
     assert.equal(counts.done, 1);
+    assert.equal(counts.failed, 0);
+    assert.equal(stub.events().find(event => event.kind === 'done')?.pid, replacement.pid);
   } finally {
     manuscripts.forgetProject('paper');
     await sleep(100);
