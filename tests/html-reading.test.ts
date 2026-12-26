@@ -463,6 +463,24 @@ fs.writeFileSync(dest, '<html><body><p>Normalized include.</p></body></html>');
   assert.equal(fs.readFileSync(preamble, 'utf8'), originalPreamble, 'the included paper file is never edited');
 });
 
+for (const [label, count, html] of [
+  ['front matter headings', 2, '<h2>Abstract</h2><p>Summary</p><h2>Keywords</h2><p>Sample</p>'],
+  ['empty section shells', 4, '<section class="ltx_section"></section>'.repeat(4)],
+  ['only hidden or sanitized content', 2, ('<section class="ltx_section"><h2>Title</h2>'
+    + '<script>bad()</script><p hidden>Hidden</p><div style="display: none">Hidden</div></section>').repeat(2)],
+] as const) {
+  test(`HTML conversion rejects ${label}`, async t => {
+    const { root, reading, script } = fixture(t);
+    fs.writeFileSync(path.join(root, 'main.tex'), [
+      '\\begin{document}', ...Array.from({ length: count }, (_, i) => `\\section{Part ${i}}\nContent`), '\\end{document}',
+    ].join('\n'));
+    fs.writeFileSync(script, `import fs from 'node:fs'; fs.writeFileSync(process.argv[3].slice(7), ${JSON.stringify(html)});`);
+    const failed = await untilState(reading, root, 'main.tex', 'failed');
+    assert.match(failed.error ?? '', /incomplete.*0 of/);
+    assert.equal(failed.key, undefined);
+  });
+}
+
 test('exit zero with only front matter cannot publish or replace a complete manuscript', async t => {
   const { root, reading, script, runs } = fixture(t);
   const main = path.join(root, 'main.tex');
@@ -476,7 +494,7 @@ test('exit zero with only front matter cannot publish or replace a complete manu
   ].join('\n'));
   const convert = (count: number) => {
     const html = '<h1>Title</h1><div class="ltx_abstract">Summary</div><div class="ltx_keywords">Keywords</div>'
-      + '<section class="ltx_section"><h2>Heading</h2></section>'.repeat(count)
+      + '<section class="ltx_section"><h2>Heading</h2><p>Body</p></section>'.repeat(count)
       + (count === 4 ? '<p>End marker</p>' : '');
     fs.writeFileSync(script, `
       import fs from 'node:fs';

@@ -67,12 +67,13 @@ function includeTarget(root: string, fromFile: string, target: string, missed?: 
 }
 
 /** Count only explicit body headings, using the same includes, comments and literal exclusions as anchoring. */
-export function sourceSectionCount(root: string, document: string): number {
-  let count = 0;
+export function sourceSectionTitles(root: string, document: string): string[] {
+  const titles: string[] = [];
   flatten(root, document, line => {
-    if (/^\s*\\section\s*\*?\s*(?:\[|\{)/.test(line)) count++;
+    const heading = /^\s*\\section\s*\*?\s*(?:\[[^\]]*\]\s*)?\{([^}]*)/.exec(line);
+    if (heading) titles.push(heading[1].trim());
   });
-  return count;
+  return titles;
 }
 
 /** The manuscript flattened in reading order: \input/\include expanded in
