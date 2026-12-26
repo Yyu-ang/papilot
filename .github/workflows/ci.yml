@@ -12,6 +12,10 @@ on:
   workflow_dispatch:
   workflow_call:
 
+# The beta package version is not a published website release.
+env:
+  PAPILOT_SITE_RELEASE: '0.18.0'
+
 permissions:
   contents: read
 
