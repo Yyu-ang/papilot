@@ -134,7 +134,9 @@ try {
   assert.deepEqual(checks.groupBy, { 0: [2], 1: [1, 3] });
   assert.equal(checks.getOrInsertComputed, 'v');
   assert.deepEqual(checks.intersection, [2]);
-  assert.equal(checks.regexpEscape, 'a\\.b');
+  const literal = new RegExp('^' + checks.regexpEscape + '$');
+  assert.ok(literal.test('a.b'));
+  assert.ok(!literal.test('axb'));
   assert.equal(checks.base64, 'aGk=');
   assert.deepEqual(checks.fromBase64, [104, 105]);
   assert.equal(checks.hex, 'ff');
