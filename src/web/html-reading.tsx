@@ -583,7 +583,9 @@ function prepareDocument(doc: Document, size: number, handlers: () => FrameHandl
       handlers().onHandDrag();
       doc.documentElement.scrollTo(drag.left - (event.clientX - drag.x), drag.top - (event.clientY - drag.y));
     });
-    doc.addEventListener('pointerup', () => { drag = null; doc.body.classList.remove('papilot-hand'); });
+    const endHandDrag = () => { drag = null; doc.body.classList.remove('papilot-hand'); };
+    doc.addEventListener('pointerup', endHandDrag);
+    doc.addEventListener('pointercancel', endHandDrag);
     // Region tool: drag a box over the column; the stamped passages it
     // intersects become the note, quoted by their text. Document-level
     // listeners keep the drag alive outside the box (modern-web-guidance

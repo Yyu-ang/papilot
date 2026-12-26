@@ -459,6 +459,18 @@ async function desktopFlow() {
     release();
     htmlGate = null;
     await waitForHtml(page);
+    // A browser taking over a touch scroll cancels the pointer without a pointerup.
+    await page.locator('button[aria-label="Hand"]:visible').first().click();
+    const hand = await htmlFrame(page).evaluate(() => {
+      const body = document.body;
+      const pointer = type => body.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'touch' }));
+      pointer('pointerdown');
+      const started = body.classList.contains('papilot-hand');
+      pointer('pointercancel');
+      return [started, body.classList.contains('papilot-hand')];
+    });
+    assert.deepEqual(hand, [true, false], 'touch cancellation releases the hand tool');
+    await page.locator('button[aria-label="Select"]:visible').first().click();
     await expectBodyWidth(page, 44, 'default narrow');
     let layout = await assertHtmlLayout(page, 'desktop default');
     assert.equal(layout.metrics.markCount, 1, 'the annotation renders as a word mark');
