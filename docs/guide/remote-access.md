@@ -6,6 +6,16 @@ If you already linked multiple hosts, they can all reconnect. Once you remove a 
 
 You can remove an online computer without shutting it down first. If Papilot asks you to retry, check **Linked computers** and retry only if the computer is still listed.
 
+## Local network access
+
+To open Papilot from a phone or another computer on the same network, without a Papilot Connect account:
+
+1. On the computer running Papilot, open **Settings → Papilot Connect** (or **Settings → Local network access** when Connect is unavailable) and turn on **Local network access**.
+2. On the phone or other computer, open one of the listed addresses (for example `http://192.168.1.20:7275`). Only private network addresses are listed.
+3. Enter the pairing code shown in Settings. The code works once and expires after 10 minutes; generate a new one for each additional device.
+
+Pairing expires after 90 days. Disabling access disconnects devices but keeps their pairing. To remove it, revoke the device under **Settings → Papilot Connect → Local network access**. The listener binds all IPv4 interfaces even though only private addresses are listed. Restrict inbound connections to trusted networks in your firewall and never forward this port to the public Internet. The port defaults to 7275 and can be changed there; changing it disconnects paired devices until they open the new address. Local network access is off by default, works beside Papilot Connect, and its settings can only be changed from the computer itself. Traffic on the local network is plain HTTP, not encrypted, so only enable it on networks you trust, and turn it off when you no longer need it. A paired device has full access to all your workspaces, like the computer itself. Repeated wrong pairing codes lock pairing for a few minutes across all devices, and generating a new code does not reset that lockout.
+
 ## Headless Linux servers with Papilot Connect
 
 To run Papilot on a headless workstation, GPU node, or remote Linux server without a local browser or desktop environment:

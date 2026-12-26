@@ -574,7 +574,7 @@
     "model": "Gemini 4 Carbon (Medium)"
   },
   "Apply": {
-    "revision": "acf3cdb0e6e1c12df6ef09107d64ca7f50e52ea9d58cac7b86d7cd5ca8e557c4",
+    "revision": "e29e9cf4f241a4d0721ec575289e56c02a40088e6d592936de1999759ef462bd",
     "textHash": "7a1ff7ffd286abd118ea1a7ddd11884cbae846877d3c828bfd2783a2763e0af7",
     "model": "gemini-4-argon-high"
   },

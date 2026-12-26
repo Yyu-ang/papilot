@@ -4,6 +4,10 @@ Notable changes to Papilot, newest first. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- **Local network access** in **Settings → Papilot Connect** (or **Settings → Local network access** when Connect is unavailable): turn it on to open Papilot from a phone or another computer on the same network, without a Connect account. The settings page lists this computer's private network addresses and a one-time pairing code (valid 10 minutes); each device pairs once and stays paired until you revoke it in Settings. The port defaults to 7275 and can be changed. Local network access is off by default, runs beside Papilot Connect, and its settings can only be changed from this computer. Traffic is plain HTTP, not encrypted, so only enable it on a network you trust; a paired device has full access to all your workspaces. Repeated wrong pairing codes lock pairing for a few minutes, and generating a new code does not reset that lockout.
+
 ### Fixed
 
 - An idle Papilot with a paper open no longer runs Git and walks the paper folder every few seconds: the server now watches the open paper's folder and snapshots it only after files change (at most once every 5 s), and edits saved by another editor, `git pull` or an agent reach the PDF preview, the Git panel and the diff without waiting for the next 5-second poll.
