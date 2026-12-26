@@ -98,44 +98,68 @@ interface Glyph extends Character {
   space: boolean;
 }
 
+// Glyph reads pass only numbers and pointers. Avoid ccall's per-character
+// argument conversion when PDFium exposes all nine numeric entry points.
+// The three box/origin calls return C booleans, which we don't consume.
+const glyphReads = [
+  "FPDFText_GetTextObject",
+  "FPDFText_GetUnicode",
+  "FPDFText_IsGenerated",
+  "FPDFText_GetCharOrigin",
+  "FPDFText_GetCharBox",
+  "FPDFText_GetLooseCharBox",
+  "FPDFText_GetFontSize",
+  "FPDFText_IsHyphen",
+  "FPDFText_HasUnicodeMapError",
+] as const;
+type GlyphExports = {
+  [K in (typeof glyphReads)[number]]: (...args: Parameters<(typeof pdf)[K]>) => number;
+};
+const raw = heap.wasmExports;
+const glyphApi = glyphReads.every(
+  (name) => typeof Reflect.get(raw, name) === "function",
+)
+  ? (raw as typeof raw & GlyphExports)
+  : pdf;
+
 function readGlyphs(text: number, matrix: Matrix, scales: Map<number, number>) {
   const runs = new Map<number, Glyph[]>();
   let space = false;
   buffer(32, (p) => {
     const count = pdf.FPDFText_CountChars(text);
     for (let i = 0; i < count; i++) {
-      const id = pdf.FPDFText_GetTextObject(text, i),
-        code = pdf.FPDFText_GetUnicode(text, i);
-      if (pdf.FPDFText_IsGenerated(text, i)) {
+      const id = glyphApi.FPDFText_GetTextObject(text, i),
+        code = glyphApi.FPDFText_GetUnicode(text, i);
+      if (glyphApi.FPDFText_IsGenerated(text, i)) {
         if (code === 32) space = true;
         continue;
       }
       if (!id) continue;
-      pdf.FPDFText_GetCharOrigin(text, i, p, p + 8);
+      glyphApi.FPDFText_GetCharOrigin(text, i, p, p + 8);
       const xy = view(p);
       const origin = point(matrix, xy.getFloat64(0, true), xy.getFloat64(8, true));
-      pdf.FPDFText_GetCharBox(text, i, p, p + 16, p + 8, p + 24);
+      glyphApi.FPDFText_GetCharBox(text, i, p, p + 16, p + 8, p + 24);
       const box = view(p);
       const ink = transform(matrix, [
         box.getFloat64(0, true), box.getFloat64(8, true),
         box.getFloat64(16, true), box.getFloat64(24, true),
       ]);
-      pdf.FPDFText_GetLooseCharBox(text, i, p);
+      glyphApi.FPDFText_GetLooseCharBox(text, i, p);
       const looseBox = view(p);
       const loose = transform(matrix, [
         looseBox.getFloat32(0, true), looseBox.getFloat32(4, true),
         looseBox.getFloat32(8, true), looseBox.getFloat32(12, true),
       ]);
       const size =
-        Math.abs(pdf.FPDFText_GetFontSize(text, i)) * (scales.get(id) ?? 1);
+        Math.abs(glyphApi.FPDFText_GetFontSize(text, i)) * (scales.get(id) ?? 1);
       if (!runs.has(id)) runs.set(id, []);
       const run = runs.get(id)!,
         last = run.at(-1);
       const value =
-        pdf.FPDFText_IsHyphen(text, i) === 1
+        glyphApi.FPDFText_IsHyphen(text, i) === 1
           ? "-"
           : code < 32 ||
-              (code === 32 && pdf.FPDFText_HasUnicodeMapError(text, i))
+              (code === 32 && glyphApi.FPDFText_HasUnicodeMapError(text, i))
             ? "\ufffd"
             : String.fromCodePoint(code);
       // One printed ligature (or supplementary character) may span several
