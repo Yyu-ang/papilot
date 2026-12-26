@@ -46,6 +46,7 @@
   "Check the task status before pausing this turn.": "Kontrollera uppgiftens status innan du pausar den här omgången.",
   "Check the task status before sending more instructions.": "Kontrollera uppgiftens status innan du skickar fler instruktioner.",
   "Choose Remember, Dismiss or Undo.": "Välj Kom ihåg, Avfärda eller Ångra.",
+  "Choose Standard, Fast Preview or Adaptive.": "Välj Standard, Fast Preview eller Adaptiv.",
   "Choose Zotero's data directory, the folder with zotero.sqlite and storage.": "Välj Zoteros datakatalog, mappen som innehåller zotero.sqlite och storage.",
   "Choose a Markdown file.": "Välj en Markdown-fil.",
   "Choose a Pi provider and model.": "Välj en leverantör och modell för Pi.",

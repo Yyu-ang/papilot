@@ -20,7 +20,7 @@ import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { ignorePattern } from '../commit.ts';
 import { effectiveServiceTier, modelServiceTier, normalizeFavoriteModels, AGENT_IDS, isAgentId, isManualAgent, isTaskReviewNote, taskFinished } from '../shared.ts';
-import type { AnchorPrecision, TextSpan, ChatgptProSettings as ChatgptProSettingsState, FavoriteModel, PendingRequest, TaskCommitReview, CompilerChoice, LatexInstallation, TypstInstallation, OpenAlexStatus, ZoteroStatus, AgentId, Annotation, AnnotationGroupEdit, AnnotationGroupState, AnnotationBatch, AnnotationBatchResult, NoteSection, PageReadingLayout, BuildRepairResult, MarkKind, GitDiff, GitFile, GitOverview, GitStatus, Manuscript, ManuscriptProblems, PdfAnnotationImportResult, Project, RuntimeStatus, Skill, Snapshot, Task, TimelineItem } from '../shared.ts';
+import type { AnchorPrecision, TextSpan, ChatgptProSettings as ChatgptProSettingsState, FavoriteModel, PendingRequest, TaskCommitReview, CompilerChoice, LatexInstallation, TypstInstallation, OpenAlexStatus, ZoteroStatus, AgentId, Annotation, AnnotationGroupEdit, AnnotationGroupState, AnnotationBatch, AnnotationBatchResult, NoteSection, PageReadingLayout, BuildRepairResult, MarkKind, GitDiff, GitFile, GitOverview, GitStatus, Manuscript, ManuscriptProblems, PdfAnnotationImportResult, PreviewMode, PreviewModeState, Project, RuntimeStatus, Skill, Snapshot, Task, TimelineItem } from '../shared.ts';
 import { SkillPicker, skillName } from './skills.tsx';
 import { reviewDraft, useReviewDraft, reviewSubmission } from './review-draft.ts';
 import { ComposerDraft, sendsMessage, taskTitle, pendingReviewFeedback } from './composer.ts';
@@ -37,6 +37,7 @@ import { ModeSwitch, type PdfMode } from './mode-switch.tsx';
 import { ErrorBoundary } from './error-boundary.tsx';
 import { HtmlReading, type HtmlReadingHandle } from './html-reading.tsx';
 import type { HtmlReadingState } from '../shared.ts';
+import { PreviewModeSelector, PreviewStatusBanner, PreviewStatusPill, previewState } from './preview-mode.tsx';
 import { ReviewFrame, type ReviewSources } from './review-frame.tsx';
 import { AiReviewView } from './ai-review.tsx';
 import { keepDialogFocus } from './focus.ts';
@@ -960,6 +961,7 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
   /** Brings New task or the source editor forward, wherever it is. */
   showPanel: (panel: 'task' | 'source', focus?: boolean) => void }) {
   const build = data?.build, notes = data?.annotations || [], git = data?.git;
+  const draftPreview = previewState(build).draft;
   // Marks are read only while a citation check of this paper is shown in it.
   const evidence = useEvidenceMarks(project.id, build?.key, api, !isPlayground && showsChecks);
   // A sentence shown from a cited work's PDF, once per request as soon as
@@ -1169,6 +1171,7 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
       </div>}
       {seenViews.current.pdf && <div className="manuscript-view" data-active={pdfActive ? 'true' : 'false'} aria-hidden={!pdfActive || undefined} inert={!pdfActive}>
         
+              {!markdownDoc && <PreviewStatusBanner build={build} onShowProblems={() => problems.current?.open()}/>}
               {pdfActive && !build?.key && <div className="pdf-toolbar manuscript-lead" role="toolbar" aria-label={markdownDoc ? t('Document controls') : t('PDF controls')}>{switcher}<div className="pdf-toolbar-spacer"/>{pdfTools}</div>}
               {error && <div className="manuscript-note error" role="alert">{error}</div>}
               {build?.status === 'failed' && (markdownDoc
@@ -1186,7 +1189,7 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
                   noteActions={pdfNoteActions(actions)}
                   history={actions.history} onOpenTask={onOpenTask}
                   onSource={isPhone ? undefined : lines => { showPanel('source'); source.reveal(build.document!, lines, []); }}/>
-                : build?.key ? <ErrorBoundary compact><Suspense fallback={<div className="review-loading"><p role="status">{t('Opening the PDF…')}</p></div>}><PdfView key={place} ref={pdf} place={place} pdfKey={build.key} url={typstLiveUrl ?? pdfAsset(`/api/projects/${project.id}/manuscript.pdf?key=${build.key}`)} words={typstLiveUrl ? undefined : wordAsset(`/api/projects/${project.id}/manuscript/words?key=${build.key}`)} keyedNotes revealNote={returnedPlace} onNoteShown={onPlaceShown} notes={numbered} active={active} region={region} setRegion={setRegion} group={actions.group} onGroupChange={actions.setGroup} markingDisabled={actions.sending}
+                : build?.key ? <ErrorBoundary compact><Suspense fallback={<div className="review-loading"><p role="status">{t('Opening the PDF…')}</p></div>}><PdfView key={place} ref={pdf} place={place} pdfKey={build.key} url={typstLiveUrl ?? pdfAsset(`/api/projects/${project.id}/manuscript.pdf?key=${build.key}`)} words={typstLiveUrl ? undefined : wordAsset(`/api/projects/${project.id}/manuscript/words?key=${build.key}`)} keyedNotes revealNote={returnedPlace} onNoteShown={onPlaceShown} notes={numbered} active={active} region={region} setRegion={setRegion} group={actions.group} onGroupChange={actions.setGroup} markingDisabled={actions.sending || draftPreview}
                   inFlightMarks={data?.inFlightMarks} onOpenTask={onOpenTask} margin={evidence.length && evidenceActions ? page => <PaperEvidence marks={evidence.filter(mark => mark.page === page)} actions={evidenceActions} focus={shownEvidence}/> : undefined}
                   anchorApi={(action, body) => api(`/projects/${project.id}/manuscript/anchors${action === 'resolve' ? '/resolve' : ''}`, body)}
                   history={actions.history} noteActions={pdfNoteActions(actions)} onDeselect={() => setActive('')}
@@ -3154,13 +3157,18 @@ function App() {
     }
   }
 
+  // A Fast Preview draft is for quick reading only, so the paper's final PDF
+  // (export, export with notes) stays unavailable until the full-quality PDF
+  // is on screen.
+  const draftPreview = previewState(manuscriptData.data?.build).draft;
+  const draftExportTitle = draftPreview ? t('A Fast Preview draft cannot be exported. Wait for the full-quality PDF.') : undefined;
   // i18n: menu button, shown as a share icon, for opening or exporting the compiled PDF
   const manuscriptShare = project && pdfKey && (isMarkdownDoc
     ? <button type="button" className="icon-button" aria-label={t('Print or save as PDF')} title={t('Print or save as PDF')} onClick={() => window.print()}><Icon name="print" size={16}/></button>
     : <ActionMenu label={t('Share')} className="icon-button" actions={[
-      { label: t('Open PDF'), icon: 'external', href: pdfAsset(`/api/projects/${project.id}/manuscript.pdf?key=${pdfKey}`) },
-      { label: t('Export PDF'), icon: 'download', href: pdfAsset(`/api/projects/${project.id}/manuscript.pdf?key=${pdfKey}&download=1`), download: true },
-      { label: t('Export PDF with notes'), icon: 'notes', ...(isPlayground ? { select: requestPlaygroundDownload } : { href: `/api/projects/${project.id}/manuscript/annotated.pdf?key=${pdfKey}`, download: true }), disabled: !hasNotes, title: hasNotes ? undefined : t('No notes on this PDF yet') },
+      { label: t('Open PDF'), icon: 'external', href: pdfAsset(`/api/projects/${project.id}/manuscript.pdf?key=${pdfKey}`), ...(draftPreview ? { title: t('Open the draft preview (not final)') } : {}) },
+      { label: t('Export PDF'), icon: 'download', ...(draftPreview ? { disabled: true, title: draftExportTitle } : { href: pdfAsset(`/api/projects/${project.id}/manuscript.pdf?key=${pdfKey}&download=1`), download: true }) },
+      { label: t('Export PDF with notes'), icon: 'notes', ...(isPlayground ? { select: requestPlaygroundDownload } : draftPreview ? { disabled: true, title: draftExportTitle } : { href: `/api/projects/${project.id}/manuscript/annotated.pdf?key=${pdfKey}`, download: true }), disabled: !hasNotes || draftPreview, title: draftPreview ? draftExportTitle : hasNotes ? undefined : t('No notes on this PDF yet') },
     ]}><Icon name="share" size={16}/></ActionMenu>);
   const manuscriptImportNotes: NotesImportAction | undefined = !isPlayground && !isMarkdownDoc && project && pdfKey
     ? { busy: importingNotes, notice: importNotice, onImport: () => importNotesInput.current?.click(), onDismissNotice: () => setImportNotice('') }
@@ -3176,7 +3184,22 @@ function App() {
   }, []);
   const manuscriptBuild = manuscriptData.data?.build;
   const compileStatus = manuscriptBuild?.status === 'ready' && !manuscriptBuild.current ? 'idle' : manuscriptBuild?.status;
+  const previewMode = state?.previewMode ?? 'standard';
+  const [previewModeBusy, setPreviewModeBusy] = useState(false);
+  async function changePreviewMode(next: PreviewMode) {
+    if (!project || previewModeBusy || next === previewMode || isPlayground) return;
+    setPreviewModeBusy(true);
+    try {
+      const result = await api<PreviewModeState>('/runtime/preview-mode', { mode: next, projectId: project.id });
+      setState(previous => previous ? { ...previous, previewMode: result.mode } : previous);
+      // The server restarts the paper's build in the new mode; read it now.
+      await loadManuscript(project.id);
+    } catch (error) { reportError(error); }
+    finally { setPreviewModeBusy(false); }
+  }
   const manuscriptTools = project && !isMarkdownDoc && <>
+    {!isTypstDoc && <PreviewModeSelector mode={previewMode} disabled={previewModeBusy || isPlayground} onChange={mode => void changePreviewMode(mode)}/>}
+    <PreviewStatusPill build={manuscriptBuild} mode={previewMode}/>
     <CompileButton key={project.id} label={t('Recompile PDF')} status={pendingManuscriptBuilds.has(project.id) ? 'building' : manuscriptData.error ? 'unknown' : compileStatus || 'unknown'} disabled={!manuscriptData.data && !manuscriptData.error} download={demoDownload} onCompile={() => loadManuscript(project.id, true)}/>
   </>;
   const manuscriptNavigation = manuscriptOpen && project && <>
@@ -3672,6 +3695,7 @@ function App() {
     },
     onExportPdf: withNotes => {
       if (!project || !pdfKey) return;
+      if (draftPreview) { reportError(new Error(t('A Fast Preview draft cannot be exported. Wait for the full-quality PDF.'))); return; }
       if (withNotes && isPlayground) { requestPlaygroundDownload(); return; }
       const url = withNotes
         ? `/api/projects/${project.id}/manuscript/annotated.pdf?key=${pdfKey}`
