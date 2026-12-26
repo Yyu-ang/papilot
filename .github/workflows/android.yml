@@ -50,7 +50,14 @@ jobs:
           image='system-images;android-36;google_apis;x86_64'
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           "$tools/sdkmanager" "$image" emulator platform-tools
-          echo no | "$tools/avdmanager" create avd -n papilot -k "$image" -d pixel_6
+          export ANDROID_USER_HOME="$RUNNER_TEMP/papilot-android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$tools/avdmanager" create avd -n papilot -k "$image" -d pixel_6 -p "$ANDROID_AVD_HOME/papilot.avd"
+          test -s "$ANDROID_AVD_HOME/papilot.ini"
+          test -s "$ANDROID_AVD_HOME/papilot.avd/config.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx papilot
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           test -x "$ANDROID_HOME/platform-tools/adb"
           test -x "$ANDROID_HOME/emulator/emulator"
@@ -60,9 +67,20 @@ jobs:
           fi
           "$ANDROID_HOME/emulator/emulator" -accel-check
           "$ANDROID_HOME/emulator/emulator" -avd papilot -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -port 5554 &
-          trap 'adb emu kill || true' EXIT
-          adb wait-for-device
-          until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          deadline=$((SECONDS + 240))
+          until timeout 5s adb shell getprop sys.boot_completed 2>/dev/null | grep -qx 1; do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              echo "::error::Android emulator exited before boot"
+              exit 1
+            fi
+            if (( SECONDS >= deadline )); then
+              echo "::error::Android emulator boot timed out"
+              exit 1
+            fi
+            sleep 2
+          done
           adb install android/app/build/outputs/apk/debug/app-debug.apk
           node android-shell/smoke.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
