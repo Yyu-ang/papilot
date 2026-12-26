@@ -2237,7 +2237,6 @@
   "Welcome to Papilot": "Boas-vindas ao Papilot",
   "What are we revising next?": "O que vamos revisar a seguir?",
   "What changed since the last commit, to stage, revert and commit change by change": "O que mudou desde o último commit, para preparar, reverter e fazer commit alteração por alteração",
-  "What changed since the last commit, in the HTML column, to stage, revert and commit change by change": "O que mudou desde o último commit, na coluna HTML, para preparar, reverter e fazer commit alteração por alteração",
   "What does this skill help with?": "Com o que esta habilidade ajuda?",
   "What is staged, in {n} file:": "O que está preparado, em {n} arquivo:",
   "What is staged, in {n} files:": "O que está preparado, em {n} arquivos:",
@@ -2708,5 +2707,13 @@
   "The papers a remote session may reach. All papers are reachable by default; turn that off and check a subset to restrict the session.": "The papers a remote session may reach. All papers are reachable by default; turn that off and check a subset to restrict the session.",
   "This computer is not enrolled with an Edge yet.": "This computer is not enrolled with an Edge yet.",
   "When an outside model asks to connect, its request appears here. Enter the 6-digit code shown on its approval page to approve it from this computer.": "When an outside model asks to connect, its request appears here. Enter the 6-digit code shown on its approval page to approve it from this computer.",
-  "Workspace roots": "Workspace roots"
+  "Workspace roots": "Workspace roots",
+  "What changed since the last commit, in the HTML column, to stage, unstage or revert changes": "O que mudou desde o último commit, na coluna HTML, para preparar, despreparar ou reverter alterações",
+  "Source change": "Alteração no código-fonte",
+  "Source change (truncated)": "Alteração no código-fonte (truncada)",
+  "No text preview for this change.": "Sem pré-visualização de texto para esta alteração.",
+  "Source preview truncated. Review the full change in Changes.": "Pré-visualização do código-fonte truncada. Revise a alteração completa em Alterações.",
+  "Raw source": "Código-fonte bruto",
+  "Not shown inline": "Não mostrado em linha",
+  "Undo revert": "Desfazer reversão"
 }

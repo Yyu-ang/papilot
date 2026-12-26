@@ -1236,5 +1236,13 @@
   "The papers a remote session may reach. All papers are reachable by default; turn that off and check a subset to restrict the session.": "远程会话可以访问的论文。默认可访问全部论文；关掉“全部论文”后勾选子集，才限制会话范围。",
   "Could not refresh pending connector requests: {error}": "无法刷新待批准的连接器请求：{error}",
   "Last checked {time}": "上次检查：{time}",
-  "Loading pending connector requests…": "正在加载待批准的连接器请求…"
+  "Loading pending connector requests…": "正在加载待批准的连接器请求…",
+  "What changed since the last commit, in the HTML column, to stage, unstage or revert changes": "查看自上次提交以来的改动（HTML 栏），可暂存、取消暂存或撤销改动",
+  "Source change": "源码修改",
+  "Source change (truncated)": "源码修改（已截断）",
+  "No text preview for this change.": "此修改没有文本预览。",
+  "Source preview truncated. Review the full change in Changes.": "源码预览已截断，请在“改动”中查看完整修改。",
+  "Raw source": "原始源码",
+  "Not shown inline": "未在正文中显示",
+  "Undo revert": "撤销还原"
 }

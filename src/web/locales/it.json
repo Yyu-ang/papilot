@@ -2237,7 +2237,6 @@
   "Welcome to Papilot": "Benvenuto in Papilot",
   "What are we revising next?": "Cosa revisioniamo adesso?",
   "What changed since the last commit, to stage, revert and commit change by change": "Cosa è cambiato dall'ultimo commit, per preparare, ripristinare ed eseguire il commit modifica per modifica",
-  "What changed since the last commit, in the HTML column, to stage, revert and commit change by change": "Cosa è cambiato dall'ultimo commit, nella colonna HTML, per preparare, ripristinare ed eseguire il commit modifica per modifica",
   "What does this skill help with?": "In cosa aiuta questa abilità?",
   "What is staged, in {n} file:": "Modifiche preparate, in {n} file:",
   "What is staged, in {n} files:": "Modifiche preparate, in {n} file:",
@@ -2708,5 +2707,13 @@
   "The papers a remote session may reach. All papers are reachable by default; turn that off and check a subset to restrict the session.": "The papers a remote session may reach. All papers are reachable by default; turn that off and check a subset to restrict the session.",
   "This computer is not enrolled with an Edge yet.": "This computer is not enrolled with an Edge yet.",
   "When an outside model asks to connect, its request appears here. Enter the 6-digit code shown on its approval page to approve it from this computer.": "When an outside model asks to connect, its request appears here. Enter the 6-digit code shown on its approval page to approve it from this computer.",
-  "Workspace roots": "Workspace roots"
+  "Workspace roots": "Workspace roots",
+  "What changed since the last commit, in the HTML column, to stage, unstage or revert changes": "Cosa è cambiato dopo l'ultimo commit, nella colonna HTML, per preparare, annullare la preparazione o ripristinare modifiche",
+  "Source change": "Modifica del sorgente",
+  "Source change (truncated)": "Modifica del sorgente (troncata)",
+  "No text preview for this change.": "Nessuna anteprima testuale per questa modifica.",
+  "Source preview truncated. Review the full change in Changes.": "Anteprima del sorgente troncata. Esamina la modifica completa in Modifiche.",
+  "Raw source": "Sorgente",
+  "Not shown inline": "Non mostrato in linea",
+  "Undo revert": "Annulla ripristino"
 }

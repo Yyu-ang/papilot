@@ -2237,7 +2237,6 @@
   "Welcome to Papilot": "歡迎使用 Papilot",
   "What are we revising next?": "接下來要修改什麼？",
   "What changed since the last commit, to stage, revert and commit change by change": "查看自上次提交以來的變更，並逐一暫存、還原及提交",
-  "What changed since the last commit, in the HTML column, to stage, revert and commit change by change": "查看自上次提交以來的變更（HTML 欄），並逐一暫存、還原及提交",
   "What does this skill help with?": "這項技能可以協助什麼？",
   "What is staged, in {n} file:": "已暫存的變更（共 {n} 個檔案）：",
   "What is staged, in {n} files:": "已暫存的變更（共 {n} 個檔案）：",
@@ -2708,5 +2707,13 @@
   "The papers a remote session may reach. All papers are reachable by default; turn that off and check a subset to restrict the session.": "The papers a remote session may reach. All papers are reachable by default; turn that off and check a subset to restrict the session.",
   "This computer is not enrolled with an Edge yet.": "This computer is not enrolled with an Edge yet.",
   "When an outside model asks to connect, its request appears here. Enter the 6-digit code shown on its approval page to approve it from this computer.": "When an outside model asks to connect, its request appears here. Enter the 6-digit code shown on its approval page to approve it from this computer.",
-  "Workspace roots": "Workspace roots"
+  "Workspace roots": "Workspace roots",
+  "What changed since the last commit, in the HTML column, to stage, unstage or revert changes": "查看自上次提交以來的改動（HTML 欄），可暫存、取消暫存或還原改動",
+  "Source change": "原始碼改動",
+  "Source change (truncated)": "原始碼改動（已截斷）",
+  "No text preview for this change.": "此改動沒有文字預覽。",
+  "Source preview truncated. Review the full change in Changes.": "原始碼預覽已截斷，請在「改動」中查看完整修改。",
+  "Raw source": "原始原始碼",
+  "Not shown inline": "未在正文中顯示",
+  "Undo revert": "復原還原"
 }

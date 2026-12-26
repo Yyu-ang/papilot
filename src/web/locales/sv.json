@@ -2237,7 +2237,6 @@
   "Welcome to Papilot": "Välkommen till Papilot",
   "What are we revising next?": "Vad reviderar vi härnäst?",
   "What changed since the last commit, to stage, revert and commit change by change": "Vad som har ändrats sedan senaste incheckningen, för att köa, återställa och checka in ändring för ändring",
-  "What changed since the last commit, in the HTML column, to stage, revert and commit change by change": "Vad som har ändrats sedan senaste incheckningen, i HTML-kolumnen, för att köa, återställa och checka in ändring för ändring",
   "What does this skill help with?": "Vad hjälper denna färdighet till med?",
   "What is staged, in {n} file:": "Vad som har köats, i {n} fil:",
   "What is staged, in {n} files:": "Vad som har köats, i {n} filer:",
@@ -2708,5 +2707,13 @@
   "The papers a remote session may reach. All papers are reachable by default; turn that off and check a subset to restrict the session.": "The papers a remote session may reach. All papers are reachable by default; turn that off and check a subset to restrict the session.",
   "This computer is not enrolled with an Edge yet.": "This computer is not enrolled with an Edge yet.",
   "When an outside model asks to connect, its request appears here. Enter the 6-digit code shown on its approval page to approve it from this computer.": "When an outside model asks to connect, its request appears here. Enter the 6-digit code shown on its approval page to approve it from this computer.",
-  "Workspace roots": "Workspace roots"
+  "Workspace roots": "Workspace roots",
+  "What changed since the last commit, in the HTML column, to stage, unstage or revert changes": "Vad som ändrats sedan senaste commiten, i HTML-kolumnen, för att köa, avköa eller återställa ändringar",
+  "Source change": "Källändring",
+  "Source change (truncated)": "Källändring (trunkerad)",
+  "No text preview for this change.": "Ingen textförhandsvisning för denna ändring.",
+  "Source preview truncated. Review the full change in Changes.": "Källförhandsvisningen är trunkerad. Granska hela ändringen i Ändringar.",
+  "Raw source": "Råkälla",
+  "Not shown inline": "Visas inte inline",
+  "Undo revert": "Ångra återställning"
 }

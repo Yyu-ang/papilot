@@ -2237,7 +2237,6 @@
   "Welcome to Papilot": "Papilot에 오신 것을 환영합니다",
   "What are we revising next?": "다음에는 무엇을 수정할까요?",
   "What changed since the last commit, to stage, revert and commit change by change": "마지막 커밋 이후의 변경 사항을 확인하고 변경별로 스테이징, 되돌리기 및 커밋합니다",
-  "What changed since the last commit, in the HTML column, to stage, revert and commit change by change": "마지막 커밋 이후의 변경 사항을 HTML 열에서 확인하고 변경별로 스테이징, 되돌리기 및 커밋합니다",
   "What does this skill help with?": "이 스킬은 어떤 작업에 도움이 되나요?",
   "What is staged, in {n} file:": "파일 {n}개에 스테이징된 내용:",
   "What is staged, in {n} files:": "파일 {n}개에 스테이징된 내용:",
@@ -2708,5 +2707,13 @@
   "The papers a remote session may reach. All papers are reachable by default; turn that off and check a subset to restrict the session.": "The papers a remote session may reach. All papers are reachable by default; turn that off and check a subset to restrict the session.",
   "This computer is not enrolled with an Edge yet.": "This computer is not enrolled with an Edge yet.",
   "When an outside model asks to connect, its request appears here. Enter the 6-digit code shown on its approval page to approve it from this computer.": "When an outside model asks to connect, its request appears here. Enter the 6-digit code shown on its approval page to approve it from this computer.",
-  "Workspace roots": "Workspace roots"
+  "Workspace roots": "Workspace roots",
+  "What changed since the last commit, in the HTML column, to stage, unstage or revert changes": "마지막 커밋 이후 변경 사항(HTML 열)을 스테이지, 스테이지 해제 또는 되돌리기",
+  "Source change": "소스 변경",
+  "Source change (truncated)": "소스 변경(잘림)",
+  "No text preview for this change.": "이 변경의 텍스트 미리 보기가 없습니다.",
+  "Source preview truncated. Review the full change in Changes.": "소스 미리 보기가 잘렸습니다. 전체 변경은 변경 사항에서 확인하세요.",
+  "Raw source": "원본 소스",
+  "Not shown inline": "인라인으로 표시되지 않음",
+  "Undo revert": "되돌리기 취소"
 }

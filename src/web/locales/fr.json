@@ -2237,7 +2237,6 @@
   "Welcome to Papilot": "Bienvenue dans Papilot",
   "What are we revising next?": "Que révisons-nous ensuite ?",
   "What changed since the last commit, to stage, revert and commit change by change": "Modifications depuis le dernier commit, à indexer, annuler et valider une par une",
-  "What changed since the last commit, in the HTML column, to stage, revert and commit change by change": "Modifications depuis le dernier commit, dans la colonne HTML, à indexer, annuler et valider une par une",
   "What does this skill help with?": "À quoi sert cette compétence ?",
   "What is staged, in {n} file:": "Modifications indexées dans {n} fichier :",
   "What is staged, in {n} files:": "Modifications indexées dans {n} fichiers :",
@@ -2708,5 +2707,13 @@
   "The papers a remote session may reach. All papers are reachable by default; turn that off and check a subset to restrict the session.": "The papers a remote session may reach. All papers are reachable by default; turn that off and check a subset to restrict the session.",
   "This computer is not enrolled with an Edge yet.": "This computer is not enrolled with an Edge yet.",
   "When an outside model asks to connect, its request appears here. Enter the 6-digit code shown on its approval page to approve it from this computer.": "When an outside model asks to connect, its request appears here. Enter the 6-digit code shown on its approval page to approve it from this computer.",
-  "Workspace roots": "Workspace roots"
+  "Workspace roots": "Workspace roots",
+  "What changed since the last commit, in the HTML column, to stage, unstage or revert changes": "Ce qui a changé depuis le dernier commit, dans la colonne HTML, pour indexer, désindexer ou rétablir des modifications",
+  "Source change": "Modification de la source",
+  "Source change (truncated)": "Modification de la source (tronquée)",
+  "No text preview for this change.": "Aucun aperçu textuel pour cette modification.",
+  "Source preview truncated. Review the full change in Changes.": "Aperçu de la source tronqué. Consultez la modification complète dans Modifications.",
+  "Raw source": "Source brute",
+  "Not shown inline": "Non affiché en ligne",
+  "Undo revert": "Annuler le rétablissement"
 }

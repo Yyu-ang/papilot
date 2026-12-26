@@ -444,3 +444,77 @@ test('reverting multiple files detects concurrent edits mid-apply, keeps staged-
     fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(state, { recursive: true, force: true });
   }
 });
+
+test('source-only HTML decisions handle unrenderable LaTeX, stale signatures and undo', async () => {
+  const { root, git, commit } = repository();
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-changes-source-')), changes = new Changes(state);
+  const main = path.join(root, 'main.tex');
+  const paper = (body: string) => `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}\n`;
+  try {
+    fs.writeFileSync(main, paper('Alpha text is fast.\n\nLast paragraph stays.'));
+    git('add', '.'); commit('Initial');
+    const head = git('rev-parse', 'HEAD');
+    fs.writeFileSync(main, paper('Beta \\undefinedcommand text is efficient with $x^2$.\n\nLast paragraph changes.'));
+    let page: any = await changes.sourceState('p', root);
+    assert.equal(page.decisionLock, null);
+    assert.equal(page.units.length, 3, JSON.stringify(page));
+    const [first, second, third] = page.units;
+    assert.match(first.after, /undefinedcommand/);
+    assert.match(second.after, /\$x\^2\$/);
+
+    page = await changes.act('p', root, 'token', 'stage', 0, [`${first.id}:${first.signature}`]);
+    assert.equal(page.units.find((unit: any) => unit.id === first.id).decision, 'accepted');
+    assert.equal(page.units.find((unit: any) => unit.id === second.id).decision, 'pending');
+    assert.equal(page.units.find((unit: any) => unit.id === third.id).decision, 'pending');
+    assert.match(git('show', ':main.tex'), /undefinedcommand/);
+    assert.doesNotMatch(git('show', ':main.tex'), /Last paragraph changes/);
+    assert.match(git('diff', '--cached'), /undefinedcommand/);
+    assert.doesNotMatch(git('diff', '--cached'), /Last paragraph changes/);
+    assert.match(git('diff'), /Last paragraph changes/);
+    assert.equal(git('rev-parse', 'HEAD'), head);
+
+    page = await changes.act('p', root, 'token', 'unstage', 0, [`${first.id}:${first.signature}`]);
+    assert.equal(page.units.find((unit: any) => unit.id === first.id).decision, 'pending');
+    assert.equal(git('diff', '--cached'), '');
+
+    const stale = `${third.id}:${third.signature}`;
+    fs.writeFileSync(main, paper('Beta \\undefinedcommand text is efficient with $x^2$.\n\nLast paragraph changes again.'));
+    await assert.rejects(changes.act('p', root, 'token', 'stage', 0, [stale]), /changed since it was shown/);
+    assert.equal(git('diff', '--cached'), '');
+
+    page = await changes.sourceState('p', root);
+    const formula = page.units.find((unit: any) => /undefinedcommand/.test(unit.after));
+    assert.ok(formula);
+    page = await changes.act('p', root, 'token', 'revert', 0, [`${formula.id}:${formula.signature}`]);
+    assert.ok(page.undo?.id);
+    assert.doesNotMatch(fs.readFileSync(main, 'utf8'), /undefinedcommand/);
+    assert.match(fs.readFileSync(main, 'utf8'), /changes again/);
+    page = await changes.undo('p', root, 'token', page.undo.id, true);
+    assert.match(fs.readFileSync(main, 'utf8'), /undefinedcommand/);
+    assert.ok(page.restored.length >= 1);
+    assert.equal(page.undo, null);
+    assert.equal(git('rev-parse', 'HEAD'), head);
+
+    page = await changes.sourceState('p', root);
+    const all = page.units.map((unit: any) => `${unit.id}:${unit.signature}`);
+    assert.equal(all.length, 3);
+    page = await changes.act('p', root, 'token', 'stage', 0, all);
+    assert.equal(page.units.filter((unit: any) => unit.decision === 'accepted').length, 3);
+    assert.equal(git('diff'), '');
+    assert.match(git('diff', '--cached'), /undefinedcommand/);
+    assert.match(git('diff', '--cached'), /changes again/);
+    assert.equal(git('show', ':main.tex'), fs.readFileSync(main, 'utf8').trim());
+    page = await changes.act('p', root, 'token', 'revert', 0, all);
+    assert.equal(fs.readFileSync(main, 'utf8'), paper('Alpha text is fast.\n\nLast paragraph stays.'));
+    assert.equal(git('diff'), '');
+    assert.equal(git('diff', '--cached'), '');
+    assert.equal(git('rev-parse', 'HEAD'), head);
+    page = await changes.undo('p', root, 'token', page.undo.id, true);
+    assert.match(fs.readFileSync(main, 'utf8'), /undefinedcommand/);
+    assert.match(git('diff', '--cached'), /changes again/);
+    assert.match(git('diff', '--cached'), /undefinedcommand/);
+    assert.equal(git('rev-parse', 'HEAD'), head);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(state, { recursive: true, force: true });
+  }
+});

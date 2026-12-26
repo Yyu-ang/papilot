@@ -2237,7 +2237,6 @@
   "Welcome to Papilot": "Willkommen bei Papilot",
   "What are we revising next?": "Was überarbeiten wir als Nächstes?",
   "What changed since the last commit, to stage, revert and commit change by change": "Was sich seit dem letzten Commit geändert hat, um Änderung für Änderung vorzumerken, zurückzusetzen und zu committen",
-  "What changed since the last commit, in the HTML column, to stage, revert and commit change by change": "Was sich seit dem letzten Commit geändert hat, in der HTML-Spalte, um Änderung für Änderung vorzumerken, zurückzusetzen und zu committen",
   "What does this skill help with?": "Wobei hilft dieser Skill?",
   "What is staged, in {n} file:": "Vorgemerkt in {n} Datei:",
   "What is staged, in {n} files:": "Vorgemerkt in {n} Dateien:",
@@ -2708,5 +2707,13 @@
   "The papers a remote session may reach. All papers are reachable by default; turn that off and check a subset to restrict the session.": "The papers a remote session may reach. All papers are reachable by default; turn that off and check a subset to restrict the session.",
   "This computer is not enrolled with an Edge yet.": "This computer is not enrolled with an Edge yet.",
   "When an outside model asks to connect, its request appears here. Enter the 6-digit code shown on its approval page to approve it from this computer.": "When an outside model asks to connect, its request appears here. Enter the 6-digit code shown on its approval page to approve it from this computer.",
-  "Workspace roots": "Workspace roots"
+  "Workspace roots": "Workspace roots",
+  "What changed since the last commit, in the HTML column, to stage, unstage or revert changes": "Was sich seit dem letzten Commit geändert hat, in der HTML-Spalte, um Änderungen vorzumerken, die Vormerkung aufzuheben oder sie zurückzusetzen",
+  "Source change": "Quelltextänderung",
+  "Source change (truncated)": "Quelltextänderung (gekürzt)",
+  "No text preview for this change.": "Keine Textvorschau für diese Änderung.",
+  "Source preview truncated. Review the full change in Changes.": "Quellvorschau gekürzt. Prüfen Sie die vollständige Änderung in Änderungen.",
+  "Raw source": "Quelltext",
+  "Not shown inline": "Nicht inline angezeigt",
+  "Undo revert": "Zurücksetzen rückgängig"
 }

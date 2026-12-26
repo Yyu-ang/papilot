@@ -3739,3 +3739,155 @@ echo "$tag" >> "${doneLog}"
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('HTML and PDF change decisions share real Git state, activity and undo', async () => {
+  const f = await fixture(), base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-html-changes-')), root = path.join(base, 'paper');
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+  const headers = { ...f.as, 'x-review-token': 'local-csrf' };
+  try {
+    fs.mkdirSync(root);
+    git('init', '-q');
+    for (const [key, value] of [['user.name', 'Test'], ['user.email', 'test@localhost'], ['commit.gpgsign', 'false']]) git('config', key, value);
+    fs.mkdirSync(path.join(root, '.git', 'papilot'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.git', 'papilot', 'settings.json'), JSON.stringify({ main: 'main.md' }));
+    const baseline = '# Paper\n\nFirst paragraph is fast and useful.\n\nSecond paragraph says alpha.\n';
+    const working = '# Paper\n\nFirst paragraph is efficient and practical.\n\nSecond paragraph says beta.\n';
+    fs.writeFileSync(path.join(root, 'main.md'), baseline);
+    git('add', '.'); git('commit', '-qm', 'Initial');
+    const head = git('rev-parse', 'HEAD');
+    fs.writeFileSync(path.join(root, 'main.md'), working);
+    f.store.saveProject({ ...f.store.project('thesis'), path: root });
+    f.manuscripts.refresh = async () => {};
+    const htmlState = async () => {
+      const response = await f.local.inject({ url: '/api/projects/thesis/manuscript/html/changes', headers: f.as });
+      assert.equal(response.statusCode, 200, response.body);
+      return response.json();
+    };
+    const decideHtml = async (action: string, cards: any[]) => f.local.inject({ method: 'POST', url: '/api/projects/thesis/manuscript/html/changes/decide', headers: f.as,
+      payload: { action, changes: cards.map(card => `${card.id}:${card.signature}`) } });
+    const activeDecision = (action: string) => f.store.activityEvents('thesis')
+      .filter(event => event.kind === 'review_decision' && event.data.action === action && event.undoneAt === null && event.data.cleared !== true);
+    let state = await htmlState();
+    assert.equal(state.decisionLock, null);
+    assert.equal(state.units.length, 3, JSON.stringify(state));
+    assert.deepEqual(state.units.map((unit: any) => unit.decision), ['pending', 'pending', 'pending']);
+    const [first, second, third] = state.units;
+    assert.match(first.after, /efficient/);
+    let response = await decideHtml('accept', [first]);
+    assert.equal(response.statusCode, 200, response.body);
+    state = response.json();
+    assert.equal(state.units.find((unit: any) => unit.id === first.id).decision, 'accepted');
+    assert.equal(state.units.find((unit: any) => unit.id === second.id).decision, 'pending');
+    assert.equal(state.units.find((unit: any) => unit.id === third.id).decision, 'pending');
+    assert.equal(git('rev-parse', 'HEAD'), head);
+    assert.match(git('diff', '--cached'), /efficient/);
+    assert.doesNotMatch(git('diff', '--cached'), /practical|beta/);
+    assert.match(git('diff'), /practical/);
+    assert.match(git('diff'), /beta/);
+    const staged = git('show', ':main.md');
+    assert.match(staged, /efficient/);
+    assert.doesNotMatch(staged, /practical|beta/);
+    assert.match(fs.readFileSync(path.join(root, 'main.md'), 'utf8'), /efficient[\s\S]*beta/);
+    assert.equal(activeDecision('accept').length, 1, 'HTML staging records an accept in the review activity ledger');
+    assert.equal(activeDecision('accept')[0].data.source, 'changes');
+
+    let pdf: any;
+    for (let tries = 0; tries < 240; tries++) {
+      response = await f.local.inject({ url: '/review/thesis/api/changes/state', headers });
+      assert.equal(response.statusCode, 200, response.body);
+      pdf = response.json();
+      if (pdf.round && pdf.state !== 'building') break;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.ok(pdf.round, JSON.stringify(pdf));
+    assert.equal(pdf.decisions[first.id], 'accepted', 'PDF comparison sees the HTML decision');
+    assert.equal(pdf.decisions[second.id], 'pending');
+    assert.equal(pdf.decisions[third.id], 'pending');
+
+    response = await f.local.inject({ method: 'POST', url: '/review/thesis/api/changes/decide', headers,
+      payload: { action: 'unstage', changes: [first.id], round: pdf.round } });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(git('diff', '--cached'), '');
+    assert.equal(activeDecision('accept').length, 0, 'PDF unstaging clears the HTML acceptance');
+    state = await htmlState();
+    assert.deepEqual(state.units.map((unit: any) => unit.decision), ['pending', 'pending', 'pending'], 'HTML sees the PDF unstage');
+
+    response = await decideHtml('accept', [first]);
+    assert.equal(response.statusCode, 200, response.body);
+    response = await decideHtml('reject', [first]);
+    assert.equal(response.statusCode, 200, response.body);
+    const reverted = response.json();
+    assert.ok(reverted.undo?.id, 'HTML revert returns an undo id');
+    assert.deepEqual(reverted.undo.changes, [first.id]);
+    assert.doesNotMatch(fs.readFileSync(path.join(root, 'main.md'), 'utf8'), /efficient/);
+    assert.match(fs.readFileSync(path.join(root, 'main.md'), 'utf8'), /beta/);
+    assert.doesNotMatch(git('show', ':main.md'), /efficient/);
+    assert.equal(git('rev-parse', 'HEAD'), head);
+    assert.equal(activeDecision('accept').length, 0);
+    const rejects = activeDecision('reject');
+    assert.equal(rejects.length, 1);
+    assert.equal(rejects[0].key, `decision:changes:thesis:${reverted.undo.id}`);
+    assert.equal((rejects[0].data.restores as unknown[]).length, 1, 'revert keeps removed acceptances for undo');
+
+    response = await f.local.inject({ method: 'POST', url: '/review/thesis/api/changes/undo', headers, payload: { id: reverted.undo.id } });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.match(fs.readFileSync(path.join(root, 'main.md'), 'utf8'), /efficient/);
+    assert.match(git('show', ':main.md'), /efficient/);
+    assert.match(git('diff', '--cached'), /efficient/);
+    assert.equal(git('rev-parse', 'HEAD'), head);
+    assert.equal(activeDecision('reject').length, 0);
+    assert.equal(activeDecision('accept').length, 1, 'undo restores the acceptances the revert removed');
+    state = await htmlState();
+    assert.equal(state.units.find((unit: any) => unit.id === first.id).decision, 'accepted');
+    assert.equal(state.undo, null);
+
+    const thirdNow = state.units.find((unit: any) => unit.id === third.id);
+    const stale = `${thirdNow.id}:${thirdNow.signature}`;
+    fs.writeFileSync(path.join(root, 'main.md'), working.replace('beta', 'gamma'));
+    response = await f.local.inject({ method: 'POST', url: '/api/projects/thesis/manuscript/html/changes/decide', headers: f.as,
+      payload: { action: 'accept', changes: [stale] } });
+    assert.equal(response.statusCode, 409, response.body);
+    assert.match(response.json().error, /changed since it was shown/);
+    assert.match(git('diff', '--cached'), /efficient/);
+    assert.doesNotMatch(git('diff', '--cached'), /gamma/);
+  } finally { await f.close(); fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('HTML changes refuse decisions during a merge and keep a lock message', async () => {
+  const f = await fixture(), base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-html-merge-')), root = path.join(base, 'paper');
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+  try {
+    fs.mkdirSync(root);
+    git('init', '-q');
+    for (const [key, value] of [['user.name', 'Test'], ['user.email', 'test@localhost'], ['commit.gpgsign', 'false']]) git('config', key, value);
+    fs.mkdirSync(path.join(root, '.git', 'papilot'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.git', 'papilot', 'settings.json'), JSON.stringify({ main: 'main.md' }));
+    fs.writeFileSync(path.join(root, 'main.md'), 'Base line\n');
+    git('add', '.'); git('commit', '-qm', 'Base');
+    git('checkout', '-qb', 'side');
+    fs.writeFileSync(path.join(root, 'main.md'), 'Side line\n');
+    git('add', '.'); git('commit', '-qm', 'Side');
+    git('checkout', '-q', '-');
+    fs.writeFileSync(path.join(root, 'main.md'), 'Main line\n');
+    git('add', '.'); git('commit', '-qm', 'Main');
+    let conflicted = false;
+    try { git('merge', 'side'); } catch { conflicted = true; }
+    assert.equal(conflicted, true, 'merge conflict is in progress');
+    assert.ok(fs.existsSync(path.join(root, '.git', 'MERGE_HEAD')));
+    f.store.saveProject({ ...f.store.project('thesis'), path: root });
+    f.manuscripts.refresh = async () => {};
+    let response = await f.local.inject({ url: '/api/projects/thesis/manuscript/html/changes', headers: f.as });
+    assert.equal(response.statusCode, 200, response.body);
+    const state = response.json();
+    assert.match(state.decisionLock, /merge/i);
+    assert.ok(state.units.length > 0);
+    const card = state.units[0];
+    const before = fs.readFileSync(path.join(root, 'main.md'), 'utf8');
+    response = await f.local.inject({ method: 'POST', url: '/api/projects/thesis/manuscript/html/changes/decide', headers: f.as,
+      payload: { action: 'accept', changes: [`${card.id}:${card.signature}`] } });
+    assert.equal(response.statusCode, 409, response.body);
+    assert.match(response.json().error, /merge/i);
+    assert.equal(fs.readFileSync(path.join(root, 'main.md'), 'utf8'), before);
+    assert.ok(git('ls-files', '-u', 'main.md').length > 0, 'unmerged index entry is intact');
+  } finally { await f.close(); fs.rmSync(base, { recursive: true, force: true }); }
+});

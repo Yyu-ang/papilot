@@ -416,7 +416,7 @@ export async function buildApp(options: AppOptions) {
   // changes can have changed its files. A task changes them when it is
   // applied, or, for one that writes accepted changes directly, once its
   // last pending change is decided ('decided' below).
-  const WRITES = /^\/api\/projects\/:id\/git\/(?!history\/)|^\/review\/:projectId\/api\/changes\/(?:decide|undo)$/;
+  const WRITES = /^\/api\/projects\/:id\/git\/(?!history\/)|^\/api\/projects\/:id\/manuscript\/html\/changes\/(?:decide|undo)$|^\/review\/:projectId\/api\/changes\/(?:decide|undo)$/;
   app.addHook('onResponse', async (request, reply) => {
     if (isRemoteProxiedRequest(request)) return;
     if (request.method !== 'POST' || reply.statusCode >= 400 || !WRITES.test(request.routeOptions.url || '')) return;
@@ -2273,25 +2273,73 @@ export async function buildApp(options: AppOptions) {
       .header('Cache-Control', 'private, max-age=31536000, immutable')
       .send(asset.body);
   });
+  const CHANGE_ACTIONS: Record<string, ChangeAction> = { accept: 'stage', unstage: 'unstage', reject: 'revert' };
+  type ChangeTarget = { id: string; name: string; path: string };
+  function recordChangeActivity(project: ChangeTarget, action: ChangeAction, applied: { base: string; signatures: string[]; revertId?: string }, result: unknown) {
+    if (action === 'stage') {
+      for (const sig of applied.signatures) {
+        store.recordActivity({
+          key: `decision:changes:${project.id}:${applied.base}:${sig}`,
+          at: Date.now(),
+          kind: 'review_decision',
+          projectId: project.id,
+          data: { action: 'accept', count: 1, source: 'changes', projectName: project.name },
+        }, true);
+      }
+    } else if (action === 'unstage') {
+      for (const sig of applied.signatures) store.clearActivity(`decision:changes:${project.id}:${applied.base}:${sig}`);
+    } else if (action === 'revert') {
+      // The revert keeps the acceptances it removes, to restore them if it is undone.
+      const base = applied.base;
+      const restores = applied.signatures.flatMap(sig => store.clearActivity(`decision:changes:${project.id}:${base}:${sig}`) ?? []);
+      store.recordActivity({
+        key: `decision:changes:${project.id}:${String(applied.revertId || (result as any)?.undo?.id || randomUUID())}`,
+        at: Date.now(),
+        kind: 'review_decision',
+        projectId: project.id,
+        data: { action: 'reject', count: Math.max(1, applied.signatures.length), source: 'changes', projectName: project.name, ...(restores.length ? { restores } : {}) },
+      });
+    }
+  }
+  async function decideProjectChanges(project: ChangeTarget, service: Changes, action: ChangeAction, round: number, ids: string[]) {
+    let applied: { base: string; signatures: string[]; revertId?: string } | undefined;
+    const act = async () => {
+      const result = await service.act(project.id, project.path, options.csrf, action, round, ids, info => { applied = info; });
+      if (applied) recordChangeActivity(project, action, applied, result);
+      return result;
+    };
+    return serialGit(project.id, () => action === 'revert' ? workspace.exclusiveCommit(project.id, () => withDocumentSync(project.id, act)) : act());
+  }
+  async function undoProjectChanges(project: ChangeTarget, service: Changes, id: string, source: boolean) {
+    return serialGit(project.id, () => workspace.exclusiveCommit(project.id, () => withDocumentSync(project.id, async () => {
+      const result = await service.undo(project.id, project.path, options.csrf, id, source);
+      const key = `decision:changes:${project.id}:${id}`, revert = store.activityEvent(key);
+      store.undoActivity(key);
+      // Undoing a revert stages its changes again, and with them their acceptances.
+      for (const event of Array.isArray(revert?.data.restores) ? revert.data.restores as ActivityEventRow[] : []) {
+        store.recordActivity({ key: event.key, at: event.at, kind: event.kind, projectId: event.projectId, taskId: event.taskId, agent: event.agent, model: event.model, data: event.data }, true);
+      }
+      return result;
+    })));
+  }
   // The uncommitted changes for the HTML reading view: the same units and
   // decisions as the PDF comparison, read and decided from source alone
-  // so HTML never waits on either version compiling.
+  // so HTML never waits on either version compiling. Both modes resolve the
+  // same shared Changes service and record the same review activity.
   app.get<{ Params: { id: string }; Querystring: { document?: string } }>('/api/projects/:id/manuscript/html/changes', project(), async request => {
     const current = store.project(request.params.id);
-    const document = await requestedDocument(request);
-    const service = document === undefined ? changes : changes.forDocument(current.id, document);
-    return service.sourceState(current.id, current.path);
+    return (await requestedChanges({ params: { projectId: current.id }, query: request.query })).sourceState(current.id, current.path);
   });
   app.post<{ Params: { id: string }; Querystring: { document?: string } }>('/api/projects/:id/manuscript/html/changes/decide', project(), async request => {
     const current = store.project(request.params.id), b = request.body as any;
-    const actions: Record<string, ChangeAction> = { accept: 'stage', unstage: 'unstage', reject: 'revert' };
-    const action = actions[String(b?.action)];
+    const action = CHANGE_ACTIONS[String(b?.action)];
     if (!action) throw new Error('Choose stage, unstage or revert.');
     const ids = Array.isArray(b.changes) ? b.changes.filter((id: unknown): id is string => typeof id === 'string') : [];
-    const document = await requestedDocument(request);
-    const service = document === undefined ? changes : changes.forDocument(current.id, document);
-    const act = () => service.act(current.id, current.path, options.csrf, action, 0, ids);
-    return serialGit(current.id, () => action === 'revert' ? workspace.exclusiveCommit(current.id, () => withDocumentSync(current.id, act)) : act());
+    return decideProjectChanges(current, await requestedChanges({ params: { projectId: current.id }, query: request.query }), action, 0, ids);
+  });
+  app.post<{ Params: { id: string }; Querystring: { document?: string } }>('/api/projects/:id/manuscript/html/changes/undo', project(), async request => {
+    const current = store.project(request.params.id), id = string((request.body as any)?.id, 'Revert ID', 80);
+    return undoProjectChanges(current, await requestedChanges({ params: { projectId: current.id }, query: request.query }), id, true);
   });
   app.get<{ Params: { id: string } }>('/api/projects/:id/git', project(), request => gitStatus(store.project(request.params.id).path));
   // The paper's library: every bibliography entry, its problems, its online
@@ -3562,7 +3610,6 @@ export async function buildApp(options: AppOptions) {
   const changesToken = (request: { headers: Record<string, unknown> }) => {
     if (!equals(String(request.headers['x-review-token'] || ''), options.csrf)) throw Object.assign(new Error('This page has expired. Refresh it and try again.'), { statusCode: 403 });
   };
-  const CHANGE_ACTIONS: Record<string, ChangeAction> = { accept: 'stage', unstage: 'unstage', reject: 'revert' };
   async function requestedChanges(request: { params: { projectId: string }; query: unknown }) {
     const document = await requestedDocument({ params: { id: request.params.projectId }, query: request.query });
     return document === undefined ? changes : changes.forDocument(request.params.projectId, document);
@@ -3601,52 +3648,12 @@ export async function buildApp(options: AppOptions) {
     if (!action) throw new Error('Choose stage, unstage or revert.');
     const ids = Array.isArray(b.changes) ? b.changes.filter((id: unknown): id is string => typeof id === 'string') : [];
     const round = Number(b.round);
-    const act = async () => {
-      let applied: { base: string; signatures: string[]; revertId?: string } | undefined;
-      const result = await (await requestedChanges(request)).act(project.id, project.path, options.csrf, action, round, ids, info => { applied = info; });
-      if (applied) {
-        if (action === 'stage') {
-          for (const sig of applied.signatures) {
-            store.recordActivity({
-              key: `decision:changes:${project.id}:${applied.base}:${sig}`,
-              at: Date.now(),
-              kind: 'review_decision',
-              projectId: project.id,
-              data: { action: 'accept', count: 1, source: 'changes', projectName: project.name },
-            }, true);
-          }
-        } else if (action === 'unstage') {
-          for (const sig of applied.signatures) store.clearActivity(`decision:changes:${project.id}:${applied.base}:${sig}`);
-        } else if (action === 'revert') {
-          // The revert keeps the acceptances it removes, to restore them if it is undone.
-          const base = applied.base;
-          const restores = applied.signatures.flatMap(sig => store.clearActivity(`decision:changes:${project.id}:${base}:${sig}`) ?? []);
-          store.recordActivity({
-            key: `decision:changes:${project.id}:${String(applied.revertId || (result as any).undo?.id || randomUUID())}`,
-            at: Date.now(),
-            kind: 'review_decision',
-            projectId: project.id,
-            data: { action: 'reject', count: Math.max(1, applied.signatures.length), source: 'changes', projectName: project.name, ...(restores.length ? { restores } : {}) },
-          });
-        }
-      }
-      return result;
-    };
-    return serialGit(project.id, () => action === 'revert' ? workspace.exclusiveCommit(project.id, () => withDocumentSync(project.id, act)) : act());
+    return decideProjectChanges(project, await requestedChanges(request), action, round, ids);
   });
   app.post<{ Params: { projectId: string } }>('/review/:projectId/api/changes/undo', changesAccess, async request => {
     changesToken(request);
     const project = store.project(request.params.projectId), id = string((request.body as any)?.id, 'Revert ID', 80);
-    return serialGit(project.id, () => workspace.exclusiveCommit(project.id, () => withDocumentSync(project.id, async () => {
-      const result = await (await requestedChanges(request)).undo(project.id, project.path, options.csrf, id);
-      const key = `decision:changes:${project.id}:${id}`, revert = store.activityEvent(key);
-      store.undoActivity(key);
-      // Undoing a revert stages its changes again, and with them their acceptances.
-      for (const event of Array.isArray(revert?.data.restores) ? revert.data.restores as ActivityEventRow[] : []) {
-        store.recordActivity({ key: event.key, at: event.at, kind: event.kind, projectId: event.projectId, taskId: event.taskId, agent: event.agent, model: event.model, data: event.data }, true);
-      }
-      return result;
-    })));
+    return undoProjectChanges(project, await requestedChanges(request), id, false);
   });
 
   // The complete PDF of a round's new version, for the review's full paper.

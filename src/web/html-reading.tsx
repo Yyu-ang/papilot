@@ -18,7 +18,7 @@ import { readPlace, savePlace } from './places.ts';
 import { pdfHistoryShortcutDirection } from './pdf-history.ts';
 import { isFindShortcut } from './find-scope.ts';
 import { StampWheel } from './stamp-wheel.tsx';
-import { diffSegments, type HtmlChangeCard, type HtmlChangesState } from './html-change-cards.ts';
+import { diffSegments, needsSourceDiff, rawDiffSegments, type HtmlChangeCard, type HtmlChangesState, type HtmlChangesUndo } from './html-change-cards.ts';
 import { groupName, GroupPicker } from './note-groups.tsx';
 import { markText } from './note-content.tsx';
 import { flightStatus } from './note-marks.ts';
@@ -161,6 +161,8 @@ mark.papilot-note-active{background:color-mix(in srgb,${accent} 48%,transparent)
 .papilot-diff-block{margin:.5em 0 1em;padding:.6em .8em;border:1px solid #d97706;border-left:3px solid #d97706;border-radius:6px;font-size:.92em;line-height:1.6;cursor:pointer}
 .papilot-diff-block ins{background:color-mix(in srgb,#16a34a 22%,transparent);text-decoration:none;border-radius:2px}
 .papilot-diff-block del{background:color-mix(in srgb,#dc2626 18%,transparent);text-decoration:line-through;border-radius:2px}
+.papilot-diff-label{display:block;font-size:.78em;font-weight:700;color:#b45309;margin-bottom:.25em}
+.papilot-diff-source{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.85em;line-height:1.5}
 .papilot-annotated.papilot-changed{box-shadow:inset 3px 0 ${accent},inset 6px 0 #d97706;padding-left:.7em}
 .papilot-active{background:color-mix(in srgb,${accent} 22%,transparent)!important;outline:2px solid ${accent};outline-offset:2px}
 mark.papilot-find{background:color-mix(in srgb,#eab308 45%,transparent);color:inherit;padding:0;border-radius:2px}
@@ -867,6 +869,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   loadChanges?: () => Promise<HtmlChangesState>;
   /** Decide changes here (stage/unstage/revert), as the PDF comparison does. */
   decideChanges?: (action: 'accept' | 'unstage' | 'reject', cards: HtmlChangeCard[]) => Promise<HtmlChangesState>;
+  /** Undo the last revert, as the PDF comparison does. */
+  undoChanges?: (id: string) => Promise<HtmlChangesState>;
   onOpenChanges?: () => void;
   /** Comparison mode: inline diff blocks and the change list. Plain HTML
       reading stays clean, without change marks. */
@@ -879,7 +883,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   onEditing?: (editing: boolean) => void;
   /** Another manuscript mode is in front; keep the frame loaded but pause polling and hide controls. */
   parked?: boolean;
-}>(function HtmlReading({ projectId, place, buildKey, load, lead, tools, onBackToPdf, notes = NO_NOTES, onAnnotate, onViewInPdf, loadChanges, decideChanges, onOpenChanges, compare = false, parked = false,
+}>(function HtmlReading({ projectId, place, buildKey, load, lead, tools, onBackToPdf, notes = NO_NOTES, onAnnotate, onViewInPdf, loadChanges, decideChanges, undoChanges, onOpenChanges, compare = false, parked = false,
   active = '', locate, onSelectNote, onDeselect, group = null, onGroupChange, history, markingDisabled, onSource, noteActions, inFlightMarks = NO_IN_FLIGHT_MARKS, onOpenTask,
   evidence = NO_EVIDENCE, evidenceActions, evidenceFocus, onEditing }, ref) {
   const [state, setState] = useState<HtmlReadingState | null>(null);
@@ -903,8 +907,15 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const [offer, setOffer] = useState<SelectionOffer | null>(null);
   const [cards, setCards] = useState<HtmlChangeCard[]>([]);
   const [decisionLock, setDecisionLock] = useState<string | null>(null);
+  const [undo, setUndo] = useState<HtmlChangesUndo | null>(null);
   const [deciding, setDeciding] = useState(false);
   const [showCards, setShowCards] = useState(false);
+  const compareRef = useRef(compare); compareRef.current = compare;
+  const loadChangesRef = useRef(loadChanges); loadChangesRef.current = loadChanges;
+  const decideChangesRef = useRef(decideChanges); decideChangesRef.current = decideChanges;
+  const undoChangesRef = useRef(undoChanges); undoChangesRef.current = undoChanges;
+  const decidingRef = useRef(false);
+  const cardsSeq = useRef(0);
   // Notes saved here mark their passage at once, before the shared notes
   // list comes back with the source anchor on the saved note.
   const [savedHere, setSavedHere] = useState<{ key: string; quote: string; element?: Element; textSpan?: TextSpan; kind?: MarkKind; group?: NoteGroup }[]>([]);
@@ -1178,8 +1189,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     onChangeBlock: () => { void refreshCards(); setShowCards(true); },
     onInFlight: taskId => onOpenTask?.(taskId),
   };
-  const marksRef = useRef({ notes, savedHere, cards, active, inFlightMarks, evidence });
-  marksRef.current = { notes, savedHere, cards, active, inFlightMarks, evidence };
+  const marksRef = useRef({ notes, savedHere, cards, active, inFlightMarks, evidence, compare });
+  marksRef.current = { notes, savedHere, cards, active, inFlightMarks, evidence, compare };
 
   // Note counts and changed passages are stamped back onto the framed
   // document. Where each note sits is the unified matcher's call
@@ -1190,7 +1201,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const syncMarks = useCallback(() => {
     const doc = frame.current?.contentDocument;
     if (!doc?.body) return;
-    const { notes: current, savedHere: local, cards: changed, active: activeId, inFlightMarks: flying, evidence: checked } = marksRef.current;
+    const { notes: current, savedHere: local, cards: allCards, active: activeId, inFlightMarks: flying, evidence: checked, compare } = marksRef.current;
+    const changed = compare ? allCards : [];
     // Repainting unwraps and recreates every word mark, so a sync whose
     // inputs are unchanged (width drags, scroll progress, delayed timers)
     // must leave the framed document's nodes exactly as they are. Local
@@ -1324,20 +1336,36 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         return anchor && sameFile(anchor.file, card.file) && overlaps(card.lines, anchor.lines);
       });
       if (!host) continue;
+      const source = needsSourceDiff(card.before, card.after, card);
+      const segments = source ? rawDiffSegments(card.before, card.after) : diffSegments(card.before, card.after);
       const block = doc.createElement('div');
-      block.className = 'papilot-diff-block';
+      block.className = 'papilot-diff-block' + (source ? ' source' : '');
       block.dataset.change = card.id;
-      for (const segment of diffSegments(card.before, card.after)) {
+      if (source) {
+        const label = doc.createElement('span');
+        label.className = 'papilot-diff-label';
+        label.textContent = card.truncated ? t('Source change (truncated)') : t('Source change');
+        block.append(label);
+      }
+      const content = doc.createElement(source ? 'pre' : 'span');
+      if (source) content.className = 'papilot-diff-source';
+      if (!segments.length) {
+        const empty = doc.createElement('span');
+        empty.textContent = t('No text preview for this change.');
+        content.append(empty);
+      }
+      for (const segment of segments) {
         const node = doc.createElement(segment.added ? 'ins' : segment.removed ? 'del' : 'span');
         node.textContent = segment.text;
-        block.append(node);
+        content.append(node);
       }
+      block.append(content);
       host.after(block);
     }
     // Wrapping and unwrapping rebuilt text nodes the find cache points at.
     if (wordMarksChanged) findSegments.current = null;
   }, []);
-  useEffect(() => { syncMarks(); }, [notes, savedHere, cards, shownKey, active, inFlightMarks, evidence, syncMarks]);
+  useEffect(() => { syncMarks(); }, [notes, savedHere, cards, shownKey, active, inFlightMarks, evidence, compare, syncMarks]);
   // Local save badges retire once the note list carries the note, and a
   // deleted note's badge goes with it instead of haunting the passage.
   useEffect(() => {
@@ -1347,23 +1375,61 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     if (dismissed && notes.some(note => note.id === dismissed.id)) setDismissed(null);
   }, [notes, dismissed]);
 
+  const applyChangeState = useCallback((state: HtmlChangesState) => {
+    setCards(state.units); setDecisionLock(state.decisionLock); setUndo(state.undo ?? null);
+  }, []);
   const refreshCards = useCallback(async () => {
-    if (!loadChanges || !compare) { setCards(current => current.length ? [] : current); setDecisionLock(null); return; }
+    const seq = ++cardsSeq.current;
+    if (!compareRef.current || !loadChangesRef.current) {
+      setCards(current => current.length ? [] : current); setDecisionLock(null); setUndo(null); return;
+    }
     try {
-      const state = await loadChanges();
-      setCards(state.units); setDecisionLock(state.decisionLock);
-    } catch (error) { setMarkError(error instanceof Error ? error.message : String(error)); }
-  }, [loadChanges, compare]);
+      const state = await loadChangesRef.current();
+      if (seq !== cardsSeq.current || !compareRef.current) return;
+      applyChangeState(state);
+    } catch (error) {
+      if (seq === cardsSeq.current && compareRef.current) setMarkError(error instanceof Error ? error.message : String(error));
+    }
+  }, [applyChangeState]);
   const decide = async (action: 'accept' | 'unstage' | 'reject', chosen: HtmlChangeCard[]) => {
-    if (!decideChanges || deciding || !chosen.length) return;
-    setDeciding(true);
+    if (!decideChangesRef.current || decidingRef.current || !chosen.length) return;
+    decidingRef.current = true; setDeciding(true);
+    const seq = ++cardsSeq.current;
     try {
-      const state = await decideChanges(action, chosen);
-      setCards(state.units); setDecisionLock(state.decisionLock);
-    } catch (error) { setMarkError(error instanceof Error ? error.message : String(error)); void refreshCards(); }
-    finally { setDeciding(false); }
+      const state = await decideChangesRef.current(action, chosen);
+      if (seq === cardsSeq.current && compareRef.current) applyChangeState(state);
+    } catch (error) {
+      if (seq === cardsSeq.current && compareRef.current) {
+        setMarkError(error instanceof Error ? error.message : String(error)); void refreshCards();
+      }
+    } finally {
+      const stale = seq !== cardsSeq.current;
+      decidingRef.current = false; setDeciding(false);
+      if (stale && compareRef.current) void refreshCards();
+    }
   };
-  useEffect(() => { if (parked) return; void refreshCards(); }, [refreshCards, buildKey, parked]);
+  const undoLast = async () => {
+    if (!undoChangesRef.current || decidingRef.current || !undo) return;
+    decidingRef.current = true; setDeciding(true);
+    const seq = ++cardsSeq.current;
+    try {
+      const state = await undoChangesRef.current(undo.id);
+      if (seq === cardsSeq.current && compareRef.current) applyChangeState(state);
+    } catch (error) {
+      if (seq === cardsSeq.current && compareRef.current) {
+        setMarkError(error instanceof Error ? error.message : String(error)); void refreshCards();
+      }
+    } finally {
+      const stale = seq !== cardsSeq.current;
+      decidingRef.current = false; setDeciding(false);
+      if (stale && compareRef.current) void refreshCards();
+    }
+  };
+  useEffect(() => {
+    if (!compare) { cardsSeq.current++; setCards([]); setDecisionLock(null); setUndo(null); setShowCards(false); }
+    if (!parked) void refreshCards();
+  }, [compare, buildKey, parked, refreshCards]);
+  useEffect(() => () => { cardsSeq.current++; }, []);
   // Entering HTML comparison opens the change list once its cards arrive,
   // so deciding never starts with hunting for the entry; closing it leaves
   // the inline diff blocks in the column. Leaving the mode closes it.
@@ -2502,9 +2568,9 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         <button type="button" aria-label={t('Smaller text')} title={t('Smaller text')} disabled={size === SIZES[0]} onClick={() => stepSize(-1)}>A−</button>
         <button type="button" aria-label={t('Larger text')} title={t('Larger text')} disabled={size === SIZES[SIZES.length - 1]} onClick={() => stepSize(1)}>A+</button>
       </div>
-      {compare && onOpenChanges && cards.length > 0 && <button type="button" className="button ghost compact html-reading-changes"
+      {compare && onOpenChanges && (cards.length > 0 || undo) && <button type="button" className="button ghost compact html-reading-changes"
         onClick={() => { void refreshCards(); setShowCards(true); }}>
-        {t('Changes')}<span className="notes-count" aria-hidden="true">{cards.length}</span>
+        {t('Changes')}{cards.length > 0 && <span className="notes-count" aria-hidden="true">{cards.length}</span>}
       </button>}
       {suggestions.length > 0 && <button type="button" className="pdf-suggestion-trigger" aria-label={t('AI suggestions')} title={t('AI suggestions')}
         aria-pressed={Boolean(suggestion)} disabled={sheetLocked}
@@ -2615,27 +2681,52 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       </div>
       {decisionLock && <p className="html-reading-card-lock">{decisionLock}</p>}
       <div className="html-reading-card-list">
-        {cards.map(card => <article key={card.id + card.signature} className="html-reading-card">
-          <header>
-            <button type="button" className="html-reading-card-jump"
-              onClick={() => { const element = elementForSource(card.file, card.lines, true); if (element) { setShowCards(false); goElement(element); flash(element); } else setJumpNotice(`${t('Source unavailable')}: ${card.file}:${card.lines[0]}`); }}>
-              {card.file}:{card.lines[0]}{card.lines[1] > card.lines[0] ? `-${card.lines[1]}` : ''}
-            </button>
-            <span className={'html-reading-card-decision ' + card.decision}>{card.decision === 'accepted' ? t('Staged') : t('Unstaged')}</span>
-          </header>
-          <p className="html-reading-card-diff">
-            {diffSegments(card.before, card.after).map((segment, index) => segment.added
-              ? <ins key={index}>{segment.text}</ins>
-              : segment.removed ? <del key={index}>{segment.text}</del> : <span key={index}>{segment.text}</span>)}
-            {card.truncated && <span aria-hidden="true">…</span>}
-          </p>
-          <div className="html-reading-card-actions">
-            {card.decision === 'accepted'
-              ? <button type="button" className="button ghost compact" disabled={deciding || Boolean(decisionLock)} onClick={() => void decide('unstage', [card])}>{t('Unstage')}</button>
-              : <button type="button" className="button compact html-reading-save" disabled={deciding || Boolean(decisionLock)} onClick={() => void decide('accept', [card])}>{t('Stage')}</button>}
-            <button type="button" className="button ghost compact" disabled={deciding || Boolean(decisionLock)} onClick={() => void decide('reject', [card])}>{t('Revert')}</button>
-          </div>
-        </article>)}
+        {cards.map(card => {
+          const source = needsSourceDiff(card.before, card.after, card);
+          const segments = source ? rawDiffSegments(card.before, card.after) : diffSegments(card.before, card.after);
+          const anchored = !shownKey || Boolean(elementForSource(card.file, card.lines));
+          return <article key={card.id + card.signature} className="html-reading-card">
+            <header>
+              <button type="button" className="html-reading-card-jump"
+                onClick={() => { const element = elementForSource(card.file, card.lines, true); if (element) { setShowCards(false); goElement(element); flash(element); } else setJumpNotice(`${t('Source unavailable')}: ${card.file}:${card.lines[0]}`); }}>
+                {card.file}:{card.lines[0]}{card.lines[1] > card.lines[0] ? `-${card.lines[1]}` : ''}
+              </button>
+              <span className="html-reading-card-tags">
+                {!anchored && <span className="html-reading-card-inline-note">{t('Not shown inline')}</span>}
+                <span className={'html-reading-card-decision ' + card.decision}>{card.decision === 'accepted' ? t('Staged') : t('Unstaged')}</span>
+              </span>
+            </header>
+            {source
+              ? <><p className="html-reading-card-source-note">{card.truncated ? t('Source change (truncated)') : t('Source change')}</p>
+                <pre className="html-reading-card-source">
+                  {segments.length ? segments.map((segment, index) => segment.added
+                    ? <ins key={index}>{segment.text}</ins>
+                    : segment.removed ? <del key={index}>{segment.text}</del> : <span key={index}>{segment.text}</span>)
+                    : <span>{t('No text preview for this change.')}</span>}
+                </pre>
+                {card.truncated && <p className="html-reading-card-lock">{t('Source preview truncated. Review the full change in Changes.')}</p>}</>
+              : <><p className="html-reading-card-diff">
+                  {segments.map((segment, index) => segment.added
+                    ? <ins key={index}>{segment.text}</ins>
+                    : segment.removed ? <del key={index}>{segment.text}</del> : <span key={index}>{segment.text}</span>)}
+                  {card.truncated && <span aria-hidden="true">…</span>}
+                </p>
+                <details className="html-reading-card-raw">
+                  <summary>{t('Raw source')}</summary>
+                  <pre className="html-reading-card-source">
+                    {rawDiffSegments(card.before, card.after).map((segment, index) => segment.added
+                      ? <ins key={index}>{segment.text}</ins>
+                      : segment.removed ? <del key={index}>{segment.text}</del> : <span key={index}>{segment.text}</span>)}
+                  </pre>
+                </details></>}
+            <div className="html-reading-card-actions">
+              {card.decision === 'accepted'
+                ? <button type="button" className="button ghost compact" disabled={deciding || Boolean(decisionLock)} onClick={() => void decide('unstage', [card])}>{t('Unstage')}</button>
+                : <button type="button" className="button compact html-reading-save" disabled={deciding || Boolean(decisionLock)} onClick={() => void decide('accept', [card])}>{t('Stage')}</button>}
+              <button type="button" className="button ghost compact" disabled={deciding || Boolean(decisionLock)} onClick={() => void decide('reject', [card])}>{t('Revert')}</button>
+            </div>
+          </article>;
+        })}
         {!cards.length && <p className="html-reading-card-lock">{t('No uncommitted changes.')}</p>}
       </div>
       <div className="html-reading-sheet-actions">
@@ -2643,6 +2734,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
           onClick={() => void decide('accept', cards.filter(card => card.decision === 'pending'))}>{t('Stage all')}</button>
         <button type="button" className="button ghost compact" disabled={deciding || Boolean(decisionLock) || !cards.length}
           onClick={() => void decide('reject', cards)}>{t('Revert all')}</button>
+        {undo && <button type="button" className="button ghost compact" disabled={deciding}
+          onClick={() => void undoLast()}>{t('Undo revert')}</button>}
         <span className="pdf-toolbar-spacer"/>
         <button type="button" className="button compact html-reading-save"
           onClick={() => { setShowCards(false); onOpenChanges?.(); }}>{t('Review in Changes')}</button>
