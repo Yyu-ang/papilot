@@ -430,6 +430,23 @@ async function desktopFlow() {
     await expect(page.locator('.pdf-toolbar button[aria-label="Fit width"]')).toHaveAttribute('aria-pressed', 'true');
 
     const range = dialog.locator('.reading-width-range');
+    const slider = await range.boundingBox();
+    assert.ok(slider);
+    await page.mouse.click(slider.x + slider.width / 2, slider.y + slider.height / 2);
+    const custom = Number(await range.inputValue());
+    assert.ok(custom >= 67 && custom <= 70, 'native slider midpoint');
+    await expectBodyWidth(page, custom, 'slider pointer input');
+    const peer = await context.newPage();
+    try {
+      await peer.goto(origin);
+      await expect.poll(() => widthFromStorage(peer)).toBe(String(custom));
+      await peer.evaluate(() => localStorage.setItem('papilot:html-reading-width', '53'));
+      await expectBodyWidth(page, 53, 'width change from another tab');
+      await expect(range).toHaveValue('53');
+    } finally {
+      await peer.close();
+    }
+    check('slider and storage events', 'mouse input and second tab');
     await range.focus();
     await page.keyboard.press('Home');
     await expectBodyWidth(page, 16, 'slider minimum');
@@ -738,6 +755,13 @@ async function mobileFlow() {
     const startX = box.x + box.width / 2;
     const touchY = box.y + box.height / 2;
     const cdp = await context.newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: startX, y: touchY }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: startX - 60, y: touchY }] });
+    await expect.poll(async () => (await frameMetrics(page)).bodyWidth).toBeLessThan(layout.metrics.bodyWidth - 10);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+    await expectBodyWidth(page, 44, 'touch cancellation rolls back the preview');
+    assert.equal(await widthFromStorage(page), null, 'cancelled drag does not commit');
+    check('touch cancellation', 'preview rolled back');
     const beforeTouchRequests = contentRequests;
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: startX, y: touchY }] });
     for (const offset of [20, 40, 60]) {
