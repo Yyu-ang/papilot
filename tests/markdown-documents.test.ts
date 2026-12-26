@@ -320,7 +320,21 @@ test('Markdown notes locate, assign headings, reanchor after edits and format pr
   }
 });
 
-test('DocumentSync flushes pending mirror writes on stop and syncs before/after HTTP writes', async () => {
+test('a mirror without a watcher cannot discard even if its metadata becomes readable later', async () => {
+  const f = folder();
+  const sync = new DocumentSync(() => {});
+  try {
+    const { root, main } = await mirrorDocument(f.file);
+    const meta = path.join(root, '..', 'origin.json');
+    fs.renameSync(meta, meta + '.away');
+    sync.watch(project(root));
+    fs.renameSync(meta + '.away', meta);
+    assert.equal(sync.canDiscard(project(root), [main], revision(fs.readFileSync(f.file))), false);
+    assert.equal(sync.canDiscard(project(f.root), [main], undefined), true);
+  } finally { sync.stop(); f.cleanup(); }
+});
+
+test('DocumentSync flushes pending mirror writes on stop and syncs before/after HTTP writes', async t => {
   const f = folder();
   const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-md-dist-'));
   fs.writeFileSync(path.join(dist, 'index.html'), '<html></html>');
@@ -356,8 +370,10 @@ test('DocumentSync flushes pending mirror writes on stop and syncs before/after 
     const firstCommit = execFileSync('git', ['-C', root, 'rev-list', '--max-parents=0', 'HEAD'], { encoding: 'utf8' }).trim();
 
     store.saveProject({ id: 'md-http', name: main, path: root, createdAt: 1 });
+    let syncDocument!: (projectId: string) => void;
     app = await buildApp({
       store, workspace, updates, diagnostics,
+      onCliReady: cli => { syncDocument = cli.syncDocument; },
       systemRequirements: async () => ({ platform: 'linux', checks: [] }),
       latexInstallation: async () => null,
       phitexVersion: async () => null,
@@ -395,6 +411,18 @@ test('DocumentSync flushes pending mirror writes on stop and syncs before/after 
     assert.equal(fs.readFileSync(f.file, 'utf8'), external1);
     assert.equal(fs.readFileSync(mirror, 'utf8'), external1);
 
+    const panel = app;
+    const shownRevision = async () => {
+      const response = await panel.inject({ method: 'GET', url: '/api/projects/md-http/git', headers });
+      assert.equal(response.statusCode, 200);
+      return response.json().files.find((file: { path: string }) => file.path === main).revision;
+    };
+    const discard = (revision?: string, paths = [main]) => panel.inject({
+      method: 'POST', url: '/api/projects/md-http/git/discard', headers, payload: { paths, revision },
+    });
+    const shown = await shownRevision();
+    assert.equal(shown, revision(Buffer.from(external1)));
+
     // 4. External edit within the poll window causes git/discard to return 409 instead of wiping it.
     const external2 = '# Essay\n\nEdited externally right before discard.\n';
     fs.writeFileSync(f.file, external2);
@@ -402,10 +430,60 @@ test('DocumentSync flushes pending mirror writes on stop and syncs before/after 
       method: 'POST',
       url: '/api/projects/md-http/git/discard',
       headers,
-      payload: { paths: [main] },
+      payload: { paths: [main], revision: shown },
     });
     assert.equal(discardConflict.statusCode, 409);
     assert.equal(fs.readFileSync(f.file, 'utf8'), external2);
+    assert.equal(fs.readFileSync(mirror, 'utf8'), external2);
+
+    // Finish the same sync the watcher runs before the request reaches the Git queue.
+    execFileSync('git', ['-C', root, 'add', '--', main]);
+    const staged = () => execFileSync('git', ['-C', root, 'show', ':' + main], { encoding: 'utf8' });
+    const latest = '# Essay\n\nAn external change already copied into the mirror.\n';
+    fs.writeFileSync(f.file, latest);
+    syncDocument('md-http');
+    assert.equal(fs.readFileSync(mirror, 'utf8'), latest);
+    assert.equal((await discard(shown)).statusCode, 409);
+    assert.equal((await discard()).statusCode, 409);
+    const extra = path.join(root, 'scratch.md');
+    fs.writeFileSync(extra, 'scratch');
+    assert.equal((await discard(shown, [main, 'scratch.md'])).statusCode, 409);
+    assert.equal(fs.readFileSync(extra, 'utf8'), 'scratch');
+    assert.equal((await discard(undefined, ['scratch.md'])).statusCode, 200);
+    assert.equal(fs.existsSync(extra), false);
+    assert.equal(fs.readFileSync(f.file, 'utf8'), latest);
+    assert.equal(fs.readFileSync(mirror, 'utf8'), latest);
+    assert.equal(staged(), external2);
+    assert.equal(shown, revision(Buffer.from(external1)));
+
+    // A new confirmation discards only the unstaged text, preserving the index.
+    const refreshed = await shownRevision();
+    assert.equal(refreshed, revision(Buffer.from(latest)));
+    fs.renameSync(f.file, f.file + '.away');
+    try {
+      assert.equal((await discard(refreshed)).statusCode, 409);
+      assert.equal(fs.readFileSync(mirror, 'utf8'), latest);
+    } finally { fs.renameSync(f.file + '.away', f.file); }
+    // Another editor can save while Git reads status, after the initial confirmation check.
+    const check = DocumentSync.prototype.canDiscard;
+    for (const [side, file] of [['author', f.file], ['mirror', mirror]] as const) {
+      const before = await shownRevision();
+      const edited = '# Essay\n\nNew ' + side + ' edit during status.\n';
+      t.mock.method(DocumentSync.prototype, 'canDiscard', function (this: InstanceType<typeof DocumentSync>, ...args: Parameters<typeof check>) {
+        const valid = check.apply(this, args);
+        if (valid) queueMicrotask(() => fs.writeFileSync(file, edited));
+        return valid;
+      }, { times: 1 });
+      assert.equal((await discard(before)).statusCode, 409);
+      assert.equal(fs.readFileSync(f.file, 'utf8'), edited);
+      assert.equal(fs.readFileSync(mirror, 'utf8'), edited);
+      assert.equal(staged(), external2);
+    }
+    assert.equal((await discard(await shownRevision())).statusCode, 200);
+    assert.equal(fs.readFileSync(f.file, 'utf8'), external2);
+    assert.equal(fs.readFileSync(mirror, 'utf8'), external2);
+    assert.equal(staged(), external2);
+    assert.equal(execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), headBefore);
 
     // Cleanly commit external2 so working tree is clean, then edit externally right before git/restore.
     execFileSync('git', ['-C', root, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', 'add', '--', main]);
@@ -422,6 +500,13 @@ test('DocumentSync flushes pending mirror writes on stop and syncs before/after 
     });
     assert.equal(restoreConflict.statusCode, 409);
     assert.equal(fs.readFileSync(f.file, 'utf8'), external3);
+
+    // The last external edit queued a preview that still reads the store and the Git directory.
+    const deadline = Date.now() + 30_000;
+    while ((await manuscripts.state('md-http', root)).build.status === 'building') {
+      assert.ok(Date.now() < deadline, 'Markdown preview did not settle');
+      await new Promise(resolve => setTimeout(resolve, 40));
+    }
   } finally {
     updates.close();
     if (app) await app.close();

@@ -77,7 +77,7 @@ function originFile(root: string) {
   const folder = path.dirname(root);
   return path.basename(root) === 'paper' && pathIdentity(path.dirname(folder)) === pathIdentity(documents()) ? path.join(folder, 'origin.json') : null;
 }
-function readOrigin(root: string): Origin | null {
+export function readOrigin(root: string): Origin | null {
   const file = originFile(root);
   if (!file) return null;
   try {
@@ -183,6 +183,19 @@ export class DocumentSync {
     if (!entry) return false;
     try { return this.sync(entry.project, entry.mirror); }
     catch { entry.retry(5000); return false; }
+  }
+
+  /** The watcher may already have copied a newer edit before the discard request arrived. */
+  canDiscard(project: Project, paths: string[], revision: unknown) {
+    const entry = this.watched.get(project.id);
+    if (!entry) return !originFile(project.path);
+    if (entry.project.path !== project.path) return false;
+    if (!paths.includes(path.basename(entry.mirror))) return true;
+    const origin = readOrigin(project.path);
+    if (!origin || origin.synced !== revision) return false;
+    // syncNow also returns false on a missing or locked file. Never treat that as consent.
+    try { return hash(fs.readFileSync(origin.file)) === revision && hash(fs.readFileSync(entry.mirror)) === revision; }
+    catch { return false; }
   }
 
   /** Copies pending mirror edits to the author's file without pulling external

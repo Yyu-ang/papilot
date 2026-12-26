@@ -365,7 +365,7 @@ function GitWorkspace({ projectId, navigation, git, onStatus, onCompare, resolve
     } catch (e) { if (request === messageRequest.current) setError(e instanceof Error ? e.message : String(e)); }
     finally { if (request === messageRequest.current) { setBusy(''); setWritingAgent(null); } }
   }
-  const discard = (list: GitFile[]) => { setDiscarding(null); void run('discard', () => api<{ git: GitStatus }>(`/projects/${projectId}/git/discard`, { paths: list.map(file => file.path) }), () => tn(list.length, 'Discarded changes in {n} file.', 'Discarded changes in {n} files.')); };
+  const discard = (list: GitFile[]) => { setDiscarding(null); void run('discard', () => api<{ git: GitStatus }>(`/projects/${projectId}/git/discard`, { paths: list.map(file => file.path), revision: list.find(file => file.revision)?.revision }), () => tn(list.length, 'Discarded changes in {n} file.', 'Discarded changes in {n} files.')); };
   const reload = () => void run('reload', async () => ({ git: await api<GitStatus>(`/projects/${projectId}/git`) }), () => '');
   const ignored = files.filter(ignorable), patterns = [...new Set(ignored.map(file => ignorePattern(file.path)))];
   const ignore = () => void run('ignore', () => api(`/projects/${projectId}/git/ignore`, { paths: ignored.map(file => file.path) }), () => tn(patterns.length, 'Added {n} pattern to .gitignore.', 'Added {n} patterns to .gitignore.'));

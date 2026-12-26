@@ -406,10 +406,9 @@ export async function buildApp(options: AppOptions) {
   for (const paper of store.projects()) documentSync.watch(paper);
   app.addHook('onClose', async () => documentSync.stop());
   options.onCliReady?.({ paperTools, library: paperLibraryAccess, syncDocument: projectId => { documentSync.syncNow(projectId); } });
-  const withDocumentSync = async <T>(projectId: string, work: () => Promise<T>, options?: { abortOnExternal?: boolean }): Promise<T> => {
-    if (documentSync.syncNow(projectId) && options?.abortOnExternal) {
-      throw Object.assign(new Error('The current version changed. Refresh the history and try again.'), { statusCode: 409 });
-    }
+  const withDocumentSync = async <T>(projectId: string, work: () => Promise<T>, check?: () => void): Promise<T> => {
+    documentSync.syncNow(projectId);
+    check?.();
     try { return await work(); }
     finally { documentSync.syncNow(projectId); }
   };
@@ -2629,7 +2628,14 @@ export async function buildApp(options: AppOptions) {
   // The Git panel confirms before discarding; this cannot be undone.
   app.post<{ Params: { id: string } }>('/api/projects/:id/git/discard', project(), request => {
     const project = store.project(request.params.id), b = request.body as any;
-    return serialGit(project.id, () => workspace.exclusiveCommit(project.id, () => withDocumentSync(project.id, async () => ({ git: await gitDiscard(project.path, paths(b.paths)) }), { abortOnExternal: true })));
+    const selected = paths(b.paths);
+    const check = () => {
+      if (!documentSync.canDiscard(project, selected, b.revision)) {
+        throw Object.assign(new Error('The current version changed. Refresh the history and try again.'), { statusCode: 409 });
+      }
+    };
+    return serialGit(project.id, () => workspace.exclusiveCommit(project.id, () =>
+      withDocumentSync(project.id, async () => ({ git: await gitDiscard(project.path, selected, check) }), check)));
   });
   // An agent writes a commit message for the chosen files, or a fresh one
   // instead of the message it already wrote for them; nothing is written.
