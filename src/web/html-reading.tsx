@@ -978,7 +978,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const restoringRef = useRef(false);
   const restoreTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const placeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const placeKey = 'html:' + projectId;
+  const placeKey = (compare ? 'html-changes:' : 'html:') + projectId;
   const [bookmarks, setBookmarks] = useState<PdfAnchor[]>(() => migrateHtmlAnchors(place, projectId));
   // A different manuscript or root document has its own list.
   useEffect(() => { setBookmarks(migrateHtmlAnchors(place, projectId)); }, [place, projectId]);
@@ -1686,23 +1686,26 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       if (rect.top > 96) break;
       if (rect.height > 0 && rect.bottom > 0) {
         anchor = anchorOf(element) ?? undefined;
-        offset = Math.min(rect.height, Math.max(0, -rect.top));
+        // A passage can start below the top edge. Keep the signed distance
+        // so adding or removing comparison cards does not shift it on each return.
+        offset = -rect.top;
       }
     }
     savePlace(placeKey, { fraction: scrollFraction(), anchor, offset } satisfies HtmlPlace);
   };
   const scheduleSavePlace = () => {
+    if (parkedRef.current) return;
     clearTimeout(placeTimer.current);
     placeTimer.current = setTimeout(savePlaceNow, 250);
   };
-  const restorePlace = () => {
+  const restorePlace = (retained = false) => {
     const saved = readPlace<HtmlPlace>(placeKey);
     const doc = frame.current?.contentDocument;
-    if (!doc?.body || !saved || !Number.isFinite(saved.fraction) || saved.fraction <= 0) return;
+    if (!doc?.body || !saved || !Number.isFinite(saved.fraction) || saved.fraction < 0) return;
     const apply = () => {
       const el = doc.documentElement, max = Math.max(0, el.scrollHeight - el.clientHeight);
       let top = saved.fraction * max;
-      if (saved.anchor) {
+      if (saved.anchor && saved.fraction > 0) {
         const stamped = [...doc.querySelectorAll('[data-papilot-file][data-papilot-lines]')];
         const exact = stamped.find(element => {
           const anchor = anchorOf(element);
@@ -1717,6 +1720,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       }
       el.scrollTop = Math.min(max, Math.max(0, top));
     };
+    if (retained) { apply(); return; }
     // Images and fonts can still move the text after load; re-apply a few
     // times until the reader touches the view (which cancels the restore).
     cancelRestore();
@@ -1727,11 +1731,20 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     }
     restoreTimers.current.push(setTimeout(() => { restoringRef.current = false; }, 1200));
   };
+  // Both HTML modes share one frame. Save the outgoing mode before the
+  // incoming mode restores its position, including when switching via PDF.
+  useLayoutEffect(() => {
+    if (parked) return;
+    restorePlace(true);
+    return () => {
+      clearTimeout(placeTimer.current);
+      savePlaceNow();
+      cancelRestore();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parked, placeKey]);
   useEffect(() => {
     if (!parked) return;
-    clearTimeout(placeTimer.current);
-    savePlaceNow();
-    cancelRestore();
     setSpaceHand(false);
     setAnchorsOpen(false);
     setPeek(null);
@@ -1745,7 +1758,6 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       document.removeEventListener('visibilitychange', hidden);
       clearTimeout(placeTimer.current);
       clearTimeout(peekLeave.current);
-      savePlaceNow();
       cancelRestore();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

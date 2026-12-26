@@ -343,6 +343,20 @@ try {
     await page.waitForFunction(() => !document.querySelector('.html-reading-scrim'), { timeout: 5000 });
   }
 
+  // Keep independent places even when both modes share a single frame.
+  const htmlTop = () => page.evaluate(() => window.__htmlFrame.contentDocument.documentElement.scrollTop);
+  await page.evaluate(() => { window.__htmlFrame.contentDocument.documentElement.scrollTop = 4200; });
+  const comparisonTop = await htmlTop();
+  assert.ok(comparisonTop > 3000);
+  await switchMode('HTML');
+  assert.ok(Math.abs(await htmlTop() - 650) <= 2, 'reading returns to its own passage');
+  await page.evaluate(() => { window.__htmlFrame.contentDocument.documentElement.scrollTop = 0; });
+  await switchMode('HTML comparison');
+  await page.locator('.html-reading-scrim').waitFor({ state: 'visible' });
+  await page.keyboard.press('Escape');
+  await page.locator('.html-reading-scrim').waitFor({ state: 'hidden' });
+  assert.ok(Math.abs(await htmlTop() - comparisonTop) <= 2, 'comparison keeps its place after change cards arrive');
+
   // 3. HTML comparison -> PDF comparison (mounts ReviewFrame)
   await switchMode('PDF comparison', () => page.waitForFunction(() => {
     const rf = document.querySelector('.manuscript-view[data-active="true"] iframe.review-frame');
@@ -393,6 +407,7 @@ try {
   await switchMode('HTML');
   await page.waitForTimeout(250);
   assert.ok(counters.htmlState['paper-a'] > htmlStateBeforeReturn, 'returning to HTML refreshes HTML state immediately');
+  assert.equal(await htmlTop(), 0, 'the top of the reading view survives a detour through PDF');
   const pdfCallsBeforeChange = counters.pdf['paper-a'];
   pdfKeyByProject.set('paper-a', 'pdf-a-2');
   htmlKeyByProject.set('paper-a', 'html-a-2');
