@@ -258,6 +258,31 @@ test('trees built from real bytes store pointers for LFS-tracked files', { skip 
   } finally { f.close(); }
 });
 
+test('LFS detection checks staged and working rules before the first matching file exists', { skip }, () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-lfs-rules-'));
+  try {
+    const repo = new Repo(base);
+    repo.run(['init', '-q']);
+    const file = path.join(base, '.gitattributes');
+    fs.writeFileSync(file, 'assets/*/*.png filter=lfs\n');
+    repo.run(['add', '.gitattributes']);
+    fs.writeFileSync(file, '# staged rules only\n');
+    assert.equal(repo.lfsInUse(), true);
+    repo.run(['add', '.gitattributes']);
+    assert.equal(repo.lfsInUse(), false);
+    fs.writeFileSync(file, '*.png filter=lfs\nprobe.png -filter\n');
+    assert.equal(repo.lfsInUse(), true);
+    fs.appendFileSync(file, 'papilot-lfs-check.png -filter\n');
+    assert.equal(repo.lfsInUse(), true);
+    fs.appendFileSync(file, '*.png -filter\n');
+    assert.equal(repo.lfsInUse(), false);
+    for (const pattern of ['assets/**/a[0-9].png', '"big files/*.png"']) {
+      fs.writeFileSync(file, pattern + ' filter=lfs\n');
+      assert.equal(repo.lfsInUse(), true);
+    }
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
+
 test('attribute changes: subfolder rules and later cancellation', { skip }, async () => {
   const f = fixture();
   try {

@@ -534,12 +534,29 @@ export class Repo {
    *  history holds. */
   lfsInUse() {
     const tracked = this.run(["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { check: false }).toString().split("\0").filter(Boolean);
-    // A rule in a subfolder's .gitattributes counts even when no file of
-    // that folder is tracked yet: ask for a name in the folder.
-    const probes = [...tracked.filter(file => path.posix.basename(file) === ".gitattributes"),
-      ...(this.hasHead() ? this.files("HEAD").filter(file => path.posix.basename(file) === ".gitattributes") : [])]
-      .map(file => file.replace(/\.gitattributes$/, "probe"));
-    const names = [...new Set([...tracked, ...probes])];
+    const names = [...new Set(tracked)];
+    // No pathname exists yet for a new LFS rule. Require working filters
+    // conservatively until the same pattern is overridden. Let Git resolve
+    // overlapping patterns for actual files below, never for invented names.
+    const attributes = names.filter(file => path.posix.basename(file) === ".gitattributes");
+    if (attributes.length) {
+      for (const source of ["--cached", "--untracked"]) {
+        const rules = this.run(["grep", source, "-z", "-E", "[[:space:]]([!-]?filter)(=|[[:space:]]|$)", "--", ...attributes], { check: false });
+        const declared = new Set<string>();
+        for (const record of rules.toString().split("\n")) {
+          const [file, line] = record.split("\0");
+          if (!line || line.trimStart().startsWith("#")) continue;
+          const match = /^\s*("(?:[^"\\]|\\.)*"|\S+)\s+(.+)$/.exec(line);
+          if (!match) continue;
+          const key = file + "\0" + match[1];
+          for (const attr of match[2].split(/\s+/)) {
+            if (attr === "filter=lfs") declared.add(key);
+            else if (/^(?:[!-]?filter|filter=.*)$/.test(attr)) declared.delete(key);
+          }
+        }
+        if (declared.size) return true;
+      }
+    }
     if (names.length) {
       for (const flag of ["--cached", ""]) {
         const output = this.run(["check-attr", "-z", ...(flag ? [flag] : []), "filter", "--stdin"], { input: names.join("\0") + "\0", check: false }).toString().split("\0");
