@@ -474,6 +474,28 @@ try {
   await page.waitForSelector('.manuscript-view[data-active="true"] .pdf-container .page canvas', { timeout: 20000 });
   const projReturnMs = Date.now() - projReturnT0;
 
+  // PDF.js keeps the same viewer across builds. Only weakly observe its old
+  // portal targets so the test itself cannot keep detached pages alive.
+  if (!benchmarkMode) {
+    const layer = '.pdf-container .page .note-layer';
+    await page.evaluate(() => { window.__oldLayers = []; });
+    for (let revision = 3; revision <= 6; revision++) {
+      await page.waitForFunction(selector => Boolean(document.querySelector(selector)), layer);
+      await page.evaluate(selector => {
+        window.__oldLayers.push(new WeakRef(document.querySelector(selector)));
+      }, layer);
+      pdfKeyByProject.set('paper-a', 'pdf-a-' + revision);
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+      await page.waitForFunction(selector => {
+        const current = document.querySelector(selector);
+        return current && current !== window.__oldLayers.at(-1).deref();
+      }, layer);
+    }
+    await cdp.send('HeapProfiler.collectGarbage');
+    const retained = await page.evaluate(() => window.__oldLayers.filter(ref => ref.deref()).length);
+    assert.ok(retained <= 1, `retained ${retained} replaced PDF layers`); // Allow one prior React render.
+  }
+
   assert.equal(pageErrors.length, 0, `no page errors (got: ${pageErrors.join('; ')})`);
   console.log(JSON.stringify({
     ok: true,

@@ -331,7 +331,9 @@ export const PdfView = forwardRef<PdfHandle, {
   // positions from their final dimensions, including phone rotation.
   useEffect(() => {
     const observer = new ResizeObserver(() => relayoutTags(value => value + 1));
-    for (const layer of layers.values()) observer.observe(layer);
+    // Read the live map so long-lived viewer callbacks sharing this render's
+    // scope cannot retain old page portals through the layers snapshot.
+    for (const layer of layerMap.current.values()) observer.observe(layer);
     return () => observer.disconnect();
   }, [layers]);
   const [pages, setPages] = useState(0), [page, setPage] = useState(1);
