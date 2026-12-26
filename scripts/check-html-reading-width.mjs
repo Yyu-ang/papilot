@@ -645,6 +645,31 @@ async function errorRecoveryFlow() {
   }
 }
 
+async function incompleteFlow(name, options) {
+  resetFixture();
+  htmlState = { ...htmlState, status: 'failed', stale: true, error: 'HTML conversion is incomplete (0 of 4 sections).' };
+  const context = await newContext(options);
+  try {
+    const page = await context.newPage();
+    page.on('pageerror', error => report.errors.push(error.message));
+    await page.goto(origin);
+    await openManuscript(page);
+    await switchMode(page, 'HTML');
+    const fallback = page.locator('.review-placeholder');
+    await expect(fallback).toContainText('HTML conversion is incomplete');
+    await expect(fallback.getByRole('button', { name: 'Back to PDF' })).toBeVisible();
+    await expect(page.locator('.html-reading-frame')).toHaveCount(0);
+    await screenshot(page, name + '-incomplete');
+    htmlState = { status: 'ready', key: 'html-2', builtAt: 2, document: 'main.tex' };
+    await fallback.getByRole('button', { name: 'Try building again' }).click();
+    await waitForHtml(page);
+    await expect(page.locator('.html-reading-frame')).toHaveAttribute('src', /key=html-2/);
+    check(name + ' incomplete HTML hides the stale document and recovers');
+  } finally {
+    await context.close();
+  }
+}
+
 async function mobileFlow() {
   resetFixture();
   const context = await newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
@@ -743,6 +768,8 @@ async function mobileFlow() {
 try {
   browser = await chromium.launch({ channel: process.env.PAPILOT_BROWSER_CHANNEL || 'chrome', headless: true });
   console.log('Checking HTML reading width in the built workspace');
+  await incompleteFlow('desktop', { viewport: { width: 1440, height: 900 } });
+  await incompleteFlow('mobile', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'dark' });
   await desktopFlow();
   await errorRecoveryFlow();
   await mobileFlow();

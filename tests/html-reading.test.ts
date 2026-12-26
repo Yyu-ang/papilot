@@ -463,6 +463,44 @@ fs.writeFileSync(dest, '<html><body><p>Normalized include.</p></body></html>');
   assert.equal(fs.readFileSync(preamble, 'utf8'), originalPreamble, 'the included paper file is never edited');
 });
 
+test('exit zero with only front matter cannot publish or replace a complete manuscript', async t => {
+  const { root, reading, script, runs } = fixture(t);
+  const main = path.join(root, 'main.tex');
+  fs.writeFileSync(main, [
+    '\\documentclass{article}', '\\begin{document}', '\\begin{abstract}Summary\\end{abstract}',
+    '\\keywords{sample}', '% \\section{Ignored}', '\\begin{verbatim}', '\\section{Example}',
+    '\\end{verbatim}', '\\iffalse', '\\section{Omitted}', '\\fi', '\\input{body}', '\\end{document}',
+  ].join('\n'));
+  fs.writeFileSync(path.join(root, 'body.tex'), [
+    '\\section{One}', '\\section{Two}', '\\section*{Three}', '\\section{Four}', 'End marker',
+  ].join('\n'));
+  const convert = (count: number) => {
+    const html = '<h1>Title</h1><div class="ltx_abstract">Summary</div><div class="ltx_keywords">Keywords</div>'
+      + '<section class="ltx_section"><h2>Heading</h2></section>'.repeat(count)
+      + (count === 4 ? '<p>End marker</p>' : '');
+    fs.writeFileSync(script, `
+      import fs from 'node:fs';
+      fs.writeFileSync(process.argv[3].slice(7), ${JSON.stringify(html)});
+    `);
+  };
+  convert(0);
+  const failed = await untilState(reading, root, 'main.tex', 'failed');
+  assert.match(failed.error ?? '', /incomplete.*0 of 4/);
+  assert.equal(failed.key, undefined);
+  convert(4);
+  await reading.state('paper-1', root, 'main.tex', true);
+  const ready = await untilState(reading, root, 'main.tex', 'ready');
+  const content = await reading.content('paper-1', ready.key!, root);
+  assert.equal(content!.html.match(/ltx_section/g)?.length, 4);
+  assert.match(content!.html, /End marker/);
+  assert.equal((await reading.state('paper-1', root, 'main.tex')).key, ready.key);
+  fs.appendFileSync(main, '\n% revision');
+  convert(2);
+  const partial = await untilState(reading, root, 'main.tex', 'failed');
+  assert.match(partial.error ?? '', /incomplete.*2 of 4/);
+  assert.deepEqual([partial.stale, partial.key], [true, ready.key]);
+});
+
 test('a failed rebuild keeps the last conversion, stale marker and converter diagnostics', async t => {
   const { root, reading, runs } = fixture(t);
   const main = path.join(root, 'main.tex');

@@ -6,7 +6,7 @@ import type { HtmlReadingState } from '../shared.ts';
 import { DATA } from './paths.ts';
 import { documentFormat } from './paper-format.ts';
 import { parse, serialize, type DefaultTreeAdapterMap } from 'parse5';
-import { annotateHtmlAnchors, buildHtmlSourceIndex, type HtmlSourceIndex } from './html-anchors.ts';
+import { annotateHtmlAnchors, buildHtmlSourceIndex, sourceSectionCount, type HtmlSourceIndex } from './html-anchors.ts';
 
 // HTML reading mode: the LaTeX manuscript converted to HTML+MathML by
 // latexml-oxide, so a phone can read it as flowing text instead of PDF
@@ -124,9 +124,9 @@ async function sourceFiles(root: string): Promise<string[]> {
  *  add/remove/resize/retime of another file, changes it. */
 export async function sourceFingerprint(root: string, document: string): Promise<string> {
   const hash = createHash('sha256');
-  // Bump when the conversion input or pipeline changes (v3 normalizes xeCJK
-  // trailing font options), so old converted HTML is rebuilt.
-  hash.update(`html-reading-v3\0document\0${document}\0`);
+  // Bump when the conversion input or pipeline changes (v4 checks body
+  // completeness), so old converted HTML is rebuilt.
+  hash.update(`html-reading-v4\0document\0${document}\0`);
   for (const file of await sourceFiles(root)) {
     const absolute = path.join(root, file);
     let stat: fs.Stats;
@@ -430,6 +430,21 @@ async function stageConverterSource(root: string, document: string, stageRoot: s
   }
   const stagedDocument = path.resolve(absoluteStageRoot, documentRelative);
   return fs.existsSync(stagedDocument) ? stagedDocument : undefined;
+}
+
+function convertedSectionCount(html: string): number {
+  let sections = 0, headings = 0;
+  const visit = (node: DefaultTreeAdapterMap['node']) => {
+    if ('tagName' in node) {
+      if (['script', 'style', 'template', 'nav'].includes(node.tagName)) return;
+      const classes = node.attrs.find(attr => attr.name === 'class')?.value.split(/\s+/) ?? [];
+      if (classes.includes('ltx_section') || classes.includes('ltx_appendix')) sections++;
+      if (/^h[2-6]$/.test(node.tagName) && !classes.some(c => c.startsWith('ltx_title_'))) headings++;
+    }
+    if ('childNodes' in node) node.childNodes.forEach(visit);
+  };
+  visit(parse(html));
+  return sections || headings;
 }
 
 export function sanitizeHtml(html: string, assetUrl: (relpath: string) => string, anchors?: HtmlSourceIndex): string {
@@ -832,6 +847,12 @@ export class HtmlReading {
         const diagnostic = logTail(lines.join('\n') || converterStderr);
         await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
         throw new Error(`Converting to HTML reported LaTeX errors.${diagnostic ? `\n${diagnostic}` : ''}`);
+      }
+      const expected = sourceSectionCount(root, document);
+      const found = expected ? convertedSectionCount(rawHtml) : 0;
+      if (!rawHtml.trim() || found < expected) {
+        await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
+        throw new Error(`HTML conversion is incomplete (${found} of ${expected} sections). Open the PDF to read the full document.`);
       }
       const meta: BuildMeta = { key, projectId, document, builtAt: Date.now() };
       await fs.promises.writeFile(path.join(staging, 'meta.json'), JSON.stringify(meta));
