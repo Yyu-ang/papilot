@@ -397,7 +397,12 @@ button.icon-button.compile-button-pill>svg.compile-ring{width:14px;height:14px;t
 .pdf-modes>button[aria-pressed=true]{background:var(--thumb);color:var(--text);box-shadow:var(--segmented-shadow)}
 .pdf-modes>button[aria-pressed=true]>svg{color:var(--text)}
 .pdf-modes>button:focus-visible{position:relative;outline-offset:1px}
-@container (max-width:620px){.pdf-modes>button{width:32px;padding:0}.pdf-modes>button>span{display:none}.pdf-modes[data-count="4"]>button{width:auto;padding:0 7px}.pdf-modes[data-count="4"]>button>svg{display:none}.pdf-modes[data-count="4"]>button>span{display:inline}}
+@container (max-width:620px){.pdf-modes>button{width:32px;padding:0}.pdf-modes>button>span{display:none}}
+/* Leave room for history and the expanded preview selector in split panes. */
+@container (max-width:1320px){
+  .pdf-modes[data-count="4"]>button{width:36px;padding:0}
+  .pdf-modes[data-count="4"]>button>span{display:none}
+}
 .review-lead{min-height:var(--toolbar-height);display:flex;align-items:center;gap:4px;padding-left:8px;flex-shrink:0}
 /* Before the first PDF exists, use the same toolbar sizing and responsive
    modes as the viewer. Only the toolbar spacer grows, never the icon gaps. */
@@ -1312,6 +1317,14 @@ progress.pdf-preparing::-moz-progress-bar{background:none}
   html:not([data-desktop]) .pdf-toolbar .pdf-zoom,.pdf-toolbar .pdf-zoom>.icon-button,.review-host-bar.pdf-toolbar .pdf-pager>.icon-button{display:none}
 }
 @container (max-width:620px){.pdf-pager>.icon-button{display:none}}
+@media(min-width:681px){
+  @container (max-width:540px){
+    .pdf-toolbar:has(.pdf-modes[data-count="4"]){gap:1px;padding-inline:4px}
+    .pdf-modes[data-count="4"]>button{width:26px}
+    .pdf-pager input{width:30px;padding-inline:1px}
+    .pdf-pages{min-width:22px;padding-left:2px}
+  }
+}
 @container (max-width:400px){.pdf-toolbar .pdf-modes>button{padding:0 6px}.pdf-pages{min-width:24px;padding-left:2px}}
 .pdf-find{display:flex;align-items:center;gap:6px;height:40px;padding:0 8px 0 14px;border-bottom:1px solid var(--line);background:var(--bg);flex-shrink:0}
 .pdf-find>svg{color:var(--text-3)}
@@ -1744,11 +1757,7 @@ progress.pdf-preparing::-moz-progress-bar{background:none}
   .pdf-modes{border:0;padding:2px;border-radius:8px;background:var(--bg-muted)}
   .pdf-modes>button{width:30px;height:28px;padding:0;border-radius:6px}
   .pdf-modes>button>span{display:none}
-  /* Four modes keep their labels on phones: icon-only cannot tell the two
-     comparisons apart. Labels carry the meaning, icons step aside. */
-  .pdf-modes[data-count="4"]>button{width:auto;min-width:44px;height:36px;padding:0 7px;font-size:12px}
-  .pdf-modes[data-count="4"]>button>svg{display:none}
-  .pdf-modes[data-count="4"]>button>span{display:inline}
+  .pdf-modes[data-count="4"]>button{width:36px;height:36px;padding:0}
   .pdf-toolbar .icon-button{width:36px;height:36px;border-radius:var(--r-md)}
   .pdf-toolbar .pdf-history .icon-button{width:auto;height:auto;min-inline-size:34px;min-block-size:34px;border-radius:var(--r-md)}
   .pdf-toolbar [data-notes-home] .notes-count,.pdf-toolbar .notes-received::after{top:2px;right:1px;min-width:15px;height:15px;padding:0 3.5px;font-size:9.5px;line-height:15px}
@@ -1822,11 +1831,7 @@ progress.pdf-preparing::-moz-progress-bar{background:none}
   .task-state-actions .button-label{display:none}
   .pdf-toolbar:not(.review-host-bar):has(.pdf-contents-trigger){height:auto;min-height:42px;flex-wrap:wrap;gap:2px;padding:4px}
   .pdf-toolbar .pdf-modes>button{width:28px;height:28px}
-  /* Four manuscript modes keep labels even here; the toolbar wraps. */
-  .pdf-toolbar .pdf-modes[data-count="4"]{flex:0 0 auto}
-  .pdf-toolbar .pdf-modes[data-count="4"]>button{width:auto;min-width:44px;height:36px;padding:0 6px}
-  .pdf-toolbar .pdf-modes[data-count="4"]>button>svg{display:none}
-  .pdf-toolbar .pdf-modes[data-count="4"]>button>span{display:inline}
+  .pdf-toolbar .pdf-modes[data-count="4"]>button{width:28px;height:36px;padding:0}
   .pdf-toolbar .pdf-contents-trigger{width:30px;height:32px}
   .pdf-toolbar .icon-button{width:32px;height:32px}
   .pdf-toolbar .pdf-history .icon-button{width:auto;height:auto;min-inline-size:30px;min-block-size:32px}

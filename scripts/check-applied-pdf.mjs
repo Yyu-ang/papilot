@@ -126,7 +126,7 @@ try {
   await page.screenshot({ path: path.join(output, '01-manuscript-working.png') });
 
   // Manuscript keeps its PDF | Changes switch, and Changes displays uncommitted diffs directly on the full PDF.
-  await manuscriptBar.locator('.pdf-modes').getByRole('button', { name: 'Changes', exact: true }).click();
+  await manuscriptBar.locator('.pdf-modes').getByRole('button', { name: 'PDF comparison', exact: true }).click();
   const manuscriptFrame = page.frameLocator('.manuscript .review-frame');
   await expect(manuscriptFrame.locator('.paper-page')).toHaveCount(2);
   await expect(manuscriptFrame.locator('.change.current')).toBeVisible();

@@ -147,7 +147,7 @@ try {
 
   // The manuscript's PDF / Changes switch is kept too.
   await manuscript();
-  await page.locator('.pdf-modes').getByRole('button', { name: 'Changes', exact: true }).click();
+  await page.locator('.pdf-modes').getByRole('button', { name: 'PDF comparison', exact: true }).click();
   await expect(page.locator('.manuscript .review-frame')).toBeVisible();
   await openTask(); await manuscript();
   await expect(page.locator('.manuscript .review-frame')).toBeVisible();

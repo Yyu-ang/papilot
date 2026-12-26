@@ -30,7 +30,8 @@
 /* PDF.js fits to the scroll container's width, which excludes no viewer padding. */
 .pdf-cropped .pdf-container .pdfViewer{padding-inline:0}
 .pdf-crop-selection-actions{position:absolute;z-index:20;display:flex;align-items:center;gap:6px;pointer-events:none}
-.pdf-crop-selection-actions .add-note,.pdf-crop-selection-actions .add-source{position:static;transform:none;flex-shrink:0}
+/* Anchor each expanded hit target to its own button, ignoring page coordinates in the flex row. */
+.pdf-crop-selection-actions .add-note,.pdf-crop-selection-actions .add-source{position:relative;inset:auto!important;transform:none;flex-shrink:0}
 .pdf-crop-selection-actions .add-note{flex-shrink:1;white-space:normal;height:auto;min-height:28px;padding-block:4px}
 .select-handle[data-inset][data-end=from]::after{top:0}
 .select-handle[data-inset][data-end=to]::after{bottom:0}
