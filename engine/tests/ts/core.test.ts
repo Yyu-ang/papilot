@@ -335,6 +335,11 @@ describe("compiler diagnostics and source diff", () => {
       ),
     ).toEqual([message.slice(2) + "  [l.12 \\end{shortcode}]"]);
   });
+  it("keeps a Windows latexmk launcher failure only when no cause is available", () => {
+    const wrapper = "C:\\texlive\\runscript.tlu:933: command failed with exit code 12: perl.exe latexmk.pl main.tex";
+    expect(compilerDiagnostics("! Missing file.", wrapper)).toEqual(["Missing file."]);
+    expect(compilerDiagnostics("", wrapper)).toEqual([wrapper]);
+  });
   it("includes Python helper failures from compiler output with a useful remedy", () => {
     const transcript =
       "Traceback (most recent call last):\n  File \"/tex/latexminted.py\", line 372, in <module>\n    main()\nTypeError: ArgParser.__init__() got an unexpected keyword argument 'color'\n";

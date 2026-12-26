@@ -267,7 +267,7 @@ test('chapter comparisons reuse yesterday’s exact seed without compiling the f
   }
 });
 
-for (const entry of ['task', 'uncommitted']) test(`${entry} full comparisons ${entry === 'task' ? 'pin both dates across midnight' : 'share the ordinary preview cache'} without replacing ordinary preview caches`, { skip: !tex && 'needs latexmk and pdflatex', timeout: 180000 }, async t => {
+for (const entry of ['task', 'uncommitted']) test(`${entry} full comparisons pin both dates across midnight without replacing ordinary preview caches`, { skip: !tex && 'needs latexmk and pdflatex', timeout: 180000 }, async t => {
   const f = fixture(), epoch = process.env.SOURCE_DATE_EPOCH;
   delete process.env.SOURCE_DATE_EPOCH;
   t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 10, 6, 12) });
@@ -308,21 +308,19 @@ for (const entry of ['task', 'uncommitted']) test(`${entry} full comparisons ${e
       const state = await changes.state('paper', f.root, 'csrf');
       assert.equal(state.state, 'reviewing', JSON.stringify(state.job));
     }
-    if (entry === 'task') {
-      assert.ok(dates.length >= 2);
-      assert.equal(new Set(dates).size, 1, 'Baseline, revision and any variants share one date');
-      assert.ok(completed.length >= 2);
-      for (const built of completed) {
-        assert.match(pdfText(built.pdf), /November 7, 2026/);
-      }
-    } else {
-      // The uncommitted comparison pins no date: its baseline is the
-      // ordinary preview build itself, reused across days instead of
-      // compiling the same tree again under a dated key.
+    assert.ok(dates.length >= 2);
+    assert.equal(new Set(dates).size, 1, 'Baseline, revision and any variants share one date');
+    assert.ok(completed.length >= 2);
+    for (const built of completed) {
+      assert.match(pdfText(built.pdf), /November 7, 2026/);
+    }
+    if (entry === 'uncommitted') {
       assert.ok(requested.length >= 2);
-      assert.ok(requested.every(request => !request.dated), 'No comparison build carries a date');
-      assert.ok(completed.some(built => built.key === preview.key), 'The baseline reuses the preview cache');
-      assert.match(pdfText(completed.find(built => built.key === preview.key)!.pdf), /November 6, 2026/);
+      assert.ok(requested.every(request => request.dated), 'Both sides pin the comparison date');
+      assert.ok(requested.some(request => request.tree === before), 'The comparison includes the baseline');
+      assert.ok(requested.some(request => request.tree !== before), 'The comparison includes the edit');
+      assert.ok(completed.every(built => built.key !== preview.key), 'The dated comparison must not reuse the previous preview');
+      assert.match(pdfText(preview.pdf), /November 6, 2026/);
     }
     assert.equal((await builder.build(before)).key, preview.key, 'The ordinary preview remains cached across days');
   } finally {
