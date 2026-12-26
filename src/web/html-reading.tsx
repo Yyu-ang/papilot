@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Icon } from './icons.tsx';
 import { errorText, t } from './i18n.ts';
 import { browserStorage, onBrowserStorageWrite } from './storage.ts';
-import { applyHtmlReadingWidth, DEFAULT_HTML_READING_WIDTH, setHtmlReadingWidth, useHtmlReadingWidth } from './reading-width.ts';
+import { applyHtmlReadingWidth, toggleHtmlReadingWidth, useHtmlReadingWidth } from './reading-width.ts';
 import { ReadingWidthHandles } from './reading-width.tsx';
 import { migrateHtmlAnchors, pdfAnchorsKey, readPdfAnchors, savePdfAnchors, type PdfAnchor } from './pdf-anchors.ts';
 import { findInSegments, type FindSegment } from './html-find.ts';
@@ -2562,7 +2562,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         onBack={() => travel('back')} onForward={() => travel('forward')}/>
       <div className="pdf-toolbar-spacer"/>
       <span className="html-reading-progress" aria-hidden="true">{Math.round(progress * 100)}%</span>
-      <button type="button" className={'icon-button' + (width === 'full' ? ' active' : '')} aria-label={t('Fit width')} title={t('Fit width')} aria-pressed={width === 'full'} onClick={() => setHtmlReadingWidth(width === 'full' ? DEFAULT_HTML_READING_WIDTH : 'full')}><Icon name="crop" size={16}/></button>
+      <button type="button" className={'icon-button' + (width === 'full' ? ' active' : '')} aria-label={t('Fit width')} title={t('Fit width')} aria-pressed={width === 'full'} onClick={toggleHtmlReadingWidth}><Icon name="crop" size={16}/></button>
       <PdfFindButton open={findOpen} onClick={() => { if (findOpen) closeFind(); else openFind(); }}/>
       <div className="html-reading-size" role="group" aria-label={t('Text size')}>
         <button type="button" aria-label={t('Smaller text')} title={t('Smaller text')} disabled={size === SIZES[0]} onClick={() => stepSize(-1)}>A−</button>

@@ -486,6 +486,19 @@ async function desktopFlow() {
     assert.equal(contentRequests, beforeDragRequests, 'drag commit does not reload HTML');
     check('desktop right-handle drag', '64rem -> 49rem, live preview, one commit');
 
+    const fit = page.locator('.pdf-toolbar button[aria-label="Fit width"]');
+    await expect(fit).toBeVisible();
+    await fit.click({ timeout: 4000 });
+    await expect.poll(() => widthFromStorage(page)).toBe('full');
+    await expect(fit).toHaveAttribute('aria-pressed', 'true');
+    await expect(fit).toBeVisible();
+    await fit.click({ timeout: 4000 });
+    await expect.poll(() => widthFromStorage(page)).toBe('49');
+    await expectBodyWidth(page, 49, 'restore custom width after fit');
+    assert.equal(await widthFromStorage(page), '49');
+    assert.ok((await frameMetrics(page)).markSame, 'toggling fit preserves annotation nodes');
+    check('Fit width toggle', '49rem -> full -> 49rem');
+
     // The left handle widens symmetrically and commits the same preference.
     const leftBox = (await handleGeometry(page)).leftBox;
     const leftStartX = leftBox.x + leftBox.width / 2;

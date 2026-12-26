@@ -41,6 +41,7 @@ export function htmlReadingWidthFromDrag(startWidth: number, availableWidth: num
 }
 
 let width = parseHtmlReadingWidth(browserStorage.getItem(HTML_READING_WIDTH_KEY));
+const LAST_WIDTH_KEY = HTML_READING_WIDTH_KEY + ':last-limited';
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -59,9 +60,15 @@ if (typeof window !== 'undefined') window.addEventListener('storage', event => {
 
 export function setHtmlReadingWidth(next: HtmlReadingWidth) {
   const value = parseHtmlReadingWidth(typeof next === 'string' ? next : String(next));
+  if (value === 'full' && width !== 'full') browserStorage.setItem(LAST_WIDTH_KEY, String(width));
   browserStorage.setItem(HTML_READING_WIDTH_KEY, String(value));
   apply(value);
 }
 export function useHtmlReadingWidth() {
   return useSyncExternalStore(subscribe, snapshot);
+}
+
+export function toggleHtmlReadingWidth() {
+  const previous = parseHtmlReadingWidth(browserStorage.getItem(LAST_WIDTH_KEY));
+  setHtmlReadingWidth(width === 'full' ? (previous === 'full' ? DEFAULT_HTML_READING_WIDTH : previous) : 'full');
 }
