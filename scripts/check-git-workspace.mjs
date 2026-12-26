@@ -190,7 +190,7 @@ try {
   git.files[0].staged = true;
   await page.reload();
   await page.locator('.manuscript-link').click();
-  await page.locator('.manuscript').getByRole('button', { name: 'Changes', exact: true }).click();
+  await page.locator('.manuscript').getByRole('button', { name: 'PDF comparison', exact: true }).click();
   await page.getByRole('button', { name: 'Commit…', exact: true }).click();
   const dialog = page.locator('.commit-dialog');
   await expect(dialog.getByRole('textbox', { name: 'Commit message', exact: true })).toHaveValue(/^Written by /);
