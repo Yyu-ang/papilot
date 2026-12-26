@@ -14,7 +14,8 @@ import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { ENGINE, ROOT } from './paths.ts';
 import { stateDir } from './state.ts';
-import type { Annotation, BuildProblem, BuildProgress, BuildRepairResult, GitDiffScope, GitFile, GitPdfComparison, GitStatus, ManuscriptBuild, ManuscriptProblems, SourcePlace } from '../shared.ts';
+import { isPreviewMode, readPreviewMode, writePreviewMode, type PreviewMode } from '../../engine/src/core/preview-mode.ts';
+import type { Annotation, BuildProblem, BuildProgress, BuildRepairResult, GitDiffScope, GitFile, GitPdfComparison, GitStatus, ManuscriptBuild, ManuscriptProblems, PreviewModeState, PreviewQuality, SourcePlace } from '../shared.ts';
 import { ignorePattern } from '../commit.ts';
 import { PdfReader } from './pdf-reader.ts';
 import { buildHistoryPair } from './history-build.ts';
@@ -707,11 +708,31 @@ interface Build {
   tree: string; status: ManuscriptBuild['status']; key?: string; pdf?: string; root?: string; cwd?: string; sourceDir?: string; pages?: [number, number][]; builtAt?: number; error?: string; progress?: BuildProgress;
   problems?: StoredProblem[]; problemsKey?: string; log?: string; logFolder?: string; previewOnly?: () => boolean;
   failureId?: string; failedAt?: number; failedProject?: BuildProject;
+  /** The preview mode this build was compiled with. */
+  mode?: PreviewMode;
+  /** Whether `pdf`/`key` is the final full-quality build or a draft preview. */
+  quality?: PreviewQuality;
+  /** In adaptive mode the Fast Preview build is shown while the full-quality
+   *  build of the same tree compiles; its result replaces the draft unless the
+   *  tree changed meanwhile (then the newer tree's build wins). */
+  finalStatus?: 'building' | 'failed';
+  finalFailureId?: string;
+  /** The adaptive full-quality build's failure message, when it failed. */
+  finalError?: string;
+  /** The adaptive mode's full-quality build in flight. Its completion is
+   *  handled by the build that started it, never retiring a newer build. */
+  finalBuild?: Promise<unknown>;
   // Stops the compilation when the paper compiles another document instead.
   stop?: AbortController;
 }
 
-
+// What a build of one working tree turns into: the mode's first result and,
+// in adaptive mode, the full-quality build that follows the Fast Preview.
+interface BuildRun {
+  mode: PreviewMode;
+  result: BuildInfo;
+  finalBuild?: Promise<BuildInfo>;
+}
 
 export class Manuscripts extends EventEmitter {
   private reviewSnapshots = new ReviewSnapshots();
@@ -728,7 +749,7 @@ export class Manuscripts extends EventEmitter {
   // pass may already have replaced; reading words, locating and exporting on
   // those pages must still work. Builds keep their folders (and SyncTeX) until
   // the cache is pruned days later.
-  private shown = new Map<string, { pdf: string; root?: string; cwd?: string; sourceDir?: string; document?: string }>();
+  private shown = new Map<string, { pdf: string; root?: string; cwd?: string; sourceDir?: string; document?: string; mode?: PreviewMode; quality?: PreviewQuality }>();
   // The root document each paper compiles, as its latest build found it.
   private documents = new Map<string, string>();
   // Each paper's working tree, where located lines are followed to.
@@ -746,6 +767,37 @@ export class Manuscripts extends EventEmitter {
   // The manuscript as applying a task would write it, compiling: a newer
   // prediction cancels it.
   private speculation = new Map<string, AbortController>();
+  // The preview mode of this installation: Standard (default), Fast Preview
+  // (graphicx draft) or Adaptive (Fast Preview, then the full-quality build).
+  private previewMode: PreviewMode | undefined;
+  /** The installation's preview mode, read once and kept in memory. */
+  previewModeValue(): PreviewMode {
+    return this.previewMode ??= readPreviewMode();
+  }
+  /** The preview mode as the client reads it. */
+  previewModeState(): PreviewModeState {
+    return { mode: this.previewModeValue() };
+  }
+  /** Switches the installation's preview mode and recompiles the manuscript
+   *  of the given paper if its current build was made with another mode (a
+   *  draft preview is not left on screen as if it were final, and a final
+   *  build is not kept under Fast Preview). */
+  async setPreviewMode(mode: PreviewMode, projectId?: string, root?: string): Promise<PreviewModeState> {
+    if (!isPreviewMode(mode)) throw Object.assign(new Error('Choose Standard, Fast Preview or Adaptive.'), { statusCode: 400 });
+    this.previewMode = mode;
+    writePreviewMode(mode);
+    this.emit('build-settings', projectId);
+    if (projectId && root) {
+      const build = this.builds.get(projectId);
+      if (build && !build.previewOnly) {
+        // A newer tree or an edit made meanwhile is picked up by refresh().
+        this.stale.delete(projectId);
+        if (build.status === 'building') build.stop?.abort();
+        this.start(projectId, root, build.tree, build);
+      }
+    }
+    return { mode };
+  }
   // Every open event stream listens for builds.
   constructor() { super(); this.setMaxListeners(0); }
   private sessions = new Map<string, { projectId: string; document: string }>();
@@ -793,6 +845,9 @@ export class Manuscripts extends EventEmitter {
       tree: build.tree ?? null,
       problems: build.problems ?? [],
       problemsSummary: build.problems ? countProblems(build.problems) : { errors: 0, warnings: 0, minor: 0 },
+      mode: build.mode,
+      quality: build.quality,
+      finalStatus: build.finalStatus,
     };
   }
   /** Checks whether the cached build is ready AND matches the current working-tree snapshot. */
@@ -882,6 +937,7 @@ export class Manuscripts extends EventEmitter {
   async seedPreview(projectId: string, root: string, tree: string, pdf: string, previewOnly?: () => boolean) {
     const { PdfDocument } = await engine(), key = await this.rememberPreview(root, tree, pdf), pages = await pageSizes(PdfDocument, pdf);
     this.builds.set(projectId, { tree, status: 'ready', key, pdf, root, sourceDir: '', pages, previewOnly,
+      requestedMode: this.previewModeValue(), mode: 'standard', quality: 'final',
       builtAt: (await fs.promises.stat(pdf)).mtimeMs, problems: [], problemsKey: key });
     // Not remembered with the builds: once released, edited sources must not
     // be paired with the bundled preview.
@@ -889,13 +945,13 @@ export class Manuscripts extends EventEmitter {
     this.roots.set(this.sessions.get(projectId)?.projectId || projectId, root);
   }
 
-  private remember(projectId: string, key: string, pdf: string, root?: string, sourceDir?: string, document?: string, cwd?: string) {
+  private remember(projectId: string, key: string, pdf: string, root?: string, sourceDir?: string, document?: string, cwd?: string, mode?: PreviewMode, quality?: PreviewQuality) {
     const id = `${projectId}:${key}`;
     this.shown.delete(id);
-    this.shown.set(id, { pdf, root, cwd, sourceDir, document });
+    this.shown.set(id, { pdf, root, cwd, sourceDir, document, mode, quality });
     if (this.shown.size > 200) this.shown.delete(this.shown.keys().next().value!);
     const session = this.sessions.get(projectId);
-    if (session) this.remember(session.projectId, key, pdf, root, sourceDir, document, cwd);
+    if (session) this.remember(session.projectId, key, pdf, root, sourceDir, document, cwd, mode, quality);
   }
 
   private shownBuild(projectId: string, key: string) {
@@ -903,8 +959,8 @@ export class Manuscripts extends EventEmitter {
       const build = this.builds.get(id);
       if (build?.pdf && build.key === key) {
         const document = this.documents.get(id);
-        this.remember(id, key, build.pdf, build.root, build.sourceDir, document, build.cwd);
-        return { pdf: build.pdf, root: build.root, cwd: build.cwd, sourceDir: build.sourceDir, document };
+        this.remember(id, key, build.pdf, build.root, build.sourceDir, document, build.cwd, build.mode, build.quality);
+        return { pdf: build.pdf, root: build.root, cwd: build.cwd, sourceDir: build.sourceDir, document, mode: build.mode, quality: build.quality };
       }
     }
     const shown = key ? this.shown.get(`${projectId}:${key}`) : undefined;
@@ -986,9 +1042,22 @@ export class Manuscripts extends EventEmitter {
       tree = await this.snapshot(root);
       build = this.builds.get(projectId);
     }
+    // An adaptive draft preview whose full-quality build is still compiling
+    // has not settled: keep its state (and the final build's progress) while
+    // the working tree is unchanged, rather than starting the build again.
+    if (build && build.status !== 'building' && build.finalStatus === 'building' && build.tree === tree && !rebuild) {
+      const { status: state, key, pages, builtAt, failedAt, error, failureId } = build, document = key ? this.documentOf(projectId, key) : undefined;
+      return { git: status, build: { status: state, key, ...(document ? { document } : {}), pages, builtAt, failedAt, error, failureId, tree: build.tree, current: state === 'ready', problems: build.problems && countProblems(build.problems),
+        ...(build.mode ? { mode: build.mode } : {}), quality: build.quality ?? (build.mode === 'fast' ? 'draft' : 'final'),
+        finalStatus: 'building', ...(build.progress ? { progress: build.progress } : {}) } };
+    }
     if (!build || (build.status !== 'building' && (build.tree !== tree || rebuild))) build = this.start(projectId, root, tree, build, rebuild);
     const { status: state, key, pages, builtAt, failedAt, error, failureId } = build, document = key ? this.documentOf(projectId, key) : undefined;
-    return { git: status, build: { status: state, key, ...(document ? { document } : {}), pages, builtAt, failedAt, error, failureId, tree: build.tree, current: build.tree === tree && state === 'ready', problems: build.problems && countProblems(build.problems), ...(state === 'building' && build.progress ? { progress: build.progress } : {}) } };
+    const quality = build.quality ?? (build.mode === 'fast' ? 'draft' : 'final');
+    return { git: status, build: { status: state, key, ...(document ? { document } : {}), pages, builtAt, failedAt, error, failureId, tree: build.tree, current: build.tree === tree && state === 'ready', problems: build.problems && countProblems(build.problems),
+      ...(build.mode ? { mode: build.mode } : {}), quality,
+      ...(build.finalStatus ? { finalStatus: build.finalStatus } : {}), ...(build.finalFailureId ? { finalFailureId: build.finalFailureId } : {}), ...(build.finalError ? { finalError: build.finalError } : {}),
+      ...(state === 'building' && build.progress ? { progress: build.progress } : {}) } };
   }
 
   /** Compiles the working tree if it changed, without waiting for anyone to
@@ -996,9 +1065,10 @@ export class Manuscripts extends EventEmitter {
    *  way before the manuscript is opened. */
   async refresh(projectId: string, root: string) {
     this.statuses.delete(root);
-    if (this.builds.get(projectId)?.status === 'building') { this.stale.add(projectId); return; }
+    const current = this.builds.get(projectId);
+    if (current?.status === 'building' || current?.finalStatus === 'building') { this.stale.add(projectId); return; }
     const tree = await this.snapshot(root), build = this.builds.get(projectId);
-    if (build?.status === 'building') { if (build.tree !== tree) this.stale.add(projectId); return; }
+    if (build?.status === 'building' || build?.finalStatus === 'building') { if (build.tree !== tree) this.stale.add(projectId); return; }
     if (!build || build.tree !== tree) this.start(projectId, root, tree, build);
   }
 
@@ -1008,7 +1078,7 @@ export class Manuscripts extends EventEmitter {
   async written(projectId: string, root: string) {
     this.statuses.delete(root);
     const tree = await this.snapshot(root), build = this.builds.get(projectId);
-    if (build?.status === 'building') { if (build.tree !== tree) this.stale.add(projectId); }
+    if (build?.status === 'building' || build?.finalStatus === 'building') { if (build.tree !== tree) this.stale.add(projectId); }
     else if (!build || build.tree !== tree) this.start(projectId, root, tree, build);
     return tree;
   }
@@ -1110,7 +1180,10 @@ export class Manuscripts extends EventEmitter {
   // Keep the previous pages visible while a newer working tree compiles.
   private start(projectId: string, root: string, tree: string, previous?: Build, force = false, tested?: { project: BuildProject; result: BuildInfo; pages: [number, number][] }) {
     if (previous?.key && previous.pdf) this.oldPdfs.set(`${root}:${previous.key}`, previous.pdf);
-    const build: Build = { tree, status: 'building', stop: new AbortController(), key: previous?.key, pdf: previous?.pdf, root: previous?.root, cwd: previous?.cwd, sourceDir: previous?.sourceDir, pages: previous?.pages, builtAt: previous?.builtAt, problems: previous?.problems, problemsKey: previous?.problemsKey, log: previous?.log, logFolder: previous?.logFolder };
+    // Supersede a running build, and the adaptive full-quality build of an
+    // older tree still in flight: latest wins.
+    if (previous?.status === 'building' || previous?.finalStatus === 'building') previous.stop?.abort();
+    const build: Build = { tree, status: 'building', stop: new AbortController(), key: previous?.key, pdf: previous?.pdf, root: previous?.root, cwd: previous?.cwd, sourceDir: previous?.sourceDir, pages: previous?.pages, builtAt: previous?.builtAt, mode: previous?.mode, quality: previous?.quality, problems: previous?.problems, problemsKey: previous?.problemsKey, log: previous?.log, logFolder: previous?.logFolder };
     this.builds.set(projectId, build);
     this.roots.set(projectId, root);
     this.roots.set(this.sessions.get(projectId)?.projectId || projectId, root);
@@ -1135,25 +1208,94 @@ export class Manuscripts extends EventEmitter {
           Object.assign(build, { key, pdf: preview.pdf, root: preview.root, cwd: preview.cwd, sourceDir: project!.source_dir || '', pages, builtAt: Date.now() });
           this.emit('change', projectId);
         };
-        const result = tested?.result ?? await new Builder(project, new Repo(root)).build(tree, ['full'], null, { force, signal: build.stop!.signal, priority: () => Date.now() - (this.viewed.get(projectId) ?? 0) < 15000 ? 'foreground' : 'normal', pass: (preview: { pdf: string; root: string; cwd?: string }) => void pass(preview).catch(() => undefined), progress: (progress: Omit<BuildProgress, 'startedAt'>) => { if (this.builds.get(projectId) === build) build.progress = { ...progress, startedAt }; } });
+        // The preview mode of this installation: the full build, a Fast
+        // Preview draft, or the Fast Preview followed automatically by the
+        // full build. Draft previews are for LaTeX's graphicx; other formats
+        // compile as Standard. The mode is fixed for this build of this tree.
+        const mode = project.format === 'latex' ? this.previewModeValue() : 'standard';
+        let run: BuildRun;
+        // A progress callback that knows which build this is: the shared
+        // Builder may simultaneously run other projects' builds.
+        const activeProgress = (progress: Omit<BuildProgress, 'startedAt'>) => { if (this.builds.get(projectId) === build) build.progress = { ...progress, startedAt: Date.now() }; };
+        if (tested) run = { mode: 'standard', result: tested.result };
+        else if (mode === 'standard') {
+          const result = await new Builder(project, new Repo(root)).build(tree, ['full'], null, { force, signal: build.stop!.signal, priority: () => Date.now() - (this.viewed.get(projectId) ?? 0) < 15000 ? 'foreground' : 'normal', pass: (preview: { pdf: string; root: string; cwd?: string }) => void pass(preview).catch(() => undefined), progress: activeProgress });
+          run = { mode: 'standard', result };
+        } else {
+          // A fast or adaptive build compiles with graphicx's draft option:
+          // the full-quality build follows the draft preview in adaptive mode.
+          let finalBuild: Promise<BuildInfo> | undefined;
+          const result = await new Builder(project, new Repo(root)).build(tree, ['full'], null, { mode, force, signal: build.stop!.signal, priority: () => Date.now() - (this.viewed.get(projectId) ?? 0) < 15000 ? 'foreground' : 'normal', progress: activeProgress, afterPreview: (_preview, promise) => { finalBuild = promise; } });
+          run = { mode, result, ...(finalBuild ? { finalBuild } : {}) };
+        }
         // A Markdown document's build is its source, rendered as a page without pages.
-        const pages = tested?.pages ?? (project.format === 'markdown' ? [] : await sizes(result.pdf));
-        const key = previewKey(result.key, result.pdf, result.root);
-        this.remember(projectId, key, result.pdf, result.root, project!.source_dir || '', project!.main, result.cwd);
+        const pages = tested?.pages ?? (project.format === 'markdown' ? [] : await sizes(run.result.pdf));
+        // The quality of the PDF named by this key: a Standard build is the
+        // final PDF, a fast one is a draft, and an adaptive build that found
+        // the final PDF already cached (its result.json has no preview mode)
+        // is that final PDF, not a draft.
+        const quality: PreviewQuality = run.mode === 'standard' || run.result.mode === undefined ? 'final' : 'draft';
+        const key = previewKey(run.result.key, run.result.pdf, run.result.root);
+        this.remember(projectId, key, run.result.pdf, run.result.root, project!.source_dir || '', project!.main, run.result.cwd, run.mode, quality);
+        // An adaptive build that found the final PDF already cached has no
+        // full build to wait for.
+        const adapting = run.finalBuild && quality === 'draft' ? run.finalBuild : undefined;
         if (this.builds.get(projectId) !== build) return;
         const log = project!.format === 'typst'
-          ? path.join(path.dirname(result.root), 'typst.log')
+          ? path.join(path.dirname(run.result.root), 'typst.log')
           : project!.format === 'latex'
-            ? String(result.pdf).replace(/\.pdf$/, '.log')
+            ? String(run.result.pdf).replace(/\.pdf$/, '.log')
             : '';
         let problems: StoredProblem[] = [];
         // Typst reports its warnings itself; TeX writes them to its log.
-        if (project!.format !== 'latex') problems = typstProblems(result.warnings, { cwd: result.cwd, root: result.root, sourceDir: project!.source_dir || '' });
-        else try { problems = collectProblems(await fs.promises.readFile(log), { cwd: result.cwd, root: result.root, sourceDir: project!.source_dir || '', outDir: path.dirname(result.pdf) }); } catch { /* A build without a readable log reports no problems. */ }
-        problems.push(...unexplainedErrors(result.errors || [], problems).map((message): StoredProblem => ({ kind: 'error', severity: 'error', message: scrubLog(message, path.dirname(result.root)) })));
-        Object.assign(build, { status: 'ready', key, pdf: result.pdf, root: result.root, cwd: result.cwd, sourceDir: project!.source_dir || '', pages, builtAt: Date.now(), error: undefined, problems, problemsKey: key, log: log && fs.existsSync(log) ? log : undefined, logFolder: path.dirname(result.root) });
+        if (project!.format !== 'latex') problems = typstProblems(run.result.warnings, { cwd: run.result.cwd, root: run.result.root, sourceDir: project!.source_dir || '' });
+        else try { problems = collectProblems(await fs.promises.readFile(log), { cwd: run.result.cwd, root: run.result.root, sourceDir: project!.source_dir || '', outDir: path.dirname(run.result.pdf) }); } catch { /* A build without a readable log reports no problems. */ }
+        problems.push(...unexplainedErrors(run.result.errors || [], problems).map((message): StoredProblem => ({ kind: 'error', severity: 'error', message: scrubLog(message, path.dirname(run.result.root)) })));
+        Object.assign(build, { status: 'ready', key, pdf: run.result.pdf, root: run.result.root, cwd: run.result.cwd, sourceDir: project!.source_dir || '', pages, builtAt: Date.now(), error: undefined, problems, problemsKey: key, log: log && fs.existsSync(log) ? log : undefined, logFolder: path.dirname(run.result.root), mode: run.mode, quality, finalStatus: run.finalBuild && quality === 'draft' ? 'building' : undefined, finalFailureId: undefined });
+        // The adaptive draft's progress is finished; the final build reports its own.
+        if (adapting) build.progress = undefined;
         // Place the problems now, so the list is ready when someone opens it.
         if (problems.length) void this.problems(projectId).catch(() => undefined);
+        this.emit('change', projectId);
+        // Adaptive: the full-quality build of the same tree follows the Fast
+        // Preview. Only this build (still the paper's current build) may let
+        // its result replace the draft; a newer tree's build keeps its own.
+        if (adapting) {
+          const finalBuild = adapting;
+          build.finalBuild = finalBuild;
+          void finalBuild.then(async (result) => {
+            if (this.builds.get(projectId) !== build || build.tree !== tree) return;
+            const pages = project!.format === 'markdown' ? [] : await sizes(result.pdf);
+            const key = previewKey(result.key, result.pdf, result.root);
+            if (this.builds.get(projectId) !== build || build.tree !== tree) return;
+            this.remember(projectId, key, result.pdf, result.root, project!.source_dir || '', project!.main, result.cwd, 'standard', 'final');
+            const log = project!.format === 'typst'
+              ? path.join(path.dirname(result.root), 'typst.log')
+              : project!.format === 'latex'
+                ? String(result.pdf).replace(/\.pdf$/, '.log')
+                : '';
+            let problems: StoredProblem[] = [];
+            if (project!.format !== 'latex') problems = typstProblems(result.warnings, { cwd: result.cwd, root: result.root, sourceDir: project!.source_dir || '' });
+            else try { problems = collectProblems(await fs.promises.readFile(log), { cwd: result.cwd, root: result.root, sourceDir: project!.source_dir || '', outDir: path.dirname(result.pdf) }); } catch { /* A build without a readable log reports no problems. */ }
+            problems.push(...unexplainedErrors(result.errors || [], problems).map((message): StoredProblem => ({ kind: 'error', severity: 'error', message: scrubLog(message, path.dirname(result.root)) })));
+            // The full-quality build may have taken long enough for a newer
+            // tree to become the paper's build: it must not be overwritten.
+            if (this.builds.get(projectId) !== build || build.tree !== tree) return;
+            Object.assign(build, { status: 'ready', key, pdf: result.pdf, root: result.root, cwd: result.cwd, sourceDir: project!.source_dir || '', pages, builtAt: Date.now(), error: undefined, problems, problemsKey: key, log: log && fs.existsSync(log) ? log : undefined, logFolder: path.dirname(result.root), mode: 'standard', quality: 'final', finalStatus: undefined, finalFailureId: undefined });
+            if (problems.length) void this.problems(projectId).catch(() => undefined);
+            this.emit('change', projectId);
+          }, (error: unknown) => {
+            // The full-quality build failed after the draft preview: the draft
+            // stays readable as a draft, clearly marked, and the failure is
+            // reported — it is never shown as final, and the previous final
+            // result is not replaced by an older draft's key.
+            if (this.builds.get(projectId) !== build || build.tree !== tree) return;
+            const detail = error as { message?: string; details?: string[] };
+            const message = [detail.message, ...(detail.details || [])].filter(Boolean).join('\n') || 'The full-quality build could not be compiled.';
+            Object.assign(build, { finalStatus: 'failed', finalFailureId: randomUUID(), finalError: message });
+            this.emit('change', projectId);
+          });
+        }
       } catch (error) {
         if (this.builds.get(projectId) !== build) return;
         const detail = error as { message?: string; details?: string[]; log?: string };
@@ -1175,10 +1317,14 @@ export class Manuscripts extends EventEmitter {
         const logFolder = detail.log && project ? path.join(project.state, 'cache/builds', path.basename(detail.log, '.log')) : undefined;
         if (!problems.length || unexplained.length) problems.push({ kind: 'error', severity: 'error', message: scrubLog([...(problems.length ? [] : [detail.message || 'The manuscript could not be compiled.']), ...unexplained].join('\n'), logFolder) });
         // The previous PDF stays on screen, and so do its warnings and places;
-        // a pass of this build that was shown went with its folder.
-        Object.assign(build, { key: previous?.key, pdf: previous?.pdf, root: previous?.root, cwd: previous?.cwd, sourceDir: previous?.sourceDir, pages: previous?.pages, builtAt: previous?.builtAt });
+        // a pass of this build that was shown went with its folder. A newer
+        // tree's build is never replaced by an older build's failure.
+        Object.assign(build, { key: previous?.key, pdf: previous?.pdf, root: previous?.root, cwd: previous?.cwd, sourceDir: previous?.sourceDir, pages: previous?.pages, builtAt: previous?.builtAt, mode: previous?.mode, quality: previous?.quality, finalStatus: undefined, finalFailureId: undefined });
         const shown = build.problemsKey && build.problemsKey === build.key ? (build.problems || []).filter(problem => problem.severity !== 'error') : [];
         Object.assign(build, { status: 'failed', failureId: randomUUID(), failedAt: Date.now(), failedProject: project, error: message, problems: [...problems, ...shown], problemsKey: shown.length ? build.problemsKey : undefined, log: detail.log && fs.existsSync(detail.log) ? detail.log : undefined, logFolder });
+        // The adaptive full-quality build of this tree can no longer arrive;
+        // its stop is cancelled and its failure is not reported a second time.
+        if (build.finalBuild) { build.finalBuild.catch(() => undefined); Object.assign(build, { finalStatus: undefined, finalFailureId: undefined, finalError: undefined }); }
       }
       this.emit('change', projectId);
       // Edits made while this build ran are compiled next, right away.
@@ -1283,7 +1429,9 @@ export class Manuscripts extends EventEmitter {
     const build = this.builds.get(projectId);
     if (!build?.problems) return { status: build?.status || 'building', problems: [], log: Boolean(build?.log) };
     const { problems, problemsKey: key, pdf, failureId } = build;
-    if (!problems.length || !key || key !== build.key || !pdf || MARKDOWN_FILE.test(pdf)) return { status: build.status, failureId, problems: sortProblems(problems.map(({ source: _source, occurrence: _occurrence, ...problem }) => problem)), log: Boolean(build.log) };
+    // In adaptive mode a failed full-quality build is reported beside the draft preview's problems.
+    const finalFailure = build.finalStatus === 'failed' ? { finalFailureId: build.finalFailureId } : {};
+    if (!problems.length || !key || key !== build.key || !pdf || MARKDOWN_FILE.test(pdf)) return { status: build.status, failureId, ...finalFailure, problems: sortProblems(problems.map(({ source: _source, occurrence: _occurrence, ...problem }) => problem)), log: Boolean(build.log) };
     let placed = this.located.get(problems);
     if (!placed) {
       placed = (async () => {
@@ -1301,7 +1449,7 @@ export class Manuscripts extends EventEmitter {
       placed.catch(() => this.located.delete(problems));
       this.located.set(problems, placed);
     }
-    return { status: build.status, key, failureId, problems: await placed, log: Boolean(build.log) };
+    return { status: build.status, key, failureId, ...finalFailure, problems: await placed, log: Boolean(build.log) };
   }
 
   log(projectId: string) {
@@ -1533,6 +1681,18 @@ export class Manuscripts extends EventEmitter {
     if (!shown) throw Object.assign(new Error('This manuscript preview is out of date. Refresh it and try again.'), { statusCode: 404 });
     return shown.pdf;
   }
+  /** Whether the PDF named `key` is a temporary draft preview (graphicx draft)
+   *  rather than the final full-quality build. A draft is for quick reading
+   *  only: never the basis for precise review, annotations, or export. */
+  isDraftPreview(projectId: string, key: string): boolean {
+    const shown = this.shownBuild(projectId, key);
+    return shown?.quality === 'draft' || shown?.mode === 'fast';
+  }
+  /** Throws unless the PDF named `key` is the final full-quality build. */
+  requireFinal(projectId: string, key: string, what = 'This PDF is a Fast Preview draft') {
+    if (!this.isDraftPreview(projectId, key)) return;
+    throw Object.assign(new Error(`${what}. Switch the preview mode to Standard or Adaptive and wait for the full-quality build before continuing.`), { statusCode: 409, code: 'PREVIEW_DRAFT' });
+  }
 
   /** The PDF named `key` and the folder its sources were compiled in, which
    *  holds `sourceDir` of the repository: the PDF shown now, or one shown
@@ -1564,6 +1724,10 @@ export class Manuscripts extends EventEmitter {
   async annotatedPdf(projectId: string, key: string, notes: ExportNote[]) {
     const { annotatePdf } = await import('./annotated-pdf.ts');
     return annotatePdf(await fs.promises.readFile(this.pdf(projectId, key)), notes);
+  }
+  /** Throws when the PDF named `key` is only a Fast Preview draft. */
+  assertFinalPdf(projectId: string, key: string, what?: string) {
+    this.requireFinal(projectId, key, what);
   }
   async extractPdfAnnotations(input: Uint8Array): Promise<ExtractedAnnotation[]> {
     const { extractPdfAnnotations } = await import('./annotated-pdf.ts');
@@ -1607,6 +1771,8 @@ export class Manuscripts extends EventEmitter {
     try {
       const folder = path.join(stateOf(root), 'cache/builds', key);
       const info = JSON.parse(await fs.promises.readFile(path.join(folder, 'result.json'), 'utf8'));
+      // A Fast Preview draft is never exported or reviewed as a final PDF.
+      if (info.mode && info.mode !== 'standard') return null;
       return await resolveCachedPdf(folder, info);
     } catch { return null; }
   }

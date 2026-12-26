@@ -47,6 +47,7 @@
   "Check the task status before pausing this turn.": "暂停本轮操作前，请先检查任务状态。",
   "Check the task status before sending more instructions.": "发送更多指令前，请先检查任务状态。",
   "Choose Remember, Dismiss or Undo.": "请选择“记住”、“忽略”或“撤销”。",
+  "Choose Standard, Fast Preview or Adaptive.": "请选择标准、Fast Preview 或自适应。",
   "Choose Zotero's data directory, the folder with zotero.sqlite and storage.": "请选择 Zotero 的数据目录，即包含 zotero.sqlite 和 storage 的文件夹。",
   "Choose a Markdown file.": "请选择一个 Markdown 文件。",
   "Choose a Pi provider and model.": "请选择 Pi 的模型提供商和模型。",

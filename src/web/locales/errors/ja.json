@@ -47,6 +47,7 @@
   "Check the task status before pausing this turn.": "このターンを一時停止する前に、タスクの状態を確認してください。",
   "Check the task status before sending more instructions.": "追加の指示を送信する前に、タスクの状態を確認してください。",
   "Choose Remember, Dismiss or Undo.": "「記憶する」、「却下」、または「元に戻す」を選択してください。",
+  "Choose Standard, Fast Preview or Adaptive.": "Standard、Fast Preview、アダプティブのいずれかを選択してください。",
   "Choose Zotero's data directory, the folder with zotero.sqlite and storage.": "Zotero のデータディレクトリ（zotero.sqlite と storage を含むフォルダー）を選択してください。",
   "Choose a Markdown file.": "Markdownファイルを選択してください。",
   "Choose a Pi provider and model.": "Pi のプロバイダーとモデルを選択してください。",
