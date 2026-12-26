@@ -1,6 +1,6 @@
 {
   "name": "papilot",
-  "version": "0.18.0-beta.yu.23",
+  "version": "0.18.0-beta.yu.24",
   "description": "A Cursor-like workspace for your papers: annotate and review PDFs directly without ever touching LaTeX.",
   "keywords": [
     "latex",
