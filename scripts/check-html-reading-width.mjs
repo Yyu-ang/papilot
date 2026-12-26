@@ -382,6 +382,66 @@ const settingsOverflow = page => page.locator('.settings-content').evaluate(root
   return issues;
 });
 
+async function selectionReloadFlow() {
+  resetFixture();
+  const context = await newContext({ viewport: { width: 1440, height: 900 }, hasTouch: true });
+  try {
+    const page = await context.newPage();
+    page.on('pageerror', error => report.errors.push(error.message));
+    await page.goto(origin);
+    await openManuscript(page);
+    await switchMode(page, 'HTML');
+    await waitForHtml(page);
+    const frame = htmlFrame(page);
+    const offer = page.locator('.html-reading-offer');
+    const select = async () => {
+      await frame.locator('p.ltx_p').nth(2).evaluate(p => {
+        p.scrollIntoView({ block: 'center' });
+        const range = document.createRange();
+        range.selectNodeContents(p);
+        const selection = getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      });
+      await expect(offer).toBeVisible();
+      await expect(frame.locator('html')).toHaveClass(/papilot-selection-actions/);
+    };
+    await select();
+    // The same key can load a new document. Its selection belongs to the old one.
+    await frame.goto(frame.url());
+    await waitForHtml(page);
+    await expect(offer).toHaveCount(0);
+    await select();
+    const box = await offer.boundingBox();
+    const frameBox = await page.locator('.html-reading-frame').boundingBox();
+    await frame.evaluate(({ x, y }) => {
+      const link = document.createElement('a');
+      link.id = 'overlapping-link';
+      link.href = '#resized-figure';
+      link.textContent = 'Figure';
+      Object.assign(link.style, { position: 'fixed', left: x + 'px', top: y + 'px', width: '120px', height: '50px' });
+      document.body.append(link);
+    }, { x: box.x - frameBox.x, y: box.y - frameBox.y });
+    const link = frame.locator('#overlapping-link');
+    await expect(link).toHaveCSS('pointer-events', 'none');
+    const target = { x: box.x + 2, y: box.y + box.height / 2 };
+    const area = await link.boundingBox();
+    assert.ok(target.x >= area.x && target.x < area.x + area.width && target.y >= area.y && target.y < area.y + area.height);
+    const figure = frame.locator('#resized-figure');
+    await expect(figure).not.toBeInViewport();
+    await page.touchscreen.tap(target.x, target.y);
+    await expect(page.locator('.html-reading-scrim')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.html-reading-scrim')).toBeHidden();
+    await expect(link).toHaveCSS('pointer-events', 'auto');
+    await expect(figure).not.toBeInViewport();
+    await link.focus();
+    await page.keyboard.press('Enter');
+    await expect(figure).toBeInViewport();
+    check('same-key reload clears selection and touch actions yield to links after dismissal');
+  } finally { await context.close(); }
+}
+
 async function desktopFlow() {
   resetFixture();
   const context = await newContext({ viewport: { width: 2048, height: 1100 } });
@@ -832,6 +892,7 @@ try {
   console.log('Checking HTML reading width in the built workspace');
   await incompleteFlow('desktop', { viewport: { width: 1440, height: 900 } });
   await incompleteFlow('mobile', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'dark' });
+  await selectionReloadFlow();
   await desktopFlow();
   await errorRecoveryFlow();
   await mobileFlow();
