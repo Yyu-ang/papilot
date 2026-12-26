@@ -790,7 +790,7 @@ export async function buildApp(options: AppOptions) {
       fragments: bibQuoteFragments(note.quote), root: build.root, cwd: build.cwd,
     }).catch(() => null);
   }
-  async function placeNoteOnPdf(projectId: string, note: Annotation, document?: string, root?: string, bib = false, notify = true): Promise<boolean> {
+  async function placeNoteOnPdf(projectId: string, note: Annotation, document?: string, root?: string, bib = false): Promise<boolean> {
     const bibNote = bib || bibQuote(note);
     if (!note.source && !bibNote) return false;
     // A bibliography note's borrowed anchor is replaced by its .bib entry
@@ -840,7 +840,7 @@ export async function buildApp(options: AppOptions) {
         anchorPrecision: bibNote ? precision ?? 'bib'
           : keepsPrecision(current.anchorPrecision) ? current.anchorPrecision
           : words && !place.narrowed ? 'quote' : 'exact',
-      }, notify);
+      });
       return true;
     }
     // Unplaced: the .bib source found above is still saved, so the agent
@@ -851,10 +851,10 @@ export async function buildApp(options: AppOptions) {
       || source!.lines[0] !== current.source?.lines[0] || source!.lines[1] !== current.source?.lines[1]
       || source!.excerpt !== current.source?.excerpt);
     if (current.anchorPrecision !== degraded || sourceChanged)
-      store.saveAnnotation({ ...current, ...(source ? { source } : {}), anchorPrecision: degraded }, notify);
+      store.saveAnnotation({ ...current, ...(source ? { source } : {}), anchorPrecision: degraded });
     return false;
   }
-  async function fillNoteSourceByQuote(projectId: string, root: string, note: Annotation, notify = true): Promise<boolean> {
+  async function fillNoteSourceByQuote(projectId: string, root: string, note: Annotation): Promise<boolean> {
     const bib = note.anchorPrecision === 'bib';
     const found = note.quote
       ? await (bib ? findBibEntrySource(root, note.quote) : findQuoteSource(root, note.quote)).catch(() => null)
@@ -862,7 +862,7 @@ export async function buildApp(options: AppOptions) {
     const current = store.findAnnotation(projectId, note.id);
     if (!current || current.deletedAt !== undefined || current.taskId || current.key !== note.key || current.source) return false;
     if (!found && current.anchorPrecision === 'quote') return false;
-    store.saveAnnotation({ ...current, ...(found ? { source: found } : {}), anchorPrecision: bib && found ? 'bib' : 'quote' }, notify);
+    store.saveAnnotation({ ...current, ...(found ? { source: found } : {}), anchorPrecision: bib && found ? 'bib' : 'quote' });
     return Boolean(found);
   }
   // Notes from before the modes shared anchors are completed when the
@@ -870,8 +870,6 @@ export async function buildApp(options: AppOptions) {
   // still cannot be completed waits a minute before the next attempt, so a
   // poll never turns into a search of the whole paper.
   const backfilling = new Set<string>(), backfillTried = new Map<string, number>();
-  // Polls persist derived anchors silently. Announcing another annotation
-  // edit here would trigger a second refresh for the same change.
   function backfillAnchors(projectId: string, root: string, notes: Annotation[], document?: string) {
     let started = 0;
     for (const note of notes) {
@@ -901,11 +899,11 @@ export async function buildApp(options: AppOptions) {
                 store.saveAnnotation({
                   ...current, quote: located.quote || current.quote, source: located.source,
                   anchorPrecision: current.anchorPrecision ?? 'exact',
-                }, false);
+                });
                 completed = true;
               }
-            } else completed = await fillNoteSourceByQuote(projectId, root, note, false);
-          } else completed = await placeNoteOnPdf(projectId, note, document, root, false, false);
+            } else completed = await fillNoteSourceByQuote(projectId, root, note);
+          } else completed = await placeNoteOnPdf(projectId, note, document, root);
         } catch { /* The next poll tries again after the wait. */ }
         finally {
           backfilling.delete(note.id);
