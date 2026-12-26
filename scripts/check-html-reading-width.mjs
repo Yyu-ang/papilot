@@ -500,11 +500,18 @@ async function desktopFlow() {
     check('Fit width toggle', '49rem -> full -> 49rem');
 
     // The left handle widens symmetrically and commits the same preference.
+    // The frame reflows before its ResizeObserver moves the grips after Fit.
+    const leftGrip = page.locator('.html-reading-width-handle.left');
+    await expect.poll(async () => {
+      const g = await handleGeometry(page);
+      return Math.abs(g.leftCenter - g.bodyLeft);
+    }).toBeLessThanOrEqual(1.5);
+    await leftGrip.hover();
     const leftBox = (await handleGeometry(page)).leftBox;
     const leftStartX = leftBox.x + leftBox.width / 2;
-    await page.mouse.move(leftStartX, dragY);
+    const leftY = leftBox.y + leftBox.height / 2;
     await page.mouse.down();
-    await page.mouse.move(leftStartX - 40, dragY, { steps: 6 });
+    await page.mouse.move(leftStartX - 40, leftY, { steps: 6 });
     await page.mouse.up();
     await expect.poll(() => widthFromStorage(page)).toBe('54');
     await expectBodyWidth(page, 54, 'left handle drag commit');
