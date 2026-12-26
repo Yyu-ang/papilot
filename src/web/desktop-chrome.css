@@ -60,6 +60,10 @@
 [data-desktop-controls="right"] .git-workspace .git-panel{--desktop-window-space:0px}
 @media(max-width:680px){
   [data-desktop-controls="right"] .workspace-navigation>.view-selector>button>span{display:none}
+  [data-desktop="win32"] .workspace-navigation:has(.preview-mode-selector){height:auto;min-height:48px;flex-wrap:wrap}
+  [data-desktop="win32"] .workspace-nav-end:has(.preview-mode-selector){margin-left:0;max-width:100%;flex-wrap:wrap}
+  [data-desktop="win32"] .workspace-nav-end .preview-mode-selector{max-width:100%;flex-wrap:wrap}
+  [data-desktop="win32"] .workspace-nav-end .preview-mode-selector>button{padding-inline:6px}
   [data-desktop-controls="right"] .git-workspace .git-panel{--desktop-window-space:var(--desktop-controls-width)}
   [data-desktop-controls="right"] .git-toolbar{padding-right:calc(8px + var(--desktop-window-space,0px))}
   [data-desktop-controls="right"] .git-details{--desktop-window-space:0px}
