@@ -1,10 +1,11 @@
-import fs from 'node:fs';
 import { createHash } from 'node:crypto';
+import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { Store } from './store.ts';
 import { pdfWords, type Manuscripts } from './manuscript.ts';
 import { isTaskReviewNote } from '../shared.ts';
 import { resolveReviewPdf } from './ai-review.ts';
+import { PDF_SEND_OPTIONS } from './pdf-send.ts';
 
 export function registerAiReviewRoutes(app: FastifyInstance, store: Store, manuscripts: Manuscripts) {
   const access = { config: { resource: { task: 'id' } } };
@@ -33,7 +34,8 @@ export function registerAiReviewRoutes(app: FastifyInstance, store: Store, manus
     return { key: snapshot.key, notes: store.annotations(task.projectId).filter(note => isTaskReviewNote(note) && note.aiReview!.taskId === task.id && !note.taskId) };
   });
   app.get<{ Params: { id: string } }>('/api/tasks/:id/ai-review/pdf', access, async (request, reply) => {
-    return reply.type('application/pdf').header('Cache-Control', 'private, no-cache').send(fs.createReadStream(await pdf(request.params.id)));
+    const file = await pdf(request.params.id);
+    return reply.type('application/pdf').header('Cache-Control', 'private, no-cache').sendFile(path.basename(file), path.dirname(file), PDF_SEND_OPTIONS);
   });
   app.get<{ Params: { id: string }; Querystring: { page?: string } }>('/api/tasks/:id/ai-review/words', access, async request => pdfWords(await pdf(request.params.id), Number(request.query.page)));
   app.post<{ Params: { id: string; note: string } }>('/api/tasks/:id/ai-review/:note/copy', access, async request => {
