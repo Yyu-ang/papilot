@@ -2163,7 +2163,7 @@
   "This task is reserved until cleanup is confirmed. Use Retry deletion if the connection was interrupted.": "Cette tâche est réservée jusqu’à confirmation du nettoyage. Utilisez Réessayer la suppression si la connexion a été interrompue.",
   "This version did not compile. The last PDF stays.": "Cette version n’a pas pu être compilée. Le dernier PDF est conservé.",
   "This version needs the latest desktop app. Download it from GitHub Releases.": "Cette version nécessite la dernière application de bureau. Téléchargez-la depuis GitHub Releases.",
-  "This view stopped working. Reloading usually fixes it; your papers and notes are saved on the server.": "Cette vue ne fonctionne plus. L'actualisation règle généralement le problème ; vos articles et notes sont enregistrés sur le serveur.",
+  "This view stopped working. Reloading usually fixes it.": "Cette vue ne fonctionne plus. L'actualisation règle généralement le problème.",
   "This worktree’s HEAD is outside the displayed history.": "Le HEAD de cet arbre de travail se trouve en dehors de l’historique affiché.",
   "This {demo} compiles LaTeX in your browser. {download} to run AI agents on your own paper.": "Cette {demo} compile le LaTeX dans votre navigateur. {download} pour utiliser des agents IA sur votre article.",
   "Time range": "Période",

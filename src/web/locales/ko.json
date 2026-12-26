@@ -2163,7 +2163,7 @@
   "This task is reserved until cleanup is confirmed. Use Retry deletion if the connection was interrupted.": "정리가 확인될 때까지 이 작업은 유지됩니다. 연결이 끊겼다면 삭제 다시 시도를 사용하세요.",
   "This version did not compile. The last PDF stays.": "이 버전은 컴파일되지 않았습니다. 마지막 PDF가 유지됩니다.",
   "This version needs the latest desktop app. Download it from GitHub Releases.": "이 버전을 사용하려면 최신 데스크톱 앱이 필요합니다. GitHub Releases에서 다운로드하세요.",
-  "This view stopped working. Reloading usually fixes it; your papers and notes are saved on the server.": "이 화면이 작동을 멈췄습니다. 새로고침하면 대개 해결됩니다. 논문과 메모는 서버에 저장되어 있습니다.",
+  "This view stopped working. Reloading usually fixes it.": "이 화면이 작동을 멈췄습니다. 새로고침하면 대개 해결됩니다.",
   "This worktree’s HEAD is outside the displayed history.": "이 작업 트리의 HEAD가 표시된 기록 범위 밖에 있습니다.",
   "This {demo} compiles LaTeX in your browser. {download} to run AI agents on your own paper.": "이 {demo}에서는 브라우저에서 LaTeX를 컴파일합니다. 내 논문에 AI 에이전트를 사용하려면 {download}를 선택하세요.",
   "Time range": "기간",

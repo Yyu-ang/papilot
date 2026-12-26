@@ -2163,7 +2163,7 @@
   "This task is reserved until cleanup is confirmed. Use Retry deletion if the connection was interrupted.": "在確認清理完成之前，此任務會先保留。如果連線中斷，請使用「重試刪除」。",
   "This version did not compile. The last PDF stays.": "此版本編譯失敗，目前保留上一次的 PDF。",
   "This version needs the latest desktop app. Download it from GitHub Releases.": "此版本需要最新的桌面應用程式。請從 GitHub Releases 下載。",
-  "This view stopped working. Reloading usually fixes it; your papers and notes are saved on the server.": "這個檢視已停止運作。重新載入通常能修復；你的論文和註解都保存在伺服器上。",
+  "This view stopped working. Reloading usually fixes it.": "這個檢視已停止運作。重新載入通常能修復。",
   "This worktree’s HEAD is outside the displayed history.": "此工作樹的 HEAD 不在顯示的歷史紀錄範圍內。",
   "This {demo} compiles LaTeX in your browser. {download} to run AI agents on your own paper.": "本{demo}支援在瀏覽器中即時編譯 LaTeX。若要在自己的論文中使用 AI 代理，請{download}。",
   "Time range": "時間範圍",

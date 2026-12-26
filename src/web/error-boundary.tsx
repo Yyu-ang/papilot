@@ -48,7 +48,7 @@ export class ErrorBoundary extends Component<
       <h2>{reloading ? t('Updating Papilot…') : t('Something went wrong')}</h2>
       <p>{chunk
         ? t('Part of Papilot could not be downloaded. Check the connection, then reload.')
-        : t('This view stopped working. Reloading usually fixes it; your papers and notes are saved on the server.')}</p>
+        : t('This view stopped working. Reloading usually fixes it.')}</p>
       {!reloading && <div className="error-boundary-actions">
         {!chunk && <button type="button" className="button secondary" onClick={() => this.setState({ error: null })}>{t('Try again')}</button>}
         <button type="button" className="button primary" onClick={() => window.location.reload()}>{t('Reload')}</button>
