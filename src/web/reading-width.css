@@ -16,5 +16,5 @@
 }
 @media(max-width:480px){
   .reading-width-presets{display:flex;width:100%}
-  .reading-width-preset{flex:1;padding-inline:6px}
+  .reading-width-preset{flex:1;min-height:32px;height:auto;padding-inline:6px;white-space:normal}
 }
