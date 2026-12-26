@@ -518,6 +518,7 @@
   "The paper folder is missing. Syncing resumes when it is back.": "Le dossier de l'article est introuvable. La synchronisation reprendra dès qu'il sera de retour.",
   "The pending prompt could not be found.": "L’invite en attente est introuvable.",
   "The pending turn could not be found. Send your instructions again.": "L’échange en attente est introuvable. Renvoyez vos instructions.",
+  "The project was closed.": "Le projet a été fermé.",
   "The proposed settings would enable a different latexmkrc.": "Les réglages proposés activeraient un autre fichier latexmkrc.",
   "The review action could not be confirmed. Check task status before retrying.": "L’action de révision n’a pas pu être confirmée. Vérifiez l’état de la tâche avant de réessayer.",
   "The review action is still being checked. Wait for it to finish.": "L’action de révision est toujours en cours de vérification. Attendez qu’elle se termine.",

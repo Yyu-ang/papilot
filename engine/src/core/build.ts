@@ -318,6 +318,10 @@ const followers = new Map<string, Set<(preview: PassPreview) => void>>();
 const building = new Map<string, Promise<BuildInfo>>();
 // Stops the compilation under way for a key, once nobody waits for it.
 const stops = new Map<string, AbortController>();
+// The newest explicit recompile for a cache key owns its preferred pointer;
+// older forced runs that finish late must not replace a newer result.
+const forcedLatest = new Map<string, number>();
+let forcedSequence = 0;
 // Every build runs at full speed on its slot of the TeX pool, whatever its
 // priority: TeX is single-threaded, and the pool bounds how many run at once.
 // A build stops (SIGSTOP) only while its slot is lent to one that matters
@@ -518,7 +522,10 @@ export function compilerDiagnostics(log: string, transcript: string) {
         "latexminted is incompatible with this Python version. Update latexminted or select a compatible Python on PATH, then restart the service and retry.",
       );
   }
-  return [...new Set(details)];
+  // TeX Live on Windows repeats latexmk's nonzero exit as a runscript.tlu
+  // file:line diagnostic. Keep it only when it is the sole failure detail.
+  const causes = details.filter(line => !/[/\\]runscript\.tlu:\d+: command failed with exit code \d+:.*latexmk\.pl\b/i.test(line));
+  return [...new Set(causes.length ? causes : details)];
 }
 export function warnings(text: string) {
   const patterns: [RegExp, string][] = [
@@ -785,7 +792,9 @@ export class Builder {
       // and review rounds may still be reading the previous cached PDF.
       key = options.force ? hash(JSON.stringify([cacheKey, randomUUID()])).slice(0, 32) : cacheKey,
       scopeKey = this.scopeKey(key),
-      folder = path.join(this.cache, key);
+      folder = path.join(this.cache, key),
+      forceGuard = options.force ? { key: `${canonicalCache(this.cache)}\0${cacheKey}`, token: ++forcedSequence } : undefined;
+    if (forceGuard) forcedLatest.set(forceGuard.key, forceGuard.token);
     // Someone now waits for a build of this key that may already be running,
     // and sees its passes from now on, starting with the latest one.
     const waiter: Waiter = { priority, pass: options.pass, progress: options.progress };
@@ -869,7 +878,7 @@ export class Builder {
             }
             return (await this.finished(folder)) ??
               await withLock(path.join(this.cache, key + ".lock"), async () =>
-                (await this.finished(folder)) ?? this.compileOnce(rev, tree, key, cacheKey, context, targets, seed, date, dated, partial, compileOptions, scopeKey, stop.signal),
+                (await this.finished(folder)) ?? this.compileOnce(rev, tree, key, cacheKey, context, targets, seed, date, dated, partial, compileOptions, scopeKey, stop.signal, forceGuard),
               );
           } finally {
             cleanup();
@@ -884,6 +893,7 @@ export class Builder {
         return await until(attempt);
       }
     } finally {
+      if (forceGuard && forcedLatest.get(forceGuard.key) === forceGuard.token) forcedLatest.delete(forceGuard.key);
       if (leave) signal?.removeEventListener("abort", leave);
       if (waiters.delete(waiter)) {
         if (!waiters.size) {
@@ -910,6 +920,7 @@ export class Builder {
     options: { force?: boolean; progress?: (progress: BuildProgress) => void; pastErrors?: boolean; perlEnv?: NodeJS.ProcessEnv },
     requestKey = this.scopeKey(key),
     signal?: AbortSignal,
+    forceGuard?: { key: string; token: number },
   ) {
     const pastErrors = options.pastErrors ?? false;
     if (signal?.aborted) throw new Cancelled();
@@ -967,12 +978,18 @@ export class Builder {
       active.delete(run);
       schedule();
     }
+    // A forced build that was superseded by a newer force must not write the
+    // cache's preferred pointer or newest-result history when it finishes late.
+    const staleForce = options.force && (signal?.aborted || (forceGuard && forcedLatest.get(forceGuard.key) !== forceGuard.token));
     // Full results govern seed selection, including recovered diagnostics.
     // closest() separately excludes their auxiliary state from continuation.
-    if (!pastErrors && (!result.errors?.length || !partial)) await this.remember(targets, { key, context, date: date.SOURCE_DATE_EPOCH, tree, dated });
-    if (options.force) {
+    if (!staleForce && !pastErrors && (!result.errors?.length || !partial)) await this.remember(targets, { key, context, date: date.SOURCE_DATE_EPOCH, tree, dated });
+    if (options.force && !staleForce) {
       const preferred = this.preferredFile(cacheKey);
-      await withLock(preferred, () => writeJsonAsync(preferred, { key }));
+      await withLock(preferred, async () => {
+        if (signal?.aborted || (forceGuard && forcedLatest.get(forceGuard.key) !== forceGuard.token)) return;
+        await writeJsonAsync(preferred, { key });
+      });
     }
     return result;
   }

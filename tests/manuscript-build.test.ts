@@ -1,3 +1,4 @@
+import { findCommand } from '../engine/src/core/platform.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -12,7 +13,7 @@ import type { Annotation } from '../src/shared.ts';
 const latexmk = (() => {
   try {
     execFileSync('pdflatex', ['--version'], { stdio: 'ignore' });
-    return execFileSync('which', ['latexmk'], { encoding: 'utf8' }).trim();
+    return findCommand('latexmk') ?? '';
   } catch { return ''; }
 })();
 
@@ -45,9 +46,10 @@ test('manual compilation runs TeX again on unchanged sources and preserves the l
   const manuscripts = new Manuscripts();
   const count = () => fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n').length : 0;
   async function settled(target = manuscripts) {
+    const expected = await workingTree(root);
     for (let attempt = 0; attempt < 300; attempt++) {
       const { build } = await target.state('paper', root);
-      if (build.status !== 'building') return build;
+      if (build.tree === expected && build.status !== 'building') return build;
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     throw new Error('Compilation did not finish');
@@ -58,13 +60,15 @@ test('manual compilation runs TeX again on unchanged sources and preserves the l
     git('init', '-q'); git('add', '.'); git('-c', 'user.name=Test', '-c', 'user.email=test@localhost', 'commit', '-qm', 'Initial paper');
     // Count actual compiler launches, including a failure outside the source
     // tree; changing the TeX files would conceal the unchanged-source bug.
-    fs.writeFileSync(path.join(bin, 'latexmk'), `#!${process.execPath}
+    const wrapper = path.join(bin, process.platform === 'win32' ? 'latexmk.cjs' : 'latexmk');
+    fs.writeFileSync(wrapper, `#!${process.execPath}
 const fs = require('node:fs');
 fs.appendFileSync(${JSON.stringify(calls)}, 'compile\\n');
 if (fs.existsSync(${JSON.stringify(fail)})) { console.error('Compiler temporarily unavailable'); process.exit(1); }
 const result = require('node:child_process').spawnSync(${JSON.stringify(latexmk)}, process.argv.slice(2), { stdio: 'inherit' });
 process.exit(result.status ?? 1);
 `, { mode: 0o755 });
+    if (process.platform === 'win32') fs.writeFileSync(path.join(bin, 'latexmk.cmd'), `@echo off\r\n"${process.execPath}" "%~dp0\\latexmk.cjs" %*\r\n`);
     process.env.PATH = bin + path.delimiter + previousPath;
     const tree = await workingTree(root);
     const first = await settled();
@@ -141,9 +145,10 @@ test('AI review freezes the task copy and repositions only a surviving passage w
   const manuscript = new Manuscripts();
   const tex = (body: string) => `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}\n`;
   async function ready() {
+    const expected = await workingTree(root);
     for (let attempt = 0; attempt < 400; attempt++) {
       const { build } = await manuscript.state('paper', root);
-      if (build.status !== 'building') { assert.equal(build.status, 'ready', build.error); return build; }
+      if (build.tree === expected && build.status !== 'building') { assert.equal(build.status, 'ready', build.error); return build; }
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     throw new Error('Compilation did not finish');
@@ -152,7 +157,8 @@ test('AI review freezes the task copy and repositions only a surviving passage w
     const passage = 'The task copy keeps its original claim.';
     fs.writeFileSync(path.join(root, 'main.tex'), tex(passage));
     git('init', '-q'); git('add', '.'); git('-c', 'user.name=Test', '-c', 'user.email=test@localhost', 'commit', '-qm', 'Initial');
-    git('worktree', 'add', '--detach', worktree, 'HEAD');
+    // Keep the fixture bytes identical on hosts that check out CRLF.
+    git('-c', 'core.autocrlf=false', 'worktree', 'add', '--detach', worktree, 'HEAD');
     const changed = tex('New introductory material.\\newpage\n' + passage);
     fs.writeFileSync(path.join(root, 'main.tex'), changed);
     const captured = await manuscript.captureReview(root, worktree, 'review-copy');
@@ -204,9 +210,10 @@ test('a note on pages that a newer build replaced is still located, in the file 
   const tex = (...body: string[]) => ['\\documentclass{article}', '\\begin{document}', ...body, '\\end{document}', ''].join('\n');
   const manuscripts = new Manuscripts();
   async function settled() {
+    const expected = await workingTree(root);
     for (let attempt = 0; attempt < 300; attempt++) {
       const { build } = await manuscripts.state('paper', root);
-      if (build.status !== 'building') return build;
+      if (build.tree === expected && build.status !== 'building') return build;
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     throw new Error('Compilation did not finish');

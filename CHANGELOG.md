@@ -10,6 +10,7 @@ Notable changes to Papilot, newest first. The format follows [Keep a Changelog](
 
 ### Changed
 
+- The manuscript preview watches the paper for edits made in other editors when the platform watcher is available and falls back to snapshot polling otherwise. Watched edits compile after a short debounce with a bounded maximum wait; a compile still running for an older tree is superseded when a newer tree is detected. The uncommitted-changes comparison pins one build date for both sides and reuses its dated builds on the same day, so date-dependent commands do not create false PDF differences; ordinary preview caches keep their existing undated keys.
 - Refined chat quote bubbles, the composer quote shelf, the frosted selection capsule, theme-aware chat highlights, and New Task PDF annotation cards across light, dark OLED, and mobile layouts; chat quotes without inline comments can now be sent directly with a main composer reply or skill. ([#516](https://github.com/PapilotAI/papilot/pull/516))
 
 ## [0.18.0] - 2026-12-17

@@ -639,9 +639,9 @@ function slowTeX(base: string) {
     return script.split(path.sep).join('/');
   };
   const slow = wrapper('pdflatex', `const args=process.argv.slice(2);if(args[0]!=='--version'){require('fs').appendFileSync(${JSON.stringify(runs)},'run\\n');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,600);}const r=require('child_process').spawnSync(${JSON.stringify(real)},args,{stdio:'inherit'});process.exit(r.status??1);`);
-  // Nix may prepend its own TeX to PATH; select the delayed compiler explicitly.
-  const command = `-pdflatex="${process.execPath.split(path.sep).join('/')}" "${slow}" %O %S`;
-  wrapper('latexmk', `const r=require('child_process').spawnSync(${JSON.stringify(latexmk)},[${JSON.stringify(command)},...process.argv.slice(2)],{stdio:'inherit'});process.exit(r.status??1);`);
+  // -usepretex resets the compiler command. Override it afterwards and retain its %P preamble.
+  const command = `-pdflatex="${process.execPath.split(path.sep).join('/')}" "${slow}" %O %P`;
+  wrapper('latexmk', `const r=require('child_process').spawnSync(${JSON.stringify(latexmk)},[...process.argv.slice(2,-1),${JSON.stringify(command)},process.argv.at(-1)],{stdio:'inherit'});process.exit(r.status??1);`);
   const previous = process.env.PATH;
   process.env.PATH = `${bin}${path.delimiter}${previous}`;
   return { runs: () => fs.existsSync(runs) ? fs.readFileSync(runs, 'utf8').trim().split('\n').length : 0, restore: () => { process.env.PATH = previous; } };
@@ -679,9 +679,10 @@ test('the manuscript compiles what applying a task will write ahead of time, and
     const applied = document('\\section{One}\\label{one}See page~\\pageref{two}, now revised.\n\\section{Two}\\label{two}Text.\n');
     await manuscripts.predict('paper', f.root, { 'main.tex': Buffer.from(applied) });
     const before = teX.runs();
+    assert.ok(before > 0, 'the delayed compiler recorded real TeX passes');
     fs.writeFileSync(path.join(f.root, 'main.tex'), applied);
     await manuscripts.refresh('paper', f.root);
-    const ready = await settled();
+    const ready = await settled(true);
     assert.equal(ready.status, 'ready', ready.error);
     assert.ok(ready.current);
     assert.equal(teX.runs(), before, 'applying the task needed no TeX run: its build was already done');

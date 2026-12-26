@@ -1747,6 +1747,11 @@
     "textHash": "8bd347eacd487b34e6e176b8097c5c6ffdcb389af262df676f85c2521b1935bc",
     "model": "gemini-4-argon-medium"
   },
+  "The project was closed.": {
+    "revision": "0cb12533b1bd5845bc783e464c8aaedfca2e692436e9d69273fdc0f5bf25e610",
+    "textHash": "f505d06b0375c234df63432b9891b33474d7a8280e7e143a1533fa601eb88375",
+    "model": "manual"
+  },
   "The review action is still being checked. Wait for it to finish.": {
     "revision": "e7c44f11e04efb96df7beaefd25691fdf4c9edb7c6c64b5f8ebc9cc915e62c08",
     "textHash": "54a28f614e0eb108ef81a804efe587b13d1168cb18d3b149c57954aefde99b9d",

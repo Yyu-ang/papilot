@@ -1,3 +1,4 @@
+import { findCommand } from '../engine/src/core/platform.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -6,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { collectProblems, countProblems, locateProblems, parseLatexLog, parseSynctexView, placeLines, placeSpan, placementOrder, scrubLog, unwrapLog } from '../src/server/build-problems.ts';
 import { passageOccurrences } from '../src/server/annotation-placement.ts';
-import { Manuscripts } from '../src/server/manuscript.ts';
+import { Manuscripts, workingTree } from '../src/server/manuscript.ts';
 import { PdfDocument } from '../engine/src/render/pdf.ts';
 import { writeSettings } from '../engine/src/core/config.ts';
 
@@ -301,16 +302,17 @@ test('a word selection narrows the passage box to its printed words', async () =
 });
 
 const latexmk = (() => {
-  try { execFileSync('pdflatex', ['--version'], { stdio: 'ignore' }); execFileSync('synctex', ['help'], { stdio: 'ignore' }); return execFileSync('which', ['latexmk'], { encoding: 'utf8' }).trim(); } catch { return ''; }
+  try { execFileSync('pdflatex', ['--version'], { stdio: 'ignore' }); execFileSync('synctex', ['help'], { stdio: 'ignore' }); return findCommand('latexmk') ?? ''; } catch { return ''; }
 })();
 
 test('a usable PDF keeps compiler errors visible by default and stop-on-error remains available', { skip: !latexmk && 'needs TeX and SyncTeX', timeout: 60000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-continue-errors-')), manuscripts = new Manuscripts();
   const git = (...args: string[]) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
   async function settled() {
+    const expected = await workingTree(root);
     for (let attempt = 0; attempt < 600; attempt++) {
       const { build } = await manuscripts.state('paper', root);
-      if (build.status !== 'building') return build;
+      if (build.tree === expected && build.status !== 'building') return build;
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     throw new Error('Compilation did not finish');
@@ -378,9 +380,10 @@ test('a compiled paper lists its problems on the pages where they appear', { ski
   const git = (...args: string[]) => execFileSync('git', args, { cwd: root }).toString().trim();
   const manuscripts = new Manuscripts();
   async function settled() {
+    const expected = await workingTree(root);
     for (let attempt = 0; attempt < 600; attempt++) {
       const { build } = await manuscripts.state('paper', root);
-      if (build.status !== 'building') return build;
+      if (build.tree === expected && build.status !== 'building') return build;
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     throw new Error('Compilation did not finish');
@@ -431,9 +434,10 @@ test('a failure outside TeX, or in a file TeX generated, still says what went wr
   const git = (...args: string[]) => execFileSync('git', args, { cwd: root }).toString().trim();
   const manuscripts = new Manuscripts();
   async function settled() {
+    const expected = await workingTree(root);
     for (let attempt = 0; attempt < 600; attempt++) {
       const { build } = await manuscripts.state('paper', root);
-      if (build.status !== 'building') return build;
+      if (build.tree === expected && build.status !== 'building') return build;
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     throw new Error('Compilation did not finish');

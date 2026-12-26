@@ -341,3 +341,43 @@ it("task-close preview guards block even cached option and mixed preview lookups
   await expect(previewNoteOption(app, "t1", { id: "opt1", round: 1, edits: optionEdits })).resolves.toEqual(cachedOption);
   await expect(previewMixedBlock(app, "t1", 1, { units: ["u1", "u2"], accepted: ["u1"] })).resolves.toEqual(cachedMixed);
 });
+
+it.each(["older first", "newer first", "failure", "cancel"])("forced builds keep only the latest pointer: %s", async order => {
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "papilot-force-"));
+  folders.push(state);
+  const builder = new Builder({ state } as never, {} as never);
+  const cacheKey = "a".repeat(32);
+  vi.spyOn(builder, "resolve").mockResolvedValue({ tree: "tree", date: {}, cacheKey } as never);
+  const entered = [deferred(), deferred()], finish = [deferred(), deferred()];
+  let index = 0;
+  const internals = builder as unknown as {
+    compile(rev: string, tree: string, key: string): Promise<BuildInfo>;
+    preferred(key: string): string | null;
+  };
+  vi.spyOn(internals, "compile").mockImplementation(async (_rev, _tree, key) => {
+    const i = index++;
+    entered[i].resolve();
+    await finish[i].promise;
+    if (i === 1 && order === "failure") throw new Error("failed");
+    return { key } as BuildInfo;
+  });
+  const stop = new AbortController();
+  const force = (signal?: AbortSignal) => builder.build("HEAD", ["full"], null, { force: true, signal, pastErrors: true });
+  const older = force();
+  await entered[0].promise;
+  const newer = force(stop.signal);
+  await entered[1].promise;
+  if (order === "older first") {
+    finish[0].resolve();
+    await older;
+    expect(internals.preferred(cacheKey)).toBeNull();
+  }
+  if (order === "cancel") stop.abort();
+  finish[1].resolve();
+  const key = order === "failure" || order === "cancel"
+    ? await expect(newer).rejects.toThrow().then(() => null)
+    : (await newer).key;
+  finish[0].resolve();
+  await older;
+  expect(internals.preferred(cacheKey)).toBe(key);
+});
