@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { WebSocket, WebSocketServer } from 'ws';
 import Fastify from 'fastify';
 import { LanAccess, isLanAddress, registerLanRoutes } from '../src/server/lan.ts';
 import { guard } from '../src/server/access.ts';
@@ -307,4 +309,47 @@ test('a pairing request rechecks the budget after waiting for its body', async t
   assert.equal(response.statusCode, 429);
   assert.equal(f.lan.status().devices.length, 0);
   request.destroy();
+});
+
+test('LAN pairing codes and device sessions expire at their deadlines', async t => {
+  const f = await fixture(t);
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const { port, pairingCode } = await enableWithFreePort(f);
+  const base = `http://127.0.0.1:${port}`;
+  const pair = (code: string | null) => fetch(base + '/api/lan/pair', { method: 'POST', body: JSON.stringify({ code }) });
+  now += 10 * 60_000;
+  assert.equal((await pair(pairingCode)).status, 401);
+  assert.equal(f.lan.status().pairingCode, null);
+  const paired = await pair(f.lan.regeneratePairingCode().pairingCode);
+  assert.equal(paired.status, 200);
+  const cookie = paired.headers.get('set-cookie')!.split(';')[0];
+  const state = () => fetch(base + '/api/state', { headers: { cookie } });
+  now += 90 * 86_400_000 - 1;
+  assert.equal((await state()).status, 200);
+  now++;
+  assert.equal((await state()).status, 401);
+  assert.equal(f.lan.status().devices.length, 0);
+});
+
+test('LAN checks WebSocket origin before forwarding and disconnects revoked devices', async t => {
+  const f = await fixture(t);
+  const { port, pairingCode } = await enableWithFreePort(f);
+  const base = `http://127.0.0.1:${port}`;
+  const paired = await fetch(base + '/api/lan/pair', { method: 'POST', body: JSON.stringify({ code: pairingCode }) });
+  const cookie = paired.headers.get('set-cookie')!.split(';')[0];
+  const server = new WebSocketServer({ server: f.app.server });
+  t.after(() => { server.close(); });
+  const connect = (origin: string) => new WebSocket(`ws://127.0.0.1:${port}/live`, { origin, headers: { cookie } });
+  await assert.rejects(once(connect('https://foreign.invalid'), 'open'), /401/);
+  const accepted = once(server, 'connection');
+  const client = connect(base);
+  await once(client, 'open', { signal: AbortSignal.timeout(5000) });
+  const [, request] = await accepted;
+  assert.equal(request.headers.origin, `http://127.0.0.1:${f.listener.port}`);
+  assert.ok(!request.headers.cookie);
+  const closed = once(client, 'close', { signal: AbortSignal.timeout(5000) });
+  f.lan.revokeDevice(f.lan.status().devices[0].id);
+  await closed;
+  await assert.rejects(once(connect(base), 'open'), /401/);
 });
