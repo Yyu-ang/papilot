@@ -372,6 +372,13 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onPause() {
+        super.onPause();
+        // Persist WebView's existing cookies off the UI thread before Android reclaims the process.
+        originWrites.execute(CookieManager.getInstance()::flush);
+    }
+
+    @Override
     public void onDestroy() {
         downloadExecutor.shutdownNow();
         super.onDestroy();

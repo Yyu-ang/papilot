@@ -8,7 +8,15 @@ const serial = process.env.ANDROID_SERIAL;
 assert.match(serial || '', /^emulator-\d+$/);
 const adb = (...args) => execFileSync('adb', ['-s', serial, ...args], { encoding: 'utf8', timeout: 15000 }).trim();
 const app = 'ai.papilot.app';
-const server = createServer((_, res) => {
+let issued = false, restoredCookie = false;
+const server = createServer((req, res) => {
+  if (req.url === '/pair' && req.method === 'POST' && !issued) {
+    issued = true;
+    res.setHeader('Set-Cookie', 'smoke_session=1; Path=/; HttpOnly; SameSite=Lax; Max-Age=300');
+  }
+  if (req.url === '/session') {
+    restoredCookie = (req.headers.cookie || '').split('; ').includes('smoke_session=1');
+  }
   res.setHeader('Content-Type', 'text/html');
   res.end('<title>Test workspace</title><p>Online</p>');
 });
@@ -71,6 +79,8 @@ try {
   await until(() => evaluate("!document.querySelector('#ov-open').hidden"));
   await evaluate("document.querySelector('#ov-open').click()");
   await until(workspace);
+  await evaluate("fetch('/pair',{method:'POST'}).then(()=>fetch('/session'));true");
+  await until(() => restoredCookie);
   console.log('Saved HTTP server and opened workspace');
   await evaluate(`location.href='http://localhost:${tunnel}/blocked'`);
   await wait(1000);
@@ -79,6 +89,7 @@ try {
   adb('shell', 'input', 'keyevent', 'KEYCODE_HOME');
   await wait(2000);
   adb('shell', 'am', 'force-stop', app);
+  restoredCookie = false;
   await launch();
   try {
     await until(workspace);
@@ -90,7 +101,9 @@ try {
     })`));
     throw error;
   }
-  console.log('Cold start restored saved server');
+  await evaluate("fetch('/session');true");
+  await until(() => restoredCookie);
+  console.log('Cold start restored saved server and persistent cookie');
   await evaluate('history.back()');
   await until(() => evaluate("location.origin === 'https://localhost' && !!document.querySelector('.card')"));
   await evaluate("document.querySelector('.card .icon-btn').click(); document.querySelector('#delete-btn').click()");
