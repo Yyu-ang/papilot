@@ -67,8 +67,12 @@ function includeTarget(root: string, fromFile: string, target: string): string |
 export function sourceSectionTitles(root: string, document: string): string[] {
   const titles: string[] = [];
   flatten(root, document, line => {
-    const heading = /^\s*\\section\s*\*?\s*(?:\[[^\]]*\]\s*)?\{([^}]*)/.exec(line);
-    if (heading) titles.push(heading[1].trim());
+    // A heading can immediately follow the keywords or another section on the same line.
+    const content = line.replace(/\\verb\*?([^\sa-zA-Z]).*?\1/g, '');
+    if (/^\s*\\(?:newcommand|renewcommand|providecommand|def)\b/.test(content)) return;
+    for (const heading of content.matchAll(/(?<!\\)\\section\s*\*?\s*(?:\[[^\]]*\]\s*)?\{([^}]*)/g)) {
+      titles.push(heading[1].trim());
+    }
   });
   return titles;
 }

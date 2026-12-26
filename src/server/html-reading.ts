@@ -110,7 +110,7 @@ async function sourceFiles(root: string): Promise<string[]> {
  *  add/remove/resize/retime of another file, changes it. */
 export async function sourceFingerprint(root: string, document: string): Promise<string> {
   const hash = createHash('sha256');
-  hash.update(`html-reading-v5\0document\0${document}\0`);
+  hash.update(`html-reading-v6\0document\0${document}\0`);
   for (const file of await sourceFiles(root)) {
     const absolute = path.join(root, file);
     let stat: fs.Stats;

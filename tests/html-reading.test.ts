@@ -306,6 +306,20 @@ for (const [label, count, html] of [
   });
 }
 
+test('section commands following keywords on the same line still require visible bodies', async t => {
+  const { root, reading, script } = fixture(t);
+  fs.writeFileSync(path.join(root, 'main.tex'), [
+    '\\begin{document}', '\\begin{abstract}Summary\\end{abstract}',
+    '\\newcommand{\\example}{\\section{Placeholder}}', '\\verb|\\section{Literal}|',
+    '\\begin{keywords}sample\\end{keywords}\\section{One}First \\section*{Two}End marker',
+    '\\end{document}',
+  ].join('\n'));
+  fs.writeFileSync(script, "import fs from 'node:fs'; fs.writeFileSync(process.argv[3].slice(7), '<p>Keywords</p>');");
+  const failed = await untilState(reading, root, 'main.tex', 'failed');
+  assert.match(failed.error ?? '', /incomplete.*0 of 2/);
+  assert.equal(failed.key, undefined);
+});
+
 test('exit zero with only front matter cannot publish or replace a complete manuscript', async t => {
   const { root, reading, script, runs } = fixture(t);
   const main = path.join(root, 'main.tex');
