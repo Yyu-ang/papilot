@@ -245,7 +245,10 @@ export class Repo {
     return binary;
   }
   private lfsObjectPath(oid: string) {
-    return path.join(this.commonDir(), "lfs", "objects", oid.slice(0, 2), oid.slice(2, 4), oid);
+    // Git LFS resolves relative storage against the shared Git directory, even
+    // from a linked worktree. Never take a storage path from tracked .lfsconfig.
+    const storage = this.run(["config", "-z", "--default", "lfs", "--get", "lfs.storage"]).toString().replace(/\0$/, "");
+    return path.join(path.resolve(this.commonDir(), storage || "lfs"), "objects", oid.slice(0, 2), oid.slice(2, 4), oid);
   }
   // Oid -> fingerprint of the object file last verified. A cached pass holds
   // only while the same file, with the same bytes, is still on disk.
@@ -257,9 +260,9 @@ export class Repo {
   private failedLfs = new Set<string>();
   private lfsSkipUntil = new Map<string, number>();
   private lastLfsFetch = 0;
-  private lfsObjectReady(pointer: LfsPointer) {
+  private lfsObjectReady(pointer: LfsPointer, object = this.lfsObjectPath(pointer.oid)) {
     try {
-      const stat = fs.lstatSync(this.lfsObjectPath(pointer.oid));
+      const stat = fs.lstatSync(object);
       // A symlinked object could point outside the paper; git-lfs itself
       // only ever writes regular files here.
       return stat.isFile() && stat.size === pointer.size;
@@ -402,8 +405,7 @@ export class Repo {
    * cache is trusted only while the file is unchanged, so a same-size
    * corrupt or swapped object is hashed again and refused.
    */
-  private verifyLfsObject(file: string, pointer: LfsPointer) {
-    const object = this.lfsObjectPath(pointer.oid);
+  private verifyLfsObject(file: string, pointer: LfsPointer, object: string) {
     let stat: fs.Stats;
     try { stat = fs.lstatSync(object); } catch { throw this.lfsMissing(file); }
     if (!stat.isFile() || stat.size !== pointer.size) throw this.lfsCorrupt(file, pointer, object);
@@ -474,7 +476,8 @@ export class Repo {
    *  waits for it to finish, then starts its own unless the cooldown or an
    *  earlier failure for that object holds it back. */
   async lfsObject(file: string, pointer: LfsPointer) {
-    if (this.lfsObjectReady(pointer)) { this.verifyLfsObject(file, pointer); return this.lfsObjectPath(pointer.oid); }
+    const object = this.lfsObjectPath(pointer.oid);
+    if (this.lfsObjectReady(pointer, object)) { this.verifyLfsObject(file, pointer, object); return object; }
     this.requireLfs(file);
     this.lfsPointers.set(pointer.oid, pointer);
     let running = this.lfsFetching.get(pointer.oid);
@@ -483,18 +486,19 @@ export class Repo {
       running = this.lfsFetching.get(pointer.oid);
     }
     if (running) await running;
-    if (!this.lfsObjectReady(pointer)) {
+    if (!this.lfsObjectReady(pointer, object)) {
       if (!this.lfsHeldBack(pointer.oid)) await this.downloadLfs(pointer.oid);
-      if (!this.lfsObjectReady(pointer)) throw this.lfsCouldNotDownload(file);
+      if (!this.lfsObjectReady(pointer, object)) throw this.lfsCouldNotDownload(file);
     }
-    this.verifyLfsObject(file, pointer);
-    return this.lfsObjectPath(pointer.oid);
+    this.verifyLfsObject(file, pointer, object);
+    return object;
   }
   /** Synchronous callers cannot wait for an asynchronous download on this
    *  thread: they start one only when none is running (and none is held
    *  back for this object), and otherwise report what they see. */
   private lfsObjectSync(file: string, pointer: LfsPointer, fetch = true) {
-    if (this.lfsObjectReady(pointer)) { this.verifyLfsObject(file, pointer); return this.lfsObjectPath(pointer.oid); }
+    const object = this.lfsObjectPath(pointer.oid);
+    if (this.lfsObjectReady(pointer, object)) { this.verifyLfsObject(file, pointer, object); return object; }
     if (!fetch) throw this.lfsMissing(file);
     this.requireLfs(file);
     this.lfsPointers.set(pointer.oid, pointer);
@@ -504,12 +508,12 @@ export class Repo {
       this.lastLfsFetch = Date.now();
       this.lfsSkipUntil.set(pointer.oid, skip);
       run(this.lfsBinary()!, plan.args, options);
-      if (!this.lfsObjectReady(pointer) && plan.fallback) run(this.lfsBinary()!, plan.fallback, options);
+      if (!this.lfsObjectReady(pointer, object) && plan.fallback) run(this.lfsBinary()!, plan.fallback, options);
       this.lfsFetched(pointer, pointer.oid);
     }
-    if (!this.lfsObjectReady(pointer)) throw this.lfsCouldNotDownload(file);
-    this.verifyLfsObject(file, pointer);
-    return this.lfsObjectPath(pointer.oid);
+    if (!this.lfsObjectReady(pointer, object)) throw this.lfsCouldNotDownload(file);
+    this.verifyLfsObject(file, pointer, object);
+    return object;
   }
   /** Real content for data that may be an LFS pointer. */
   /** With `fetch: false` (read-only callers such as Overleaf compare) a
@@ -633,22 +637,14 @@ export class Repo {
     const cleaned = { ...contents };
     for (const file of tracked) {
       const data = contents[file]!;
-      // Let git-lfs store the object (it computes the sha256 of stdin and
-      // writes the object); the pointer written to the tree is built from
-      // the exact bytes here, because git-lfs on Windows can report a
-      // truncated size for large stdin pipes.
-      const clean = parseLfsPointer(run(binary, ["clean", "--", file], { cwd: this.root, input: data }).stdout);
-      if (!clean) throw new GitError(`Could not store ${file} in Git LFS. Run "git lfs install" and check that git-lfs works in the paper folder, then retry.`);
-      // git-lfs on Windows can store a truncated object for a large stdin
-      // pipe (`clean -- <same path>`), so the object is written here from
-      // the exact bytes; the pointer names its sha256.
-      const oid = createHash("sha256").update(data).digest("hex");
-      const object = this.lfsObjectPath(oid);
-      if (!fs.existsSync(object)) {
-        fs.mkdirSync(path.dirname(object), { recursive: true });
-        fs.writeFileSync(object, data);
-      }
-      cleaned[file] = Buffer.from(`version https://git-lfs.github.com/spec/v1\noid sha256:${oid}\nsize ${data.length}\n`);
+      // Let Git LFS own storage and atomic publication. Naming the old working
+      // file makes clean use its size, which can truncate the new stdin bytes.
+      const output = run(binary, ["clean"], { cwd: this.root, input: data }).stdout;
+      const clean = parseLfsPointer(output);
+      if (!clean || clean.size !== data.length || clean.oid !== createHash("sha256").update(data).digest("hex"))
+        throw new GitError(`Could not store ${file} in Git LFS. Run "git lfs install" and check that git-lfs works in the paper folder, then retry.`);
+      this.verifyLfsObject(file, clean, this.lfsObjectPath(clean.oid));
+      cleaned[file] = output;
     }
     return cleaned;
   }

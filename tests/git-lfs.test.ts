@@ -16,7 +16,7 @@ const skip = lfs ? false : 'git-lfs is not installed';
 // A real 1x1 PNG: a figure a compiler can include.
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 
-function fixture(figure = PNG) {
+function fixture(figure = PNG, storage: 'default' | 'absolute' | 'relative' = 'default') {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-lfs-')), root = path.join(base, 'repo');
   fs.mkdirSync(path.join(root, 'figures'), { recursive: true });
   // Keep the host's global and system Git config (filters, attribute
@@ -32,6 +32,7 @@ function fixture(figure = PNG) {
   repo.run(['config', 'user.name', 'Test']);
   repo.run(['config', 'user.email', 'test@localhost']);
   repo.run(['config', 'commit.gpgsign', 'false']);
+  if (storage !== 'default') repo.run(['config', '--local', 'lfs.storage', storage === 'absolute' ? path.join(base, 'custom storage') : 'custom-lfs']);
   // The filters `git lfs install --local` writes, without its hooks.
   for (const [key, value] of [
     ['filter.lfs.clean', 'git-lfs clean -- %f'],
@@ -91,6 +92,64 @@ test('a pointer change is one whole diff unit, never separable lines', async () 
   assert.equal(units.length, 1);
   assert.equal(units[0].whole_file, true);
   assert.equal(units[0].kind, 'binary');
+});
+
+for (const storage of ['default', 'absolute', 'relative'] as const) {
+  test(`LFS ${storage} storage serves manuscript and task exports without shadow objects`, { skip }, async () => {
+    const { App } = await import('../engine/src/server.ts');
+    const f = fixture(PNG, storage), saved = process.env.PAPILOT_WORKTREES;
+    process.env.PAPILOT_WORKTREES = path.join(f.base, 'tasks');
+    let app: InstanceType<typeof App> | undefined;
+    try {
+      const file = 'figures/plot.png', head = f.repo.rev('HEAD');
+      const pointer = pointerOf(f.repo, head);
+      const offline = new Repo(f.root);
+      offline.lfsBinary = () => null;
+      assert.deepEqual(offline.expandLfs(f.repo.blob(head, file), file, false), PNG);
+      assert.throws(() => offline.treeWith(head, { [file]: PNG }), /git-lfs is not installed/);
+      fs.writeFileSync(path.join(f.root, 'main.tex'), '\\documentclass{article}\n\\begin{document}Paper.\\end{document}\n');
+      app = new App(f.root);
+      await app.ready;
+      const task = await app.tasks.createAsync('figure', 'Edit figure', [], ['figures'], true);
+      const repo = new Repo(task.worktree);
+      assert.deepEqual(fs.readFileSync(path.join(task.worktree, file)), PNG);
+      const edited = Buffer.concat([PNG, Buffer.from('task')]);
+      fs.writeFileSync(path.join(task.worktree, file), edited);
+      const snap = await app.tasks.snapshotAsync(task);
+      assert.notEqual(pointerOf(repo, snap).oid, pointer.oid);
+      const before = path.join(f.base, 'before'), after = path.join(f.base, 'after');
+      await Promise.all([f.repo.export(head, '', before), repo.export(snap, '', after)]);
+      assert.deepEqual(fs.readFileSync(path.join(before, file)), PNG);
+      assert.deepEqual(fs.readFileSync(path.join(after, file)), edited);
+      assert.deepEqual((await f.repo.materializedBlobsAsync(snap, [file]))[file], edited);
+      const data = Buffer.alloc(256 * 1024, 7);
+      const tree = await repo.treeWithAsync(snap, { [file]: data });
+      assert.deepEqual(f.repo.expandLfs(repo.blob(tree, file), file, false), data);
+      if (storage !== 'default') {
+        for (const rev of [head, snap, tree]) assert.equal(fs.existsSync(objectPath(f.repo, pointerOf(repo, rev).oid)), false);
+      }
+      assert.deepEqual(fs.readFileSync(path.join(f.root, file)), PNG);
+      assert.equal(f.repo.rev('HEAD'), head);
+    } finally {
+      if (saved === undefined) delete process.env.PAPILOT_WORKTREES; else process.env.PAPILOT_WORKTREES = saved;
+      await app?.close();
+      f.close();
+    }
+  });
+}
+
+test('a tracked .lfsconfig cannot redirect object writes', { skip }, async () => {
+  const f = fixture();
+  try {
+    const target = path.join(f.base, 'untrusted');
+    fs.writeFileSync(path.join(f.root, '.lfsconfig'), `[lfs]\n  storage = ${target.split(path.sep).join('/')}\n`);
+    f.repo.run(['add', '.lfsconfig']);
+    f.repo.run(['commit', '-qm', 'Include an untrusted LFS configuration']);
+    const file = 'figures/plot.png', data = Buffer.concat([PNG, Buffer.from('changed')]);
+    const tree = await f.repo.treeWithAsync(f.repo.rev('HEAD'), { [file]: data });
+    assert.deepEqual(fs.readFileSync(objectPath(f.repo, pointerOf(f.repo, tree).oid)), data);
+    assert.equal(fs.existsSync(target), false);
+  } finally { f.close(); }
 });
 
 test('exports expand LFS pointers to real content, including from an earlier export', { skip }, async () => {
