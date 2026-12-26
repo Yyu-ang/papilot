@@ -400,7 +400,7 @@ try {
   await page.keyboard.press('ControlOrMeta+s');
   await expect.poll(() => fs.readFileSync(intro, 'utf8')).toMatch(/rewritten/);
   await compiled();
-  await page.getByRole('button', { name: 'Changes', exact: true }).click();
+  await page.locator('.pdf-modes').getByRole('button', { name: 'PDF comparison', exact: true }).click();
   const viewer = page.frameLocator('.review-frame');
   const rewritten = viewer.locator('article.change', { hasText: 'rewritten' }), heronsChange = viewer.locator('article.change', { hasText: 'herons' }).first();
   await expect(rewritten).toBeVisible({ timeout: 90000 });

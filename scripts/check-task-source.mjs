@@ -824,7 +824,7 @@ try {
       f.write(METHOD, BEFORE.replace('Original first paragraph.', 'Uncommitted manuscript edit.'));
       await mobilePage.getByRole('button', { name: 'Show task list', exact: true }).click();
       await mobilePage.locator('.manuscript-link').click();
-      await mobilePage.locator('.pdf-modes').getByRole('button', { name: 'Changes', exact: true }).click();
+      await mobilePage.locator('.pdf-modes').getByRole('button', { name: 'PDF comparison', exact: true }).click();
       await expect(mobileViewer.locator('.change.current')).toBeVisible({ timeout: 60000 });
       await mobileViewer.locator('.change.current .source-toggle').click();
       await expect(mobilePage.locator('.source-panel .cm-editor')).toBeVisible();
