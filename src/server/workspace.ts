@@ -948,13 +948,14 @@ export class Workspace extends EventEmitter {
   async preload() {
     await mapLimit(this.allowedAgents ?? AGENTS, 2, async id => {
       const agent = this.agents[id];
-      if (this.agentOff(id)) return;
+      if (this.closing || this.agentOff(id)) return;
       try { if (agent.preload && await this.detectAgent(id) && !this.closing) await agent.preload(); } catch { /* Connecting reports it. */ }
     });
   }
   private hasConnected = false;
   private agentConnects = new Map<AgentId, { promise: Promise<unknown>; refresh: boolean; wake: boolean }>();
   async connect(refresh = false) {
+    if (this.closing) return;
     this.hasConnected = true;
     if (this.connecting) return this.connecting;
     this.woken.clear();
@@ -968,12 +969,17 @@ export class Workspace extends EventEmitter {
     // later in the list simply report connected a little later.
     this.connecting = mapLimit(real, 3, async id => {
       await this.connectAgent(id, false, refresh);
+      if (this.closing) return;
       // Show each agent as it lands and let its queued tasks start without
       // waiting for the slowest agent in the list.
       this.syncCollaborationRuntime(); this.emit('change'); this.schedule();
     })
-      .then(() => this.isAgentAllowed('collaboration') ? this.connectAgent('collaboration', false, refresh) : undefined)
-      .then(() => { this.syncCollaborationRuntime(); this.emit('change'); this.schedule(); })
+      .then(async () => {
+        if (this.closing) return;
+        if (this.isAgentAllowed('collaboration')) await this.connectAgent('collaboration', false, refresh);
+        if (this.closing) return;
+        this.syncCollaborationRuntime(); this.emit('change'); this.schedule();
+      })
       .finally(() => { this.connecting = null; });
     return this.connecting;
   }
@@ -981,6 +987,7 @@ export class Workspace extends EventEmitter {
   async refreshAgent(id: AgentId, wake = false, strict = false) {
     if (!this.isAgentAllowed(id)) return;
     const error = await this.connectAgent(id, wake, true);
+    if (this.closing) return;
     this.syncCollaborationRuntime();
     this.emit('change');
     this.schedule();
@@ -1045,9 +1052,12 @@ export class Workspace extends EventEmitter {
     try {
       if (refresh && agent.ready && agent.refresh) await agent.refresh();
       else await agent.start();
+      // A pending start can finish after close() has already stopped the agents.
+      if (this.closing) { if (agent.ready) await agent.close(); return; }
       let account;
       try { account = await agent.request('account/read', { refreshToken: false }); }
-      catch (e) { if (usesCodex(id) && signInFailure({ message: errorText(e) })) { this.signedOut(id); return; } throw e; }
+      catch (e) { if (!this.closing && usesCodex(id) && signInFailure({ message: errorText(e) })) { this.signedOut(id); return; } throw e; }
+      if (this.closing) return;
       runtime.permissionOptions = agent.permissionOptions?.() || [];
       runtime.connected = true;
       runtime.authenticated = Boolean(account.account) || account.requiresOpenaiAuth === false;
@@ -1058,6 +1068,7 @@ export class Workspace extends EventEmitter {
         agent.request('model/list', {}, 20000),
         usesCodex(id) ? agent.request('config/read', { includeLayers: false }, 20000) : Promise.resolve(null),
       ]);
+      if (this.closing) return;
       const catalogError = catalog.status === 'rejected' ? catalog.reason : undefined;
       if (catalog.status === 'fulfilled') runtime.models = (catalog.value.data || []).map(agentModel);
       else if (!refresh) runtime.models = [];
@@ -2504,7 +2515,7 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
   async readUsage(id: AgentId = 'codex') {
     try { this.runtimes[id].usage = accountUsage(await this.agents[id].request('account/rateLimits/read', { excludeResetCreditDetails: true }, 20000)); }
     catch { this.runtimes[id].usage = null; }
-    this.emit('change');
+    if (!this.closing) this.emit('change');
   }
   // One agent item as a timeline row. A collaboration worker's steps use the
   // same rows, nested under the delegation that started it.

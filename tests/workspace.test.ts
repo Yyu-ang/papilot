@@ -3117,6 +3117,38 @@ for (const asynchronous of [false, true]) test(`agents with ${asynchronous ? 'as
   } finally { workspace.close(); store.close(); }
 });
 
+for (const pause of ['start', 'account/read']) test('closing during agent startup stops further requests after ' + pause, async () => {
+  const store = new Store(':memory:');
+  const starting = deferred<void>(), release = deferred<void>();
+  class Slow extends FakeCodex {
+    detect() { return true; }
+    async start() {
+      if (pause === 'start') { starting.resolve(); await release.promise; }
+      this.ready = true;
+    }
+  }
+  const agent = new Slow();
+  agent.handler = async method => {
+    if (method === 'account/read') { starting.resolve(); await release.promise; }
+    return { account: { type: 'Local configuration' } };
+  };
+  const workspace = new Workspace(store, agent as unknown as Codex, async () => { throw new Error('unused'); }, {}, ['codex']);
+  const connecting = workspace.connect();
+  try {
+    await starting.promise;
+    await workspace.close();
+    store.close();
+    let changes = 0;
+    workspace.on('change', () => { changes++; });
+    release.resolve();
+    await connecting;
+    assert.deepEqual(agent.calls.map(call => call.method), pause === 'start' ? [] : ['account/read']);
+    assert.equal(agent.ready, false);
+    assert.equal(workspace.runtimes.codex.connected, false);
+    assert.equal(changes, 0);
+  } finally { release.resolve(); }
+});
+
 test('connecting many agents at startup runs three at a time, not all at once', async () => {
   const store = new Store(':memory:');
   let inFlight = 0, peak = 0;
