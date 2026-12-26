@@ -6,7 +6,7 @@ import type { HtmlReadingState } from '../shared.ts';
 import { DATA } from './paths.ts';
 import { documentFormat } from './paper-format.ts';
 import { parse, serialize, type DefaultTreeAdapterMap } from 'parse5';
-import { annotateHtmlAnchors, buildHtmlSourceIndex, type HtmlSourceIndex } from './html-anchors.ts';
+import { annotateHtmlAnchors, buildHtmlSourceIndex, sourceSectionTitles, type HtmlSourceIndex } from './html-anchors.ts';
 
 // HTML reading mode: the LaTeX manuscript converted to HTML+MathML by
 // latexml-oxide, so a phone can read it as flowing text instead of PDF
@@ -124,9 +124,9 @@ async function sourceFiles(root: string): Promise<string[]> {
  *  add/remove/resize/retime of another file, changes it. */
 export async function sourceFingerprint(root: string, document: string): Promise<string> {
   const hash = createHash('sha256');
-  // Bump when the conversion input or pipeline changes (v3 normalizes xeCJK
-  // trailing font options), so old converted HTML is rebuilt.
-  hash.update(`html-reading-v3\0document\0${document}\0`);
+  // Bump when the conversion input or pipeline changes (v5 checks body
+  // completeness), so old converted HTML is rebuilt.
+  hash.update(`html-reading-v5\0document\0${document}\0`);
   for (const file of await sourceFiles(root)) {
     const absolute = path.join(root, file);
     let stat: fs.Stats;
@@ -432,7 +432,50 @@ async function stageConverterSource(root: string, document: string, stageRoot: s
   return fs.existsSync(stagedDocument) ? stagedDocument : undefined;
 }
 
+function convertedSectionCount(html: string, titles: string[]): number {
+  const document = sanitizedDocument(html, value => value);
+  type Node = DefaultTreeAdapterMap['node'];
+  const visible = (node: Node) => !('tagName' in node) || (
+    !['head', 'style', 'template', 'nav', 'noscript'].includes(node.tagName)
+    && !node.attrs.some(attr => attr.name === 'hidden' || (attr.name === 'style'
+      && /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(attr.value))));
+  const heading = (node: Node) => 'tagName' in node && /^h[1-6]$/.test(node.tagName);
+  const body = (node: Node): boolean => {
+    if (!visible(node) || heading(node)) return false;
+    if ('value' in node) return Boolean(node.value.trim());
+    if ('tagName' in node && node.tagName === 'img') return node.attrs.some(a => a.name === 'src' && a.value !== '#');
+    return 'childNodes' in node && node.childNodes.some(body);
+  };
+  const text = (node: Node): string => 'value' in node ? node.value
+    : 'childNodes' in node ? node.childNodes.map(text).join('') : '';
+  let sections = 0, plain = 0, structured = false;
+  const visit = (node: Node) => {
+    if (!visible(node) || !('childNodes' in node)) return;
+    if ('tagName' in node && node.attrs.some(a => a.name === 'class' && /\bltx_(section|appendix)\b/.test(a.value))) {
+      structured = true;
+      if (body(node)) sections++;
+      return;
+    }
+    // Plain HTML has no section wrappers. Require the next source heading and body content before another heading.
+    let pending = false;
+    for (const child of node.childNodes) {
+      if (!visible(child)) continue;
+      if (heading(child)) pending = Boolean(titles[plain]) && text(child).trim().endsWith(titles[plain]);
+      else if (pending && body(child)) { plain++; pending = false; }
+      visit(child);
+    }
+  };
+  visit(document);
+  return structured ? sections : plain;
+}
+
 export function sanitizeHtml(html: string, assetUrl: (relpath: string) => string, anchors?: HtmlSourceIndex): string {
+  const document = sanitizedDocument(html, assetUrl);
+  if (anchors) annotateHtmlAnchors(document, anchors);
+  return serialize(document);
+}
+
+function sanitizedDocument(html: string, assetUrl: (relpath: string) => string) {
   const document = parse(html);
   const visit = (node: DefaultTreeAdapterMap['node']) => {
     if (!('childNodes' in node)) return;
@@ -491,10 +534,7 @@ export function sanitizeHtml(html: string, assetUrl: (relpath: string) => string
     }
   };
   visit(document);
-  // Anchors go in after sanitizing, so they survive it by construction and
-  // the sanitizer never has to whitelist them.
-  if (anchors) annotateHtmlAnchors(document, anchors);
-  return serialize(document);
+  return document;
 }
 
 /** Points relative url(...) references in a stylesheet at the asset route,
@@ -832,6 +872,13 @@ export class HtmlReading {
         const diagnostic = logTail(lines.join('\n') || converterStderr);
         await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
         throw new Error(`Converting to HTML reported LaTeX errors.${diagnostic ? `\n${diagnostic}` : ''}`);
+      }
+      const titles = sourceSectionTitles(root, document);
+      const expected = titles.length;
+      const found = expected ? convertedSectionCount(rawHtml, titles) : 0;
+      if (!rawHtml.trim() || found < expected) {
+        await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
+        throw new Error(`HTML conversion is incomplete (${found} of ${expected} sections). Open the PDF to read the full document.`);
       }
       const meta: BuildMeta = { key, projectId, document, builtAt: Date.now() };
       await fs.promises.writeFile(path.join(staging, 'meta.json'), JSON.stringify(meta));

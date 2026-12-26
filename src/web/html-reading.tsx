@@ -1472,9 +1472,9 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         if (cancelled) return;
         setLoadError('');
         setState(next);
-        if (next.key) setShownKey(next.key);
-        // Building polls fast; a failed or unavailable conversion with an old
-        // copy showing retries slowly instead of hashing sources every 2s;
+        setShownKey(next.status === 'ready' || next.status === 'building' ? next.key ?? '' : '');
+        // Building polls fast; a failed or unavailable conversion with a stale
+        // cache entry retries slowly instead of hashing sources every 2s;
         // ready rechecks occasionally so external source edits refresh.
         const delay = next.status === 'building' ? 2000
           : next.status === 'ready' ? 30_000
@@ -2371,15 +2371,9 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
 
   const status = state?.status;
   const blocked = status === 'failed' || status === 'unsupported' || status === 'unavailable' || Boolean(loadError && !shownKey);
-  const staleNotice = shownKey && state?.stale ? t('Showing an earlier version while the reading view updates.') : '';
-  const errorNotice = shownKey && (status === 'failed' || status === 'unavailable')
-    ? (state?.error ? errorText(state.error) : status === 'failed' ? t('The HTML reading view could not be built.') : '')
+  const banner = shownKey && status === 'building'
+    ? state?.stale ? t('Showing an earlier version while the reading view updates.') : t('Updating the HTML reading view…')
     : '';
-  const banner = staleNotice || errorNotice
-    ? [staleNotice, errorNotice].filter(Boolean).join(' ')
-    : shownKey && status === 'building'
-      ? t('Updating the HTML reading view…')
-      : '';
   const blockedTitle = status === 'unsupported'
     ? t('HTML reading is not supported for this document.')
     : status === 'unavailable'
@@ -2532,9 +2526,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     {dismissed && <div className="pdf-suggestion-undo html-reading-toast" role="status">{dismissed.aiReview ? t('Suggestion ignored.') : t('Note deleted.')}<button type="button" disabled={sheetLocked} onClick={() => { const note = dismissed; void noteActions?.restore(note).then(() => setDismissed(null)).catch(error => setMarkError(error instanceof Error ? error.message : String(error))); }}>{t('Undo')}</button><button type="button" onClick={() => setDismissed(null)}>{t('Close')}</button></div>}
     {banner && <div className="manuscript-note html-reading-banner" role="status">
       <span>{banner}</span>
-      {status === 'failed' && <button type="button" className="note-link" onClick={onBackToPdf}>{t('Back to PDF')}</button>}
     </div>}
-    {shownKey && (!blocked || status === 'failed' || Boolean(state?.stale)) ? <div className="pdf-body html-reading-body">
+    {shownKey && !blocked ? <div className="pdf-body html-reading-body">
         {!parked && onAnnotate && <PdfToolRail controller={railRef} tool={spaceHand ? 'hand' : tool} onTool={pickToolKey} group={group} onGroup={onGroupChange}
           disabled={markingDisabled} editing={Boolean(draft)} stamps={stamps} locked={locked} onLock={lockSlot}
           history={history} sourceTool={Boolean(onSource)}
@@ -2550,7 +2543,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       : blocked ? <div className="review-placeholder">
           <div className="placeholder-icon"><Icon name="alert" size={22}/></div>
           <h2>{blockedTitle}</h2>
-          {(state?.error || loadError) && <p>{state?.error ? errorText(state.error) : loadError}</p>}
+          {(state?.error || loadError) && <p role="alert">{state?.error ? errorText(state.error) : loadError}</p>}
           <div className="html-reading-actions">
             {status !== 'unsupported' && <button type="button" className="button" onClick={() => { setLoadError(''); setState(null); setRetry(value => value + 1); }}>{t('Try building again')}</button>}
             <button type="button" className="button" onClick={onBackToPdf}>{t('Back to PDF')}</button>
