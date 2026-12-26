@@ -13,7 +13,8 @@ import { buildHtmlSourceIndex, resolveAnnotationSource } from '../src/server/htm
 const FAKE_CONVERTER = `
 import fs from 'node:fs';
 import path from 'node:path';
-const [main, destArg] = process.argv.slice(2);
+const [main, destArg, logArg] = process.argv.slice(2);
+fs.writeFileSync(logArg?.replace(/^--log=/, '') ?? 'main.latexml.log', 'conversion log');
 const dest = destArg.replace(/^--dest=/, '');
 if (process.env.FAKE_COUNT) fs.appendFileSync(process.env.FAKE_COUNT, 'run\\n');
 const source = fs.readFileSync(main, 'utf8');
@@ -58,6 +59,21 @@ async function untilState(reading: HtmlReading, root: string, document: string, 
     await new Promise(resolve => setTimeout(resolve, 25));
   }
 }
+
+test('HTML conversion neither creates a paper log nor overwrites an edited tracked log', async t => {
+  const { root, reading } = fixture(t);
+  const log = path.join(root, 'main.latexml.log');
+  await untilState(reading, root, 'main.tex', 'ready');
+  assert.equal(fs.existsSync(log), false);
+
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  fs.writeFileSync(log, 'tracked');
+  execFileSync('git', ['add', '-f', 'main.latexml.log'], { cwd: root });
+  fs.writeFileSync(log, 'pending edit');
+  fs.appendFileSync(path.join(root, 'main.tex'), '\n% FAILME\n');
+  await untilState(reading, root, 'main.tex', 'failed');
+  assert.equal(fs.readFileSync(log, 'utf8'), 'pending edit');
+});
 
 test('source fingerprint is stable and follows source edits', async t => {
   const { root } = fixture(t);

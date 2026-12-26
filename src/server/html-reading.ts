@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import { devNull } from 'node:os';
 import path from 'node:path';
 import { execCommand, findExecutable } from '../../bin/agent-paths.mjs';
 import type { HtmlReadingState } from '../shared.ts';
@@ -400,7 +401,7 @@ export class HtmlReading {
     const staging = path.join(dir, `.tmp-${key}-${randomUUID()}`);
     await fs.promises.mkdir(staging, { recursive: true });
     try {
-      await execCommand(converter.command, [...(converter.args ?? []), `./${document}`, `--dest=${path.join(staging, 'index.html')}`],
+      await execCommand(converter.command, [...(converter.args ?? []), `./${document}`, `--dest=${path.join(staging, 'index.html')}`, `--log=${devNull}`],
         { cwd: root, env: this.env, timeout: this.timeoutMs, killSignal: 'SIGTERM' });
     } catch (error) {
       const failure = error as Error & { stdout?: string; stderr?: string; timedOut?: boolean };
