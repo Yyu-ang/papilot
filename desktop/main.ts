@@ -101,16 +101,24 @@ function showWindow() {
   // A pop-out of the workspace, such as the source editor, opens as a framed
   // window where it was last closed; any other window opens in the browser.
   const places = popoutPlaces(app.getPath('userData'));
+  let restore: { frameName: string; place: ReturnType<typeof popoutBounds> } | undefined;
   window.webContents.setWindowOpenHandler(({ url, frameName, features }) => {
     if (!isPopout(url, frameName)) { external(url); return { action: 'deny' }; }
     const zoom = window?.webContents.getZoomFactor() ?? 1;
     const place = popoutBounds(features, zoom, places.read(frameName), screen.getAllDisplays().map(display => display.workArea));
+    // Only a menu reopen has a saved position without explicit drop coordinates.
+    restore = process.platform === 'win32' && place.x !== undefined && !/(?:^|,)(?:left|top)=/.test(features)
+      ? { frameName, place } : undefined;
     const slim = slimPopout(frameName, process.platform) ? { titleBarStyle: 'hidden' as const, trafficLightPosition: trafficLights(zoom) } : { titleBarStyle: 'default' as const };
     return { action: 'allow', overrideBrowserWindowOptions: { ...place, minWidth: 360, minHeight: 300, ...slim, autoHideMenuBar: process.platform !== 'darwin' } };
   });
   window.webContents.on('did-create-window', (child, { url, frameName }) => {
     // Only the workspace itself, not a frame within it, opens a pop-out.
     if (!isPopout(url, frameName) || child.webContents.opener !== window?.webContents.mainFrame) { child.destroy(); return; }
+    // Windows can enlarge a framed window at fractional DPI during construction.
+    // Reapply the display-clipped bounds before the new window can save them.
+    if (restore?.frameName === frameName) child.setBounds(restore.place);
+    restore = undefined;
     const remember = () => { if (!child.isDestroyed() && !child.isMinimized() && !child.isFullScreen()) places.save(frameName, child.getNormalBounds()); };
     popouts.set(child, remember);
     // While a pop-out shows the workspace, the page behind it keeps its pace
