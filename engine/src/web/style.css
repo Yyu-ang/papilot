@@ -1285,13 +1285,17 @@ kbd {
   }
 }
 .compare-pairing {
+  /* Finishing indexing must not move the page under a fitted reader. */
+  height: 0;
   position: sticky;
   top: 0;
   z-index: 4;
-  background: var(--bg);
   color: var(--text-2);
   text-align: center;
   pointer-events: none;
+}
+.compare-pairing > span {
+  background: var(--bg);
 }
 .paper-status,
 .compare-status {

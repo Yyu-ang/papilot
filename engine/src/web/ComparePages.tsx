@@ -226,14 +226,21 @@ export function ComparePages({ active, restorePlace = true, before, after, befor
     });
     return () => controller.abort();
   }, [docs, active, complete]);
-  const pairs = useMemo(() => {
+  // Retain the painted text layers and reader when indexing confirms the
+  // provisional rows. Replacing them would clear an in-progress selection.
+  const provisional = useMemo(() => {
     if (!docs) return null;
     const { before, after } = docs;
-    if (complete) return alignPages(before.words.map(words => words ?? []), after.words.map(words => words ?? []));
-    // Positional placeholders only. Do not run the aligner on partial text.
     return Array.from({ length: Math.max(before.pdf.numPages, after.pdf.numPages) }, (_, i): PagePair =>
       [i < before.pdf.numPages ? i : null, i < after.pdf.numPages ? i : null]);
-  }, [docs, complete]);
+  }, [docs]);
+  const pairs = useMemo(() => {
+    if (!docs || !complete || !provisional) return provisional;
+    const { before, after } = docs;
+    const aligned = alignPages(before.words.map(words => words ?? []), after.words.map(words => words ?? []));
+    return aligned.length === provisional.length && aligned.every(([b, a], i) => b === provisional[i][0] && a === provisional[i][1])
+      ? provisional : aligned;
+  }, [docs, complete, provisional]);
   const readerRef = useRef<ReturnType<typeof fullPaperReader> | null>(null);
   const cropRef = useRef(crop); cropRef.current = crop;
   const onCropRef = useRef(onCrop); onCropRef.current = onCrop;
@@ -384,7 +391,7 @@ export function ComparePages({ active, restorePlace = true, before, after, befor
   );
   return (
     <div className="compare" ref={box} aria-busy={!complete}>
-      {!complete && <div className="compare-pairing" role="status">{t("Pairing pages…")}</div>}
+      {!complete && <div className="compare-pairing"><span role="status">{t("Pairing pages…")}</span></div>}
       {rows.map(([b, a], i) => (
         <div className="compare-row" key={`${b}:${a}:${i}`}>
           {page("before", docs.before, b, old)}
