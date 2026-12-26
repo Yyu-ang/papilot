@@ -222,6 +222,9 @@ export class PaperTools {
       : this.manuscripts.existingSession(project.id, ctx.document);
     const { build } = await this.manuscripts.state(session, project.path);
     if (!build.current || !build.key) throw agentToolError('The current manuscript PDF is still compiling or unavailable. Try again after its build finishes.');
+    // A Fast Preview draft is for quick reading only; precise review, notes
+    // and exports are placed on the final full-quality PDF.
+    if (this.manuscripts.isDraftPreview(project.id, build.key)) throw agentToolError('The manuscript PDF is a Fast Preview draft. Wait for the full-quality build before searching, reading precisely or adding notes.');
     const document = this.manuscripts.documentOf(project.id, build.key);
     if (ctx.document && ctx.document !== document) throw agentToolError('This request belongs to another document. Select its manuscript document before using paper tools.');
     return { key: build.key, document };

@@ -330,12 +330,12 @@ button.icon-button.compile-button-pill>svg.compile-ring{width:14px;height:14px;t
 .workspace-nav-end{display:flex;align-items:center;gap:2px;flex-shrink:0}
 .task-state-actions{display:flex;align-items:center;gap:2px;flex-shrink:0}
 .task-state-actions:empty{display:none}
-.view-selector{display:inline-flex;align-items:center;gap:2px;padding:2px;border:0;border-radius:var(--r-md);background:var(--bg-muted);flex-shrink:0}
-.view-selector>button{position:relative;display:flex;align-items:center;justify-content:center;gap:5px;height:var(--control-height-sm);padding:0 9px;border-radius:var(--r);font-size:var(--text-sm);font-weight:500;color:var(--text-2);white-space:nowrap;transition:background-color .15s,color .15s,box-shadow .15s}
-.view-selector>button:hover{background:transparent;color:var(--text)}
-.view-selector>button[aria-pressed=true]{background:var(--thumb);color:var(--text);box-shadow:var(--segmented-shadow)}
-.view-selector>button[aria-pressed=true]>svg{color:var(--text)}
-.view-selector>button:focus-visible{outline-offset:1px}
+:is(.view-selector,.preview-mode-selector){display:inline-flex;align-items:center;gap:2px;padding:2px;border:0;border-radius:var(--r-md);background:var(--bg-muted);flex-shrink:0}
+:is(.view-selector,.preview-mode-selector)>button{position:relative;display:flex;align-items:center;justify-content:center;gap:5px;height:var(--control-height-sm);padding:0 9px;border-radius:var(--r);font-size:var(--text-sm);font-weight:500;color:var(--text-2);white-space:nowrap;transition:background-color .15s,color .15s,box-shadow .15s}
+:is(.view-selector,.preview-mode-selector)>button:hover{background:transparent;color:var(--text)}
+:is(.view-selector,.preview-mode-selector)>button[aria-pressed=true]{background:var(--thumb);color:var(--text);box-shadow:var(--segmented-shadow)}
+:is(.view-selector,.preview-mode-selector)>button[aria-pressed=true]>svg{color:var(--text)}
+:is(.view-selector,.preview-mode-selector)>button:focus-visible{outline-offset:1px}
 .view-count{min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--accent);color:var(--accent-fg,#fff);font-size:10px;font-weight:600;line-height:16px;text-align:center;font-variant-numeric:tabular-nums}
 .attention-dot{width:7px;height:7px;background:var(--purple);border-radius:50%;box-shadow:0 0 0 2px var(--bg-muted)}
 
@@ -1216,6 +1216,23 @@ button.collab-note-pill.is-linked:focus-visible{outline:2px solid var(--accent);
 .manuscript-note.error{color:var(--text);background:var(--bg);border-bottom-color:var(--line)}
 .manuscript-note.error strong{color:var(--red)}
 .manuscript-note pre{margin:6px 0 0;max-height:200px;overflow:auto;white-space:pre-wrap;color:var(--text);font:12px/1.5 var(--mono)}
+/* Fast Preview draft status (issue #34): a draft is never mistaken for the final PDF. */
+.manuscript-note.preview-status{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;background:var(--amber-soft);color:var(--amber-text);border-bottom-color:var(--line)}
+.manuscript-note.preview-status.failed{background:var(--red-soft);color:var(--red)}
+.manuscript-note.preview-status .note-link{color:inherit;text-decoration:underline}
+.icon-button.preview-mode-menu{display:none}
+@container (max-width:1120px){
+  .pdf-toolbar .preview-mode-selector{display:none}
+  .pdf-toolbar .preview-mode-menu{display:inline-flex}
+}
+.workspace-nav-end .preview-mode-selector{display:none}
+.workspace-nav-end .preview-mode-menu{display:inline-flex}
+.workspace-nav-end:has(.preview-mode-menu){min-width:0;flex-shrink:1}
+.preview-quality-pill>span:first-child{overflow:hidden;text-overflow:ellipsis}
+.workspace-nav-end .preview-quality-pill{min-width:0;padding-inline:4px}
+.preview-quality-pill{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:var(--r-pill);font-size:11px;font-weight:500;line-height:1;white-space:nowrap;background:var(--amber-soft);color:var(--amber-text)}
+.preview-quality-pill[data-preview-quality="final"]{background:var(--green-soft);color:var(--green)}
+.preview-quality-pill[data-preview-quality="failed"]{background:var(--red-soft);color:var(--red)}
 .new-task-panel{flex:1;min-height:0;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
 .new-task-start{display:flex;flex-direction:column;gap:8px;flex-shrink:0;margin:auto 0;padding:20px 0 60px}
 .new-task-welcome{display:flex;flex-direction:column;align-items:center;gap:10px;margin-bottom:14px;text-align:center}
@@ -1784,8 +1801,8 @@ progress.pdf-preparing::-moz-progress-bar{background:none}
 }
 /* Collapse segmented labels earlier when the compile pill is shown so long translations never overflow narrow phones. */
 @media(max-width:480px){
-  .workspace-navigation:has(.compile-button-pill) .view-selector>button>span{display:none}
-  .workspace-navigation:has(.compile-button-pill) .view-selector>button{padding:0 11px}
+  .workspace-navigation:has(.compile-button-pill,.preview-mode-menu) .view-selector>button>span{display:none}
+  .workspace-navigation:has(.compile-button-pill,.preview-mode-menu) .view-selector>button{padding:0 11px}
 }
 /* On ultra-narrow phones (320px), collapse segmented text labels to icons and tighten PDF toolbar controls so active navigation stays on one row. */
 @media(max-width:359px){

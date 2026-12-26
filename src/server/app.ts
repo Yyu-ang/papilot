@@ -69,6 +69,7 @@ import { registerAiReviewRoutes } from './ai-review-routes.ts';
 import { resolveReviewPdf } from './ai-review.ts';
 import { detectLatex, detectPhitex, detectTypst } from './latex-installation.ts';
 import { readCompiler, writeCompiler } from '../../engine/src/core/config.ts';
+import { isPreviewMode } from '../../engine/src/core/preview-mode.ts';
 import { clearSystemRequirementsCache, systemRequirements } from './system-requirements.ts';
 import { ManagedGitInstaller, type ManagedGitInstallResult } from './managed-git.ts';
 import { findExecutable } from '../../bin/agent-paths.mjs';
@@ -608,6 +609,18 @@ export async function buildApp(options: AppOptions) {
       writeCompiler(choice);
       return compiler();
     });
+    // The preview mode of this installation: Standard, Fast Preview or Adaptive.
+    latex.get('/api/runtime/preview-mode', () => manuscripts.previewModeState());
+    latex.post<{ Body?: { mode?: unknown; projectId?: unknown } }>('/api/runtime/preview-mode', async request => {
+      const body = (request.body || {}) as { mode?: unknown; projectId?: unknown };
+      const mode = body.mode, projectId = typeof body.projectId === 'string' && body.projectId ? body.projectId : undefined;
+      if (!isPreviewMode(mode)) throw Object.assign(new Error('Choose Standard, Fast Preview or Adaptive.'), { statusCode: 400 });
+      let root: string | undefined;
+      if (projectId !== undefined) {
+        try { root = store.project(projectId).path; } catch { root = undefined; }
+      }
+      return manuscripts.setPreviewMode(mode, projectId, root);
+    });
   });
   app.post('/api/diagnostics', request => {
     const projectId = (request.body as { projectId?: unknown } | null)?.projectId;
@@ -648,6 +661,7 @@ export async function buildApp(options: AppOptions) {
       gitAvailable: Boolean(findExecutable('git')),
       browserBridge: isDesktopBrowserAvailable(),
       overleaf: overleaf.state(),
+      previewMode: manuscripts.previewModeValue(),
       csrf: options.csrf,
     });
     // The app polls every second or two and most polls find nothing new: those
@@ -2234,6 +2248,10 @@ export async function buildApp(options: AppOptions) {
     if (b.comparisonTree !== undefined || b.comparisonDocument !== undefined) {
       await manuscripts.checkComparisonNote(project.id, project.path, key, string(b.comparisonTree, 'Comparison snapshot', 64), string(b.comparisonDocument, 'Compared document', 4096), await requestedDocument(request));
     }
+    // A Fast Preview draft is for quick reading only; precise review and
+    // annotations are placed on the final full-quality PDF (HTML reading view
+    // anchors to source lines and is not a PDF draft).
+    if (!lines && !b.htmlSource) manuscripts.assertFinalPdf(project.id, key, 'A Fast Preview draft is not precise enough for notes');
     // The note is saved at once and SyncTeX finds its source afterwards: in a
     // long paper that lookup took seconds, during which the note box spun.
     // Markdown line lookups only read one text file and finish right away.
@@ -2426,10 +2444,13 @@ export async function buildApp(options: AppOptions) {
   });
   const pdfName = (name: string, suffix = '') => (name.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') || 'manuscript') + suffix + '.pdf';
   app.get<{ Params: { id: string }; Querystring: { key?: string; download?: string } }>('/api/projects/:id/manuscript.pdf', project(), (request, reply) => {
-    const project = store.project(request.params.id), pdf = manuscripts.pdf(project.id, String(request.query.key || ''));
+    const project = store.project(request.params.id), key = String(request.query.key || ''), pdf = manuscripts.pdf(project.id, key);
     if (MARKDOWN_FILE.test(pdf)) throw Object.assign(new Error('This file is not a PDF.'), { statusCode: 404 });
+    // A Fast Preview draft is for quick reading only: exporting it as the
+    // paper's PDF is refused, so a draft is never mistaken for the final PDF.
+    if (request.query.download === '1') manuscripts.assertFinalPdf(project.id, key, 'A Fast Preview draft cannot be exported as the final PDF');
     // Each key names one immutable build, so the viewer can cache and range-read it.
-    return reply.type('application/pdf').header('Content-Disposition', `${request.query.download === '1' ? 'attachment' : 'inline'}; filename="${pdfName(project.name)}"`).header('Cache-Control', 'private, max-age=31536000, immutable').sendFile(path.basename(pdf), path.dirname(pdf), { cacheControl: false });
+    return reply.type('application/pdf').header('Content-Disposition', `${request.query.download === '1' ? 'attachment' : 'inline'}; filename="${pdfName(project.name)}"`).header('Cache-Control', 'private, max-age=31536000, immutable').header('X-Preview-Quality', manuscripts.isDraftPreview(project.id, key) ? 'draft' : 'final').sendFile(path.basename(pdf), path.dirname(pdf), { cacheControl: false });
   });
   // A Markdown document's build is its source as built, which the page renders.
   app.get<{ Params: { id: string }; Querystring: { key?: string } }>('/api/projects/:id/manuscript/markdown', project(), async (request, reply) => {
@@ -2479,6 +2500,7 @@ export async function buildApp(options: AppOptions) {
     const project = store.project(request.params.id), key = String(request.query.key || '');
     const includeResolved = request.query.includeResolved === '1';
     if (MARKDOWN_FILE.test(manuscripts.pdf(project.id, key))) throw Object.assign(new Error('This file is not a PDF.'), { statusCode: 404 });
+    manuscripts.assertFinalPdf(project.id, key, 'A Fast Preview draft cannot be exported with notes');
     const notes = store.annotations(project.id).filter(note => !note.taskId && !isTaskReviewNote(note) && note.key === key && (includeResolved || !note.resolution))
       .map(note => ({
         id: note.id,
@@ -2555,6 +2577,7 @@ export async function buildApp(options: AppOptions) {
       const queryKey = typeof request.query.key === 'string' && request.query.key.trim() ? request.query.key.trim() : '';
       if (queryKey) {
         if (MARKDOWN_FILE.test(manuscripts.pdf(current.id, queryKey))) throw Object.assign(new Error('This file is not a PDF.'), { statusCode: 400 });
+        manuscripts.assertFinalPdf(current.id, queryKey, 'Notes cannot be imported onto a Fast Preview draft');
       }
       let fieldKey = '';
       let pdfBytes: Buffer | null = null;
@@ -2584,6 +2607,7 @@ export async function buildApp(options: AppOptions) {
         throw Object.assign(new Error('Upload a PDF file to import annotations.'), { statusCode: 400 });
       }
       const key = string(queryKey || fieldKey || manuscripts.currentKey(current.id) || '', 'Preview key', 64);
+      manuscripts.assertFinalPdf(current.id, key, 'Notes cannot be imported onto a Fast Preview draft');
       const manuscriptPdf = manuscripts.pdf(current.id, key);
       if (MARKDOWN_FILE.test(manuscriptPdf)) throw Object.assign(new Error('This file is not a PDF.'), { statusCode: 400 });
       if (!pdfBytes || pdfBytes.length < 5 || pdfBytes.subarray(0, 5).toString('latin1') !== '%PDF-') {

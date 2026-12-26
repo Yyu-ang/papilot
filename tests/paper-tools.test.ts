@@ -25,6 +25,7 @@ function fixture(root = '/unused') {
   store.saveProject({ id: task.projectId, name: 'Paper', path: root, createdAt: 1 }); store.saveTask(task);
   let key = snapshot.key, document = 'main.tex', live = true, sending = false;
   const manuscripts = {
+    isDraftPreview: () => false,
     existingSession: (id: string) => id,
     state: async () => ({ build: { current: true, key } }), documentOf: () => document,
     pdf: () => '/unused.pdf', snapshotPdf: async () => snapshot,
@@ -35,6 +36,18 @@ function fixture(root = '/unused') {
   return { store, task, manuscripts, call, tools, key: (value: string) => { key = value; }, document: (value: string) => { document = value; }, live: (value: boolean) => { live = value; }, sending: (value: boolean) => { sending = value; } };
 }
 const create = { key: snapshot.key, start: 'p1-l1', end: 'p1-l2', comment: '  Explain the assumption.\nKeep this wording.  ', requestId: 'comment-1' };
+
+test('paper tools reject draft PDFs and read the final version', async () => {
+  const f = fixture();
+  try {
+    f.manuscripts.isDraftPreview = () => true;
+    await assert.rejects(f.call('paper_read', {}), /Fast Preview draft/);
+    await assert.rejects(f.call('annotation_create', create), /Fast Preview draft/);
+    assert.equal(f.store.annotations('paper').length, 0);
+    f.manuscripts.isDraftPreview = () => false;
+    assert.equal((await f.call('paper_read', {})).key, snapshot.key);
+  } finally { f.store.close(); }
+});
 
 test('paper search resolves wrapped text and keeps repeated occurrences independently addressable', () => {
   assert.deepEqual(searchPaper(snapshot, 'A STRONG  guarantee').matches.map(m => [m.start, m.end]), [['p1-l1', 'p1-l2']]);

@@ -47,6 +47,7 @@
   "Check the task status before pausing this turn.": "Prüfen Sie den Aufgabenstatus, bevor Sie diesen Durchgang pausieren.",
   "Check the task status before sending more instructions.": "Prüfen Sie den Aufgabenstatus, bevor Sie weitere Anweisungen senden.",
   "Choose Remember, Dismiss or Undo.": "Wählen Sie „Merken“, „Verwerfen“ oder „Rückgängig“.",
+  "Choose Standard, Fast Preview or Adaptive.": "Wählen Sie Standard, Fast Preview oder Adaptiv.",
   "Choose Zotero's data directory, the folder with zotero.sqlite and storage.": "Wählen Sie das Zotero-Datenverzeichnis, den Ordner mit zotero.sqlite und storage.",
   "Choose a Markdown file.": "Wählen Sie eine Markdown-Datei aus.",
   "Choose a Pi provider and model.": "Wähle einen Pi-Anbieter und ein Modell.",
