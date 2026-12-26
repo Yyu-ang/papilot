@@ -72,6 +72,15 @@ test('drifted offsets re-anchor by quote and context, not first match', () => {
   assert.deepEqual(locateSpanMatch(text, 'ring', span), { span: [17, 21], precision: 'exact' });
 });
 
+test('large repeated passages keep ambiguity and proximity checks within the call stack', () => {
+  const text = 'xy '.repeat(150_000);
+  assert.deepEqual(locateSpanMatch(text, 'xy'), { span: null, precision: 'ambiguous' });
+  const drifted = { start: text.length, end: text.length + 2, before: '', after: '' };
+  assert.deepEqual(locateSpanMatch(text, 'xy', drifted), {
+    span: [text.length - 3, text.length - 1], precision: 'approximate',
+  });
+});
+
 test('repeated quotes without context are ambiguous, never the first match', () => {
   const text = 'load and load and load';
   assert.deepEqual(locateSpanMatch(text, 'load'), { span: null, precision: 'ambiguous' });
