@@ -2,7 +2,8 @@ import { forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, use
 import { createPortal } from 'react-dom';
 import { Icon } from './icons.tsx';
 import { t } from './i18n.ts';
-import { readPdfAnchors, savePdfAnchors, type PdfAnchor, type PdfPosition } from './pdf-anchors.ts';
+import { pdfAnchorsKey, readPdfAnchors, savePdfAnchors, type PdfAnchor, type PdfPosition } from './pdf-anchors.ts';
+import { onBrowserStorageWrite } from './storage.ts';
 import './pdf-anchors.css';
 
 // LAN HTTP does not expose randomUUID, but still supports getRandomValues.
@@ -46,7 +47,10 @@ export const PdfAnchors = forwardRef<PdfAnchorsHandle, {
       }
       return { key: buildKey, positions: { ...positions, ...updates } };
     });
-    for (const anchor of current) if (!anchor.source || anchor.key === buildKey) positions[positionKey(anchor)] = anchor.source ? anchor : null;
+    // An anchor the HTML view saved may name no PDF page at all; its source
+    // resolves below like any other, and without one there is nowhere to jump.
+    for (const anchor of current) if (!anchor.source || anchor.key === buildKey)
+      positions[positionKey(anchor)] = anchor.page ? { page: anchor.page, left: anchor.left!, top: anchor.top! } : null;
     publish(positions);
     const pending = current.filter(anchor => anchor.source && anchor.key !== buildKey);
     if (pending.length) void resolver.current(pending).then(results => {
@@ -58,13 +62,28 @@ export const PdfAnchors = forwardRef<PdfAnchorsHandle, {
   }, [buildKey, sources, ready, retry, Boolean(resolve)]);
   const draft = useRef(editing); draft.current = editing;
   const focus = useRef<string | null>(null);
-  const targetOf = (anchor: PdfAnchor) => resolve ? resolved.key === buildKey ? resolved.positions[positionKey(anchor)] : undefined : anchor;
+  const savedPosition = (anchor: PdfAnchor): PdfPosition | null =>
+    anchor.page ? { page: anchor.page, left: anchor.left!, top: anchor.top! } : null;
+  const targetOf = (anchor: PdfAnchor) => resolve ? resolved.key === buildKey ? resolved.positions[positionKey(anchor)] : undefined : savedPosition(anchor);
   const available = (anchor: PdfAnchor) => {
     const resolved = targetOf(anchor);
     // Source relocation refines navigation; an in-flight or failed lookup must
     // not prevent returning to a saved PDF position that still exists.
-    const target = resolved === undefined && anchor.source ? anchor : resolved;
-    return ready && target && target.page <= pages ? target : null;
+    const target = resolved === undefined && anchor.source ? savedPosition(anchor) : resolved;
+    if (ready && target && target.page <= pages) return target;
+    // An anchor saved in the HTML view whose passage SyncTeX cannot place
+    // (a title, say) still lands near its share of the document, the same
+    // fraction fallback the HTML view uses in the other direction. Top is
+    // in PDF points growing upwards, so the within-page share counts down
+    // from a typical page height. An anchor captured in the PDF also carries
+    // a fraction, for the HTML view; here its saved page is the place, and a
+    // passage that is gone stays unavailable rather than landing nearby.
+    if (ready && resolved === null && !anchor.page && anchor.fraction !== undefined && pages > 0) {
+      const at = anchor.fraction * pages;
+      if (at >= pages) return { page: pages, left: 0, top: 0 };
+      return { page: Math.floor(at) + 1, left: 0, top: (1 - (at - Math.floor(at))) * 800 };
+    }
+    return null;
   };
   const descriptionOf = (anchor: PdfAnchor) => {
     const target = available(anchor);
@@ -137,13 +156,19 @@ export const PdfAnchors = forwardRef<PdfAnchorsHandle, {
     if (focus.current) { focusControl(focus.current); focus.current = null; }
   }, [open, anchors, editing]);
   useEffect(() => {
-    const sync = (event: StorageEvent) => {
-      if (event.key !== null && !event.key.endsWith('papilot:pdf-anchors:' + place)) return;
+    // The list is shared with the HTML reading view and other tabs: a change
+    // in either shows here without reopening the paper.
+    const sync = () => {
       const next = readPdfAnchors(place); setAnchors(next);
       if (draft.current && !next.some(anchor => anchor.id === draft.current!.id)) { draft.current = null; setEditing(null); focus.current = id + '-add'; }
     };
-    window.addEventListener('storage', sync);
-    return () => window.removeEventListener('storage', sync);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== null && !event.key.endsWith(pdfAnchorsKey(place))) return;
+      sync();
+    };
+    const offWrite = onBrowserStorageWrite(key => { if (key === pdfAnchorsKey(place)) sync(); });
+    window.addEventListener('storage', onStorage);
+    return () => { window.removeEventListener('storage', onStorage); offWrite(); };
   }, [place, id]);
   useEffect(() => {
     if (!open) return;
@@ -170,7 +195,10 @@ export const PdfAnchors = forwardRef<PdfAnchorsHandle, {
     try {
       const position = await capture();
       if (!position || !alive.current) return;
-      const anchor = { ...position, id: anchorId(), name: title || t('Page {page}', { page: position.page }) };
+      // The page's share of the document doubles as the HTML view's scroll
+      // fraction fallback when the source passage cannot be found there.
+      const anchor: PdfAnchor = { ...position, id: anchorId(), name: title || (position.page ? t('Page {page}', { page: position.page }) : t('Anchors')),
+        ...(position.page && pages > 0 ? { fraction: Math.min(1, Math.max(0, (position.page - 1) / pages)) } : {}) };
       currentAnchor.current = anchor.id; setTabAnchor({ id: anchor.id });
       if (mayFocus()) {
         if (open) focus.current = id + '-' + anchor.id;

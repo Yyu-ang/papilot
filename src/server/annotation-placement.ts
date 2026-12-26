@@ -9,7 +9,11 @@ interface Page {
 }
 interface Document { length: number; page(index: number): Page }
 export type AnnotationPlacement = Pick<Annotation, 'page' | 'rect' | 'rects'>;
-const normalize = (text: string) => text.normalize('NFKC').replace(/[\s\u00ad]/gu, '');
+/** The one folding quote searches share: compatibility forms (ligatures)
+ *  unfold, whitespace and soft hyphens vanish, so a quote taken from HTML
+ *  matches the same words set across printed lines. */
+export const normalizeQuoteText = (text: string) => text.normalize('NFKC').replace(/[\s\u00ad]/gu, '');
+const normalize = normalizeQuoteText;
 const contains = (rect: Rect, glyph: Rect) => {
   const x = (glyph[0] + glyph[2]) / 2, y = (glyph[1] + glyph[3]) / 2;
   return x >= rect[0] && x <= rect[2] && y >= rect[1] && y <= rect[3];
@@ -28,15 +32,31 @@ function readText(page: Page) {
   return { text, glyphs, bounds: page.bounds };
 }
 
-// A quote can cross printed lines. Return one box for the whole occurrence.
-export function passageRects(page: Page, quote: string) {
-  const needle = normalize(quote), hits: Rect[] = [];
+/** One printed occurrence of a quote: its bounding box, one box per
+ *  printed line it crosses, and the normalized text around it, so a
+ *  repeated quote can be told apart by the context the note stored. */
+export interface PassageOccurrence { rect: Rect; rects: Rect[]; before: string; after: string }
+export function passageOccurrences(page: Page, quote: string): PassageOccurrence[] {
+  const needle = normalize(quote), hits: PassageOccurrence[] = [];
   if (!needle) return hits;
   const { text, glyphs } = readText(page);
   for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
-    hits.push(union(glyphs.slice(at, at + needle.length).map(glyph => glyph.rect)));
+    const lines = new Map<number, Rect[]>();
+    for (const glyph of glyphs.slice(at, at + needle.length))
+      lines.set(glyph.line, [...(lines.get(glyph.line) || []), glyph.rect]);
+    const rects = [...lines.values()].map(union);
+    hits.push({
+      rect: union(rects), rects,
+      before: text.slice(Math.max(0, at - 64), at),
+      after: text.slice(at + needle.length, at + needle.length + 64),
+    });
   }
   return hits;
+}
+
+// A quote can cross printed lines. Return one box for the whole occurrence.
+export function passageRects(page: Page, quote: string) {
+  return passageOccurrences(page, quote).map(hit => hit.rect);
 }
 
 // Cache page evidence for the lifetime of one reconciliation batch. Pixel

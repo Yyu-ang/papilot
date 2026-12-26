@@ -4,6 +4,10 @@ Notable changes to Papilot, newest first. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- Read LaTeX papers as a single reflowed HTML column with the new **HTML** manuscript mode, made for phones: adjustable text size, MathML formulas, sideways-scrolling wide equations and tables, and tap-to-enlarge figures. The host converts the source in the background with latexml-oxide and caches the result per source revision; Papilot Desktop bundles the pinned converter on supported platforms so HTML reading works out of the box, while other hosts install it so `latexml_oxide` is on PATH or set `PAPILOT_LATEXML_OXIDE`. Annotate and review agent changes right in the HTML view: notes are shared with the PDF, word selections try to highlight the marked words in both views when the match is unambiguous (repeated words without context, formulas, regions and generated passages stay approximate, element-level or unplaced), and passages the converter does not stamp with source lines (such as bibliography entries) anchor approximately by quote instead. Typst and Markdown documents are not converted, and other hosts (including Windows ARM64) need latexml-oxide on PATH or configured explicitly. Chinese stored arguments such as `\abstracttitle{摘要}` no longer render as Latin-1 mojibake when the converter raw-loads a local ctex.
+
 ### Fixed
 
 - Keep the PDF reader working in older Android WebViews (Chrome 117 and similar): shim the newer JavaScript APIs pdf.js 6 calls unguarded (`Promise.withResolvers`, `Iterator`, `URL.parse`, and friends), load pdf.js's legacy build, scope its stylesheet by selector prefix instead of the `@scope` rule those WebViews drop wholesale, and size pages in plain pixels where CSS `round()` is missing, so pages no longer collapse to zero height and note marks stay on their page. A dropped lazy chunk or a slow compile no longer white-screens the app, and phone readers always reopen fit-width instead of a trapped numeric zoom. ([#507](https://github.com/PapilotAI/papilot/pull/507))

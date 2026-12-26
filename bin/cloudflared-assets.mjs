@@ -141,20 +141,20 @@ export function resolveHttpsProxyForUrl(targetUrl, env = process.env) {
   return /^https?:\/\//i.test(candidate) ? candidate : '';
 }
 
-function parseRedirectUrl(location, currentUrl) {
+function parseRedirectUrl(location, currentUrl, label, codePrefix) {
   let nextUrl;
   try {
     nextUrl = new URL(location, currentUrl);
   } catch {
-    throw codedError('CLOUDFLARED_INVALID_REDIRECT', 'Could not download cloudflared: invalid download redirect.');
+    throw codedError(`${codePrefix}_INVALID_REDIRECT`, `Could not download ${label}: invalid download redirect.`);
   }
   if (nextUrl.protocol !== 'https:') {
-    throw codedError('CLOUDFLARED_INSECURE_REDIRECT', `Refusing non-HTTPS cloudflared redirect: ${nextUrl.protocol}`);
+    throw codedError(`${codePrefix}_INSECURE_REDIRECT`, `Refusing non-HTTPS ${label} redirect: ${nextUrl.protocol}`);
   }
   return nextUrl;
 }
 
-async function fetchHopViaHttps({ currentUrl, proxy, signal, maxBytes }) {
+async function fetchHopViaHttps({ currentUrl, proxy, signal, maxBytes, label, codePrefix }) {
   const agent = proxy ? new HttpsProxyAgent(proxy, { signal }) : false;
   try {
     return await new Promise((resolve, reject) => {
@@ -178,7 +178,7 @@ async function fetchHopViaHttps({ currentUrl, proxy, signal, maxBytes }) {
           res.destroy();
           req.destroy();
           try {
-            finish(resolve, { redirect: parseRedirectUrl(location, currentUrl) });
+            finish(resolve, { redirect: parseRedirectUrl(location, currentUrl, label, codePrefix) });
           } catch (error) {
             finish(reject, error);
           }
@@ -187,14 +187,14 @@ async function fetchHopViaHttps({ currentUrl, proxy, signal, maxBytes }) {
         if (status < 200 || status >= 300) {
           res.destroy();
           req.destroy();
-          finish(reject, codedError('CLOUDFLARED_HTTP_ERROR', `Could not download cloudflared (${status}).`, { status }));
+          finish(reject, codedError(`${codePrefix}_HTTP_ERROR`, `Could not download ${label} (${status}).`, { status }));
           return;
         }
         const declaredLength = Number(res.headers['content-length'] || 0);
         if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
           res.destroy();
           req.destroy();
-          finish(reject, codedError('CLOUDFLARED_TOO_LARGE', 'Downloaded cloudflared binary exceeded the maximum allowed size.'));
+          finish(reject, codedError(`${codePrefix}_TOO_LARGE`, `Downloaded ${label} binary exceeded the maximum allowed size.`));
           return;
         }
         const chunks = [];
@@ -202,7 +202,7 @@ async function fetchHopViaHttps({ currentUrl, proxy, signal, maxBytes }) {
         res.on('data', chunk => {
           total += chunk.length;
           if (total > maxBytes) {
-            const err = codedError('CLOUDFLARED_TOO_LARGE', 'Downloaded cloudflared binary exceeded the maximum allowed size.');
+            const err = codedError(`${codePrefix}_TOO_LARGE`, `Downloaded ${label} binary exceeded the maximum allowed size.`);
             res.destroy(err);
             req.destroy(err);
             finish(reject, err);
@@ -216,7 +216,7 @@ async function fetchHopViaHttps({ currentUrl, proxy, signal, maxBytes }) {
       const onAbort = () => {
         const reason = signal.reason instanceof Error
           ? signal.reason
-          : codedError('CLOUDFLARED_DOWNLOAD_TIMEOUT', 'Downloading cloudflared timed out. Check your connection or proxy settings and try again.');
+          : codedError(`${codePrefix}_DOWNLOAD_TIMEOUT`, `Downloading ${label} timed out. Check your connection or proxy settings and try again.`);
         try { activeRes?.destroy(reason); } catch { /* ignore */ }
         try { req.destroy(reason); } catch { /* ignore */ }
         try { if (agent) agent.destroy(); } catch { /* ignore */ }
@@ -236,7 +236,7 @@ async function fetchHopViaHttps({ currentUrl, proxy, signal, maxBytes }) {
   }
 }
 
-async function fetchHopViaFetch({ currentUrl, activeFetch, signal, maxBytes }) {
+async function fetchHopViaFetch({ currentUrl, activeFetch, signal, maxBytes, label, codePrefix }) {
   let response;
   try {
     response = await activeFetch(currentUrl.href, {
@@ -253,16 +253,16 @@ async function fetchHopViaFetch({ currentUrl, activeFetch, signal, maxBytes }) {
   const location = response.headers?.get?.('location') ?? null;
   if (status >= 300 && status < 400 && location) {
     await response.body?.cancel?.().catch(() => {});
-    return { redirect: parseRedirectUrl(location, currentUrl) };
+    return { redirect: parseRedirectUrl(location, currentUrl, label, codePrefix) };
   }
   if (!response.ok) {
     await response.body?.cancel?.().catch(() => {});
-    throw codedError('CLOUDFLARED_HTTP_ERROR', `Could not download cloudflared (${status}).`, { status });
+    throw codedError(`${codePrefix}_HTTP_ERROR`, `Could not download ${label} (${status}).`, { status });
   }
   const declaredLength = Number(response.headers?.get?.('content-length') || 0);
   if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
     await response.body?.cancel?.().catch(() => {});
-    throw codedError('CLOUDFLARED_TOO_LARGE', 'Downloaded cloudflared binary exceeded the maximum allowed size.');
+    throw codedError(`${codePrefix}_TOO_LARGE`, `Downloaded ${label} binary exceeded the maximum allowed size.`);
   }
 
   if (response.body && typeof response.body.getReader === 'function') {
@@ -277,7 +277,7 @@ async function fetchHopViaFetch({ currentUrl, activeFetch, signal, maxBytes }) {
         total += buf.length;
         if (total > maxBytes) {
           await reader.cancel().catch(() => {});
-          throw codedError('CLOUDFLARED_TOO_LARGE', 'Downloaded cloudflared binary exceeded the maximum allowed size.');
+          throw codedError(`${codePrefix}_TOO_LARGE`, `Downloaded ${label} binary exceeded the maximum allowed size.`);
         }
         chunks.push(buf);
       }
@@ -291,23 +291,27 @@ async function fetchHopViaFetch({ currentUrl, activeFetch, signal, maxBytes }) {
 
   const bytes = Buffer.from(await response.arrayBuffer());
   if (bytes.length > maxBytes) {
-    throw codedError('CLOUDFLARED_TOO_LARGE', 'Downloaded cloudflared binary exceeded the maximum allowed size.');
+    throw codedError(`${codePrefix}_TOO_LARGE`, `Downloaded ${label} binary exceeded the maximum allowed size.`);
   }
   return { bytes };
 }
 
+// Shared by the pinned-binary bundles (cloudflared, latexml-oxide): `label`
+// and `codePrefix` name the asset in errors, defaulting to cloudflared.
 export async function downloadHttpsAssetWithLimits({
   initialUrl,
   env = process.env,
   fetcher,
   timeoutMs = DEFAULT_CLOUDFLARED_TIMEOUT_MS,
   maxBytes = DEFAULT_CLOUDFLARED_MAX_BYTES,
+  label = 'cloudflared',
+  codePrefix = 'CLOUDFLARED',
 }) {
   let currentUrl = new URL(initialUrl);
   const controller = new AbortController();
   const timeoutError = codedError(
-    'CLOUDFLARED_DOWNLOAD_TIMEOUT',
-    'Downloading cloudflared timed out. Check your connection or proxy settings and try again.',
+    `${codePrefix}_DOWNLOAD_TIMEOUT`,
+    `Downloading ${label} timed out. Check your connection or proxy settings and try again.`,
   );
   const deadlineTimer = setTimeout(() => {
     controller.abort(timeoutError);
@@ -321,17 +325,19 @@ export async function downloadHttpsAssetWithLimits({
     for (let hop = 0; hop <= MAX_CLOUDFLARED_REDIRECTS; hop++) {
       if (controller.signal.aborted) throw controller.signal.reason;
       if (currentUrl.protocol !== 'https:') {
-        throw codedError('CLOUDFLARED_INSECURE_REDIRECT', `Refusing non-HTTPS cloudflared redirect: ${currentUrl.protocol}`);
+        throw codedError(`${codePrefix}_INSECURE_REDIRECT`, `Refusing non-HTTPS ${label} redirect: ${currentUrl.protocol}`);
       }
       // Always use direct/proxied node:https when no custom fetcher is injected so
       // NODE_USE_ENV_PROXY=1 on Node 22/24 never overrides our per-hop NO_PROXY decision.
       const outcome = hasCustomFetcher
-        ? await fetchHopViaFetch({ currentUrl, activeFetch, signal: controller.signal, maxBytes })
+        ? await fetchHopViaFetch({ currentUrl, activeFetch, signal: controller.signal, maxBytes, label, codePrefix })
         : await fetchHopViaHttps({
             currentUrl,
             proxy: resolveHttpsProxyForUrl(currentUrl.href, env),
             signal: controller.signal,
             maxBytes,
+            label,
+            codePrefix,
           });
       if (outcome.redirect) {
         currentUrl = outcome.redirect;
@@ -339,7 +345,7 @@ export async function downloadHttpsAssetWithLimits({
       }
       return outcome.bytes;
     }
-    throw codedError('CLOUDFLARED_TOO_MANY_REDIRECTS', 'Could not download cloudflared: invalid download redirect.');
+    throw codedError(`${codePrefix}_TOO_MANY_REDIRECTS`, `Could not download ${label}: invalid download redirect.`);
   } finally {
     clearTimeout(deadlineTimer);
   }

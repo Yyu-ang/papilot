@@ -226,6 +226,7 @@
   "Invalid DPoP htu URL.": "URL htu de DPoP inválida.",
   "Invalid Pi thread ID.": "ID de conversa do Pi inválido.",
   "Invalid agent.": "Agente inválido.",
+  "Invalid anchor precision.": "Precisão da âncora inválida.",
   "Invalid annotation batch.": "Lote de anotações inválido.",
   "Invalid annotation group.": "Grupo de anotações inválido.",
   "Invalid annotation outcome.": "Resultado de anotação inválido.",
@@ -729,5 +730,12 @@
   "npm is unavailable to Papilot.": "O npm não está disponível para o Papilot.",
   "too large": "muito grande",
   "unsupported index": "índice não suportado",
-  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "«{file}» contém bytes nulos. Verifique a codificação e o conteúdo num editor de texto."
+  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "«{file}» contém bytes nulos. Verifique a codificação e o conteúdo num editor de texto.",
+  "HTML reading is only available for LaTeX papers.": "A leitura em HTML só está disponível para artigos em LaTeX.",
+  "HTML reading needs the latexml-oxide converter, which was not found. Papilot Desktop bundles it on supported platforms; otherwise install latexml-oxide so `latexml_oxide` is on PATH, or set PAPILOT_LATEXML_OXIDE to its full path, then reopen the paper.": "A leitura em HTML precisa do conversor latexml-oxide, que não foi encontrado. O Papilot Desktop o inclui nas plataformas compatíveis; caso contrário, instale o latexml-oxide para que `latexml_oxide` esteja no PATH, ou defina PAPILOT_LATEXML_OXIDE com o caminho completo, e reabra o artigo.",
+  "Storing the converted HTML failed.": "Falha ao guardar o HTML convertido.",
+  "That HTML asset is no longer available. Refresh the paper.": "Esse recurso HTML já não está disponível. Atualize o artigo.",
+  "That HTML conversion is no longer available. Refresh the paper.": "Essa conversão para HTML já não está disponível. Atualize o artigo.",
+  "The converter finished without producing HTML.": "O conversor terminou sem produzir HTML.",
+  "This paper has no root document to convert to HTML.": "Este artigo não tem um documento raiz para converter para HTML."
 }

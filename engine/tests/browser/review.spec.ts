@@ -325,6 +325,8 @@ test("long reviews with unique strip URLs keep mounted images bounded to viewpor
   await first.waitFor();
   await page.locator("#paper").evaluate(paper => { paper.scrollTop = 0; });
   await expect(first.locator("img")).toHaveCount(1);
+  await expect(first.locator("img")).toHaveAttribute("loading", "eager");
+  await expect(first.locator("img")).toHaveAttribute("fetchpriority", "high");
   await expect(last.locator("img")).toHaveCount(0);
   const topMounted = await page.locator('.pdf-strip[data-page^="unique-"] img').count();
   expect(topMounted).toBeGreaterThan(0);
@@ -335,6 +337,8 @@ test("long reviews with unique strip URLs keep mounted images bounded to viewpor
   // Scroll to bottom: last strip mounts its image, first strip detaches its image.
   await last.evaluate(el => el.scrollIntoView({ block: "center" }));
   await expect(last.locator("img")).toHaveCount(1);
+  await expect(last.locator("img")).toHaveAttribute("loading", "eager");
+  await expect(last.locator("img")).toHaveAttribute("fetchpriority", "high");
   await expect(first.locator("img")).toHaveCount(0);
   const bottomMounted = await page.locator('.pdf-strip[data-page^="unique-"] img').count();
   expect(bottomMounted).toBeGreaterThan(0);
@@ -343,6 +347,8 @@ test("long reviews with unique strip URLs keep mounted images bounded to viewpor
   // Scroll back to top: first strip re-mounts its image, last detaches.
   await first.evaluate(el => el.scrollIntoView({ block: "center" }));
   await expect(first.locator("img")).toHaveCount(1);
+  await expect(first.locator("img")).toHaveAttribute("loading", "eager");
+  await expect(first.locator("img")).toHaveAttribute("fetchpriority", "high");
   await expect(last.locator("img")).toHaveCount(0);
 });
 test("expanding a selected compact line preserves its boundaries and copy text", async ({ page }) => {

@@ -34,13 +34,15 @@ import { evidenceMarks, pdfText, suggestionMarks } from './evidence-marks.ts';
 import type { ReviewSnapshot } from './ai-review.ts';
 import type { Library } from './library.ts';
 import { plain } from '../../engine/src/core/verify.ts';
-import { type Manuscripts, gitAbortMerge, gitCommit, gitDiff, gitDiscard, gitFinishMerge, gitIgnore, gitRemote, gitStage, gitStatus, gitSync, ignoredPaths } from './manuscript.ts';
+import { type Manuscripts, bibQuoteFragments, findBibEntrySource, findBibliographyCommand, findQuoteSource, gitAbortMerge, gitCommit, gitDiff, gitDiscard, gitFinishMerge, gitIgnore, gitRemote, gitStage, gitStatus, gitSync, ignoredPaths } from './manuscript.ts';
 import { PaperWatch } from './paper-watch.ts';
 import { gitHistory, gitVersion, gitVersionDiff, gitRestoreVersion, versionHash } from './git-history.ts';
 import { ServerInputHistory } from './input-history.ts';
 import { locateSource, placeCompiledSource, placeSource, readFile, saveSource } from './manuscript-source.ts';
 import { sourceCompletions } from './manuscript-completions.ts';
 import { compileTypstPreview } from './typst-preview.ts';
+import { HtmlReading } from './html-reading.ts';
+import { resolveAnnotationSource } from './html-anchors.ts';
 import { captureAnchor, resolveAnchors, isSourceAnchor } from './manuscript-anchors.ts';
 import { gitOverview } from './git-overview.ts';
 import { findSkill, listedSkill, loadSkills } from './skills.ts';
@@ -50,7 +52,7 @@ import { SkillLibrary } from './skill-library.ts';
 import { registerMemoryRoutes } from './memory-routes.ts';
 import { registerThemeRoutes } from './themes.ts';
 import { type Listener, equals, getTunnelSession, guard } from './access.ts';
-import { isTaskReviewNote, isAgentId, isMarkKind, normalizeFavoriteModels, PRESET_QUICK_NOTES, QUICK_NOTE_LIMIT, validateQuickNotes, type AgentId, type Annotation, type EvidenceMark, type FollowUpBehavior, type LibraryReport, type AnnotationBatch, type AnnotationBatchResult, type NoteReturnState, type NoteSummary, type PdfAnnotationImportResult, type QuickNote, type SourceFile, type Task } from '../shared.ts';
+import { isTaskReviewNote, isAgentId, isAnchorPrecision, isMarkKind, readTextSpan, normalizeFavoriteModels, PRESET_QUICK_NOTES, QUICK_NOTE_LIMIT, validateQuickNotes, type AgentId, type AnchorPrecision, type Annotation, type EvidenceMark, type FollowUpBehavior, type LibraryReport, type AnnotationBatch, type AnnotationBatchResult, type NoteReturnState, type NoteSummary, type PdfAnnotationImportResult, type QuickNote, type SourceFile, type Task } from '../shared.ts';
 import type { SourceFileRead } from '../../engine/src/types.ts';
 import { parseGroupInstructions } from '../note-groups.ts';
 import { noteOptionContext, noteOptionsKey, replacesProposal } from './note-options.ts';
@@ -453,6 +455,193 @@ export async function buildApp(options: AppOptions) {
     workspace.attachments.discard(request.params.id, request.params.attachment);
     return { ok: true };
   });
+  // A note carries two anchors, one per reading mode: source lines for HTML
+  // and a page box for the PDF. Whichever mode made the note, the other
+  // anchor is completed afterwards, off the request that saved it: an HTML
+  // note's lines are placed on the latest PDF build, and a PDF note whose
+  // source SyncTeX could not name is searched for by its quote. A note that
+  // cannot be completed keeps what it has, with its precision lowered to
+  // `quote` (a bibliography, generated or section anchor keeps its kind);
+  // it is never dropped, and completing it never overwrites an edit, a
+  // deletion or a task submission that happened meanwhile.
+  const isFakeRect = (rect: Annotation['rect']) => rect[0] === 0 && rect[1] === 0 && rect[2] === 1 && rect[3] === 0.001;
+  const keepsPrecision = (precision?: AnchorPrecision) =>
+    precision === 'bib' || precision === 'generated' || precision === 'section';
+  // A selection or sticky point carries a textSpan; whole-passage and
+  // region marks carry none and keep their element box on the PDF. A
+  // sticky point's quote names the words around the tap with ‸ where it
+  // fell, so its marked word is recovered from beside the marker: the
+  // span's length tells a word the caret split in two from the word
+  // before or after a boundary caret.
+  const narrowWords = (note: Annotation): string | null => {
+    if (!note.textSpan) return null;
+    if (note.kind !== 'point') return note.quote.trim() || null;
+    const at = note.quote.indexOf('‸');
+    if (at < 0) return null;
+    const headWord = /([\p{L}\p{N}]+)\s*$/u.exec(note.quote.slice(0, at))?.[1] ?? '';
+    const tailWord = /^\s*([\p{L}\p{N}]+)/u.exec(note.quote.slice(at + 1))?.[1] ?? '';
+    const length = note.textSpan.end - note.textSpan.start;
+    return [headWord + tailWord, tailWord, headWord].find(word => word.length === length)
+      || tailWord || headWord || null;
+  };
+  // A bibliography note whose entry was not found in any .bib file is
+  // lowered to `quote`, but its quote still names the printed entry
+  // (`[1] Author, Title. Cited by: §12.1.`), so it is placed with the
+  // bibliography, never on the passage its anchor was borrowed from.
+  const bibQuote = (note: Annotation) =>
+    note.anchorPrecision === 'bib' || /\.bib$/i.test(note.source?.file ?? '')
+    || (note.anchorPrecision === 'quote' && /^\s*(?:\[@[^\]]+\]|\[\d+\])/.test(note.quote) && /\bCited by:/i.test(note.quote));
+  type PaperBuild = NonNullable<ReturnType<typeof manuscripts.paperBuild>>;
+  const buildInput = (build: PaperBuild, file: string) => {
+    const relative = path.posix.relative(build.sourceDir || '.', file.split(path.sep).join('/'));
+    const input = relative && relative !== '..' && !relative.startsWith('../') ? path.join(build.root, relative) : '';
+    return input && fs.existsSync(input) ? input : '';
+  };
+  // A .bib line prints nothing SyncTeX can name. The bibliography command
+  // names the References pages instead — its boxes span all of them — so
+  // the entry's quote fragments are searched page by page over that span
+  // and the hit is the entry itself. Nothing found falls back to a band
+  // across the middle of the first References page, still with the
+  // bibliography rather than on whatever passage the HTML anchor was
+  // borrowed from.
+  async function placeBibOnPdf(build: PaperBuild, root: string | undefined, note: Annotation) {
+    const command = root ? await findBibliographyCommand(root).catch(() => null) : null;
+    if (!command) return null;
+    const input = buildInput(build, command.file);
+    if (!input) return null;
+    return manuscripts.placePassage({
+      pdf: build.pdf, input, lines: [command.lines[0]], near: note.page || 0,
+      fragments: bibQuoteFragments(note.quote), root: build.root, cwd: build.cwd,
+    }).catch(() => null);
+  }
+  async function placeNoteOnPdf(projectId: string, note: Annotation, document?: string, root?: string, bib = false, notify = true): Promise<boolean> {
+    const bibNote = bib || bibQuote(note);
+    if (!note.source && !bibNote) return false;
+    // A bibliography note's borrowed anchor is replaced by its .bib entry
+    // before it is placed; an entry found nowhere keeps the borrowed
+    // anchor at `quote` precision.
+    let source = note.source, precision = note.anchorPrecision;
+    if (bibNote && root && !/\.bib$/i.test(source?.file ?? '')) {
+      const found = await findBibEntrySource(root, note.quote).catch(() => null);
+      if (found) { source = found; precision = 'bib'; }
+      else if (precision === 'bib') precision = 'quote';
+    }
+    const build = manuscripts.paperBuild(projectId, note.document ?? document);
+    // A word selection is narrowed to its printed words; a bibliography
+    // note keeps its own entry search, and a whole passage or region
+    // keeps the element box SyncTeX names.
+    const words = bibNote ? null : narrowWords(note);
+    let place: { page: number; rect: Annotation['rect']; rects?: Annotation['rect'][]; narrowed?: boolean } | null = null;
+    if (build?.pdf.endsWith('.pdf')) {
+      if (bibNote) place = await placeBibOnPdf(build, root, note).catch(() => null);
+      else if (source) {
+        const input = buildInput(build, source.file);
+        if (input) {
+          // A long passage asks SyncTeX about a sample of its lines.
+          const [from, to] = source.lines, count = Math.max(1, to - from + 1), asked = Math.min(count, 6);
+          const lines = [...new Set(Array.from({ length: asked }, (_, index) =>
+            from + Math.round(index * (count - 1) / Math.max(1, asked - 1))))];
+          place = await manuscripts.placePassage({
+            pdf: build.pdf, input, lines, near: note.page || 0,
+            ...(words
+              ? { narrow: { quote: words, before: note.textSpan?.before, after: note.textSpan?.after } }
+              : note.quote ? { quote: note.quote } : {}),
+            root: build.root, cwd: build.cwd,
+          }).catch(() => null);
+        }
+      }
+    }
+    const current = store.findAnnotation(projectId, note.id);
+    if (!current || current.deletedAt !== undefined || current.taskId || current.key !== note.key
+      || current.source?.file !== note.source?.file
+      || current.source?.lines[0] !== note.source?.lines[0] || current.source?.lines[1] !== note.source?.lines[1]) return false;
+    if (place) {
+      store.saveAnnotation({
+        ...current, ...(build?.key ? { key: build.key } : {}), ...(source ? { source } : {}),
+        page: place.page, rect: place.rect, rects: place.rects?.length ? place.rects : [place.rect],
+        // Words the PDF text could not narrow to keep the passage box at
+        // quote precision: the mark is approximate, the quote names it.
+        anchorPrecision: bibNote ? precision ?? 'bib'
+          : keepsPrecision(current.anchorPrecision) ? current.anchorPrecision
+          : words && !place.narrowed ? 'quote' : 'exact',
+      }, notify);
+      return true;
+    }
+    // Unplaced: the .bib source found above is still saved, so the agent
+    // is sent to the entry even while the PDF mark waits for a build.
+    const degraded: AnchorPrecision = bibNote ? precision ?? 'bib'
+      : keepsPrecision(current.anchorPrecision) ? current.anchorPrecision! : 'quote';
+    const sourceChanged = Boolean(source) && (source!.file !== current.source?.file
+      || source!.lines[0] !== current.source?.lines[0] || source!.lines[1] !== current.source?.lines[1]
+      || source!.excerpt !== current.source?.excerpt);
+    if (current.anchorPrecision !== degraded || sourceChanged)
+      store.saveAnnotation({ ...current, ...(source ? { source } : {}), anchorPrecision: degraded }, notify);
+    return false;
+  }
+  async function fillNoteSourceByQuote(projectId: string, root: string, note: Annotation, notify = true): Promise<boolean> {
+    const bib = note.anchorPrecision === 'bib';
+    const found = note.quote
+      ? await (bib ? findBibEntrySource(root, note.quote) : findQuoteSource(root, note.quote)).catch(() => null)
+      : null;
+    const current = store.findAnnotation(projectId, note.id);
+    if (!current || current.deletedAt !== undefined || current.taskId || current.key !== note.key || current.source) return false;
+    if (!found && current.anchorPrecision === 'quote') return false;
+    store.saveAnnotation({ ...current, ...(found ? { source: found } : {}), anchorPrecision: bib && found ? 'bib' : 'quote' }, notify);
+    return Boolean(found);
+  }
+  // Notes from before the modes shared anchors are completed when the
+  // manuscript is polled, a few at a time and never twice at once; one that
+  // still cannot be completed waits a minute before the next attempt, so a
+  // poll never turns into a search of the whole paper.
+  const backfilling = new Set<string>(), backfillTried = new Map<string, number>();
+  // Polls persist derived anchors silently. Announcing another annotation
+  // edit here would trigger a second refresh for the same change.
+  function backfillAnchors(projectId: string, root: string, notes: Annotation[], document?: string) {
+    let started = 0;
+    for (const note of notes) {
+      if (started >= 20) break;
+      const missingSource = !note.source;
+      const fakePlace = Boolean(note.source) && note.page === 0 && isFakeRect(note.rect);
+      // A bibliography note saved before its entry was looked up still
+      // points at the passage its HTML anchor was borrowed from, on the
+      // PDF as well as in the source; it is completed like an unplaced
+      // note even though both anchors look filled.
+      const bibMisplaced = note.anchorPrecision === 'bib' && Boolean(note.source) && !/\.bib$/i.test(note.source!.file);
+      if (!missingSource && !fakePlace && !bibMisplaced) continue;
+      if (backfilling.has(note.id)) continue;
+      const tried = backfillTried.get(note.id);
+      if (tried && Date.now() - tried < 60_000) continue;
+      backfilling.add(note.id);
+      started++;
+      void (async () => {
+        let completed = false;
+        try {
+          if (missingSource) {
+            const located = await manuscripts.locate(projectId, note.key, note.page, note.rect, note.rects ?? [], note.quote)
+              .catch(() => null);
+            if (located?.source) {
+              const current = store.findAnnotation(projectId, note.id);
+              if (current && current.deletedAt === undefined && !current.taskId && current.key === note.key && !current.source) {
+                store.saveAnnotation({
+                  ...current, quote: located.quote || current.quote, source: located.source,
+                  anchorPrecision: current.anchorPrecision ?? 'exact',
+                }, false);
+                completed = true;
+              }
+            } else completed = await fillNoteSourceByQuote(projectId, root, note, false);
+          } else completed = await placeNoteOnPdf(projectId, note, document, root, false, false);
+        } catch { /* The next poll tries again after the wait. */ }
+        finally {
+          backfilling.delete(note.id);
+          if (completed) backfillTried.delete(note.id);
+          else {
+            if (backfillTried.size > 1000) backfillTried.clear();
+            backfillTried.set(note.id, Date.now());
+          }
+        }
+      })();
+    }
+  }
   // The manuscript's own notes: on the PDF of the root document it compiles,
   // not sent to a task, and not an AI review's suggestions.
   // A note on another document waits for it while the paper can compile it
@@ -498,6 +687,9 @@ export async function buildApp(options: AppOptions) {
       store.saveAnnotation({ ...current, ...(document ? { document } : {}), key: next.key, page: next.page, rect: next.rect, rects: next.rects, source: next.source }, false);
     }
     const annotations = store.annotations(id).filter(paperNote);
+    // Older notes missing one of their two anchors are completed behind
+    // this response; the saved note arrives on the next poll.
+    backfillAnchors(id, root, annotations, scopeDocument.document);
     // A cold section lookup must not hold up notes or their source locations.
     // Ready assignments return immediately; pending ones say so, and the view
     // reads them again shortly.
@@ -1764,6 +1956,41 @@ export async function buildApp(options: AppOptions) {
     warmProjectReviews(request.params.id);
     return manuscript(request.params.id, false, await requestedDocument(request));
   });
+  // HTML reading mode: the manuscript converted to flowing HTML+MathML for
+  // phones. The state route starts the conversion when needed; content and
+  // assets serve one finished conversion by its source-fingerprint key.
+  const htmlReading = new HtmlReading();
+  app.get<{ Params: { id: string }; Querystring: { document?: string; retry?: string } }>('/api/projects/:id/manuscript/html', project(), async request => {
+    const current = store.project(request.params.id);
+    const document = await requestedDocument(request) ?? await manuscripts.document(current.id, current.path);
+    return htmlReading.state(current.id, current.path, document, request.query.retry === '1');
+  });
+  app.get<{ Params: { id: string }; Querystring: { key?: string } }>('/api/projects/:id/manuscript/html/content', project(), async (request, reply) => {
+    const current = store.project(request.params.id);
+    const served = await htmlReading.content(current.id, String(request.query.key || ''), current.path);
+    if (served === null) throw Object.assign(new Error('That HTML conversion is no longer available. Refresh the paper.'), { statusCode: 404 });
+    return reply.type('text/html; charset=utf-8')
+      .header('X-Content-Type-Options', 'nosniff')
+      // allow-same-origin (without allow-scripts) keeps the frame same-origin
+      // so the reader can style it and resize text, while scripts stay off.
+      .header('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self'; sandbox allow-same-origin")
+      .header('X-Papilot-Anchors', served.anchored ? '1' : '0')
+      // An unanchored copy must not be cached forever: fixing the sources
+      // or the anchor index has to be able to replace it under the same key.
+      .header('Cache-Control', served.anchored ? 'private, max-age=31536000, immutable' : 'private, no-store')
+      .send(served.html);
+  });
+  app.get<{ Params: { id: string }; Querystring: { key?: string; path?: string } }>('/api/projects/:id/manuscript/html/asset', project(), async (request, reply) => {
+    const current = store.project(request.params.id);
+    const asset = await htmlReading.asset(current.id, String(request.query.key || ''), String(request.query.path || ''));
+    if (!asset) throw Object.assign(new Error('That HTML asset is no longer available. Refresh the paper.'), { statusCode: 404 });
+    return reply.type(asset.mime)
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Content-Security-Policy', "default-src 'none'; sandbox")
+      .header('Cache-Control', 'private, max-age=31536000, immutable')
+      .send(asset.body);
+  });
+
   app.get<{ Params: { id: string } }>('/api/projects/:id/git', project(), async request => {
     const { id, path: root } = store.project(request.params.id);
     await paperWatch.lease(id, root);
@@ -2258,33 +2485,58 @@ export async function buildApp(options: AppOptions) {
   app.post<{ Params: { id: string } }>('/api/projects/:id/annotations', project(), async request => {
     const project = store.project(request.params.id), b = request.body as any;
     const lines = isLines(b.lines) ? b.lines : undefined;
-    if (!isRect(b.rect) && !lines) throw new Error('Select text or mark a region on the page first.');
-    const initialRect: [number, number, number, number] = isRect(b.rect) ? b.rect : [0, 0, 1, 0.001];
-    const rects = Array.isArray(b.rects) ? b.rects.filter(isRect) : [];
+    // A note made in HTML reading names its source lines directly; they are
+    // validated against the paper and the excerpt is read from disk, so the
+    // stored note matches a PDF note's shape for the agent edit path.
+    let htmlSource = b.source != null ? resolveAnnotationSource(project.path, b.source) : undefined;
+    if (!isRect(b.rect) && !lines && !htmlSource) throw new Error('Select text or mark a region on the page first.');
+    const initialRect: [number, number, number, number] = htmlSource ? [0, 0, 1, 0.001] : isRect(b.rect) ? b.rect : [0, 0, 1, 0.001];
+    const rects = htmlSource ? [] : Array.isArray(b.rects) ? b.rects.filter(isRect) : [];
     if (b.group !== undefined && !isNoteGroup(b.group)) throw new Error('Invalid annotation group.');
     if (b.kind !== undefined && !isMarkKind(b.kind)) throw new Error('Invalid kind of mark.');
+    if (b.anchorPrecision !== undefined && !isAnchorPrecision(b.anchorPrecision)) throw new Error('Invalid anchor precision.');
+    let anchorPrecision: AnchorPrecision | undefined = b.anchorPrecision;
+    // The quote's offsets inside its HTML element, when the client sent a
+    // well-formed span; a malformed one is dropped, never an error.
+    const textSpan = readTextSpan(b.textSpan);
+    const bibNote = anchorPrecision === 'bib';
     // A quick note's name labels its mark; its comment is the instruction.
     const stamp = b.stamp === undefined ? '' : string(b.stamp, 'Quick note name', 40).replace(/[·\n]/g, ' ').trim();
     // A delete mark may name a replacement; with none, the text simply goes.
-    const comment = b.group || b.kind === 'delete' ? optional(b.comment, 'Note') : string(b.comment, 'Note'), key = string(b.key, 'Preview key', 64), page = lines ? 0 : Number(b.page);
+    const comment = b.group || b.kind === 'delete' ? optional(b.comment, 'Note') : string(b.comment, 'Note'), key = string(b.key, 'Preview key', 64), page = lines || htmlSource ? 0 : Number(b.page);
     if (!Number.isInteger(page) || page < 0) throw new Error('That page is not part of the manuscript.');
     const selected = typeof b.quote === 'string' ? b.quote : '';
+    // A bibliography entry has no stamped source lines, so the HTML note
+    // arrives anchored to a neighbouring passage. Its entry is looked up
+    // in the project's .bib files by the quoted entry, and that replaces
+    // the borrowed anchor before the note is saved; an entry found
+    // nowhere keeps the borrowed anchor at `quote` precision.
+    if (htmlSource && bibNote && !/\.bib$/i.test(htmlSource.file)) {
+      const entry = await findBibEntrySource(project.path, selected).catch(() => null);
+      if (entry) htmlSource = entry;
+      else anchorPrecision = 'quote';
+    }
     if (b.comparisonTree !== undefined || b.comparisonDocument !== undefined) {
       await manuscripts.checkComparisonNote(project.id, project.path, key, string(b.comparisonTree, 'Comparison snapshot', 64), string(b.comparisonDocument, 'Compared document', 4096), await requestedDocument(request));
     }
     // The note is saved at once and SyncTeX finds its source afterwards: in a
     // long paper that lookup took seconds, during which the note box spun.
     // Markdown line lookups only read one text file and finish right away.
-    const located = manuscripts.locate(project.id, key, page, initialRect, rects, selected, lines);
+    const located = htmlSource ? null : manuscripts.locate(project.id, key, page, initialRect, rects, selected, lines);
     // A preview that is gone fails at once and is reported; a slow PDF lookup
-    // is not waited for.
-    const settled = lines
-      ? await located.then(value => ({ value }), (error: unknown) => ({ error }))
-      : await Promise.race([located.then(value => ({ value }), (error: unknown) => ({ error })), new Promise<null>(resolve => setImmediate(() => resolve(null)))]);
+    // is not waited for. An HTML note already knows its source.
+    const settled = htmlSource
+      ? { value: { quote: selected, source: htmlSource } }
+      : lines
+        ? await located!.then(value => ({ value }), (error: unknown) => ({ error }))
+        : await Promise.race([located!.then(value => ({ value }), (error: unknown) => ({ error })), new Promise<null>(resolve => setImmediate(() => resolve(null)))]);
     if (settled && 'error' in settled) throw settled.error;
     const settledRect = settled?.value && 'rect' in settled.value && settled.value.rect ? settled.value.rect : initialRect;
-    const document = manuscripts.documentOf(project.id, key);
-    const note = store.saveAnnotation({ id: randomUUID(), projectId: project.id, ...(document ? { document } : {}), key, page, rect: settledRect, ...(b.group ? { group: b.group } : {}), ...(b.kind ? { kind: b.kind } : {}), ...(stamp ? { stamp } : {}), ...(rects.length ? { rects } : {}), comment, quote: settled?.value.quote || selected, source: settled?.value.source ?? null, createdAt: Date.now() });
+    // The key names a PDF build, or the HTML conversion when no PDF build
+    // exists; either way the document is filled when it can be known and
+    // omitted when it cannot. A source note never needs the preview itself.
+    const document = manuscripts.documentOf(project.id, key) ?? (htmlSource ? htmlReading.documentOf(project.id, key) : undefined);
+    const note = store.saveAnnotation({ id: randomUUID(), projectId: project.id, ...(document ? { document } : {}), key, page, rect: settledRect, ...(b.group ? { group: b.group } : {}), ...(b.kind ? { kind: b.kind } : {}), ...(stamp ? { stamp } : {}), ...(textSpan ? { textSpan } : {}), ...(rects.length ? { rects } : {}), comment, quote: settled?.value.quote || selected, source: settled?.value.source ?? null, anchorPrecision: settled ? (settled.value.source ? anchorPrecision ?? 'exact' : 'quote') : anchorPrecision, createdAt: Date.now() });
     store.recordActivity({
       key: `note:${note.id}`,
       at: note.createdAt,
@@ -2292,13 +2544,33 @@ export async function buildApp(options: AppOptions) {
       projectId: project.id,
       data: { source: 'author', ...(note.group ? { group: note.group } : {}), ...(note.kind ? { markKind: note.kind } : {}), projectName: project.name },
     });
-    if (!settled) {
-      const lookup = located.then(result => {
+    // The anchor the other mode needs is completed behind the response, and
+    // sending the note with a task waits for it through `locating`: an HTML
+    // note is placed on the PDF, and a PDF note SyncTeX could not name a
+    // source for is searched for by its quote instead of being left bare.
+    if (htmlSource) {
+      const placing = placeNoteOnPdf(project.id, note, document, project.path, bibNote)
+        .then(() => undefined, () => undefined)
+        .finally(() => locating.delete(note.id));
+      locating.set(note.id, placing);
+    } else if (settled && !settled.value.source) {
+      const filling = fillNoteSourceByQuote(project.id, project.path, note)
+        .then(() => undefined, () => undefined)
+        .finally(() => locating.delete(note.id));
+      locating.set(note.id, filling);
+    } else if (!settled && located) {
+      const lookup = located.then(async result => {
         // Keep what the author changed meanwhile; a note moved to a newer PDF
         // was placed there with its own source.
-        const current = store.annotation(project.id, note.id);
+        const current = store.findAnnotation(project.id, note.id);
+        if (!current || current.deletedAt !== undefined || current.key !== key || current.taskId) return;
         const nextRect = 'rect' in result && result.rect ? result.rect : current.rect;
-        if (current.key === key && !current.taskId) store.saveAnnotation({ ...current, rect: nextRect, quote: result.quote || current.quote, source: result.source });
+        if (result.source) {
+          store.saveAnnotation({ ...current, rect: nextRect, quote: result.quote || current.quote, source: result.source, anchorPrecision: anchorPrecision ?? 'exact' });
+        } else {
+          const saved = store.saveAnnotation({ ...current, rect: nextRect, quote: result.quote || current.quote, source: null, anchorPrecision: 'quote' });
+          await fillNoteSourceByQuote(project.id, project.path, saved);
+        }
       }).catch(() => undefined).finally(() => locating.delete(note.id));
       locating.set(note.id, lookup);
     }

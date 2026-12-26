@@ -25,16 +25,16 @@ function compose(parent: Matrix, [a, b, c, d, e, f]: Matrix): Matrix {
     ...point(parent, e, f),
   ];
 }
-export function transform(m: Matrix, [l, b, r, t]: Rect): Rect {
-  const corners = [
-      point(m, l, b),
-      point(m, l, t),
-      point(m, r, b),
-      point(m, r, t),
-    ],
-    x = corners.map((p) => p[0]),
-    y = corners.map((p) => p[1]);
-  return [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)];
+export function transform([a, b, c, d, e, f]: Matrix, [l, bottom, r, top]: Rect): Rect {
+  // Transform all four corners without allocating point and coordinate arrays per glyph.
+  const al = a * l, ar = a * r, cb = c * bottom, ct = c * top,
+    bl = b * l, br = b * r, db = d * bottom, dt = d * top;
+  return [
+    Math.min(al + cb, al + ct, ar + cb, ar + ct) + e,
+    Math.min(bl + db, bl + dt, br + db, br + dt) + f,
+    Math.max(al + cb, al + ct, ar + cb, ar + ct) + e,
+    Math.max(bl + db, bl + dt, br + db, br + dt) + f,
+  ];
 }
 
 // PDFium reports object bounds in the enclosing Form's coordinates. Text-page

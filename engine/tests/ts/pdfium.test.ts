@@ -4,11 +4,27 @@ import path from "node:path";
 import { PDFDocument, PDFName, PDFString, degrees } from "pdf-lib";
 import { afterEach, expect, it, vi } from "vitest";
 import { pdfBytes, type Resources } from "../pdf.ts";
+import { point, transform, type Matrix } from "../../src/render/glyphs.ts";
 import { PdfDocument, PdfPage } from "../../src/render/pdf.ts";
 import { paintChanges } from "../../src/render/paint.ts";
 import { changesOf, shownBy } from "../../src/render/effects.ts";
 import { Strips } from "../../src/render/inline.ts";
 import type { Build } from "../../src/render/locate.ts";
+
+it("bounds every corner of rotated, mirrored and skewed glyph boxes", () => {
+  const matrices: Matrix[] = [
+    [1, 0, 0, -1, 0, 792],
+    [0, -1, 1, 0, 3, 8],
+    [-0.4, 0.7, 0.2, -0.9, 17, -5],
+  ];
+  for (const m of matrices) {
+    const corners = [-2, 11].flatMap(x => [3, 19].map(y => point(m, x, y)));
+    const xs = corners.map(([x]) => x), ys = corners.map(([, y]) => y);
+    expect(transform(m, [-2, 3, 11, 19])).toEqual([
+      Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys),
+    ]);
+  }
+});
 
 const documents: PdfDocument[] = [];
 afterEach(() => documents.splice(0).forEach((doc) => doc.close()));

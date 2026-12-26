@@ -297,6 +297,7 @@ export const PdfStrip = memo(function PdfStrip({
     pointerDown = useRef<{ x: number; y: number } | null>(null),
     [localHover, setLocalHover] = useState(false),
     [detailed, setDetailed] = useState(false),
+    [visible, setVisible] = useState(false),
     [showImage, setShowImage] = useState(() => typeof IntersectionObserver !== "function");
   const rendered = useRef(detailed),
     restoreSelection = useRef<(() => void) | null>(null);
@@ -314,7 +315,7 @@ export const PdfStrip = memo(function PdfStrip({
     const root = element.closest("#paper");
     const imageObserver = new IntersectionObserver(
       (entries) => {
-        setShowImage(entries[0].isIntersecting);
+        setShowImage(entries[entries.length - 1].isIntersecting);
       },
       { root, rootMargin: "100% 0px" },
     );
@@ -348,7 +349,8 @@ export const PdfStrip = memo(function PdfStrip({
     };
     const observer = new IntersectionObserver(
       (entries) => {
-        nearby = entries[0].isIntersecting;
+        nearby = entries[entries.length - 1].isIntersecting;
+        setVisible(nearby);
         update();
       },
       { root },
@@ -558,7 +560,8 @@ export const PdfStrip = memo(function PdfStrip({
           alt={image.text?.length ? "" : label}
           width={image.width}
           height={image.height}
-          loading="lazy"
+          loading={visible ? "eager" : "lazy"}
+          fetchPriority={visible ? "high" : "auto"}
           decoding="async"
           draggable={false}
           aria-hidden={Boolean(image.text?.length)}

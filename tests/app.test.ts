@@ -61,6 +61,12 @@ function countManuscriptChanges(manuscripts: Manuscripts) {
   return () => changes;
 }
 
+const until = async (check: () => boolean) => {
+  for (let waited = 0; waited < 2000 && !check(); waited += 10)
+    await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(check(), 'the condition arrived in time');
+};
+
 test('closing the app ends an open workspace event stream', async () => {
   const f = await fixture();
   const controller = new AbortController();
@@ -1398,6 +1404,373 @@ test('annotation edits, grouping, deletion and undo notify manuscript views once
     await post('clear', { ...batch, ids: ['missing'], batch: 'second' }, 0);
     await post('undo-clear', { ...batch, ids: ['missing'], batch: 'second' }, 0);
   } finally { await f.close(); }
+});
+
+test('a note made in HTML reading is stored with its source lines', async () => {
+  const f = await fixture();
+  const paper = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-html-note-'));
+  try {
+    fs.mkdirSync(path.join(paper, 'sections'), { recursive: true });
+    fs.writeFileSync(path.join(paper, 'sections', 'intro.tex'),
+      '\\section{Introduction}\nRepeated passage about tunnels and segments.\nA second source line.\n');
+    f.store.saveProject({ id: 'thesis', name: 'Thesis', path: paper, createdAt: 1 });
+    const post = (payload: Record<string, unknown>) =>
+      f.local.inject({ method: 'POST', url: '/api/projects/thesis/annotations', headers: f.as, payload });
+
+    const created = await post({
+      key: 'html-build-key', page: 7, rect: [0.2, 0.2, 0.8, 0.4],
+      source: { file: 'sections/intro.tex', lines: [2, 3] },
+      quote: 'Repeated passage about tunnels and segments.', comment: 'Tighten this.',
+    });
+    assert.equal(created.statusCode, 200, created.body);
+    const note = created.json();
+    assert.equal(note.page, 0, 'an HTML note has no PDF page');
+    assert.deepEqual(note.rect, [0, 0, 1, 0.001]);
+    assert.equal(note.key, 'html-build-key');
+    assert.equal(note.quote, 'Repeated passage about tunnels and segments.');
+    assert.equal(note.comment, 'Tighten this.');
+    assert.deepEqual(note.source, {
+      file: 'sections/intro.tex', lines: [2, 3],
+      excerpt: 'Repeated passage about tunnels and segments.\nA second source line.',
+    }, 'the stored source matches the PDF note shape, excerpt read from disk');
+    assert.deepEqual(f.store.annotation('thesis', note.id).source, note.source);
+    assert.equal(note.document, undefined,
+      'an unknown conversion key saves without a document instead of failing on the missing preview');
+
+    for (const payload of [
+      { key: 'html-build-key', source: { file: '../outside.tex', lines: [1, 1] }, quote: 'x', comment: 'No.' },
+      { key: 'html-build-key', source: { file: 'sections/intro.tex', lines: [1, 999] }, quote: 'x', comment: 'No.' },
+      { key: 'html-build-key', source: { file: 'missing.tex', lines: [1, 1] }, quote: 'x', comment: 'No.' },
+      { source: { file: 'sections/intro.tex', lines: [2, 3] }, quote: 'x', comment: 'No key.' },
+    ]) {
+      const refused = await post(payload);
+      assert.equal(refused.statusCode, 400, `${JSON.stringify(payload)} is refused: ${refused.body}`);
+    }
+  } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
+});
+
+test('an HTML note is placed on the latest PDF build, keeping its precision', async () => {
+  const f = await fixture();
+  const paper = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-html-place-'));
+  try {
+    fs.mkdirSync(path.join(paper, 'sections'), { recursive: true });
+    fs.writeFileSync(path.join(paper, 'sections', 'intro.tex'),
+      '\\section{Introduction}\nRepeated passage about tunnels and segments.\n');
+    f.store.saveProject({ id: 'thesis', name: 'Thesis', path: paper, createdAt: 1 });
+    const asked: unknown[] = [];
+    f.manuscripts.paperBuild = () => ({ pdf: path.join(paper, 'main.pdf'), root: paper, cwd: undefined, sourceDir: '', builtAt: 1, pages: 9, key: 'build-key' });
+    f.manuscripts.placePassage = async request => { asked.push(request); return { page: 3, rect: [0.1, 0.2, 0.9, 0.3] }; };
+    const post = (payload: Record<string, unknown>) =>
+      f.local.inject({ method: 'POST', url: '/api/projects/thesis/annotations', headers: f.as, payload });
+
+    const refused = await post({
+      key: 'html-key', source: { file: 'sections/intro.tex', lines: [2, 2] },
+      quote: 'Repeated passage.', comment: 'No.', anchorPrecision: 'roughly',
+    });
+    assert.equal(refused.statusCode, 400, `an unknown precision is refused: ${refused.body}`);
+
+    const created = await post({
+      key: 'html-key', source: { file: 'sections/intro.tex', lines: [1, 2] },
+      quote: 'Repeated passage about tunnels and segments.', comment: 'Tighten this.', anchorPrecision: 'section',
+      textSpan: { start: 9, end: 16, before: 'Repeated ', after: ' about tunnels' },
+    });
+    assert.equal(created.statusCode, 200, created.body);
+    assert.equal(created.json().anchorPrecision, 'section');
+    assert.deepEqual(created.json().textSpan, { start: 9, end: 16, before: 'Repeated ', after: ' about tunnels' },
+      'the word offsets are stored with the note');
+    const id = created.json().id;
+    await until(() => f.store.annotation('thesis', id).key === 'build-key');
+    const stored = f.store.annotation('thesis', id);
+    assert.equal(stored.page, 3);
+    assert.deepEqual(stored.rect, [0.1, 0.2, 0.9, 0.3]);
+    assert.deepEqual(stored.rects, [[0.1, 0.2, 0.9, 0.3]]);
+    assert.equal(stored.anchorPrecision, 'section', 'placing the note does not upgrade a section anchor');
+    assert.equal(stored.comment, 'Tighten this.');
+    assert.deepEqual(stored.textSpan, { start: 9, end: 16, before: 'Repeated ', after: ' about tunnels' },
+      'placing the note on the PDF keeps its word offsets');
+    const malformed = await post({
+      key: 'html-key', source: { file: 'sections/intro.tex', lines: [2, 2] },
+      quote: 'Repeated passage.', comment: 'Still saved.', textSpan: { start: 9, end: 3 },
+    });
+    assert.equal(malformed.statusCode, 200, malformed.body);
+    assert.equal(malformed.json().textSpan, undefined, 'a malformed span is dropped, not an error');
+    assert.equal((asked[0] as { input: string }).input, path.join(paper, 'sections', 'intro.tex'));
+    assert.deepEqual((asked[0] as { lines: number[] }).lines, [1, 2]);
+  } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
+});
+
+test('an HTML word selection is narrowed to its printed words on the PDF', async () => {
+  const f = await fixture();
+  const paper = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-html-narrow-'));
+  try {
+    fs.writeFileSync(path.join(paper, 'main.tex'),
+      'Papilot is a personal workspace for tunnels and segments.\n');
+    f.store.saveProject({ id: 'thesis', name: 'Thesis', path: paper, createdAt: 1 });
+    const asked: { quote?: string; narrow?: { quote: string; before?: string; after?: string } }[] = [];
+    f.manuscripts.paperBuild = () => ({ pdf: path.join(paper, 'main.pdf'), root: paper, cwd: undefined, sourceDir: '', builtAt: 1, pages: 9, key: 'build-key' });
+    // The first placement narrows; later ones report the words not found.
+    f.manuscripts.placePassage = async request => {
+      asked.push(request);
+      return asked.length === 1
+        ? { page: 0, rect: [0.2, 0.26, 0.45, 0.28], rects: [[0.2, 0.26, 0.45, 0.28]], narrowed: true }
+        : { page: 0, rect: [0.14, 0.26, 0.84, 0.47], rects: [[0.14, 0.26, 0.84, 0.47]], narrowed: false };
+    };
+    const post = (payload: Record<string, unknown>) =>
+      f.local.inject({ method: 'POST', url: '/api/projects/thesis/annotations', headers: f.as, payload });
+
+    const word = await post({
+      key: 'html-key', source: { file: 'main.tex', lines: [1, 1] },
+      quote: 'personal workspace for', comment: 'Tighten this.',
+      textSpan: { start: 13, end: 35, before: 'Papilot is a ', after: ' tunnels' },
+    });
+    assert.equal(word.statusCode, 200, word.body);
+    await until(() => f.store.annotation('thesis', word.json().id).key === 'build-key');
+    const storedWord = f.store.annotation('thesis', word.json().id);
+    assert.deepEqual(asked[0].narrow, { quote: 'personal workspace for', before: 'Papilot is a ', after: ' tunnels' },
+      'the selection and its context are sent for narrowing');
+    assert.deepEqual(storedWord.rects, [[0.2, 0.26, 0.45, 0.28]], 'the PDF mark covers the selected words');
+    assert.equal(storedWord.anchorPrecision, 'exact');
+
+    // A delete mark whose words the PDF text cannot find keeps the
+    // passage box, lowered to quote precision.
+    const missed = await post({
+      key: 'html-key', source: { file: 'main.tex', lines: [1, 1] }, kind: 'delete',
+      quote: 'personal workspace for', comment: '',
+      textSpan: { start: 13, end: 35, before: 'Papilot is a ', after: ' tunnels' },
+    });
+    assert.equal(missed.statusCode, 200, missed.body);
+    await until(() => f.store.annotation('thesis', missed.json().id).key === 'build-key');
+    const storedMissed = f.store.annotation('thesis', missed.json().id);
+    assert.deepEqual(storedMissed.rect, [0.14, 0.26, 0.84, 0.47]);
+    assert.equal(storedMissed.anchorPrecision, 'quote', 'an un-narrowed word mark is marked approximate');
+
+    // A sticky point narrows to the word its caret split, recovered
+    // from beside the ‸ in its quote by the span's length.
+    const sticky = await post({
+      key: 'html-key', source: { file: 'main.tex', lines: [1, 1] }, kind: 'point',
+      quote: 'Papilot is a personal work ‸ space for tunnels', comment: 'Here.',
+      textSpan: { start: 22, end: 31, before: 'personal ', after: ' for tunnels' },
+    });
+    assert.equal(sticky.statusCode, 200, sticky.body);
+    await until(() => f.store.annotation('thesis', sticky.json().id).key === 'build-key');
+    assert.equal(asked.at(-1)?.narrow?.quote, 'workspace');
+
+    // A whole-passage note carries no span and is not narrowed.
+    const whole = await post({
+      key: 'html-key', source: { file: 'main.tex', lines: [1, 1] },
+      quote: 'Papilot is a personal workspace for tunnels and segments.', comment: 'Tighten this.',
+    });
+    assert.equal(whole.statusCode, 200, whole.body);
+    await until(() => f.store.annotation('thesis', whole.json().id).key === 'build-key');
+    assert.equal(asked.at(-1)?.narrow, undefined);
+    assert.equal(f.store.annotation('thesis', whole.json().id).anchorPrecision, 'exact');
+  } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
+});
+
+test('an HTML note that cannot be placed keeps its kind, or falls back to its quote', async () => {
+  const f = await fixture();
+  const paper = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-html-unplaced-'));
+  try {
+    fs.writeFileSync(path.join(paper, 'main.tex'), 'A passage about tunnels and segments.\n');
+    fs.writeFileSync(path.join(paper, 'refs.bib'), '@article{doe2020,\n  title = {Segmental lining behaviour},\n}\n');
+    f.store.saveProject({ id: 'thesis', name: 'Thesis', path: paper, createdAt: 1 });
+    const post = (payload: Record<string, unknown>) =>
+      f.local.inject({ method: 'POST', url: '/api/projects/thesis/annotations', headers: f.as, payload });
+    // No PDF build exists in this fixture, so neither note can be placed.
+    const bib = await post({
+      key: 'html-key', source: { file: 'refs.bib', lines: [1, 3] },
+      quote: 'Doe, Segmental lining behaviour.', comment: 'Check this reference.', anchorPrecision: 'bib',
+    });
+    assert.equal(bib.statusCode, 200, bib.body);
+    const exact = await post({
+      key: 'html-key', source: { file: 'main.tex', lines: [1, 1] },
+      quote: 'A passage about tunnels and segments.', comment: 'Tighten this.',
+    });
+    assert.equal(exact.statusCode, 200, exact.body);
+    assert.equal(exact.json().anchorPrecision, 'exact');
+    await until(() => f.store.annotation('thesis', exact.json().id).anchorPrecision === 'quote');
+    const storedBib = f.store.annotation('thesis', bib.json().id);
+    assert.equal(storedBib.anchorPrecision, 'bib', 'a bibliography anchor keeps its kind unplaced');
+    assert.equal(storedBib.source?.file, 'refs.bib');
+    assert.equal(storedBib.page, 0);
+    assert.deepEqual(storedBib.rect, [0, 0, 1, 0.001]);
+  } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
+});
+
+test('a bibliography note is anchored to its .bib entry and placed on the References page', async () => {
+  const f = await fixture();
+  const paper = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-bib-note-'));
+  try {
+    fs.mkdirSync(path.join(paper, 'appendix'), { recursive: true });
+    fs.writeFileSync(path.join(paper, 'main.tex'),
+      '\\documentclass{article}\n\\begin{document}\nText.\n\\bibliography{refs}\n\\end{document}\n');
+    fs.writeFileSync(path.join(paper, 'appendix', 'reference.tex'),
+      Array.from({ length: 60 }, (_, i) => `Appendix table row ${i + 1}.`).join('\n') + '\n');
+    fs.writeFileSync(path.join(paper, 'refs.bib'),
+      '@article{barth2019tunnels,\n  author = {Barth, Adam and Doe, Jane},\n' +
+      '  title = {Longitudinal stiffness of segmental tunnel rings},\n  year = {2019},\n}\n');
+    f.store.saveProject({ id: 'thesis', name: 'Thesis', path: paper, createdAt: 1 });
+    const asked: { input: string; lines: number[]; fragments?: string[] }[] = [];
+    f.manuscripts.paperBuild = () => ({ pdf: path.join(paper, 'main.pdf'), root: paper, cwd: undefined, sourceDir: '', builtAt: 1, pages: 13, key: 'build-key' });
+    // The bibliography command's boxes span the References pages; the
+    // entry's fragments are searched over them and find the entry itself
+    // on page 12 (0-based 11), or fall back to the first page's band.
+    f.manuscripts.placePassage = async request => {
+      asked.push(request);
+      return request.fragments?.includes('Longitudinal stiffness of segmental tunnel rings')
+        ? { page: 11, rect: [0.1, 0.3, 0.9, 0.36] }
+        : { page: 11, rect: [0.1, 0.42, 0.9, 0.58] };
+    };
+    const post = (payload: Record<string, unknown>) =>
+      f.local.inject({ method: 'POST', url: '/api/projects/thesis/annotations', headers: f.as, payload });
+
+    const created = await post({
+      key: 'html-key', source: { file: 'appendix/reference.tex', lines: [42, 51] },
+      quote: '[1] Adam Barth and Jane Doe. Longitudinal stiffness of segmental tunnel rings. Cited by: §12.1.',
+      comment: 'Fix this reference.', anchorPrecision: 'bib',
+    });
+    assert.equal(created.statusCode, 200, created.body);
+    assert.equal(created.json().anchorPrecision, 'bib');
+    assert.deepEqual(created.json().source, {
+      file: 'refs.bib', lines: [1, 5],
+      excerpt: '@article{barth2019tunnels,\n  author = {Barth, Adam and Doe, Jane},\n  title = {Longitudinal stiffness of segmental tunnel rings},\n  year = {2019},\n}',
+    }, 'the borrowed appendix anchor is replaced by the .bib entry at once');
+    await until(() => f.store.annotation('thesis', created.json().id).key === 'build-key');
+    const stored = f.store.annotation('thesis', created.json().id);
+    assert.equal(stored.page, 11, 'the PDF mark lands on the References page, not the appendix table');
+    assert.deepEqual(stored.rect, [0.1, 0.3, 0.9, 0.36]);
+    assert.equal(stored.anchorPrecision, 'bib');
+    assert.ok(asked.length >= 1 && asked.every(request => request.input === path.join(paper, 'main.tex') && request.lines[0] === 4),
+      'placement asks about the bibliography command, never the borrowed lines');
+    assert.ok(asked.some(request => request.fragments?.includes('Longitudinal stiffness of segmental tunnel rings')),
+      'the entry is searched for in the References page text');
+
+    // An entry no .bib file holds keeps the borrowed anchor, lowered to
+    // quote precision, but is still placed with the bibliography.
+    const missing = await post({
+      key: 'html-key', source: { file: 'appendix/reference.tex', lines: [42, 51] },
+      quote: '[9] Nobody Here. A study of nothing in particular. Cited by: §1.',
+      comment: 'Where is this from?', anchorPrecision: 'bib',
+    });
+    assert.equal(missing.statusCode, 200, missing.body);
+    assert.equal(missing.json().anchorPrecision, 'quote');
+    assert.equal(missing.json().source.file, 'appendix/reference.tex');
+    await until(() => f.store.annotation('thesis', missing.json().id).key === 'build-key');
+    assert.equal(f.store.annotation('thesis', missing.json().id).page, 11);
+    assert.equal(f.store.annotation('thesis', missing.json().id).anchorPrecision, 'quote');
+  } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
+});
+
+test('manuscript polls repair an older bibliography note on a borrowed anchor', async () => {
+  const f = await fixture();
+  const paper = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-bib-backfill-'));
+  try {
+    fs.mkdirSync(path.join(paper, 'appendix'), { recursive: true });
+    fs.writeFileSync(path.join(paper, 'main.tex'),
+      '\\documentclass{article}\n\\begin{document}\nText.\n\\bibliography{refs}\n\\end{document}\n');
+    fs.writeFileSync(path.join(paper, 'appendix', 'reference.tex'),
+      Array.from({ length: 60 }, (_, i) => `Appendix table row ${i + 1}.`).join('\n') + '\n');
+    fs.writeFileSync(path.join(paper, 'refs.bib'),
+      '@article{barth2019tunnels,\n  author = {Barth, Adam and Doe, Jane},\n' +
+      '  title = {Longitudinal stiffness of segmental tunnel rings},\n  year = {2019},\n}\n');
+    f.store.saveProject({ id: 'thesis', name: 'Thesis', path: paper, createdAt: 1 });
+    f.manuscripts.state = async () => ({ git: { branch: 'main', upstream: null, ahead: 0, behind: 0, files: [], head: null }, build: { key: 'pdf', status: 'ready', current: true } });
+    f.manuscripts.reanchor = async (_id, _root, notes) => notes;
+    f.manuscripts.noteSections = async () => ({ sections: [], contexts: {}, unplaced: 0 });
+    f.manuscripts.paperBuild = () => ({ pdf: path.join(paper, 'main.pdf'), root: paper, cwd: undefined, sourceDir: '', builtAt: 1, pages: 13, key: 'pdf' });
+    // The fragment search over the bibliography span finds nothing, so
+    // the mark is the middle band of its first page.
+    f.manuscripts.placePassage = async () => ({ page: 11, rect: [0.1, 0.42, 0.9, 0.58] });
+    const old: Annotation = {
+      id: 'old-bib-note', projectId: 'thesis', key: 'pdf', page: 12, rect: [0.1, 0.2, 0.9, 0.4],
+      quote: '[1] Adam Barth and Jane Doe. Longitudinal stiffness of segmental tunnel rings. Cited by: §12.1.',
+      comment: 'Fix this reference.', source: { file: 'appendix/reference.tex', lines: [42, 51] },
+      anchorPrecision: 'bib', createdAt: 1,
+    };
+    f.store.saveAnnotation(old);
+    assert.equal((await f.local.inject({ url: '/api/projects/thesis/manuscript', headers: LOCAL })).statusCode, 200);
+    await until(() => f.store.annotation('thesis', 'old-bib-note').source?.file === 'refs.bib');
+    const repaired = f.store.annotation('thesis', 'old-bib-note');
+    assert.deepEqual(repaired.source?.lines, [1, 5]);
+    assert.equal(repaired.page, 11, 'the mark moves off the appendix table to the References page');
+    assert.deepEqual(repaired.rect, [0.1, 0.42, 0.9, 0.58]);
+    assert.equal(repaired.anchorPrecision, 'bib');
+  } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
+});
+
+test('a PDF note SyncTeX cannot name a source for is anchored by its quote', async () => {
+  const f = await fixture();
+  const paper = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-pdf-quote-'));
+  try {
+    fs.writeFileSync(path.join(paper, 'main.tex'),
+      '\\section{Introduction}\nThe segment joints govern the longitudinal stiffness of the ring.\n');
+    f.store.saveProject({ id: 'thesis', name: 'Thesis', path: paper, createdAt: 1 });
+    f.manuscripts.locate = async (_id, _key, _page, _rect, _rects, selected = '') => ({ quote: selected, source: null });
+    const post = (quote: string) => f.local.inject({
+      method: 'POST', url: '/api/projects/thesis/annotations', headers: f.as,
+      payload: { key: 'pdf', page: 0, rect: [0.1, 0.1, 0.4, 0.2], quote, comment: 'Tighten this.' },
+    });
+    const created = await post('The segment joints govern the longitudinal stiffness of the ring.');
+    assert.equal(created.statusCode, 200, created.body);
+    assert.equal(created.json().source, null);
+    assert.equal(created.json().anchorPrecision, 'quote');
+    await until(() => f.store.annotation('thesis', created.json().id).source !== null);
+    const stored = f.store.annotation('thesis', created.json().id);
+    assert.equal(stored.source?.file, 'main.tex');
+    assert.deepEqual(stored.source?.lines, [2, 2]);
+    assert.equal(stored.anchorPrecision, 'quote');
+
+    const nowhere = await post('This sentence stands nowhere in the paper at all.');
+    assert.equal(nowhere.statusCode, 200, nowhere.body);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const kept = f.store.annotation('thesis', nowhere.json().id);
+    assert.equal(kept.source, null, 'an unfindable quote leaves the source empty');
+    assert.equal(kept.anchorPrecision, 'quote');
+    assert.equal(kept.comment, 'Tighten this.', 'the note itself is never dropped');
+  } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
+});
+
+test('manuscript polls complete older notes missing one of their anchors', async () => {
+  const f = await fixture();
+  const paper = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-backfill-'));
+  try {
+    fs.mkdirSync(path.join(paper, 'sections'), { recursive: true });
+    fs.writeFileSync(path.join(paper, 'sections', 'intro.tex'), 'A passage about tunnels and segments.\n');
+    f.store.saveProject({ id: 'thesis', name: 'Thesis', path: paper, createdAt: 1 });
+    f.manuscripts.state = async () => ({ git: { branch: 'main', upstream: null, ahead: 0, behind: 0, files: [], head: null }, build: { key: 'pdf', status: 'ready', current: true } });
+    f.manuscripts.reanchor = async (_id, _root, notes) => notes;
+    f.manuscripts.noteSections = async () => ({ sections: [], contexts: {}, unplaced: 0 });
+    f.manuscripts.paperBuild = () => ({ pdf: path.join(paper, 'main.pdf'), root: paper, cwd: undefined, sourceDir: '', builtAt: 1, pages: 9, key: 'pdf' });
+    let placed = 0, located = 0;
+    f.manuscripts.placePassage = async () => { placed++; return { page: 2, rect: [0.1, 0.2, 0.9, 0.3] }; };
+    f.manuscripts.locate = async () => { located++; return { quote: 'A passage about tunnels and segments.', source: { file: 'sections/intro.tex', lines: [1, 1] as [number, number] } }; };
+    const htmlNote: Annotation = {
+      id: 'old-html-note', projectId: 'thesis', key: 'html-key', page: 0, rect: [0, 0, 1, 0.001],
+      quote: 'A passage about tunnels and segments.', comment: 'From HTML.',
+      source: { file: 'sections/intro.tex', lines: [1, 1] }, createdAt: 1,
+    };
+    const pdfNote: Annotation = {
+      id: 'old-pdf-note', projectId: 'thesis', key: 'pdf', page: 1, rect: [0.1, 0.1, 0.4, 0.2],
+      quote: 'A passage about tunnels and segments.', comment: 'From PDF.', source: null, createdAt: 2,
+    };
+    f.store.saveAnnotation(htmlNote);
+    f.store.saveAnnotation(pdfNote);
+    const changes = countManuscriptChanges(f.manuscripts);
+    const poll = () => f.local.inject({ url: '/api/projects/thesis/manuscript', headers: LOCAL });
+    assert.equal((await poll()).statusCode, 200);
+    await until(() => f.store.annotation('thesis', 'old-html-note').page === 2
+      && f.store.annotation('thesis', 'old-pdf-note').source !== null);
+    const placedNote = f.store.annotation('thesis', 'old-html-note');
+    assert.equal(placedNote.key, 'pdf');
+    assert.deepEqual(placedNote.rects, [[0.1, 0.2, 0.9, 0.3]]);
+    assert.equal(placedNote.anchorPrecision, 'exact');
+    assert.equal(f.store.annotation('thesis', 'old-pdf-note').anchorPrecision, 'exact');
+    // A completed note is not completed again on the next poll.
+    assert.equal((await poll()).statusCode, 200);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(changes(), 0);
+    assert.deepEqual([placed, located], [1, 1]);
+  } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
 });
 
 test('sending a new PDF note with a task waits for its source', async () => {
@@ -3493,4 +3866,87 @@ echo "$tag" >> "${doneLog}"
     await f.close();
     fs.rmSync(base, { recursive: true, force: true });
   }
+});
+
+test('HTML and PDF notes keep one shared lifecycle across modes', async () => {
+  const f = await fixture();
+  const paper = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-html-lifecycle-'));
+  try {
+    fs.writeFileSync(path.join(paper, 'main.tex'),
+      '\\section{Introduction}\nRepeated passage about tunnels and segments.\n');
+    f.store.saveProject({ id: 'thesis', name: 'Thesis', path: paper, createdAt: 1 });
+    f.manuscripts.state = async () => ({ git: { branch: 'main', upstream: null, ahead: 0, behind: 0, files: [], head: null }, build: { key: 'pdf-key', status: 'ready', current: true } });
+    f.manuscripts.reanchor = async (_id, _root, notes) => notes;
+    f.manuscripts.noteSections = async () => ({ sections: [], contexts: {}, unplaced: 0 });
+    f.manuscripts.paperBuild = () => ({ pdf: path.join(paper, 'main.pdf'), root: paper, cwd: undefined, sourceDir: '', builtAt: 1, pages: 9, key: 'pdf-key' });
+    f.manuscripts.placePassage = async () => ({ page: 2, rect: [0.1, 0.2, 0.9, 0.3], rects: [[0.1, 0.2, 0.9, 0.3]], narrowed: true });
+    f.manuscripts.locate = async (_id, _key, _page, _rect, _rects, selected = '') => ({ quote: selected, source: { file: 'main.tex', lines: [2, 2] } });
+    const post = (url: string, payload: Record<string, unknown>) =>
+      f.local.inject({ method: 'POST', url, headers: f.as, payload });
+    const manuscript = () => f.local.inject({ url: '/api/projects/thesis/manuscript', headers: LOCAL });
+
+    // HTML -> PDF: the note is created in HTML reading, gets its source at once
+    // and is placed on the PDF build afterwards.
+    const html = await post('/api/projects/thesis/annotations', {
+      key: 'html-key', source: { file: 'main.tex', lines: [2, 2] },
+      quote: 'Repeated passage about tunnels and segments.', comment: 'From HTML.',
+      textSpan: { start: 0, end: 42 },
+    });
+    assert.equal(html.statusCode, 200, html.body);
+    const htmlId = html.json().id;
+    await until(() => f.store.annotation('thesis', htmlId).key === 'pdf-key');
+    assert.equal((await manuscript()).json().annotations.find((note: Annotation) => note.id === htmlId)?.page, 2);
+
+    // PDF -> HTML: the PDF note is created with page geometry, then finds its
+    // source by quote and shares the same note list and id with HTML.
+    const pdf = await post('/api/projects/thesis/annotations', {
+      key: 'pdf-key', page: 1, rect: [0.1, 0.1, 0.4, 0.2],
+      quote: 'Repeated passage about tunnels and segments.', comment: 'From PDF.',
+    });
+    assert.equal(pdf.statusCode, 200, pdf.body);
+    const pdfId = pdf.json().id;
+    await until(() => f.store.annotation('thesis', pdfId).source !== null);
+    const listed = (await manuscript()).json().annotations;
+    assert.deepEqual(listed.map((note: Annotation) => note.id).sort(), [htmlId, pdfId].sort(),
+      'both modes return the same shared note ids');
+
+    // Edits made from one mode are visible to the other; the edit never
+    // changes the shared anchor or the note id.
+    const edited = await post(`/api/projects/thesis/annotations/${htmlId}`, { comment: 'Edited in PDF.' });
+    assert.equal(edited.statusCode, 200, edited.body);
+    assert.equal((await manuscript()).statusCode, 200);
+    assert.equal(f.store.annotation('thesis', htmlId).comment, 'Edited in PDF.');
+    assert.equal(f.store.annotation('thesis', htmlId).source?.file, 'main.tex');
+
+    // Recompile / refresh keeps the same note records and their annotations.
+    const refreshed = await manuscript();
+    assert.equal(refreshed.statusCode, 200);
+    assert.ok(refreshed.json().annotations.some((note: Annotation) => note.id === htmlId && note.comment === 'Edited in PDF.'));
+    assert.ok(refreshed.json().annotations.some((note: Annotation) => note.id === pdfId && note.source?.file === 'main.tex'));
+
+    // Delete from HTML and refresh: the note is gone until restored, and the
+    // restore brings back the same id and comment.
+    const deleted = await post(`/api/projects/thesis/annotations/${htmlId}/delete`, {});
+    assert.equal(deleted.statusCode, 200, deleted.body);
+    assert.ok(!(await manuscript()).json().annotations.some((note: Annotation) => note.id === htmlId));
+    const restored = await post(`/api/projects/thesis/annotations/${htmlId}/restore`, {});
+    assert.equal(restored.statusCode, 200, restored.body);
+    assert.ok((await manuscript()).json().annotations.some((note: Annotation) => note.id === htmlId && note.comment === 'Edited in PDF.'));
+    const deletePdf = await post(`/api/projects/thesis/annotations/${pdfId}/delete`, {});
+    assert.equal(deletePdf.statusCode, 200, deletePdf.body);
+    assert.ok(!(await manuscript()).json().annotations.some((note: Annotation) => note.id === pdfId));
+
+    // A failed placement never drops the note: it stays readable with the
+    // same id, at quote precision, and HTML can still load it.
+    f.manuscripts.placePassage = async () => { throw new Error('PDF build unavailable'); };
+    const fallback = await post('/api/projects/thesis/annotations', {
+      key: 'html-key', source: { file: 'main.tex', lines: [2, 2] },
+      quote: 'Repeated passage about tunnels and segments.', comment: 'Still saved.', anchorPrecision: 'exact',
+    });
+    assert.equal(fallback.statusCode, 200, fallback.body);
+    await until(() => f.store.annotation('thesis', fallback.json().id).anchorPrecision === 'quote');
+    const kept = (await manuscript()).json().annotations.find((note: Annotation) => note.id === fallback.json().id);
+    assert.equal(kept.comment, 'Still saved.');
+    assert.equal(kept.source?.file, 'main.tex');
+  } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
 });
