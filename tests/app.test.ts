@@ -1639,6 +1639,7 @@ test('manuscript polls complete older notes missing one of their anchors', async
     };
     f.store.saveAnnotation(htmlNote);
     f.store.saveAnnotation(pdfNote);
+    const changes = countManuscriptChanges(f.manuscripts);
     const poll = () => f.local.inject({ url: '/api/projects/thesis/manuscript', headers: LOCAL });
     assert.equal((await poll()).statusCode, 200);
     await until(() => f.store.annotation('thesis', 'old-html-note').page === 2
@@ -1651,6 +1652,7 @@ test('manuscript polls complete older notes missing one of their anchors', async
     // A completed note is not completed again on the next poll.
     assert.equal((await poll()).statusCode, 200);
     await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(changes(), 0);
     assert.deepEqual([placed, located], [1, 1]);
   } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
 });
