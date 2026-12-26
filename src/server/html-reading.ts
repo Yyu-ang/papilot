@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import { devNull } from 'node:os';
 import path from 'node:path';
 import { execCommand, findExecutable } from '../../bin/agent-paths.mjs';
 import type { HtmlReadingState } from '../shared.ts';
@@ -850,7 +851,7 @@ export class HtmlReading {
       }
       let converterStderr = '';
       try {
-        await execCommand(converter.command, [...(converter.args ?? []), sourceArg, `--dest=${path.join(staging, 'index.html')}`],
+        await execCommand(converter.command, [...(converter.args ?? []), sourceArg, `--dest=${path.join(staging, 'index.html')}`, `--log=${devNull}`],
           { cwd: root, env: this.env, timeout: this.timeoutMs, killSignal: 'SIGTERM',
             onStderr: (chunk: Buffer | string) => { converterStderr = (converterStderr + chunk.toString()).slice(-64 * 1024); } });
       } catch (error) {
