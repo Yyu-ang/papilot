@@ -25,6 +25,10 @@ await page.route('**/api/**', async route => {
   const url = new URL(route.request().url()), json = value => route.fulfill({ json: value });
   if (url.pathname === '/api/runtime/requirements') return route.fulfill({ json: readyRequirements });
   if (url.pathname === '/api/state') return json(snapshot);
+  if (url.pathname === '/api/runtime/preview-mode') {
+    snapshot.previewMode = route.request().postDataJSON().mode;
+    return json({ mode: snapshot.previewMode });
+  }
   if (url.pathname === '/api/note-alternatives') return route.fulfill({ json: { noteAlternatives: true, noteAlternativeRange: 'few' } });
   if (url.pathname === '/api/indirect-changes') return json({ indirectChanges: false });
   if (url.pathname === '/api/updates') return json({ phase: 'idle', currentVersion: 'test', latestVersion: 'test', canUpdate: false });
@@ -103,6 +107,17 @@ try {
     assert.ok(spacing.tops.every(top => Math.abs(top - spacing.tops[0]) < 1), 'Initial toolbar actions align');
     if (spacing.navGap !== undefined) assert.ok(spacing.navGap >= 0 && spacing.navGap <= 6.1, 'Navigation stays next to PDF modes');
     assert.ok(spacing.contained, 'Initial toolbar actions remain inside the panel');
+    if (width === 390) {
+      const modes = page.getByRole('button', { name: 'Preview mode', exact: true });
+      await modes.click();
+      await expect(page.getByRole('menuitemradio', { name: 'Standard' })).toHaveAttribute('aria-checked', 'true');
+      await page.getByRole('menuitemradio', { name: 'Fast Preview' }).click();
+      await expect.poll(() => snapshot.previewMode).toBe('fast');
+      await modes.click();
+      await expect(page.getByRole('menuitemradio', { name: 'Fast Preview' })).toHaveAttribute('aria-checked', 'true');
+      await page.getByRole('menuitemradio', { name: 'Standard' }).click();
+      await expect.poll(() => snapshot.previewMode).toBe('standard');
+    }
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     await initialToolbar.screenshot({ path: `test-results/compile-initial-${width}-${colorScheme}.png` });
   }
@@ -196,6 +211,13 @@ try {
   assert.equal((await compile.boundingBox()).width, 40);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   await page.locator('.workspace-navigation').screenshot({ path: 'test-results/compile-mobile-dark.png' });
+  Object.assign(build, { quality: 'draft', finalStatus: 'building' });
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.locator('.preview-status')).toBeVisible();
+  await expect(compile).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('button', { name: 'Preview mode', exact: true })).toBeInViewport({ ratio: 1 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  delete build.quality; delete build.finalStatus;
   await compile.click();
   await check(compile, 'rgb(52, 107, 241)', true);
   await expect(compile.locator('.spinner')).toHaveCSS('animation-name', 'none');
