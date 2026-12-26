@@ -63,11 +63,21 @@ function includeTarget(root: string, fromFile: string, target: string): string |
   return null;
 }
 
+/** Count only explicit body headings, using the same includes, comments and literal exclusions as anchoring. */
+export function sourceSectionTitles(root: string, document: string): string[] {
+  const titles: string[] = [];
+  flatten(root, document, line => {
+    const heading = /^\s*\\section\s*\*?\s*(?:\[[^\]]*\]\s*)?\{([^}]*)/.exec(line);
+    if (heading) titles.push(heading[1].trim());
+  });
+  return titles;
+}
+
 /** The manuscript flattened in reading order: \input/\include expanded in
  *  place, preamble dropped except the title block, so the stream follows
  *  the converted document. Macro definitions are collected from every file
  *  reached, preamble included, for simple text macros. */
-function flatten(root: string, document: string): { segments: Segment[]; macros: Map<string, string>; fileLines: Map<string, string[]> } {
+function flatten(root: string, document: string, onBodyLine?: (line: string) => void): { segments: Segment[]; macros: Map<string, string>; fileLines: Map<string, string[]> } {
   const segments: Segment[] = [], macros = new Map<string, string>(), fileLines = new Map<string, string[]>();
   const read = (rel: string): string[] | null => {
     const known = fileLines.get(rel);
@@ -143,6 +153,7 @@ function flatten(root: string, document: string): { segments: Segment[]; macros:
         continue;
       }
       if (/\\end\s*\{document\}/.test(line)) { if (stack.length === 1) done = true; return; }
+      onBodyLine?.(line);
       const includes = [...line.matchAll(INCLUDE)];
       if (!includes.length) { segments.push({ file: rel, line: number, raw }); continue; }
       let at = 0;
