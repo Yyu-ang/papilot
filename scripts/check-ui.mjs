@@ -275,6 +275,7 @@ await page.route('**/api/**', async route => {
     pending.status = 'preparing'; pending.error = null;
     return json(pending);
   }
+  if (url.pathname === `/api/projects/${task.projectId}/workspace` && route.request().method() === 'GET') return json({ configured: null, path: '/tmp/workspaces' });
   if (url.pathname === '/api/workspace-default') return route.fulfill({ json: { configured: null, path: '/tmp/workspaces' } });
   if (url.pathname === '/api/quick-model') return route.fulfill({ json: { choice: null } });
   if (url.pathname === '/api/writer/auth') return json({ providers: [], logins: [] });
@@ -407,7 +408,7 @@ try {
   await settingsDialog.getByRole('searchbox', { name: 'Search settings' }).fill('');
   await page.screenshot({ path: 'test-results/settings-review-desktop.png' });
   const runtimeGroup = settingsDialog.locator('.settings-category-group').filter({ has: page.getByRole('heading', { name: 'Runtime', exact: true }) });
-  assert.deepEqual(await runtimeGroup.getByRole('button').allTextContents(), ['Git', 'Agents', 'LaTeX', 'Overleaf', 'Library']);
+  assert.deepEqual(await runtimeGroup.getByRole('button').allTextContents(), ['Git', 'Agents', 'MCP', 'LaTeX', 'Overleaf', 'Library']);
   await runtimeGroup.getByRole('button', { name: 'Agents', exact: true }).click();
   const diagnostics = settingsDialog;
   assert.equal(await diagnostics.getByRole('button', { name: 'Copy diagnostic summary' }).count(), 0);
