@@ -883,16 +883,17 @@ export class HtmlReading {
       }
       const meta: BuildMeta = { key, projectId, document, builtAt: Date.now() };
       await fs.promises.writeFile(path.join(staging, 'meta.json'), JSON.stringify(meta));
-      try { await fs.promises.rename(staging, destination); }
-      catch {
-        // Another conversion of the same fingerprint landed first.
-        await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
-        if (!fs.existsSync(path.join(destination, 'index.html'))) throw new Error('Storing the converted HTML failed.');
-      }
-      this.prune(projectId, document);
     } finally {
       await fs.promises.rm(stagedSource, { recursive: true, force: true }).catch(() => undefined);
     }
+    // Publishing the cache makes it visible to readers before this promise resolves.
+    try { await fs.promises.rename(staging, destination); }
+    catch {
+      // Another conversion of the same fingerprint landed first.
+      await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
+      if (!fs.existsSync(path.join(destination, 'index.html'))) throw new Error('Storing the converted HTML failed.');
+    }
+    this.prune(projectId, document);
   }
 
   private prune(projectId: string, document: string) {
