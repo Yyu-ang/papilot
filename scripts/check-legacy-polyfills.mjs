@@ -74,6 +74,9 @@ try {
   await expect(page.locator('.boot-splash')).toHaveCount(0, { timeout: 20000 });
 
   const checks = await page.evaluate(async () => {
+    const errorName = fn => {
+      try { fn(); } catch (error) { return error.name; }
+    };
     const { promise, resolve } = Promise.withResolvers();
     resolve(42);
     const workerAsset = performance.getEntriesByType('resource').map(entry => entry.name).find(name => name.includes('pdf-worker'));
@@ -93,6 +96,8 @@ try {
       base64: new Uint8Array([104, 105]).toBase64(),
       fromBase64: [...Uint8Array.fromBase64('aGk=')],
       hex: new Uint8Array([255]).toHex(),
+      fromHex: [...Uint8Array.fromHex('00aF')],
+      hexErrors: ['gg', 'fg', 'abc', 12].map(input => errorName(() => Uint8Array.fromHex(input))),
       responseBytes: [...await new Response(new Uint8Array([1, 2])).bytes()],
       abortAny: AbortSignal.any([new AbortController().signal]).aborted,
       structuredClone: structuredClone({ nested: [1] }).nested[0],
@@ -100,7 +105,6 @@ try {
       iteratorJoin: [1, 2].values().join('-'),
       iteratorReduce: Iterator.from([1, 2, 3]).take(2).reduce((a, b) => a + b),
       asyncIterator: await AsyncIterator.from((async function* () { yield 1; yield 2; })()).map(value => value + 1).toArray(),
-      sumPrecise: Math.sumPrecise([1, 2, 3]),
       wellFormed: 'a\uD800'.isWellFormed(),
       toWellFormed: 'a\uD800'.toWellFormed(),
       canParse: URL.canParse('https://example.com'),
@@ -134,6 +138,8 @@ try {
   assert.equal(checks.base64, 'aGk=');
   assert.deepEqual(checks.fromBase64, [104, 105]);
   assert.equal(checks.hex, 'ff');
+  assert.deepEqual(checks.fromHex, [0, 175]);
+  assert.deepEqual(checks.hexErrors, ['SyntaxError', 'SyntaxError', 'SyntaxError', 'TypeError']);
   assert.deepEqual(checks.responseBytes, [1, 2]);
   assert.equal(checks.abortAny, false);
   assert.equal(checks.structuredClone, 1);
@@ -141,7 +147,11 @@ try {
   assert.equal(checks.iteratorJoin, '1-2');
   assert.equal(checks.iteratorReduce, 3);
   assert.deepEqual(checks.asyncIterator, [2, 3]);
-  assert.equal(checks.sumPrecise, 6);
+  // Only PDF.js needs precise sums. Its lazy legacy bundle installs the standard implementation.
+  await page.waitForFunction(() => typeof Math.sumPrecise === 'function');
+  assert.equal(await page.evaluate(() => Math.sumPrecise([1e16, 1, -1e16])), 1);
+  assert.ok(await page.evaluate(() => Object.is(Math.sumPrecise([]), -0)));
+  await assert.rejects(page.evaluate(() => Math.sumPrecise(['1'])), /TypeError/);
   assert.equal(checks.wellFormed, false);
   assert.equal(checks.toWellFormed, 'a\uFFFD');
   assert.equal(checks.canParse, true);

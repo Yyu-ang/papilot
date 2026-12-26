@@ -155,8 +155,9 @@ install(Uint8Array, 'fromBase64', (text: string) => {
 install(uint8Proto, 'toHex', function toHex(this: Uint8Array) {
   return [...this].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 });
-install(Uint8Array, 'fromHex', (text: string) => {
-  const hex = String(text);
+install(Uint8Array, 'fromHex', (hex: string) => {
+  if (typeof hex !== 'string') throw new TypeError('Expected a hex string');
+  if (/[^0-9a-fA-F]/.test(hex)) throw new SyntaxError('Invalid hex digit');
   if (hex.length % 2) throw new SyntaxError('Hex string must have an even length');
   const bytes = new Uint8Array(hex.length / 2);
   for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
@@ -348,15 +349,6 @@ if (typeof globalThis.structuredClone !== 'function') {
     Object.defineProperty(globalThis, 'AsyncIterator', { value: AsyncIteratorCtor, writable: true, configurable: true });
   }
 }
-
-// Math.sumPrecise (Chrome 137): pdf.js calls it unguarded while rebuilding
-// embedded-font glyph tables. A plain sum is exact enough for the integer
-// sizes it totals.
-install(Math, 'sumPrecise', (values: Iterable<number>) => {
-  let sum = 0;
-  for (const value of values) sum += value;
-  return sum;
-});
 
 // String well-formedness (Chrome 111), URL.canParse (Chrome 120),
 // Error.isError (Chrome 134+): cheap to cover before a dependency uses them.
