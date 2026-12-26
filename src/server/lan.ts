@@ -149,7 +149,15 @@ document.getElementById('pair').addEventListener('submit', async event => {
 export class LanAccess {
   private state: LanState = { enabled: false, port: LAN_DEFAULT_PORT, devices: [] };
   private server: http.Server | null = null;
-  private sockets = new Set<net.Socket>();
+  private sockets = new Map<net.Socket, Set<string>>();
+  private pending: Promise<unknown> = Promise.resolve();
+
+  // Include the listen callback in the same queue as shutdown and port changes.
+  private sequence<T>(operation: () => Promise<T>) {
+    const result = this.pending.then(operation, operation);
+    this.pending = result;
+    return result;
+  }
   private pairing: { code: string; codeHash: string; expiresAtMs: number } | null = null;
   private failures = new Map<string, { count: number; lockedUntilMs: number }>();
   private globalFailures = { count: 0, lockedUntilMs: 0 };
@@ -215,11 +223,15 @@ export class LanAccess {
   }
 
   /** Restore the listener on boot when the user left LAN access enabled. */
-  async startOnBoot(): Promise<void> {
+  startOnBoot() { return this.sequence(() => this.restoreListener()); }
+
+  private async restoreListener(): Promise<void> {
     if (this.state.enabled) await this.listen().catch(error => { this.lastError = error instanceof Error ? error.message : String(error); });
   }
 
-  async setEnabled(enabled: boolean): Promise<LanStatus> {
+  setEnabled(enabled: boolean) { return this.sequence(() => this.changeEnabled(enabled)); }
+
+  private async changeEnabled(enabled: boolean): Promise<LanStatus> {
     if (enabled) {
       await this.listen();
       this.state.enabled = true;
@@ -233,7 +245,9 @@ export class LanAccess {
     return this.status();
   }
 
-  async setPort(port: number): Promise<LanStatus> {
+  setPort(port: number) { return this.sequence(() => this.changePort(port)); }
+
+  private async changePort(port: number): Promise<LanStatus> {
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw Object.assign(new Error('Choose a port between 1 and 65535.'), { statusCode: 400 });
     if (port === this.getMainPort()) throw Object.assign(new Error('That port is already used by Papilot itself. Choose another port.'), { statusCode: 400 });
     const wasListening = Boolean(this.server);
@@ -261,25 +275,27 @@ export class LanAccess {
 
   revokeDevice(id: string): LanStatus {
     this.state.devices = this.state.devices.filter(device => device.id !== id);
+    for (const [socket, ids] of this.sockets) if (ids.has(id)) socket.destroy();
+    this.lastPersistedSeen.delete(id);
     this.persist();
     return this.status();
   }
 
   revokeAllDevices(): LanStatus {
     this.state.devices = [];
+    for (const [socket, ids] of this.sockets) if (ids.size) socket.destroy();
+    this.lastPersistedSeen.clear();
     this.persist();
     return this.status();
   }
 
-  async close(): Promise<void> {
-    await this.stopListening();
-  }
+  close() { return this.sequence(() => this.stopListening()); }
 
   private listen(): Promise<void> {
     if (this.server) return Promise.resolve();
     const server = http.createServer((request, response) => { void this.handle(request, response); });
     server.on('connection', socket => {
-      this.sockets.add(socket);
+      this.sockets.set(socket, new Set());
       socket.on('close', () => this.sockets.delete(socket));
     });
     server.on('upgrade', (request, socket, head) => this.handleUpgrade(request, socket as net.Socket, head));
@@ -299,7 +315,7 @@ export class LanAccess {
   private stopListening(): Promise<void> {
     const server = this.server;
     this.server = null;
-    for (const socket of this.sockets) socket.destroy();
+    for (const socket of this.sockets.keys()) socket.destroy();
     this.sockets.clear();
     if (!server) return Promise.resolve();
     return new Promise(resolve => server.close(() => resolve()));
@@ -311,6 +327,7 @@ export class LanAccess {
     const tokenHash = sha256Hex(token);
     const device = this.state.devices.find(candidate => candidate.tokenHash === tokenHash && candidate.expiresAtMs > Date.now());
     if (!device) return null;
+    this.sockets.get(request.socket)?.add(device.id);
     const now = Date.now();
     if (now - (this.lastPersistedSeen.get(device.id) || 0) > 60_000) {
       device.lastSeenAt = new Date(now).toISOString();
@@ -320,7 +337,16 @@ export class LanAccess {
     return device;
   }
 
+  private sameOrigin(request: http.IncomingMessage) {
+    const { host, origin } = request.headers;
+    const address = request.socket.localAddress;
+    const suffix = this.state.port === 80 ? '' : ':' + this.state.port;
+    if (!address || (host !== address + suffix && !(address === '127.0.0.1' && host === 'localhost' + suffix))) return false;
+    return origin === undefined || origin === 'http://' + host;
+  }
+
   private async handle(request: http.IncomingMessage, response: http.ServerResponse) {
+    if (!this.sameOrigin(request)) return this.json(response, 403, { error: 'The request origin does not match.' });
     let pathname: string;
     try {
       pathname = decodeURIComponent(new URL(request.url || '/', 'http://localhost').pathname);
@@ -355,17 +381,7 @@ export class LanAccess {
   }
 
   private async pair(request: http.IncomingMessage, response: http.ServerResponse) {
-    const origin = request.headers.origin;
-    if (origin) {
-      let originHost = '';
-      try { originHost = new URL(origin).host; } catch { /* rejected below */ }
-      if (!originHost || originHost !== (request.headers.host || '')) return this.json(response, 403, { error: 'The request origin does not match.' });
-    }
     const remote = request.socket.remoteAddress || 'unknown';
-    const failure = this.failures.get(remote);
-    if ((failure && failure.lockedUntilMs > Date.now()) || this.globalFailures.lockedUntilMs > Date.now()) {
-      return this.json(response, 429, { error: 'Too many pairing attempts. Wait a few minutes and try again.' });
-    }
     const body = await new Promise<string>((resolve, reject) => {
       const chunks: Buffer[] = [];
       let size = 0;
@@ -373,6 +389,11 @@ export class LanAccess {
       request.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
       request.on('error', reject);
     }).catch(() => null);
+    // Check the current budget after the last await, before consuming the code.
+    const failure = this.failures.get(remote);
+    if ((failure && failure.lockedUntilMs > Date.now()) || this.globalFailures.lockedUntilMs > Date.now()) {
+      return this.json(response, 429, { error: 'Too many pairing attempts. Wait a few minutes and try again.' });
+    }
     if (body === null) return this.json(response, 400, { error: 'Invalid pairing request.' });
     let code = '';
     let name = '';
@@ -465,7 +486,7 @@ export class LanAccess {
   private handleUpgrade(request: http.IncomingMessage, socket: net.Socket, head: Buffer) {
     let pathname = '';
     try { pathname = decodeURIComponent(new URL(request.url || '/', 'http://localhost').pathname); } catch { /* rejected below */ }
-    if (!pathname || pathname === '/api/lan' || pathname.startsWith('/api/lan/') || pathname === '/api/mcp-settings' || pathname.startsWith('/api/mcp-settings/') || !this.authenticate(request)) {
+    if (!this.sameOrigin(request) || !pathname || pathname === '/api/lan' || pathname.startsWith('/api/lan/') || pathname === '/api/mcp-settings' || pathname.startsWith('/api/mcp-settings/') || !this.authenticate(request)) {
       socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
       return;
     }
@@ -488,6 +509,7 @@ export class LanAccess {
       socket.pipe(upstream);
     });
     upstream.on('error', () => socket.destroy());
+    socket.on('close', () => upstream.destroy());
     socket.on('error', () => upstream.destroy());
   }
 

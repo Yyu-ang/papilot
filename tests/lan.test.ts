@@ -20,6 +20,11 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
   app.get('/api/health', async () => ({ ok: true, name: 'Papilot' }));
   app.get('/api/state', async request => ({ host: request.headers.host, cookie: request.headers.cookie || null }));
   app.post('/api/echo', async request => ({ body: request.body }));
+  app.get('/api/live', async (_request, reply) => {
+    reply.hijack();
+    reply.raw.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    reply.raw.write('data: live\\n\\n');
+  });
   app.get('/api/events', async (_request, reply) => {
     reply.raw.writeHead(200, { 'Content-Type': 'text/event-stream' });
     reply.raw.write('data: one\n\n');
@@ -107,6 +112,8 @@ test('pairing with the code grants page and API access; the code is one-time', a
   // Reusing the consumed code fails.
   const reuse = await fetch(`${base}/api/lan/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: status.pairingCode }) });
   assert.equal(reuse.status, 401);
+  const foreign = await fetch(`${base}/api/state`, { headers: { Cookie: session, Origin: 'https://example.invalid' } });
+  assert.equal(foreign.status, 403);
   const page = await fetch(`${base}/`, { headers: { Cookie: session } });
   assert.match(await page.text(), /workspace/);
   const state = await (await fetch(`${base}/api/state`, { headers: { Cookie: session, 'X-Forwarded-For': '203.0.113.9', 'Cf-Ray': 'x' } })).json() as any;
@@ -214,7 +221,10 @@ test('port changes restart the listener and persist with the enabled state', asy
   const saved = JSON.parse(fs.readFileSync(path.join(f.dataDir, 'lan.json'), 'utf8'));
   assert.equal(saved.enabled, true);
   assert.equal(saved.port, nextPort);
-  assert.equal(fs.statSync(path.join(f.dataDir, 'lan.json')).mode & 0o777, 0o600);
+  // Windows exposes a read-only flag, not Unix owner/group permission bits.
+  const file = path.join(f.dataDir, 'lan.json');
+  if (process.platform === 'win32') fs.accessSync(file, fs.constants.R_OK | fs.constants.W_OK);
+  else assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   // A fresh instance restores the enabled listener on boot.
   await f.lan.close();
   const restored = new LanAccess(f.dataDir, () => f.listener.port);
@@ -257,4 +267,44 @@ test('LAN settings require a local request and CSRF', async t => {
   const status = await (await f.local('/api/lan')).json() as any;
   assert.equal(status.enabled, false);
   assert.ok(Array.isArray(status.addresses));
+});
+
+test('LAN shutdown waits for a pending listener and clears its pairing code', async t => {
+  const f = await fixture(t);
+  const { port } = await enableWithFreePort(f);
+  await f.lan.setEnabled(false);
+  const [, stopped] = await Promise.all([f.lan.setEnabled(true), f.lan.setEnabled(false)]);
+  assert.equal(stopped.enabled, false);
+  assert.equal(stopped.listening, false);
+  assert.equal(stopped.pairingCode, null);
+  await assert.rejects(fetch(`http://127.0.0.1:${port}/api/health`));
+});
+
+test('revoking a device closes its active event stream', async t => {
+  const f = await fixture(t);
+  const { port, pairingCode } = await enableWithFreePort(f);
+  const base = `http://127.0.0.1:${port}`;
+  const paired = await fetch(base + '/api/lan/pair', { method: 'POST', body: JSON.stringify({code: pairingCode}) });
+  const cookie = paired.headers.get('set-cookie')!.split(';')[0];
+  await paired.text();
+  const stream = await fetch(base + '/api/live', { headers: { cookie }, signal: AbortSignal.timeout(5000) });
+  const reader = stream.body!.getReader();
+  assert.equal((await reader.read()).done, false);
+  f.lan.revokeDevice(f.lan.status().devices[0].id);
+  await assert.rejects(reader.read(), /terminated|socket/i);
+});
+
+test('a pairing request rechecks the budget after waiting for its body', async t => {
+  const f = await fixture(t);
+  const status = await enableWithFreePort(f);
+  const request = new http.IncomingMessage(new (await import('node:net')).Socket());
+  const response = new http.ServerResponse(request);
+  const pending = (f.lan as any).pair(request, response);
+  (f.lan as any).globalFailures = { count: 0, lockedUntilMs: Date.now() + 10000 };
+  request.emit('data', Buffer.from(JSON.stringify({code: status.pairingCode})));
+  request.emit('end');
+  await pending;
+  assert.equal(response.statusCode, 429);
+  assert.equal(f.lan.status().devices.length, 0);
+  request.destroy();
 });

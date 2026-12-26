@@ -38,6 +38,27 @@ export function LanSettings({ api }: { api: ConnectApi }) {
 
   useEffect(() => { void load(); }, [load]);
 
+  // Only an outstanding code needs polling. Never replace an edited port.
+  useEffect(() => {
+    if (busy || !status?.enabled || !status.pairingCode) return;
+    let cancelled = false;
+    let timer: number;
+    const refresh = async () => {
+      if (document.visibilityState === 'visible') {
+        try {
+          const next = await api<LanStatus>('/lan');
+          if (!cancelled) setStatus(next);
+        } catch {
+          if (!cancelled && status.pairingCodeExpiresAt && Date.parse(status.pairingCodeExpiresAt) <= Date.now())
+            setStatus({ ...status, pairingCode: null, pairingCodeExpiresAt: null });
+        }
+      }
+      if (!cancelled) timer = window.setTimeout(refresh, 3000);
+    };
+    timer = window.setTimeout(refresh, 3000);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [api, busy, status]);
+
   async function act(run: () => Promise<LanStatus>) {
     setBusy(true);
     setError('');
