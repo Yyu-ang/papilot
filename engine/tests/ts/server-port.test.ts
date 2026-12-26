@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 import { Fixture } from "./helpers.ts";
 import { listenWithFallback } from "../../src/server.ts";
 import { connect, serverHome, stop } from "../../src/client.ts";
-import { writeJson } from "../../src/core/files.ts";
+import { realPath, writeJson } from "../../src/core/files.ts";
 
 // A fake listener failing with the given error codes in order, then
 // succeeding. Windows refuses ports in a reserved range with EACCES, which
@@ -78,7 +78,7 @@ it("connect moves off an occupied recorded port and records the new one", async 
     expect(connection.port).not.toBe(taken);
     expect(last.port).toBe(connection.port);
     expect(client.url).toBe(connection.url);
-    expect((await client.get<{ root: string }>("/api/info")).root).toBe(f.root);
+    expect((await client.get<{ root: string }>("/api/info")).root).toBe(realPath(f.root));
   } finally {
     await stop(f.root, true).catch(() => undefined);
     occupier.close();
