@@ -3,6 +3,7 @@ import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
 type TextContent = Awaited<ReturnType<PDFPageProxy["getTextContent"]>>;
 import type { PageColumnLayout, Strip } from "../types.ts";
+import { indexDoc, indexOrder, pageText, type IndexableDoc } from "./compare-index.ts";
 import { t } from "./i18n.ts";
 import { StripMarks } from "./PdfStrip.tsx";
 import { CMapData } from "./FullPaper.tsx";
@@ -30,21 +31,30 @@ const markAtPoint = (page: HTMLElement, x: number, y: number) =>
 // change, with its number; a click there, or on the change on either page,
 // selects it and opens its decisions.
 // Each page has its own size: an appendix may be landscape.
-interface Doc { pdf: PDFDocumentProxy; width: number; height: number; labels: string[] | null; words: string[][]; sizes: { width: number; height: number }[] }
+interface Doc extends IndexableDoc<TextContent> { pdf: PDFDocumentProxy; width: number; height: number; sizes: { width: number; height: number }[] }
 type Side = "before" | "after";
 // A change's crops on one page, in PDF points.
 interface Placed { index: number; strip: Strip; page: number }
 
-async function open(url: string, tasks: ReturnType<typeof pdfjs.getDocument>[], resource?: (url: string) => Promise<string>): Promise<Doc> {
-  const task = pdfjs.getDocument({ url: resource ? await resource(url) : url, enableXfa: false, BinaryDataFactory: CMapData });
+async function open(url: string, signal: AbortSignal, tasks: ReturnType<typeof pdfjs.getDocument>[], resource?: (url: string) => Promise<string>): Promise<Doc> {
+  if (resource) url = await resource(url);
+  signal.throwIfAborted();
+  const task = pdfjs.getDocument({ url, enableXfa: false, BinaryDataFactory: CMapData });
   tasks.push(task);
-  const pdf = await task.promise, first = (await pdf.getPage(1)).getViewport({ scale: 1 });
-  // Each page's words, to pair the two versions' pages by what they say.
-  const pages = await Promise.all(Array.from({ length: pdf.numPages }, async (_, index) => {
-    const page = await pdf.getPage(index + 1), { width, height } = page.getViewport({ scale: 1 }), content = await page.getTextContent();
-    return { size: { width, height }, words: content.items.flatMap((item) => "str" in item ? item.str.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [] : []) };
-  }));
-  return { pdf, width: first.width, height: first.height, labels: await pdf.getPageLabels().catch(() => null), words: pages.map((page) => page.words), sizes: pages.map((page) => page.size) };
+  const pdf = await task.promise;
+  const labels = await pdf.getPageLabels().catch(() => null);
+  // Geometry is needed for mixed portrait/landscape rows, but not their text.
+  const sizes: Doc["sizes"] = [];
+  for (let start = 0; start < pdf.numPages; start += 4) {
+    signal.throwIfAborted();
+    const batch = Array.from({ length: Math.min(4, pdf.numPages - start) }, async (_, offset) => {
+      const page = await pdf.getPage(start + offset + 1);
+      const { width, height } = page.getViewport({ scale: 1 });
+      return { width, height };
+    });
+    sizes.push(...await Promise.all(batch));
+  }
+  return { pdf, ...sizes[0], labels, sizes, contents: new Map(), words: Array(pdf.numPages).fill(null) };
 }
 
 function place(doc: Doc, changes: PlacedChange[], side: Side, pageColumns?: readonly PageColumnLayout[]): Placed[] {
@@ -143,9 +153,14 @@ export function ComparePages({ active, restorePlace = true, before, after, befor
   onReady: (restored: boolean) => void;
   onUnavailable: () => void;
 }) {
-  const [docs, setDocs] = useState<{ before: Doc; after: Doc } | null>(null), [error, setError] = useState(""),
+  const [loaded, setDocs] = useState<{ before: Doc; after: Doc; urls: string[]; resource: typeof resource } | null>(null), [error, setError] = useState(""),
     [visiblePages, setVisiblePages] = useState<ReadonlySet<string>>(() => new Set()),
     ready = useRef(onReady), unavailable = useRef(onUnavailable), box = useRef<HTMLDivElement>(null);
+  const docs = loaded?.urls[0] === before && loaded.urls[1] === after && loaded.resource === resource ? loaded : null;
+  const [indexed, setIndexed] = useState<typeof docs>(null);
+  const complete = docs !== null && indexed === docs;
+  const priority = useRef({ changes, pageColumns, current });
+  priority.current = { changes, pageColumns, current };
   ready.current = onReady; unavailable.current = onUnavailable;
   // The change whose decisions are open. A click on its bar again, a click
   // elsewhere or Escape deselects it: its shade and decisions go until a
@@ -157,7 +172,7 @@ export function ComparePages({ active, restorePlace = true, before, after, befor
   const deselect = () => { setPanel(null); setDeselected(true); };
   const shown = deselected ? -1 : current;
   const told = useRef(onDeselected); told.current = onDeselected;
-  useEffect(() => { told.current?.(active && deselected); }, [active, deselected]);
+  useLayoutEffect(() => { told.current?.(active && (!complete || deselected)); }, [active, complete, deselected]);
   useEffect(() => () => told.current?.(false), []);
   useEffect(() => {
     if (shown < 0 || !active) return;
@@ -183,22 +198,42 @@ export function ComparePages({ active, restorePlace = true, before, after, befor
     document.addEventListener("keydown", escape);
     return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); };
   }, [shown, active]);
-  const choose = (index: number) => { onSelect(index); setDeselected(false); setPanel(index); };
+  const choose = (index: number) => { if (!complete) return; onSelect(index); setDeselected(false); setPanel(index); };
   // The browser does not fetch or open the old PDF until the view is shown;
   // the server may still pre-compile it in the background.
   const [wanted, setWanted] = useState(active);
   useEffect(() => { if (active) setWanted(true); }, [active]);
   useEffect(() => {
     if (!wanted) return;
-    let live = true;
+    const controller = new AbortController();
     const tasks: ReturnType<typeof pdfjs.getDocument>[] = [];
-    setDocs(null); setError("");
-    Promise.all([open(before, tasks, resource), open(after, tasks, resource)]).then(
-      ([old, next]) => { if (live) setDocs({ before: old, after: next }); },
-      (failure: Error) => { if (!live) return; setError(failure.message); unavailable.current(); },
+    setDocs(null); setIndexed(null); setPanel(null); setDeselected(false); setError("");
+    Promise.all([open(before, controller.signal, tasks, resource), open(after, controller.signal, tasks, resource)]).then(
+      ([old, next]) => { if (!controller.signal.aborted) setDocs({ before: old, after: next, urls: [before, after], resource }); },
+      (failure: Error) => { if (controller.signal.aborted) return; setError(failure.message); unavailable.current(); },
     );
-    return () => { live = false; tasks.forEach((task) => void task.destroy()); };
+    return () => { controller.abort(); tasks.forEach((task) => void task.destroy()); };
   }, [before, after, resource, wanted]);
+  // Start when the asynchronous open publishes the documents, even for stable props.
+  // Replacing the change list only changes placement, never the PDF text.
+  useEffect(() => {
+    if (!docs || !active || complete) return;
+    const controller = new AbortController();
+    const { changes, pageColumns, current } = priority.current;
+    const run = (side: Side) => indexDoc(docs[side], indexOrder(docs[side], changes, side, pageColumns, current), controller.signal);
+    void Promise.all([run("before"), run("after")]).then(() => {
+      if (!controller.signal.aborted) setIndexed(docs);
+    });
+    return () => controller.abort();
+  }, [docs, active, complete]);
+  const pairs = useMemo(() => {
+    if (!docs) return null;
+    const { before, after } = docs;
+    if (complete) return alignPages(before.words.map(words => words ?? []), after.words.map(words => words ?? []));
+    // Positional placeholders only. Do not run the aligner on partial text.
+    return Array.from({ length: Math.max(before.pdf.numPages, after.pdf.numPages) }, (_, i): PagePair =>
+      [i < before.pdf.numPages ? i : null, i < after.pdf.numPages ? i : null]);
+  }, [docs, complete]);
   const readerRef = useRef<ReturnType<typeof fullPaperReader> | null>(null);
   const cropRef = useRef(crop); cropRef.current = crop;
   const onCropRef = useRef(onCrop); onCropRef.current = onCrop;
@@ -245,7 +280,7 @@ export function ComparePages({ active, restorePlace = true, before, after, befor
       observer.disconnect();
       stopPaint();
     };
-  }, [docs, scrollRoot, active, beforeSvg, afterSvg]);
+  }, [docs, pairs, scrollRoot, active, beforeSvg, afterSvg]);
   // The workspace's page, outline, zoom and find controls read the new
   // version's pages, as in the full paper; fit to width fits both versions.
   useLayoutEffect(() => {
@@ -254,11 +289,10 @@ export function ComparePages({ active, restorePlace = true, before, after, befor
     readerRef.current = reader;
     ready.current(reader.restored);
     return () => { readerRef.current = null; reader.dispose(); };
-  }, [docs, readingPlace, scrollRoot, active, restorePlace]);
+  }, [docs, pairs, readingPlace, scrollRoot, active, restorePlace]);
   useLayoutEffect(() => { readerRef.current?.setCrop(cropRef.current); }, [cropKey]);
   // The pages are paired once per pair of PDFs, and the changes placed once
   // per round: a click re-renders the view without either.
-  const pairs = useMemo(() => docs && alignPages(docs.before.words, docs.after.words), [docs]);
   const marks = useMemo(() => docs && pairs && layout(docs, changes, pairs, pageColumns), [docs, changes, pairs, pageColumns]);
   if (!active) return null;
   if (error) return <p className="empty" role="alert">{error}</p>;
@@ -334,11 +368,11 @@ export function ComparePages({ active, restorePlace = true, before, after, befor
           rawBottom = cropped && crop ? (span.bottom - crop[1]) / ch : span.bottom,
           top = Math.max(0, Math.min(1, rawTop)),
           bottom = Math.max(top, Math.min(1, rawBottom)),
-          open = panel === index && index === shown;
+          open = complete && panel === index && index === shown;
         return [
           <div key={index} className={`compare-spot${index === shown ? " current" : ""}`} data-stop={index} data-units={block.units.join(" ")} data-state={states(index)}
             style={{ top: `${top * 100}%`, height: `${(bottom - top) * 100}%` }}>
-            <button type="button" className="compare-bar" aria-label={t("Change {n}", { n: index + 1 })} aria-current={index === shown || undefined}
+            <button type="button" className="compare-bar" disabled={!complete} aria-label={t("Change {n}", { n: index + 1 })} aria-current={index === shown || undefined}
               aria-expanded={open} onClick={() => open ? deselect() : choose(index)}>
               <span className="compare-index">{index + 1}</span>
             </button>
@@ -349,7 +383,8 @@ export function ComparePages({ active, restorePlace = true, before, after, befor
     </div>
   );
   return (
-    <div className="compare" ref={box}>
+    <div className="compare" ref={box} aria-busy={!complete}>
+      {!complete && <div className="compare-pairing" role="status">{t("Pairing pages…")}</div>}
       {rows.map(([b, a], i) => (
         <div className="compare-row" key={`${b}:${a}:${i}`}>
           {page("before", docs.before, b, old)}
@@ -366,7 +401,6 @@ export function ComparePages({ active, restorePlace = true, before, after, befor
 // viewport, and frees them further away, so a long thesis scrolls like a short paper.
 function paint(container: HTMLElement, docs: { before: Doc; after: Doc }, root: HTMLElement | null, svg?: { before?: string; after?: string }) {
   const alive = new Map<HTMLElement, { canvas?: HTMLCanvasElement; img?: HTMLImageElement; layer?: HTMLElement; task?: RenderTask }>(),
-    contents = new Map<string, Promise<TextContent>>(),
     svgFailed = new Set<string>();
   let stopped = false;
   const hostOf = (element: HTMLElement) => element.querySelector<HTMLElement>(":scope > .compare-page-inner") ?? element;
@@ -442,8 +476,7 @@ function paint(container: HTMLElement, docs: { before: Doc; after: Doc }, root: 
       // reference copying work identically on both versions.
       const live = () => !stopped && alive.get(element) === entry;
       try {
-        if (!contents.has(pageKey)) contents.set(pageKey, page.getTextContent());
-        const content = await contents.get(pageKey)!;
+        const content = await pageText(doc.contents, pageIndex, page);
         if (!live()) return;
         const textScale = cssWidth / size.width,
           textViewport = page.getViewport({ scale: textScale }),
@@ -460,7 +493,6 @@ function paint(container: HTMLElement, docs: { before: Doc; after: Doc }, root: 
         entry.layer = layer;
         host.append(layer);
       } catch (failure) {
-        contents.delete(pageKey);
         if (live()) console.error(failure);
       }
     } catch (failure) {

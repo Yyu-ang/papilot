@@ -312,5 +312,6 @@ export const zhCN: Record<string, string> = {
   "Rejected · reverted when the agent stops": "已拒绝 · 智能体停下后撤回",
   "Side by side": "并排",
   "Show before and after side by side": "并排显示修改前后",
+  "Pairing pages…": "正在匹配页面…",
   "Opening both versions…": "正在打开两个版本…",
 };

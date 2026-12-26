@@ -1284,6 +1284,15 @@ kbd {
     overflow-x: clip;
   }
 }
+.compare-pairing {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  background: var(--bg);
+  color: var(--text-2);
+  text-align: center;
+  pointer-events: none;
+}
 .paper-status,
 .compare-status {
   text-align: center;
