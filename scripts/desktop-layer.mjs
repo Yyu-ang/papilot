@@ -68,7 +68,9 @@ export function shellFingerprint(root = process.cwd(), node = process.versions.n
 export function desktopVersion(version, revision = process.env.PAPILOT_DESKTOP_REVISION) {
   if (!revision) return version;
   if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error('PAPILOT_DESKTOP_REVISION must be a full commit hash.');
-  return `${version}-dev.${revision}`;
+  // The dev channel accepts one prerelease suffix, even when built from a Yu beta.
+  const base = version.replace(/^(\d+\.\d+\.\d+)-beta\.yu\.\d+$/, '$1');
+  return `${base}-dev.${revision}`;
 }
 export const layerName = version => `papilot-app-${version}.tgz`;
 export const INSTALLER_ASSETS = {
