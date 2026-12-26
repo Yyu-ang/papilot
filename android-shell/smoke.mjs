@@ -67,7 +67,6 @@ try {
   await until(() => evaluate("!document.querySelector('#save-btn').disabled"));
   await evaluate("document.querySelector('#save-btn').click();document.querySelector('.card').click()");
   await until(() => evaluate("!document.querySelector('#ov-open').hidden"));
-  await until(() => adb('shell', 'run-as', app, 'cat', 'shared_prefs/papilot_shell.xml').includes(origin));
   await evaluate("document.querySelector('#ov-open').click()");
   await until(workspace);
   console.log('Saved HTTP server and opened workspace');
@@ -86,6 +85,20 @@ try {
   await evaluate("document.querySelector('.card .icon-btn').click(); document.querySelector('#delete-btn').click()");
   await until(() => !adb('shell', 'run-as', app, 'cat', 'shared_prefs/papilot_shell.xml').includes(origin));
   console.log('Deleted server revoked in native preferences');
+  // No HTTP fixture serves TLS. Stub only the health response to exercise the delayed HTTPS launch.
+  await evaluate(`window.fetch = async () => ({ ok: true, json: async () => ({ name: 'Papilot', version: 'fixture' }) });
+    document.querySelector('#add-toggle').click();
+    document.querySelector('#f-url').value = 'https://127.0.0.1:${tunnel}';
+    document.querySelector('#test-btn').click()`);
+  await until(() => evaluate("!document.querySelector('#save-btn').disabled"));
+  await evaluate(`document.querySelector('#save-btn').click();
+    setTimeout(() => {
+      window.confirmed = document.querySelector('#ov-msg').textContent.includes('fixture');
+      document.querySelector('#ov-cancel').click();
+    }, 0)`);
+  await wait(700);
+  assert.ok(await evaluate("window.confirmed && location.origin === 'https://localhost' && !document.querySelector('#overlay').classList.contains('show')"));
+  console.log('Cancelled a delayed HTTPS open after a simulated health success');
 } finally {
   disconnect();
   adb('reverse', '--remove', 'tcp:' + tunnel);

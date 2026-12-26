@@ -69,6 +69,7 @@ public class MainActivity extends BridgeActivity {
     private static final long MAX_DOWNLOAD_BYTES = 72L * 1024 * 1024;
 
     private static volatile String pendingRestoreUrl;
+    private static final ExecutorService originWrites = Executors.newSingleThreadExecutor();
     private final ExecutorService downloadExecutor = Executors.newSingleThreadExecutor();
     private String lastPageUrl = LAUNCHER_URL;
     private boolean recoveringRenderer;
@@ -237,13 +238,14 @@ public class MainActivity extends BridgeActivity {
                     boolean isMainFrame,
                     JavaScriptReplyProxy replyProxy
                 ) {
-                    handleBridgeMessage(message, sourceOrigin, isMainFrame);
+                    handleBridgeMessage(message, sourceOrigin, isMainFrame, replyProxy);
                 }
             }
         );
     }
 
-    private void handleBridgeMessage(WebMessageCompat message, Uri sourceOrigin, boolean isMainFrame) {
+    private void handleBridgeMessage(WebMessageCompat message, Uri sourceOrigin, boolean isMainFrame,
+                                     JavaScriptReplyProxy replyProxy) {
         if (message == null || message.getData() == null) return;
         String origin = sourceOrigin != null ? sourceOrigin.toString() : null;
         JSONObject payload;
@@ -264,7 +266,18 @@ public class MainActivity extends BridgeActivity {
             SharedPreferences.Editor editor = getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
             if (origins.isEmpty()) editor.remove(PREF_SERVER_ORIGINS);
             else editor.putStringSet(PREF_SERVER_ORIGINS, origins);
-            editor.apply();
+            String requestId = payload.optString("requestId", "");
+            String target = payload.optString("target", "");
+            // Serialize saves and revocations, including across activity recreation.
+            originWrites.execute(() -> {
+                boolean saved = editor.commit();
+                if (requestId.isEmpty() || !saved || !ServerOrigins.isRegisteredServer(target, origins)) return;
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed() && ServerOrigins.isRegisteredServer(target, registeredOrigins())) {
+                        replyProxy.postMessage(requestId);
+                    }
+                });
+            });
             return;
         }
         if ("saveBase64File".equals(type)) {
