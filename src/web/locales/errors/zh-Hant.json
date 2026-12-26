@@ -518,6 +518,7 @@
   "The paper folder is missing. Syncing resumes when it is back.": "找不到論文資料夾。資料夾恢復後將繼續同步。",
   "The pending prompt could not be found.": "找不到待處理的提示。",
   "The pending turn could not be found. Send your instructions again.": "找不到待處理的回合。請重新傳送您的指令。",
+  "The project was closed.": "專案已關閉。",
   "The proposed settings would enable a different latexmkrc.": "建議的設定會啟用另一份 latexmkrc。",
   "The review action could not be confirmed. Check task status before retrying.": "無法確認審閱操作是否完成。重試前請檢查任務狀態。",
   "The review action is still being checked. Wait for it to finish.": "正在檢查審閱動作，請等待檢查完成。",

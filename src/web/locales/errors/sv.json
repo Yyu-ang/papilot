@@ -518,6 +518,7 @@
   "The paper folder is missing. Syncing resumes when it is back.": "Artikelmappen saknas. Synkroniseringen återupptas när den är tillbaka.",
   "The pending prompt could not be found.": "Den väntande prompten kunde inte hittas.",
   "The pending turn could not be found. Send your instructions again.": "Den väntande turen kunde inte hittas. Skicka dina instruktioner igen.",
+  "The project was closed.": "Projektet stängdes.",
   "The proposed settings would enable a different latexmkrc.": "De föreslagna inställningarna skulle aktivera en annan latexmkrc.",
   "The review action could not be confirmed. Check task status before retrying.": "Granskningsåtgärden kunde inte bekräftas. Kontrollera uppgiftens status innan du försöker igen.",
   "The review action is still being checked. Wait for it to finish.": "Granskningsåtgärden kontrolleras fortfarande. Vänta tills den är klar.",

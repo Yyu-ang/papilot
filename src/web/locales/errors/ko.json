@@ -518,6 +518,7 @@
   "The paper folder is missing. Syncing resumes when it is back.": "논문 폴더를 찾을 수 없습니다. 폴더가 복구되면 동기화가 재개됩니다.",
   "The pending prompt could not be found.": "대기 중인 프롬프트를 찾을 수 없습니다.",
   "The pending turn could not be found. Send your instructions again.": "대기 중인 차례를 찾을 수 없습니다. 지침을 다시 전송해 주세요.",
+  "The project was closed.": "프로젝트가 닫혔습니다.",
   "The proposed settings would enable a different latexmkrc.": "제안된 설정은 다른 latexmkrc를 활성화합니다.",
   "The review action could not be confirmed. Check task status before retrying.": "검토 작업의 완료 여부를 확인하지 못했습니다. 다시 시도하기 전에 작업 상태를 확인하세요.",
   "The review action is still being checked. Wait for it to finish.": "검토 동작을 아직 확인하는 중입니다. 완료될 때까지 기다려 주세요.",

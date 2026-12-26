@@ -518,6 +518,7 @@
   "The paper folder is missing. Syncing resumes when it is back.": "Der Artikelordner fehlt. Die Synchronisierung wird fortgesetzt, sobald er wieder vorhanden ist.",
   "The pending prompt could not be found.": "Der ausstehende Prompt konnte nicht gefunden werden.",
   "The pending turn could not be found. Send your instructions again.": "Der ausstehende Durchgang konnte nicht gefunden werden. Senden Sie Ihre Anweisungen erneut.",
+  "The project was closed.": "Das Projekt wurde geschlossen.",
   "The proposed settings would enable a different latexmkrc.": "Die vorgeschlagenen Einstellungen würden eine andere latexmkrc aktivieren.",
   "The review action could not be confirmed. Check task status before retrying.": "Die Überprüfungsaktion konnte nicht bestätigt werden. Prüfen Sie den Aufgabenstatus, bevor Sie es erneut versuchen.",
   "The review action is still being checked. Wait for it to finish.": "Die Überprüfungsaktion wird noch geprüft. Warten Sie, bis der Vorgang abgeschlossen ist.",

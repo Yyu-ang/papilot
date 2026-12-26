@@ -518,6 +518,7 @@
   "The paper folder is missing. Syncing resumes when it is back.": "論文フォルダが見つかりません。フォルダが戻ると同期が再開されます。",
   "The pending prompt could not be found.": "保留中のプロンプトが見つかりませんでした。",
   "The pending turn could not be found. Send your instructions again.": "保留中のターンが見つかりませんでした。もう一度指示を送信してください。",
+  "The project was closed.": "プロジェクトが閉じられました。",
   "The proposed settings would enable a different latexmkrc.": "提案された設定では別の latexmkrc が有効になります。",
   "The review action could not be confirmed. Check task status before retrying.": "レビュー操作の完了を確認できませんでした。再試行する前にタスクの状態を確認してください。",
   "The review action is still being checked. Wait for it to finish.": "レビュー操作をまだ確認中です。完了するまでお待ちください。",
