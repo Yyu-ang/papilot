@@ -522,7 +522,10 @@ export function compilerDiagnostics(log: string, transcript: string) {
         "latexminted is incompatible with this Python version. Update latexminted or select a compatible Python on PATH, then restart the service and retry.",
       );
   }
-  return [...new Set(details)];
+  // TeX Live on Windows repeats latexmk's nonzero exit as a runscript.tlu
+  // file:line diagnostic. Keep it only when it is the sole failure detail.
+  const causes = details.filter(line => !/[/\\]runscript\.tlu:\d+: command failed with exit code \d+:.*latexmk\.pl\b/i.test(line));
+  return [...new Set(causes.length ? causes : details)];
 }
 export function warnings(text: string) {
   const patterns: [RegExp, string][] = [

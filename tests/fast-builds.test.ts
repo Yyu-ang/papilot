@@ -681,7 +681,7 @@ test('the manuscript compiles what applying a task will write ahead of time, and
     const before = teX.runs();
     fs.writeFileSync(path.join(f.root, 'main.tex'), applied);
     await manuscripts.refresh('paper', f.root);
-    const ready = await settled();
+    const ready = await settled(true);
     assert.equal(ready.status, 'ready', ready.error);
     assert.ok(ready.current);
     assert.equal(teX.runs(), before, 'applying the task needed no TeX run: its build was already done');
