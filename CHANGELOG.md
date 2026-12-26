@@ -4,6 +4,10 @@ Notable changes to Papilot, newest first. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- Open Papilot from an Android home-screen icon with the new Capacitor shell in `android/`. Enter the server address once (private-network http or Connect https) and the app loads that server fullscreen in a WebView, with the Android back key, file picking, and downloads. The Papilot frontend is not bundled into the APK, so server updates need no new app build; see `android-shell/README.md`.
+
 ### Fixed
 
 - An idle Papilot with a paper open no longer runs Git and walks the paper folder every few seconds: the server now watches the open paper's folder and snapshots it only after files change (at most once every 5 s), and edits saved by another editor, `git pull` or an agent reach the PDF preview, the Git panel and the diff without waiting for the next 5-second poll.

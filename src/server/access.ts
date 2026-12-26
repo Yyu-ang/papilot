@@ -5,6 +5,7 @@ import type { ConnectSessionRecord } from './connect/store.ts';
 import { deriveRemoteCsrf, parseRemoteEnvCookie, shouldProxyToRemote, validateRemoteProxyRequestUrl } from './connect/remote-proxy.ts';
 import { authorize, isConnectTunnelRequest } from './security.ts';
 
+const ANDROID_LAUNCHER_ORIGIN = 'https://localhost';
 const tunnelSessions = new WeakMap<FastifyRequest, ConnectSessionRecord>();
 
 export function getTunnelSession(request: FastifyRequest): ConnectSessionRecord | null {
@@ -53,7 +54,20 @@ export function guard(app: FastifyInstance, { listener, csrf, connect }: { liste
   app.addHook('onRequest', async (request, reply) => {
     reply.header('X-Content-Type-Options', 'nosniff').header('Referrer-Policy', 'same-origin').header('X-Frame-Options', 'SAMEORIGIN').header('Cache-Control', 'no-store');
     const tunnelHost = connect?.tunnelHostname() ?? null;
-    const denied = authorize(request.headers, request.raw.socket.remoteAddress, listener.port, listener.publicOrigin, listener.owner, tunnelHost);
+    // The Android launcher probes /api/health cross-origin
+    // (https://localhost, the Capacitor androidScheme) before navigating.
+    // Allow only that launcher origin to read health without an Origin
+    // mismatch; every other API, Host, CSRF, and Connect check still applies.
+    const requestOrigin = typeof request.headers.origin === 'string' ? request.headers.origin : '';
+    const launcherHealthProbe = request.method.toUpperCase() === 'GET'
+      && new URL(request.url, 'http://localhost').pathname === '/api/health'
+      && requestOrigin === ANDROID_LAUNCHER_ORIGIN;
+    if (launcherHealthProbe) {
+      reply.header('Access-Control-Allow-Origin', ANDROID_LAUNCHER_ORIGIN);
+      reply.header('Vary', 'Origin');
+    }
+    const authHeaders = launcherHealthProbe ? { ...request.headers, origin: undefined } : request.headers;
+    const denied = authorize(authHeaders, request.raw.socket.remoteAddress, listener.port, listener.publicOrigin, listener.owner, tunnelHost);
     if (denied) return reply.code(403).send({ error: denied });
     // Serve authenticates the owner; Funnel must never expose the workspace.
     if (request.headers['tailscale-funnel-request']) return reply.code(403).send({ error: 'Use your authorized Tailscale account to access Papilot.' });
