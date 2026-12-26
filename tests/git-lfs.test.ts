@@ -138,6 +138,38 @@ for (const storage of ['default', 'absolute', 'relative'] as const) {
   });
 }
 
+test('LFS batches resolve storage once, observe changes and propagate configuration errors', { skip }, async () => {
+  const f = fixture(PNG, 'relative');
+  try {
+    const run = f.repo.run.bind(f.repo), file = 'figures/plot.png', other = 'figures/other.png';
+    const contents = { [file]: Buffer.alloc(4096, 1), [other]: Buffer.alloc(4096, 2) };
+    const head = f.repo.rev('HEAD');
+    let lookups = 0, fail = false;
+    f.repo.run = (args, options) => {
+      if (args.includes('lfs.storage')) {
+        lookups++;
+        if (fail) throw new Error('storage lookup failed');
+      }
+      return run(args, options);
+    };
+    const tree = await f.repo.treeWithAsync(head, contents);
+    assert.equal(lookups, 1);
+    lookups = 0;
+    assert.deepEqual(await f.repo.materializedBlobsAsync(tree, [file, other]), contents);
+    assert.equal(lookups, 1);
+    const next = path.join(f.base, 'moved storage');
+    fs.renameSync(path.join(f.repo.gitDir(), 'custom-lfs'), next);
+    run(['config', '--local', 'lfs.storage', next]);
+    lookups = 0;
+    await f.repo.export(tree, '', path.join(f.base, 'moved'));
+    assert.equal(lookups, 1);
+    assert.deepEqual(fs.readFileSync(path.join(f.base, 'moved', other)), contents[other]);
+    fail = true;
+    await assert.rejects(f.repo.materializedBlobsAsync(tree, [file]), /storage lookup failed/);
+    await assert.rejects(f.repo.treeWithAsync(head, contents), /storage lookup failed/);
+  } finally { f.close(); }
+});
+
 test('a tracked .lfsconfig cannot redirect object writes', { skip }, async () => {
   const f = fixture();
   try {
@@ -212,6 +244,8 @@ test('a same-size corrupt LFS object is refused, and verification is redone afte
     const materialized = f.repo.materializedBlobsAsync(head, ['figures/plot.png']);
     await assert.rejects(materialized, /corrupt/);
     assert.throws(() => f.repo.expandLfs(f.repo.blob(head, 'figures/plot.png'), 'figures/plot.png', false), /corrupt/);
+    await assert.rejects(f.repo.treeWithAsync(head, { 'figures/plot.png': saved }), /corrupt/);
+    assert.deepEqual(fs.readFileSync(object), corrupt);
     // The message names the object and does not ask to delete the store.
     await assert.rejects(f.repo.export(head, '', path.join(f.base, 'bad2')), (error: Error) => {
       assert.match(error.message, new RegExp(object.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));

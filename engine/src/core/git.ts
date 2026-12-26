@@ -244,11 +244,14 @@ export class Repo {
       throw new GitError(`${file} is stored with Git LFS, but git-lfs is not installed: ${LFS_INSTALL}, then retry.`);
     return binary;
   }
-  private lfsObjectPath(oid: string) {
+  private lfsStorage() {
     // Git LFS resolves relative storage against the shared Git directory, even
     // from a linked worktree. Never take a storage path from tracked .lfsconfig.
     const storage = this.run(["config", "-z", "--default", "lfs", "--get", "lfs.storage"]).toString().replace(/\0$/, "");
-    return path.join(path.resolve(this.commonDir(), storage || "lfs"), "objects", oid.slice(0, 2), oid.slice(2, 4), oid);
+    return path.resolve(this.commonDir(), storage || "lfs");
+  }
+  private lfsObjectPath(oid: string, storage = this.lfsStorage()) {
+    return path.join(storage, "objects", oid.slice(0, 2), oid.slice(2, 4), oid);
   }
   // Oid -> fingerprint of the object file last verified. A cached pass holds
   // only while the same file, with the same bytes, is still on disk.
@@ -260,7 +263,7 @@ export class Repo {
   private failedLfs = new Set<string>();
   private lfsSkipUntil = new Map<string, number>();
   private lastLfsFetch = 0;
-  private lfsObjectReady(pointer: LfsPointer, object = this.lfsObjectPath(pointer.oid)) {
+  private lfsObjectReady(pointer: LfsPointer, object: string) {
     try {
       const stat = fs.lstatSync(object);
       // A symlinked object could point outside the paper; git-lfs itself
@@ -367,9 +370,10 @@ export class Repo {
   }
   /** After a download attempt: a still-missing object is held back until
    *  the cooldown passes instead of being retried for every file. */
-  private lfsFetched(pointer: LfsPointer, oid: string) {
+  private lfsFetched(pointer: LfsPointer, object: string) {
+    const oid = pointer.oid;
     this.lfsSkipUntil.delete(oid);
-    if (this.lfsObjectReady(pointer)) this.failedLfs.delete(oid);
+    if (this.lfsObjectReady(pointer, object)) this.failedLfs.delete(oid);
     else this.failedLfs.add(oid);
   }
   private lfsHeldBack(oid: string) {
@@ -381,7 +385,7 @@ export class Repo {
    *  needs the object: a second caller joins the download already running
    *  instead of being told the object is missing. A failed download is
    *  retried after the cooldown, not once per file. */
-  private downloadLfs(oid: string): Promise<void> {
+  private downloadLfs(oid: string, object: string): Promise<void> {
     const running = this.lfsFetching.get(oid);
     if (running) return running;
     const pointer = this.lfsPointers.get(oid), binary = this.lfsBinary();
@@ -391,8 +395,8 @@ export class Repo {
     const plan = this.lfsFetchPlan(pointer);
     const work = (async () => {
       await this.lfsSpawn(binary, plan.args);
-      if (!this.lfsObjectReady(pointer) && plan.fallback) await this.lfsSpawn(binary, plan.fallback);
-    })().then(() => this.lfsFetched(pointer, oid)).finally(() => {
+      if (!this.lfsObjectReady(pointer, object) && plan.fallback) await this.lfsSpawn(binary, plan.fallback);
+    })().then(() => this.lfsFetched(pointer, object)).finally(() => {
       if (this.lfsFetching.get(oid) === work) this.lfsFetching.delete(oid);
     });
     this.lfsFetching.set(oid, work);
@@ -475,8 +479,8 @@ export class Repo {
    *  missing. Only one download runs at a time; a caller for another object
    *  waits for it to finish, then starts its own unless the cooldown or an
    *  earlier failure for that object holds it back. */
-  async lfsObject(file: string, pointer: LfsPointer) {
-    const object = this.lfsObjectPath(pointer.oid);
+  async lfsObject(file: string, pointer: LfsPointer, storage = this.lfsStorage()) {
+    const object = this.lfsObjectPath(pointer.oid, storage);
     if (this.lfsObjectReady(pointer, object)) { this.verifyLfsObject(file, pointer, object); return object; }
     this.requireLfs(file);
     this.lfsPointers.set(pointer.oid, pointer);
@@ -487,7 +491,7 @@ export class Repo {
     }
     if (running) await running;
     if (!this.lfsObjectReady(pointer, object)) {
-      if (!this.lfsHeldBack(pointer.oid)) await this.downloadLfs(pointer.oid);
+      if (!this.lfsHeldBack(pointer.oid)) await this.downloadLfs(pointer.oid, object);
       if (!this.lfsObjectReady(pointer, object)) throw this.lfsCouldNotDownload(file);
     }
     this.verifyLfsObject(file, pointer, object);
@@ -509,7 +513,7 @@ export class Repo {
       this.lfsSkipUntil.set(pointer.oid, skip);
       run(this.lfsBinary()!, plan.args, options);
       if (!this.lfsObjectReady(pointer, object) && plan.fallback) run(this.lfsBinary()!, plan.fallback, options);
-      this.lfsFetched(pointer, pointer.oid);
+      this.lfsFetched(pointer, object);
     }
     if (!this.lfsObjectReady(pointer, object)) throw this.lfsCouldNotDownload(file);
     this.verifyLfsObject(file, pointer, object);
@@ -527,9 +531,10 @@ export class Repo {
    *  the pointer form from `blobsAsync`. */
   async materializedBlobsAsync(rev: string, paths: string[]) {
     const result = await this.blobsAsync(rev, paths);
+    let storage: string | undefined;
     await Promise.all(Object.entries(result).map(async ([file, data]) => {
       const pointer = parseLfsPointer(data);
-      if (pointer) result[file] = await fs.promises.readFile(await this.lfsObject(file, pointer));
+      if (pointer) result[file] = await fs.promises.readFile(await this.lfsObject(file, pointer, storage ??= this.lfsStorage()));
     }));
     return result;
   }
@@ -634,6 +639,7 @@ export class Repo {
     const tracked = this.lfsTracked(parent, candidates);
     if (!tracked.size) return contents;
     const binary = this.requireLfs([...tracked][0]);
+    const storage = this.lfsStorage();
     const cleaned = { ...contents };
     for (const file of tracked) {
       const data = contents[file]!;
@@ -643,7 +649,7 @@ export class Repo {
       const clean = parseLfsPointer(output);
       if (!clean || clean.size !== data.length || clean.oid !== createHash("sha256").update(data).digest("hex"))
         throw new GitError(`Could not store ${file} in Git LFS. Run "git lfs install" and check that git-lfs works in the paper folder, then retry.`);
-      this.verifyLfsObject(file, clean, this.lfsObjectPath(clean.oid));
+      this.verifyLfsObject(file, clean, this.lfsObjectPath(clean.oid, storage));
       cleaned[file] = output;
     }
     return cleaned;
@@ -938,6 +944,8 @@ export class Repo {
     // the verified local object. Missing objects are fetched before the
     // destination is touched, so a paper that cannot be completed fails
     // with the earlier export intact.
+    // Resolve once per batch, without pinning a changed config for the life of the Repo.
+    let storage: string | undefined;
     const lfsObjects = new Map<string, string>();
     const reusableLfs = new Set<(typeof wanted)[number]>();
     for (const entry of wanted) {
@@ -953,7 +961,7 @@ export class Repo {
           }
         } catch { /* Not reusable: write it from the object. */ }
       }
-      lfsObjects.set(entry.file, await this.lfsObject(entry.file, entry.pointer));
+      lfsObjects.set(entry.file, await this.lfsObject(entry.file, entry.pointer, storage ??= this.lfsStorage()));
     }
     // On APFS, cp clones a whole folder far faster than creating each file
     // separately; files that are not in this tree are then removed again.
@@ -1069,7 +1077,7 @@ export class Repo {
         await available();
         if (chunk[offset++] !== 10) throw new GitError(`Git snapshot export returned an invalid file boundary: ${file}`);
         if (pointer) {
-          await fs.promises.copyFile(lfsObjects.get(file) ?? await this.lfsObject(file, pointer), target, fs.constants.COPYFILE_FICLONE);
+          await fs.promises.copyFile(lfsObjects.get(file) ?? await this.lfsObject(file, pointer, storage ??= this.lfsStorage()), target, fs.constants.COPYFILE_FICLONE);
           await fs.promises.chmod(target, mode === "100755" ? 0o755 : 0o644);
         } else if (mode === "120000") {
           const link = Buffer.concat(linkParts).toString(), resolved = path.resolve(path.dirname(target), link);
