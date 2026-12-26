@@ -37,6 +37,7 @@ const api = route => {
   if (url.pathname.endsWith('/skills')) return json({ skills: [] });
   if (url.pathname.endsWith('/note-results')) return json({ notes: [] });
   if (url.pathname.endsWith('/git')) return json({ remote: false, branch: 'main', upstream: null, ahead: 0, behind: 0, head: null, files: [] });
+  if (url.pathname === '/api/workspace-default') return json({ configured: null, path: '/tmp/workspaces' });
   if (url.pathname === '/api/quick-model') return json({ choice: null });
   if (url.pathname === '/api/themes/openvsx/search') {
     return json({

@@ -275,6 +275,7 @@ await page.route('**/api/**', async route => {
     pending.status = 'preparing'; pending.error = null;
     return json(pending);
   }
+  if (url.pathname === '/api/workspace-default') return route.fulfill({ json: { configured: null, path: '/tmp/workspaces' } });
   if (url.pathname === '/api/quick-model') return route.fulfill({ json: { choice: null } });
   if (url.pathname === '/api/writer/auth') return json({ providers: [], logins: [] });
   throw new Error(`Unexpected fixture request: ${url.pathname}`);

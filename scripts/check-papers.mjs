@@ -85,7 +85,7 @@ try {
   await page.setViewportSize({ width: 320, height: 640 }); await page.getByRole('button', { name: 'Show task list', exact: true }).click();
   await edit('Relocated paper'); await page.emulateMedia({ colorScheme: 'dark' });
   await page.screenshot({ path: 'test-results/paper-edit-mobile.png', animations: 'disabled' });
-  const descriptionStyle = await dialog.locator('.modal-description').evaluate(el => {
+  const descriptionStyle = await dialog.getByText('LaTeX, Typst, or Markdown document', { exact: true }).evaluate(el => {
     const cs = getComputedStyle(el);
     const probe = document.createElement('span');
     probe.style.color = 'var(--text-2)';

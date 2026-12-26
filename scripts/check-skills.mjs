@@ -77,6 +77,7 @@ await page.route('**/api/**', async route => {
     target.archivedAt = route.request().postDataJSON().archived ? Date.now() : null;
     return json(target);
   }
+  if (url.pathname === '/api/workspace-default') return route.fulfill({ json: { configured: null, path: '/tmp/workspaces' } });
   if (url.pathname === '/api/quick-model') return route.fulfill({ json: { choice: null } });
   throw new Error(`Unexpected app request ${url.pathname}`);
 });

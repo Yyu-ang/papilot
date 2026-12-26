@@ -48,6 +48,7 @@ await page.route('**/api/**', async route => {
   if (url.pathname.endsWith('/manuscript')) return json({ git, build: { status: 'ready', key: 'fixture', pages: [[612, 792]], builtAt: 1 }, annotations: [] });
   if (url.pathname.endsWith('/manuscript.pdf')) return route.fulfill({ contentType: 'application/pdf', body: fs.readFileSync('tests/fixtures/outline.pdf') });
   if (url.pathname.endsWith('/manuscript/words')) return json(JSON.parse(fs.readFileSync('tests/fixtures/outline-words.json', 'utf8'))[Number(url.searchParams.get('page'))]);
+  if (url.pathname === '/api/workspace-default') return route.fulfill({ json: { configured: null, path: '/tmp/workspaces' } });
   if (url.pathname === '/api/quick-model') return route.fulfill({ json: { choice: null } });
   throw new Error(`Unexpected app request ${url.pathname}`);
 });
@@ -173,6 +174,9 @@ try {
   await selectOption(dialog.getByRole('combobox', { name: 'Save to', exact: true }), 'paper');
   await dialog.getByLabel('Skill name', { exact: true }).fill('Paper style');
   await instructions.fill('Keep this paper concise.');
+  // Finish scrolling the editor before opening the popover, which closes on scroll.
+  await dialog.getByRole('button', { name: 'Choose an icon', exact: true }).scrollIntoViewIfNeeded();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await dialog.getByRole('button', { name: 'Choose an icon', exact: true }).click();
   await iconSearch.fill('database');
   await iconSearch.press('Tab');

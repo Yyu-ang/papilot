@@ -63,6 +63,7 @@ await page.route('**/api/**', async route => {
     return json(task);
   }
   if (url.pathname.endsWith('/messages')) { messages.push(route.request().postDataJSON()); return json({ ok: true }); }
+  if (url.pathname === '/api/workspace-default') return route.fulfill({ json: { configured: null, path: '/tmp/workspaces' } });
   if (url.pathname === '/api/quick-model') return route.fulfill({ json: { choice: null } });
   throw new Error(`Unexpected fixture request: ${url.pathname}`);
 });
@@ -343,6 +344,7 @@ try {
       // Keep the draft open so settings can be exercised without running an agent.
       return route.fulfill({ status: 503, json: { error: 'Test submission captured.' } });
     }
+    if (url.pathname === '/api/workspace-default') return route.fulfill({ json: { configured: null, path: '/tmp/workspaces' } });
     if (url.pathname === '/api/quick-model') return route.fulfill({ json: { choice: null } });
     if (/^\/api\/runtime\/[^/]+\/usage$/.test(url.pathname)) return json({ ok: true });
     throw new Error(`Unexpected default-model request: ${url.pathname}`);

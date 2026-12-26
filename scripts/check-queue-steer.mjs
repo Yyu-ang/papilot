@@ -96,6 +96,7 @@ function createMockState() {
       if (url.pathname === '/api/note-alternatives') return json({ noteAlternatives: true, noteAlternativeRange: 'few' });
       if (url.pathname === '/api/indirect-changes') return json({ indirectChanges: false });
       if (url.pathname === '/api/quick-notes') return json({ quickNotes: null });
+      if (url.pathname === '/api/workspace-default') return json({ configured: null, path: '/tmp/workspaces' });
       if (url.pathname === '/api/quick-model') return json({ choice: null });
       if (url.pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
       if (url.pathname.endsWith('/files')) return json({ document: null, files: [] });

@@ -47,6 +47,7 @@ try {
         refreshes++;
         return failure ? route.fulfill({ status: 503, json: { error: 'Fixture quota failure' } }) : json({ usage: nextUsage });
       }
+      if (url.pathname === '/api/workspace-default') return route.fulfill({ json: { configured: null, path: '/tmp/workspaces' } });
       if (url.pathname === '/api/quick-model') return route.fulfill({ json: { choice: null } });
       throw new Error(`Unexpected quota request: ${url.pathname}`);
     });
