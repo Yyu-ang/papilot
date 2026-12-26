@@ -226,6 +226,7 @@
   "Invalid DPoP htu URL.": "유효하지 않은 DPoP htu URL입니다.",
   "Invalid Pi thread ID.": "Pi 스레드 ID가 올바르지 않습니다.",
   "Invalid agent.": "유효하지 않은 에이전트입니다.",
+  "Invalid anchor precision.": "유효하지 않은 앵커 정밀도입니다.",
   "Invalid annotation batch.": "주석 일괄 작업이 올바르지 않습니다.",
   "Invalid annotation group.": "유효하지 않은 주석 그룹입니다.",
   "Invalid annotation outcome.": "주석 처리 결과가 잘못되었습니다.",
@@ -729,5 +730,12 @@
   "npm is unavailable to Papilot.": "Papilot에서 npm을 사용할 수 없습니다.",
   "too large": "너무 큼",
   "unsupported index": "지원되지 않는 인덱스",
-  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "“{file}” 파일에 널 바이트가 있습니다. 텍스트 편집기에서 파일의 인코딩과 내용을 확인하세요."
+  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "“{file}” 파일에 널 바이트가 있습니다. 텍스트 편집기에서 파일의 인코딩과 내용을 확인하세요.",
+  "HTML reading is only available for LaTeX papers.": "HTML 읽기는 LaTeX 논문에서만 사용할 수 있습니다.",
+  "HTML reading needs the latexml-oxide converter, which was not found. Papilot Desktop bundles it on supported platforms; otherwise install latexml-oxide so `latexml_oxide` is on PATH, or set PAPILOT_LATEXML_OXIDE to its full path, then reopen the paper.": "HTML 읽기에는 latexml-oxide 변환기가 필요하지만 찾을 수 없습니다. 지원되는 플랫폼에서는 Papilot Desktop에 포함되어 있습니다. 그렇지 않은 경우 latexml-oxide를 설치해 `latexml_oxide`가 PATH에 있도록 하거나 PAPILOT_LATEXML_OXIDE를 전체 경로로 설정한 뒤 논문을 다시 여세요.",
+  "Storing the converted HTML failed.": "변환된 HTML을 저장하지 못했습니다.",
+  "That HTML asset is no longer available. Refresh the paper.": "해당 HTML 자산을 더 이상 사용할 수 없습니다. 논문을 새로 고치세요.",
+  "That HTML conversion is no longer available. Refresh the paper.": "해당 HTML 변환 결과를 더 이상 사용할 수 없습니다. 논문을 새로 고치세요.",
+  "The converter finished without producing HTML.": "변환기가 HTML을 만들지 못하고 종료되었습니다.",
+  "This paper has no root document to convert to HTML.": "이 논문에는 HTML로 변환할 루트 문서가 없습니다."
 }

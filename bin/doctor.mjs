@@ -153,6 +153,28 @@ export async function doctor(args) {
   const availableEngines = texEngines.filter(Boolean);
   check('tex-engines', availableEngines.length > 0, 'error', availableEngines.length ? `TeX engines: ${availableEngines.join(', ')}.` : 'No working pdflatex, xelatex or lualatex was found.', 'Install a full TeX distribution and add its binaries to PATH.');
 
+  // HTML reading converter, resolved like the server: PAPILOT_LATEXML_OXIDE,
+  // then the Papilot Desktop bundle, then PATH. Optional (PDF reading works
+  // without it), so it only ever warns.
+  const configuredConverter = process.env.PAPILOT_LATEXML_OXIDE?.trim();
+  const bundledConverter = process.env.PAPILOT_BUNDLED_LATEXML_OXIDE_PATH?.trim();
+  const converterFix = 'Papilot Desktop bundles latexml-oxide on supported platforms; otherwise install latexml-oxide so latexml_oxide is on PATH, or set PAPILOT_LATEXML_OXIDE to its full path.';
+  if (configuredConverter && !executable(configuredConverter)) {
+    check('latexml-oxide', false, 'warn', `PAPILOT_LATEXML_OXIDE is set to "${configuredConverter}", which is not an executable file.`,
+      'Point PAPILOT_LATEXML_OXIDE at the latexml-oxide binary, or unset it to use the bundled converter or search PATH.');
+  } else {
+    const fromConfigured = configuredConverter ? executable(configuredConverter) : null;
+    const fromBundled = !fromConfigured && bundledConverter ? executable(bundledConverter) : null;
+    const fromPath = !fromConfigured && !fromBundled
+      ? ['latexml_oxide', 'latexml-oxide', 'latexml_oxide.exe', 'latexml-oxide.exe'].map(name => executable(name)).find(Boolean)
+      : null;
+    const converter = fromConfigured || fromBundled || fromPath;
+    const source = fromConfigured ? 'PAPILOT_LATEXML_OXIDE' : fromBundled ? 'bundled with Papilot Desktop' : 'PATH';
+    check('latexml-oxide', Boolean(converter), 'warn',
+      converter ? `HTML reading converter: ${converter} (${source}).` : 'HTML reading converter latexml-oxide was not found; HTML reading is unavailable, PDF reading is unaffected.',
+      converterFix);
+  }
+
   async function desktopCodexCheck() {
     const configured = process.env.PAPILOT_CODEX_BIN;
     const candidates = [];
@@ -434,7 +456,7 @@ export async function doctor(args) {
     }
   }
   // Keep reports stable even though independent probes finish in any order.
-  const order = ['node', 'dependencies', 'frontend', 'review-engine', 'data', 'git', 'latexmk', 'synctex', 'tex-engines', 'agent.pi', 'agent.codex', 'agent.claude', 'agent.cursor', 'agent.copilot', 'agent.grok', 'agent.antigravity', 'agent.kimi', 'agent.glm', 'agent.zcode', 'agent.deepseek', 'agent.qwen', 'agent.opencode', 'agent.qoder', 'agent.codebuddy', 'agent.workbuddy', 'agents', 'project', 'project.git', 'project.head', 'project.main', 'project.engine', 'project.worktrees', 'remote', 'server', 'service', 'service.tools', 'service.data'];
+  const order = ['node', 'dependencies', 'frontend', 'review-engine', 'data', 'git', 'latexmk', 'synctex', 'tex-engines', 'latexml-oxide', 'agent.pi', 'agent.codex', 'agent.claude', 'agent.cursor', 'agent.copilot', 'agent.grok', 'agent.antigravity', 'agent.kimi', 'agent.glm', 'agent.zcode', 'agent.deepseek', 'agent.qwen', 'agent.opencode', 'agent.qoder', 'agent.codebuddy', 'agent.workbuddy', 'agents', 'project', 'project.git', 'project.head', 'project.main', 'project.engine', 'project.worktrees', 'remote', 'server', 'service', 'service.tools', 'service.data'];
   checks.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
   const report = { name: 'Papilot', version: pkg.version, ok: !checks.some(item => !item.ok && item.severity === 'error'), checks };
   if (json) console.log(JSON.stringify(report, null, 2));

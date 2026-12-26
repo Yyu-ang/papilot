@@ -226,6 +226,7 @@
   "Invalid DPoP htu URL.": "Ogiltig DPoP htu-URL.",
   "Invalid Pi thread ID.": "Ogiltigt Pi-tråd-ID.",
   "Invalid agent.": "Ogiltig agent.",
+  "Invalid anchor precision.": "Ogiltig ankarprecision.",
   "Invalid annotation batch.": "Ogiltig grupp av annoteringar.",
   "Invalid annotation group.": "Ogiltig anteckningsgrupp.",
   "Invalid annotation outcome.": "Ogiltigt anteckningsresultat.",
@@ -729,5 +730,12 @@
   "npm is unavailable to Papilot.": "npm är inte tillgängligt för Papilot.",
   "too large": "för stor",
   "unsupported index": "indexet stöds inte",
-  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "”{file}” innehåller nollbyte. Kontrollera kodningen och innehållet i en textredigerare."
+  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "”{file}” innehåller nollbyte. Kontrollera kodningen och innehållet i en textredigerare.",
+  "HTML reading is only available for LaTeX papers.": "HTML-läsning är bara tillgänglig för LaTeX-artiklar.",
+  "HTML reading needs the latexml-oxide converter, which was not found. Papilot Desktop bundles it on supported platforms; otherwise install latexml-oxide so `latexml_oxide` is on PATH, or set PAPILOT_LATEXML_OXIDE to its full path, then reopen the paper.": "HTML-läsning behöver konverteraren latexml-oxide, som inte hittades. Papilot Desktop innehåller den på plattformar som stöds; installera annars latexml-oxide så att `latexml_oxide` finns i PATH, eller sätt PAPILOT_LATEXML_OXIDE till dess fullständiga sökväg, och öppna artikeln igen.",
+  "Storing the converted HTML failed.": "Det gick inte att spara den konverterade HTML-filen.",
+  "That HTML asset is no longer available. Refresh the paper.": "Den HTML-filen är inte längre tillgänglig. Ladda om artikeln.",
+  "That HTML conversion is no longer available. Refresh the paper.": "Den HTML-konverteringen är inte längre tillgänglig. Ladda om artikeln.",
+  "The converter finished without producing HTML.": "Konverteraren avslutades utan att skapa någon HTML.",
+  "This paper has no root document to convert to HTML.": "Den här artikeln har inget huvuddokument att konvertera till HTML."
 }

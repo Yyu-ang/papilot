@@ -1,6 +1,6 @@
 import type { NoteGroup } from '../note-groups.ts';
 import { GroupPicker, GroupAction, groupName, groupStyle } from './note-groups.tsx';
-import { flightStatus, tagLabel, tagSpots } from './note-marks.ts';
+import { flightStatus, hasPdfAnchor, tagLabel, tagSpots } from './note-marks.ts';
 import { forwardRef, Fragment, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import * as pdfjs from 'pdfjs-dist';
@@ -388,10 +388,10 @@ export const PdfView = forwardRef<PdfHandle, {
   const groupFor = (tool: PdfTool) => tool === 'note' || tool === 'region' ? latest.current.group || null : null;
   useEffect(() => { setTool(current => props.region ? 'region' : current === 'region' ? 'select' : current); }, [props.region]);
   useEffect(() => { if (!markError) return; const timer = setTimeout(() => setMarkError(''), 6000); return () => clearTimeout(timer); }, [markError]);
-  const suggestions = notes.filter(({ note }) => note.aiReview).sort((a, b) => a.note.page - b.note.page || a.note.rect[1] - b.note.rect[1] || a.note.rect[0] - b.note.rect[0]);
+  const suggestions = notes.filter(({ note }) => note.aiReview && hasPdfAnchor(note)).sort((a, b) => a.note.page - b.note.page || a.note.rect[1] - b.note.rect[1] || a.note.rect[0] - b.note.rect[0]);
   const suggestionIndex = suggestions.findIndex(({ note }) => note.id === props.active);
   const activeSuggestion = suggestions[suggestionIndex];
-  const personal = notes.filter(({ note }) => !note.aiReview).sort((a, b) => a.note.page - b.note.page || a.note.rect[1] - b.note.rect[1]);
+  const personal = notes.filter(({ note }) => !note.aiReview && hasPdfAnchor(note)).sort((a, b) => a.note.page - b.note.page || a.note.rect[1] - b.note.rect[1]);
   const personalIndex = personal.findIndex(({ note }) => note.id === props.active);
   const activeNote = activeSuggestion || personal[personalIndex];
   const noteIndex = activeSuggestion ? suggestionIndex : personalIndex, peers = activeSuggestion ? suggestions : personal;
@@ -556,7 +556,7 @@ export const PdfView = forwardRef<PdfHandle, {
   }
   async function resolveAnchors(anchors: PdfAnchor[]) {
     const doc = loaded.current, key = shownRef.current.key;
-    const results: { id: string; place: SourcePlace | null }[] = await props.anchorApi!('resolve', { key, anchors: anchors.map(anchor => ({ id: anchor.id, source: anchor.source, near: anchor.page - 1 })) });
+    const results: { id: string; place: SourcePlace | null }[] = await props.anchorApi!('resolve', { key, anchors: anchors.map(anchor => ({ id: anchor.id, source: anchor.source, near: Math.max(0, (anchor.page ?? 1) - 1) })) });
     return Promise.all(results.map(async ({ id, place }) => {
       if (!place || !doc || place.page < 0 || place.page >= doc.numPages) return { id, position: null };
       const page = await doc.getPage(place.page + 1), viewport = fullPageViewport(page, { scale: 1 });
@@ -646,6 +646,7 @@ export const PdfView = forwardRef<PdfHandle, {
       })().catch(() => { /* A broken outline entry stays where it is. */ });
     },
     goToNote(note) {
+      if (!hasPdfAnchor(note)) return;
       const div = tools.current?.viewer.getPageView(note.page)?.div, box = container.current;
       if (!div || !box) return;
       historyApiRef.current.startNavigation();
@@ -666,7 +667,7 @@ export const PdfView = forwardRef<PdfHandle, {
   useEffect(() => {
     if (!props.revealNote || props.active !== props.revealNote || !anchorsReady || loading || shown.url !== props.url) return;
     const note = notes.find(entry => entry.note.id === props.revealNote && entry.note.key === props.pdfKey)?.note;
-    if (note && handle.current) { handle.current.showPlace(note.page, note.rect); props.onNoteShown?.(note.id); }
+    if (note && handle.current) { if (hasPdfAnchor(note)) handle.current.showPlace(note.page, note.rect); props.onNoteShown?.(note.id); }
   }, [props.revealNote, props.onNoteShown, props.active, props.pdfKey, props.url, shown.url, notes, anchorsReady, loading]);
   useEffect(() => {
     if (!flash) return;
@@ -984,7 +985,7 @@ export const PdfView = forwardRef<PdfHandle, {
       const x = (event.clientX - frame.left) / frame.width, y = (event.clientY - frame.top) / frame.height;
       let hit: Annotation | undefined, area = Infinity;
       for (const { note } of [...inFlightRef.current, ...notesRef.current]) {
-        if (note.page !== Number(page.dataset.pageNumber) - 1) continue;
+        if (!hasPdfAnchor(note) || note.page !== Number(page.dataset.pageNumber) - 1) continue;
         for (const [left, top, right, bottom] of note.rects?.length ? note.rects : [note.rect]) {
           // Prefer the more specific mark when text and a larger region overlap.
           const size = (right - left) * (bottom - top);
@@ -1117,7 +1118,7 @@ export const PdfView = forwardRef<PdfHandle, {
   // Page views exist after pagesinit even when their canvases have not rendered.
   useEffect(() => {
     const reveal = (recordHistory: boolean) => {
-      const entry = notesRef.current.find(({ note }) => note.id === latest.current.active);
+      const entry = notesRef.current.find(({ note }) => note.id === latest.current.active && hasPdfAnchor(note));
       const viewer = tools.current?.viewer, box = container.current;
       const div = entry && viewer?.getPageView(entry.note.page)?.div;
       if (!entry || !div || !box) return;
@@ -1447,7 +1448,7 @@ export const PdfView = forwardRef<PdfHandle, {
       {(() => {
         const width = crop[2] - crop[0], height = crop[3] - crop[1], compact = layer.clientWidth * width <= 680;
         const entries: { note: Annotation; number: number; flight?: InFlightMark }[] = [...notesRef.current, ...inFlightRef.current.map(flight => ({ note: flight.note, number: 0, flight }))];
-        const notes = entries.filter(({ note }) => note.page === number - 1 && note.rect[2] >= crop[0] && note.rect[0] <= crop[2] && note.rect[3] >= crop[1] && note.rect[1] <= crop[3]);
+        const notes = entries.filter(({ note }) => hasPdfAnchor(note) && note.page === number - 1 && note.rect[2] >= crop[0] && note.rect[0] <= crop[2] && note.rect[3] >= crop[1] && note.rect[1] <= crop[3]);
         const spots = tagSpots(notes.map(({ note }) => {
           const rect = (note.rects?.length ? note.rects : [note.rect])[0];
           return { rect: [(rect[0] - crop[0]) / width, (rect[1] - crop[1]) / height, (rect[2] - crop[0]) / width, (rect[3] - crop[1]) / height] as Rect, name: note.stamp };

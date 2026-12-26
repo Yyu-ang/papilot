@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AnnotationPages, passageRects, placeAnnotation } from '../src/server/annotation-placement.ts';
+import { AnnotationPages, passageOccurrences, passageRects, placeAnnotation } from '../src/server/annotation-placement.ts';
 import type { Annotation } from '../src/shared.ts';
 
 type Rect = Annotation['rect'];
@@ -17,6 +17,19 @@ function note(quote: string, rects = true): Annotation {
 test('passage search joins wrapped lines and preserves separate occurrences', () => {
   const printed = page('One unique\npassage.\nOne unique passage.');
   assert.deepEqual(passageRects(printed, 'unique passage'), [[10, 20, 60, 45], [30, 50, 100, 60]]);
+});
+
+test('an occurrence carries one box per printed line and its surroundings', () => {
+  const printed = page('One unique\npassage here.\nOne unique passage.');
+  const hits = passageOccurrences(printed, 'unique passage');
+  assert.equal(hits.length, 2);
+  // The first occurrence wraps: two line boxes under one bounding box.
+  assert.deepEqual(hits[0].rects, [[30, 20, 60, 30], [10, 35, 45, 45]]);
+  assert.deepEqual(hits[0].rect, [10, 20, 60, 45]);
+  assert.equal(hits[0].before, 'One');
+  assert.equal(hits[0].after, 'here.Oneuniquepassage.');
+  assert.deepEqual(hits[1].rects, [[30, 50, 100, 60]]);
+  assert.deepEqual(passageOccurrences(printed, 'absent words'), []);
 });
 
 test('unchanged PDF pages preserve text and region positions', async () => {

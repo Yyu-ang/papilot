@@ -226,6 +226,7 @@
   "Invalid DPoP htu URL.": "無効な DPoP htu URL です。",
   "Invalid Pi thread ID.": "Pi スレッド ID が無効です。",
   "Invalid agent.": "無効なエージェントです。",
+  "Invalid anchor precision.": "アンカー精度が無効です。",
   "Invalid annotation batch.": "注釈の一括操作が無効です。",
   "Invalid annotation group.": "無効な注釈グループです。",
   "Invalid annotation outcome.": "注釈の処理結果が無効です。",
@@ -729,5 +730,12 @@
   "npm is unavailable to Papilot.": "Papilot から npm を利用できません。",
   "too large": "サイズが大きすぎます",
   "unsupported index": "サポートされていないインデックスです",
-  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "「{file}」にヌルバイトが含まれています。テキストエディターで文字コードと内容を確認してください。"
+  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "「{file}」にヌルバイトが含まれています。テキストエディターで文字コードと内容を確認してください。",
+  "HTML reading is only available for LaTeX papers.": "HTML表示はLaTeX論文でのみ利用できます。",
+  "HTML reading needs the latexml-oxide converter, which was not found. Papilot Desktop bundles it on supported platforms; otherwise install latexml-oxide so `latexml_oxide` is on PATH, or set PAPILOT_LATEXML_OXIDE to its full path, then reopen the paper.": "HTML表示には latexml-oxide 変換ツールが必要ですが、見つかりませんでした。対応プラットフォームでは Papilot Desktop に同梱されています。それ以外の場合は latexml-oxide をインストールして `latexml_oxide` が PATH にあるようにするか、PAPILOT_LATEXML_OXIDE にそのフルパスを設定して、論文を開き直してください。",
+  "Storing the converted HTML failed.": "変換したHTMLの保存に失敗しました。",
+  "That HTML asset is no longer available. Refresh the paper.": "そのHTMLアセットはもう利用できません。論文を再読み込みしてください。",
+  "That HTML conversion is no longer available. Refresh the paper.": "そのHTML変換はもう利用できません。論文を再読み込みしてください。",
+  "The converter finished without producing HTML.": "変換ツールは終了しましたが、HTMLが生成されませんでした。",
+  "This paper has no root document to convert to HTML.": "この論文にはHTMLに変換できるルート文書がありません。"
 }

@@ -8,13 +8,13 @@ import { readJson, writeJson } from '../bin/installation.mjs';
 
 test('desktop backend environment clears legacy npm activation settings', () => {
   const env = backendEnvironment('/runtime/bin/node', '/app/server', '/app/data', {
-    PATH: '/usr/bin', PAPILOT_DESKTOP_SHELL: '1', PAPILOT_DESKTOP_INSTALLER: '0.6.0', PAPILOT_DESKTOP_CODEX: '/old/codex', PAPILOT_BUNDLED_CLOUDFLARED_PATH: '/stale/cloudflared',
+    PATH: '/usr/bin', PAPILOT_DESKTOP_SHELL: '1', PAPILOT_DESKTOP_INSTALLER: '0.6.0', PAPILOT_DESKTOP_CODEX: '/old/codex', PAPILOT_BUNDLED_CLOUDFLARED_PATH: '/stale/cloudflared', PAPILOT_BUNDLED_LATEXML_OXIDE_PATH: '/stale/latexml_oxide',
     PAPILOT_DESKTOP_INSTALLER_MODE: 'auto-installer', PAPILOT_DESKTOP_ASSET_KEY: 'win-x64-nsis', PAPILOT_DESKTOP_DIRECT_ASSET_KEY: 'win-x64-nsis', PAPILOT_DESKTOP_INSTALLER_ERROR: 'stale', PAPILOT_DESKTOP_INSTALLER_RESULT: '{"phase":"updated"}',
     ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '--inspect', PAPILOT_PUBLIC_ORIGIN: 'https://example.com',
   });
   assert.equal(env.PAPILOT_DESKTOP, '1'); assert.equal(env.PAPILOT_DATA, '/app/data');
   assert.equal(env.PAPILOT_PUBLIC_ORIGIN, ''); assert.ok(env.PATH.startsWith('/runtime/bin'));
-  for (const key of ['PAPILOT_DESKTOP_SHELL', 'PAPILOT_DESKTOP_INSTALLER', 'PAPILOT_DESKTOP_CODEX', 'PAPILOT_BUNDLED_CLOUDFLARED_PATH',
+  for (const key of ['PAPILOT_DESKTOP_SHELL', 'PAPILOT_DESKTOP_INSTALLER', 'PAPILOT_DESKTOP_CODEX', 'PAPILOT_BUNDLED_CLOUDFLARED_PATH', 'PAPILOT_BUNDLED_LATEXML_OXIDE_PATH',
     'PAPILOT_DESKTOP_INSTALLER_MODE', 'PAPILOT_DESKTOP_ASSET_KEY', 'PAPILOT_DESKTOP_DIRECT_ASSET_KEY', 'PAPILOT_DESKTOP_INSTALLER_ERROR', 'PAPILOT_DESKTOP_INSTALLER_RESULT',
     'NODE_OPTIONS', 'ELECTRON_RUN_AS_NODE']) assert.equal((env as NodeJS.ProcessEnv)[key], undefined);
 });

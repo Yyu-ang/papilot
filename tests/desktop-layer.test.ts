@@ -47,6 +47,7 @@ test('the shell fingerprint changes exactly when an update would need a new inst
       ['a helper copied into Electron', () => write(path.join(root, 'engine/src/core/platform.mjs'), 'updated process handling')],
       ['the shared update downloader', () => write(path.join(root, 'bin/update-download.mjs'), 'updated downloader')],
       ['the pinned cloudflared asset list', () => write(path.join(root, 'bin/cloudflared-assets.mjs'), 'updated cloudflared')],
+      ['the pinned latexml-oxide asset list', () => write(path.join(root, 'bin/latexml-oxide-assets.mjs'), 'updated latexml-oxide')],
       ['how the installer is staged', () => write(path.join(root, 'scripts/desktop.mjs'), 'changed stage')],
       ['how engine dependencies are deduplicated', () => write(path.join(root, 'scripts/desktop-dedupe.mjs'), 'changed dedupe')],
     ] as const) {

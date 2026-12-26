@@ -226,6 +226,7 @@
   "Invalid DPoP htu URL.": "无效的 DPoP htu 地址。",
   "Invalid Pi thread ID.": "Pi 会话 ID 无效。",
   "Invalid agent.": "无效的智能体。",
+  "Invalid anchor precision.": "锚点精度无效。",
   "Invalid annotation batch.": "批注批次无效。",
   "Invalid annotation group.": "无效的批注组。",
   "Invalid annotation outcome.": "批注处理结果无效。",
@@ -729,5 +730,12 @@
   "npm is unavailable to Papilot.": "Papilot 无法使用 npm。",
   "too large": "过大",
   "unsupported index": "不支持的索引",
-  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "“{file}”含有空字节。请用文本编辑器检查文件的编码和内容。"
+  "“{file}” contains null bytes. Check its encoding and contents in a text editor.": "“{file}”含有空字节。请用文本编辑器检查文件的编码和内容。",
+  "HTML reading is only available for LaTeX papers.": "HTML 阅读仅适用于 LaTeX 论文。",
+  "HTML reading needs the latexml-oxide converter, which was not found. Papilot Desktop bundles it on supported platforms; otherwise install latexml-oxide so `latexml_oxide` is on PATH, or set PAPILOT_LATEXML_OXIDE to its full path, then reopen the paper.": "HTML 阅读需要 latexml-oxide 转换器，但未找到。Papilot Desktop 在受支持的平台上自带该转换器；其他情况下请安装 latexml-oxide 并确保 `latexml_oxide` 在 PATH 中，或将 PAPILOT_LATEXML_OXIDE 设为其完整路径，然后重新打开论文。",
+  "Storing the converted HTML failed.": "保存转换后的 HTML 失败。",
+  "That HTML asset is no longer available. Refresh the paper.": "该 HTML 资源已不可用，请刷新论文。",
+  "That HTML conversion is no longer available. Refresh the paper.": "该 HTML 转换结果已不可用，请刷新论文。",
+  "The converter finished without producing HTML.": "转换器已结束，但未生成 HTML。",
+  "This paper has no root document to convert to HTML.": "这篇论文没有可转换为 HTML 的根文档。"
 }

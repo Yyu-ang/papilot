@@ -679,3 +679,37 @@ test('doctor and papilot CLI accept Codex 1.0.0 against caret devDependency rang
     assert.doesNotMatch(item(docOld.report, 'agent.codex').fix || '', /\^/);
   } finally { f.cleanup(); }
 });
+
+test('doctor reports the HTML reading converter and where it came from', async () => {
+  const f = fixture();
+  try {
+    f.baseTools();
+    const missing = item((await f.run(['--json'])).report, 'latexml-oxide');
+    assert.equal(missing.severity, 'warn');
+    if (!findExecutable('latexml_oxide', f.env)) {
+      assert.equal(missing.ok, false);
+      assert.match(missing.detail, /HTML reading is unavailable/);
+      assert.match(missing.fix ?? '', /PAPILOT_LATEXML_OXIDE/);
+    }
+
+    const bundled = f.tool('bundled-latexml_oxide');
+    const fromBundled = item((await f.run(['--json'], { PAPILOT_BUNDLED_LATEXML_OXIDE_PATH: bundled })).report, 'latexml-oxide');
+    assert.equal(fromBundled.ok, true);
+    assert.match(fromBundled.detail, /bundled with Papilot Desktop/);
+
+    const configured = f.tool('configured-latexml_oxide');
+    const fromConfigured = item((await f.run(['--json'], {
+      PAPILOT_BUNDLED_LATEXML_OXIDE_PATH: bundled, PAPILOT_LATEXML_OXIDE: configured,
+    })).report, 'latexml-oxide');
+    assert.equal(fromConfigured.ok, true);
+    assert.match(fromConfigured.detail, /\(PAPILOT_LATEXML_OXIDE\)/);
+
+    const bad = item((await f.run(['--json'], {
+      PAPILOT_BUNDLED_LATEXML_OXIDE_PATH: bundled, PAPILOT_LATEXML_OXIDE: path.join(f.dir, 'missing-latexml_oxide'),
+    })).report, 'latexml-oxide');
+    assert.equal(bad.ok, false);
+    assert.equal(bad.severity, 'warn');
+    assert.match(bad.detail, /PAPILOT_LATEXML_OXIDE is set to/);
+    assert.match(bad.fix ?? '', /unset it/);
+  } finally { f.cleanup(); }
+});
