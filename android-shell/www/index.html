@@ -388,6 +388,7 @@
     listRequest = String(++nextRequest);
     function failed() {
       listRequest = null;
+      cancelConnect();
       serversEl.textContent = t.syncFailure;
     }
     if (!syncServers(listRequest, '', typeof approved === 'string' ? approved : undefined)) return failed();
@@ -642,6 +643,7 @@
         if (connecting && !current(connecting)) cancelConnect();
       }
       drawServers();
+      if (connecting && connecting.waitingForList) connect(connecting.srv);
       return;
     }
     var attempt = connecting;
@@ -685,8 +687,9 @@
     $('ov-addr').textContent = recent.url;
     $('ov-msg').textContent = t.autoMsg;
     autoTimer = setTimeout(function () {
-      if (listRequest) return cancelConnect();
-      connect(recent);
+      // The cancel window may expire before Android confirms the saved origins.
+      if (listRequest) connecting.waitingForList = true;
+      else connect(recent);
     }, 900);
     connecting = { srv: recent, url: recent.url };
   }

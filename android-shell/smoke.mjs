@@ -80,7 +80,16 @@ try {
   await wait(2000);
   adb('shell', 'am', 'force-stop', app);
   await launch();
-  await until(workspace);
+  try {
+    await until(workspace);
+  } catch (error) {
+    console.error('Cold start state', await evaluate(`({
+      launcher: location.origin === 'https://localhost', expectedOrigin: location.origin === '${origin}',
+      cards: document.querySelectorAll('.card').length, connecting: !!document.querySelector('#overlay.show'),
+      saved: location.origin === 'https://localhost' && !!localStorage.getItem('papilot.servers.v1')
+    })`));
+    throw error;
+  }
   console.log('Cold start restored saved server');
   await evaluate('history.back()');
   await until(() => evaluate("location.origin === 'https://localhost' && !!document.querySelector('.card')"));
