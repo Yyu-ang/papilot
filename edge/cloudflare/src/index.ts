@@ -224,6 +224,7 @@ export class WorkstationDO {
           ok: false,
           code: "workstation_offline",
           message: "workstation is offline",
+          delivery_state: "not_delivered",
         };
         return new Response(JSON.stringify(result), {
           headers: { "content-type": "application/json" },
@@ -233,20 +234,26 @@ export class WorkstationDO {
       const result = await new Promise<ToolCallResult>((resolve) => {
         const timer = setTimeout(() => {
           this.pending.delete(requestId);
-          resolve({ ok: false, code: "tool_timeout", message: "tool call timed out" });
+          resolve({ ok: false, code: "tool_timeout", message: "tool call timed out", delivery_state: "delivery_uncertain" });
         }, body.timeout_ms);
         this.pending.set(requestId, { resolve, timer });
-        active.ws.send(
-          JSON.stringify({
-            type: "tool_request",
-            protocol_version: 1,
-            workstation_id: active.attachment.workstation_id,
-            request_id: requestId,
-            tool: body.tool,
-            args: body.args,
-            connector_id: body.connector_id,
-          }),
-        );
+        try {
+          active.ws.send(
+            JSON.stringify({
+              type: "tool_request",
+              protocol_version: 1,
+              workstation_id: active.attachment.workstation_id,
+              request_id: requestId,
+              tool: body.tool,
+              args: body.args,
+              connector_id: body.connector_id,
+            }),
+          );
+        } catch (error) {
+          clearTimeout(timer);
+          this.pending.delete(requestId);
+          throw error;
+        }
       });
       return new Response(JSON.stringify(result), {
         headers: { "content-type": "application/json" },
@@ -370,7 +377,7 @@ export class WorkstationDO {
     void ws;
     for (const [requestId, pending] of this.pending) {
       clearTimeout(pending.timer);
-      pending.resolve({ ok: false, code: "workstation_offline", message: "link closed" });
+      pending.resolve({ ok: false, code: "workstation_offline", message: "link closed", delivery_state: "delivery_uncertain" });
       this.pending.delete(requestId);
     }
   }
