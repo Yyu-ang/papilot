@@ -2256,9 +2256,17 @@ export async function buildApp(options: AppOptions) {
   // phones. The state route starts the conversion when needed (the
   // manuscript route usually prewarmed it already); content and assets
   // serve one finished conversion by its source-fingerprint key.
-  app.get<{ Params: { id: string }; Querystring: { document?: string; retry?: string } }>('/api/projects/:id/manuscript/html', project(), async request => {
+  app.get<{ Params: { id: string }; Querystring: { document?: string; retry?: string; wait?: string } }>('/api/projects/:id/manuscript/html', project(), async (request, reply) => {
     const current = store.project(request.params.id);
     const document = await requestedDocument(request) ?? await manuscripts.document(current.id, current.path);
+    if (request.query.wait === '1') {
+      if (reply.raw.destroyed || reply.raw.closed) return;
+      const controller = new AbortController(), closed = () => controller.abort();
+      reply.raw.once('close', closed);
+      try { if (document) await htmlReading.waitForBuild(current.id, document, controller.signal); }
+      finally { reply.raw.off('close', closed); }
+      return reply.header('Cache-Control', 'no-store').send({ recheck: true });
+    }
     return htmlReading.state(current.id, current.path, document, request.query.retry === '1');
   });
   app.get<{ Params: { id: string }; Querystring: { key?: string } }>('/api/projects/:id/manuscript/html/content', project(), async (request, reply) => {

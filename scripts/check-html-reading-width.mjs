@@ -746,6 +746,42 @@ async function desktopFlow() {
   }
 }
 
+async function pendingConversionFlow() {
+  resetFixture();
+  htmlState = { ...htmlState, status: 'building', stale: true };
+  const context = await newContext({ viewport: { width: 1440, height: 900 } });
+  let release;
+  const hold = new Promise(resolve => { release = resolve; });
+  try {
+    const page = await context.newPage();
+    let waits = 0;
+    await page.route('**/manuscript/html?*', async route => {
+      const url = new URL(route.request().url());
+      if (!url.searchParams.has('wait')) return route.fallback();
+      assert.equal(url.searchParams.get('document'), 'main.tex');
+      waits++;
+      await hold;
+      return route.fulfill({ json: { recheck: true } });
+    });
+    await page.goto(origin);
+    await openManuscript(page);
+    await switchMode(page, 'HTML');
+    await expect.poll(() => waits).toBe(1);
+    await expect(page.locator('.html-reading-banner')).toBeVisible();
+    await expect(page.locator('.html-reading-frame')).toHaveAttribute('src', /key=html-1/);
+    htmlState = { status: 'ready', key: 'html-2', document: 'main.tex' };
+    release();
+    await expect(page.locator('.html-reading-frame')).toHaveAttribute('src', /key=html-2/);
+    await expect(page.locator('.html-reading-banner')).toBeHidden();
+    await waitForHtml(page);
+    assert.equal(stateRequests, 2);
+    check('a stale page remains readable during conversion and a wake-up rechecks state');
+  } finally {
+    release();
+    await context.close();
+  }
+}
+
 async function errorRecoveryFlow() {
   resetFixture();
   htmlState = { status: 'unavailable', error: 'latexml_oxide was not found. Install it or set PAPILOT_LATEXML_OXIDE.' };
@@ -906,6 +942,7 @@ try {
   await incompleteFlow('mobile', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'dark' });
   await selectionReloadFlow();
   await desktopFlow();
+  await pendingConversionFlow();
   await errorRecoveryFlow();
   await mobileFlow();
   assert.deepEqual(report.errors, [], 'no uncaught page errors');

@@ -1162,7 +1162,8 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
         }}
         onOpenChanges={() => setMode('changes')}
         onEditing={actions.onEditing}
-        load={retry => api<HtmlReadingState>(`/projects/${project.id}/manuscript/html?${new URLSearchParams({ ...(rootDocument ? { document: rootDocument } : {}), ...(retry ? { retry: '1' } : {}) })}`)}/>
+        waitForBuild={(document, signal) => api(`/projects/${project.id}/manuscript/html?${new URLSearchParams({ document, wait: '1' })}`, undefined, signal)}
+        load={(retry, signal) => api<HtmlReadingState>(`/projects/${project.id}/manuscript/html?${new URLSearchParams({ ...(rootDocument ? { document: rootDocument } : {}), ...(retry ? { retry: '1' } : {}) })}`, undefined, signal)}/>
       </div>}
       {seenViews.current.changes && <div className="manuscript-view" data-active={changesActive ? 'true' : 'false'} aria-hidden={!changesActive || undefined} inert={!changesActive}>
         <ReviewFrame key={'changes:' + project.id} changesOf={project.id} suspended={!changesActive} lead={changesActive ? switcher : null} tools={changesActive ? <>{commitButton(false)}{pageTools}</> : null} completion={commitButton(true)} onDecided={reloadGit}

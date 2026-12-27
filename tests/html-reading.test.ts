@@ -359,6 +359,37 @@ test('concurrent state requests share one conversion', async t => {
   assert.equal(runs(), 1, 'the same fingerprint converts once');
 });
 
+test('HTML waits follow one paper and finish on cancellation, deadline or shared completion', async t => {
+  const { reading, root, runs } = fixture(t);
+  fs.appendFileSync(path.join(root, 'main.tex'), '% SLOWME\n');
+  assert.equal((await reading.state('paper-1', root, 'main.tex')).status, 'building');
+  const reader = new AbortController(), leaving = new AbortController();
+  const wait = (signal = reader.signal) => reading.waitForBuild('paper-1', 'main.tex', signal);
+  let done = false;
+  const completed = wait().then(() => { done = true; });
+  await reading.waitForBuild('other', 'main.tex', reader.signal);
+  await reading.waitForBuild('paper-1', 'other.tex', reader.signal);
+  const cancelled = wait(leaving.signal);
+  leaving.abort();
+  await cancelled;
+  await wait(leaving.signal);
+  assert.equal(done, false, 'a departing reader does not cancel the conversion');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    let expired = false;
+    const bounded = wait().then(() => { expired = true; });
+    t.mock.timers.tick(3999);
+    await Promise.resolve();
+    assert.equal(expired, false);
+    t.mock.timers.tick(1);
+    await bounded;
+    assert.equal(done, false);
+  } finally { t.mock.timers.reset(); }
+  await completed;
+  assert.equal((await reading.state('paper-1', root, 'main.tex')).status, 'ready');
+  assert.equal(runs(), 1);
+});
+
 test('a failed conversion surfaces the converter log and is not retried at once', async t => {
   const { root, reading, runs } = fixture(t);
   fs.appendFileSync(path.join(root, 'main.tex'), '% FAILME\n');

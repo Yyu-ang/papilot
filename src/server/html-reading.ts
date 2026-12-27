@@ -572,7 +572,7 @@ export function assetFile(buildDir: string, relpath: string): string | null {
 }
 
 interface BuildMeta { key: string; projectId: string; document: string; builtAt: number }
-interface Job { key: string; wanted?: string; done: Promise<void> }
+interface Job { key: string; wanted?: string; done: Promise<void>; waiters: Set<() => void> }
 interface Failure { projectId: string; key: string; error: string; at: number }
 interface FileStamp { size: number; mtimeMs: number; ino: number }
 interface CachedContent {
@@ -768,6 +768,24 @@ export class HtmlReading {
     return (await this.stateInternal(projectId, root, document, retry)).state;
   }
 
+  // A wake-up carries no build or key. The reader must ask for state again to
+  // check access and fingerprint the current sources, even after a failed job.
+  async waitForBuild(projectId: string, document: string, signal: AbortSignal): Promise<void> {
+    const job = this.jobs.get(JSON.stringify([projectId, document]));
+    if (!job || signal.aborted) return;
+    await new Promise<void>(resolve => {
+      const finish = () => {
+        clearTimeout(timer);
+        job.waiters.delete(finish);
+        signal.removeEventListener('abort', finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, 4000);
+      signal.addEventListener('abort', finish, { once: true });
+      job.waiters.add(finish);
+    });
+  }
+
   private async stateInternal(projectId: string, root: string, document: string | undefined, retry = false): Promise<{ state: HtmlReadingState; job?: Job }> {
     if (!document) return { state: { status: 'unsupported', error: 'This paper has no root document to convert to HTML.' } };
     if (documentFormat(root, document) !== 'latex')
@@ -804,7 +822,7 @@ export class HtmlReading {
 
   private start(slot: string, projectId: string, root: string, document: string, key: string, converter: Converter) {
     const epoch = this.projectEpoch(projectId);
-    const job: Job = { key, done: Promise.resolve() };
+    const job: Job = { key, done: Promise.resolve(), waiters: new Set() };
     job.done = this.convert(projectId, root, document, key, converter)
       .then(() => {
         if (this.projectEpoch(projectId) === epoch && this.failures.get(slot)?.key === key) this.failures.delete(slot);
@@ -814,6 +832,7 @@ export class HtmlReading {
       })
       .finally(() => {
         if (this.jobs.get(slot) === job) this.jobs.delete(slot);
+        for (const wake of job.waiters) wake();
         if (this.projectEpoch(projectId) !== epoch) return;
         // The sources moved on while converting; convert what is current
         // now rather than leaving the reader on a stale copy.
