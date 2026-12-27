@@ -746,21 +746,26 @@ async function desktopFlow() {
   }
 }
 
-async function pendingConversionFlow() {
+async function pendingConversionFlow(revoked = false) {
   resetFixture();
   htmlState = { ...htmlState, status: 'building', stale: true };
   const context = await newContext({ viewport: { width: 1440, height: 900 } });
-  let release;
+  let release, resume;
+  const stalled = new Promise(resolve => { resume = resolve; });
   const hold = new Promise(resolve => { release = resolve; });
   try {
     const page = await context.newPage();
     let waits = 0;
     await page.route('**/manuscript/html?*', async route => {
       const url = new URL(route.request().url());
-      if (!url.searchParams.has('wait')) return route.fallback();
+      if (!url.searchParams.has('wait')) {
+        if (revoked && waits) await stalled;
+        return route.fallback();
+      }
       assert.equal(url.searchParams.get('document'), 'main.tex');
       waits++;
       await hold;
+      if (revoked) return route.fulfill({ status: 403, json: { error: 'Paper access revoked' } });
       return route.fulfill({ json: { recheck: true } });
     });
     await page.goto(origin);
@@ -771,13 +776,19 @@ async function pendingConversionFlow() {
     await expect(page.locator('.html-reading-frame')).toHaveAttribute('src', /key=html-1/);
     htmlState = { status: 'ready', key: 'html-2', document: 'main.tex' };
     release();
+    if (revoked) {
+      await expect(page.locator('.html-reading-frame')).toHaveCount(0);
+      await expect(page.locator('.review-placeholder')).toContainText('Paper access revoked');
+      check('denied HTML wait drops stale content without another state response');
+      return;
+    }
     await expect(page.locator('.html-reading-frame')).toHaveAttribute('src', /key=html-2/);
     await expect(page.locator('.html-reading-banner')).toBeHidden();
     await waitForHtml(page);
     assert.equal(stateRequests, 2);
     check('a stale page remains readable during conversion and a wake-up rechecks state');
   } finally {
-    release();
+    release(); resume();
     await context.close();
   }
 }
@@ -942,6 +953,7 @@ try {
   await incompleteFlow('mobile', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'dark' });
   await selectionReloadFlow();
   await desktopFlow();
+  await pendingConversionFlow(true);
   await pendingConversionFlow();
   await errorRecoveryFlow();
   await mobileFlow();

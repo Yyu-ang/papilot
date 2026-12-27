@@ -1577,6 +1577,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     if (parked) return;
     let cancelled = false, timer: ReturnType<typeof setTimeout> | undefined;
     let request: AbortController, retryOnce = retry > 0;
+    const lostAccess = (error: unknown) => [401, 403, 404].includes((error as { status?: number })?.status ?? 0);
     const poll = async () => {
       request = new AbortController();
       try {
@@ -1590,7 +1591,10 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         // falls back to polling. Only a fresh state response can change the key.
         if (next.status === 'building' && next.document) {
           timer = setTimeout(() => request.abort(), 5000);
-          const wake = await waitForBuild(next.document, request.signal).catch(() => null);
+          const wake = await waitForBuild(next.document, request.signal).catch(error => {
+            if (lostAccess(error)) throw error;
+            return null;
+          });
           clearTimeout(timer);
           if (cancelled) return;
           if (wake?.recheck || request.signal.aborted) { void poll(); return; }
@@ -1604,7 +1608,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         if (delay) timer = setTimeout(poll, delay);
       } catch (error) {
         if (cancelled) return;
-        if ([401, 403, 404].includes((error as { status?: number })?.status ?? 0)) setShownKey('');
+        clearTimeout(timer);
+        if (lostAccess(error)) setShownKey('');
         setLoadError(error instanceof Error ? error.message : String(error));
         timer = setTimeout(poll, 5000);
       }
