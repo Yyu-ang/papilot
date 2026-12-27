@@ -2058,8 +2058,11 @@ export class MemoryLinkDirectory implements LinkDirectory {
       lastSeen: Date.now(),
       pending: new Map<string, { resolve: (r: ToolCallResult) => void; timer: unknown }>(),
     };
+    this.detach(workstationId);
     this.links.set(workstationId, entry);
-    return (data: string) => this.handleMessage(workstationId, data);
+    return (data: string) => {
+      if (this.links.get(workstationId) === entry) this.handleMessage(workstationId, data);
+    };
   }
 
   detach(workstationId: string): void {
