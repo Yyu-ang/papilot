@@ -67,14 +67,19 @@ function includeTarget(root: string, fromFile: string, target: string, missed?: 
 }
 
 /** Count only explicit body headings, using the same includes, comments and literal exclusions as anchoring. */
-export function sourceSectionTitles(root: string, document: string): string[] {
-  const titles: string[] = [];
-  flatten(root, document, line => {
+export function sourceSectionTitles(root: string, document: string) {
+  const titles: { title: string; headingOnly: boolean }[] = [];
+  flatten(root, document, (line, nextLine) => {
     // A heading can immediately follow the keywords or another section on the same line.
     const content = line.replace(/\\verb\*?([^\sa-zA-Z]).*?\1/g, '');
     if (/^\s*\\(?:newcommand|renewcommand|providecommand|def)\b/.test(content)) return;
     for (const heading of content.matchAll(/(?<!\\)\\section\s*\*?\s*(?:\[[^\]]*\]\s*)?\{([^}]*)/g)) {
-      titles.push(heading[1].trim());
+      // An explicitly empty section can have a heading but no paragraph.
+      // Only infer this for consecutive literal commands in the same file.
+      const title = heading[1].trim();
+      const headingOnly = Boolean(title) && line.trim() === '\\section{' + title + '}'
+        && /^\s*\\section\{/.test(nextLine);
+      titles.push({ title, headingOnly });
     }
   });
   return titles;
@@ -84,7 +89,7 @@ export function sourceSectionTitles(root: string, document: string): string[] {
  *  place, preamble dropped except the title block, so the stream follows
  *  the converted document. Macro definitions are collected from every file
  *  reached, preamble included, for simple text macros. */
-function flatten(root: string, document: string, onBodyLine?: (line: string) => void): { segments: Segment[]; macros: Map<string, string>; fileLines: Map<string, string[]>; missedPaths: string[] } {
+function flatten(root: string, document: string, onBodyLine?: (line: string, nextLine: string) => void): { segments: Segment[]; macros: Map<string, string>; fileLines: Map<string, string[]>; missedPaths: string[] } {
   const segments: Segment[] = [], macros = new Map<string, string>(), fileLines = new Map<string, string[]>(), missed = new Set<string>();
   const read = (rel: string): string[] | null => {
     const known = fileLines.get(rel);
@@ -160,7 +165,7 @@ function flatten(root: string, document: string, onBodyLine?: (line: string) => 
         continue;
       }
       if (/\\end\s*\{document\}/.test(line)) { if (stack.length === 1) done = true; return; }
-      onBodyLine?.(line);
+      onBodyLine?.(line, lines[number] ?? '');
       const includes = [...line.matchAll(INCLUDE)];
       if (!includes.length) { segments.push({ file: rel, line: number, raw }); continue; }
       let at = 0;

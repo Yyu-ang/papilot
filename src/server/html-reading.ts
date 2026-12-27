@@ -433,7 +433,7 @@ async function stageConverterSource(root: string, document: string, stageRoot: s
   return fs.existsSync(stagedDocument) ? stagedDocument : undefined;
 }
 
-function convertedSectionCount(html: string, titles: string[]): number {
+function convertedSectionCount(html: string, titles: ReturnType<typeof sourceSectionTitles>): number {
   const document = sanitizedDocument(html, value => value);
   type Node = DefaultTreeAdapterMap['node'];
   const visible = (node: Node) => !('tagName' in node) || (
@@ -449,19 +449,23 @@ function convertedSectionCount(html: string, titles: string[]): number {
   };
   const text = (node: Node): string => 'value' in node ? node.value
     : 'childNodes' in node ? node.childNodes.map(text).join('') : '';
-  let sections = 0, plain = 0, structured = false;
+  let sections = 0, position = 0, plain = 0, structured = false;
   const visit = (node: Node) => {
     if (!visible(node) || !('childNodes' in node)) return;
     if ('tagName' in node && node.attrs.some(a => a.name === 'class' && /\bltx_(section|appendix)\b/.test(a.value))) {
       structured = true;
-      if (body(node)) sections++;
+      const expected = titles[position++];
+      const label = node.childNodes.find(child => visible(child) && heading(child));
+      // An empty wrapper alone is never evidence that a heading survived.
+      if (body(node) || (expected?.headingOnly && label
+        && text(label).trim().replace(/^\d+(?:\.\d+)*\s+/, '') === expected.title)) sections++;
       return;
     }
     // Plain HTML has no section wrappers. Require the next source heading and body content before another heading.
     let pending = false;
     for (const child of node.childNodes) {
       if (!visible(child)) continue;
-      if (heading(child)) pending = Boolean(titles[plain]) && text(child).trim().endsWith(titles[plain]);
+      if (heading(child)) pending = Boolean(titles[plain]) && text(child).trim().endsWith(titles[plain].title);
       else if (pending && body(child)) { plain++; pending = false; }
       visit(child);
     }
@@ -899,7 +903,7 @@ export class HtmlReading {
       const found = expected ? convertedSectionCount(rawHtml, titles) : 0;
       if (!rawHtml.trim() || found < expected) {
         await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
-        throw new Error(`HTML conversion is incomplete (${found} of ${expected} sections). Open the PDF to read the full document.`);
+        throw new Error(`HTML conversion is incomplete (${found} of ${expected} sections with visible content).`);
       }
       const meta: BuildMeta = { key, projectId, document, builtAt: Date.now() };
       await fs.promises.writeFile(path.join(staging, 'meta.json'), JSON.stringify(meta));
