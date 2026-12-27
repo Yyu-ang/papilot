@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import Fastify from 'fastify';
+import { gzipSync, gunzipSync } from 'node:zlib';
 import { registerFrontend } from '../src/server/frontend.ts';
 
 test('frontend rebuilds serve new assets without a restart and missing assets never return HTML', async () => {
@@ -31,5 +32,38 @@ test('frontend rebuilds serve new assets without a restart and missing assets ne
     assert.equal((await app.inject('/')).body, '<html>new build</html>');
     assert.equal((await app.inject('/workspace')).body, '<html>new build</html>');
     assert.deepEqual((await app.inject('/api/health')).json(), { ok: true });
+  } finally { await app.close(); fs.rmSync(root, { recursive: true }); }
+});
+
+test('only static assets negotiate gzip and identity, including across rebuilds', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-gzip-'));
+  const app = Fastify();
+  const text = 'export const example = 1;';
+  const url = '/assets/example.js';
+  const headers = { 'accept-encoding': 'gzip, deflate' };
+  try {
+    fs.mkdirSync(path.join(root, 'assets'));
+    fs.writeFileSync(path.join(root, url), text);
+    fs.writeFileSync(path.join(root, url + '.gz'), gzipSync(text));
+    fs.writeFileSync(path.join(root, 'index.html'), 'current');
+    fs.writeFileSync(path.join(root, 'index.html.gz'), gzipSync('stale'));
+    await registerFrontend(app, root);
+    const compressed = await app.inject({ url, headers });
+    assert.equal(compressed.statusCode, 200);
+    assert.equal(compressed.headers['content-encoding'], 'gzip');
+    assert.equal(gunzipSync(compressed.rawPayload).toString(), text);
+    assert.match(compressed.headers['content-type']!, /javascript/);
+    assert.match(compressed.headers['cache-control']!, /immutable/);
+    assert.match(String(compressed.headers.vary), /accept-encoding/i);
+    for (const value of ['identity', 'gzip;q=0', 'br']) {
+      const plain = await app.inject({ url, headers: { 'accept-encoding': value } });
+      assert.equal(plain.headers['content-encoding'], undefined);
+      assert.equal(plain.body, text);
+      assert.match(String(plain.headers.vary), /accept-encoding/i);
+    }
+    assert.equal((await app.inject({ url: '/index.html', headers })).body, 'current');
+    fs.unlinkSync(path.join(root, url + '.gz'));
+    assert.equal((await app.inject({ url, headers })).body, text);
+    assert.equal((await app.inject({ url: '/assets/missing.js', headers })).statusCode, 404);
   } finally { await app.close(); fs.rmSync(root, { recursive: true }); }
 });

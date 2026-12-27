@@ -45,6 +45,11 @@ export function isFrontendPath(pathname: string): boolean {
 }
 
 export async function registerFrontend(app: FastifyInstance, root: string) {
+  // Limit sidecar lookup to built assets. The shared sendFile decorator also serves user PDFs.
+  await app.register(staticFiles, {
+    root: path.join(root, 'assets'), prefix: '/assets/', decorateReply: false,
+    preCompressed: true, immutable: true, maxAge: '1y', dotfiles: 'deny',
+  });
   // Resolve assets at request time, so a frontend build can be deployed without
   // restarting the server or interrupting active Codex turns.
   await app.register(staticFiles, {
