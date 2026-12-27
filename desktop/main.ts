@@ -535,8 +535,8 @@ else {
     }
     // A stable localhost origin preserves renderer drafts and preferences.
     const portPath = portFile(data, environment);
-    let savedPort = readSavedPort(portPath);
-    let port = savedPort;
+    let saved = readSavedPort(portPath);
+    let port = saved.state === 'saved' ? saved.port : 0;
     // Run startup host probes concurrently so update capability detection adds no launch latency.
     const canHostInstall = Boolean(bundle.fingerprint) && process.env.PAPILOT_INSTALL_METHOD !== 'managed';
     const [proxy, inheritedEnv, desktopInstall] = await Promise.all([
@@ -622,14 +622,18 @@ else {
     if (process.env.PAPILOT_UPDATE_PROBE === '1') (globalThis as Record<string, unknown>).__papilotElectronFetch = electronFetch;
     const installerFetch: typeof fetch = process.env.PAPILOT_DESKTOP_UPDATE_SOURCE ? fetch : electronFetch;
     const fatal = (message: string) => { dialog.showErrorBox('Papilot stopped', `${message}\n\nLog: ${log}`); app.quit(); };
-    // The saved port stays authoritative: a busy port only moves this launch,
-    // and the next launch tries the saved port again. Never overwrite it silently.
+    // The saved port stays authoritative: a busy port only moves this launch and
+    // a failed read never rewrites the file. Both are reported in the log.
+    let portNotice = '';
     const keepPort = (bound: number) => {
-      const recorded = recordPort(portPath, savedPort, bound);
-      savedPort = recorded.saved;
+      const recorded = recordPort(portPath, saved, bound);
       port = bound;
-      if (!recorded.conflict) return;
-      const line = `Port ${savedPort} is in use, so this launch uses ${bound}; the next launch will try ${savedPort} again.`;
+      if (recorded.written) saved = { state: 'saved', port: bound };
+      const line = recorded.conflict
+        ? `Port ${recorded.saved} is in use, so this launch uses ${bound}; the next launch will try ${recorded.saved} again.`
+        : recorded.error ? `Could not keep the saved port file when binding ${bound} (${recorded.error}).` : '';
+      if (!line || line === portNotice) return;
+      portNotice = line;
       console.warn(line);
       try { fs.appendFileSync(log, `${new Date().toISOString()} ${line}\n`); } catch { /* the log is best effort */ }
     };

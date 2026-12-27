@@ -1,22 +1,25 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-// The desktop server keeps one localhost origin across launches because drafts,
-// preferences and window state are keyed by origin. `desktop-port.json`
-// remembers the port the desktop backend held, so Electron can ask for it again
-// on the next launch through PAPILOT_PORT.
+// desktop-port.json remembers the port the desktop backend held so Electron can
+// ask for the same localhost origin on the next launch (PAPILOT_PORT). Drafts
+// and preferences are keyed by origin, so the saved port stays authoritative.
 //
-// This file is packaging metadata only:
-//   - it is a bare JSON number (no object, no quoting), because packaging
-//     scripts read it with `cat` and paste the value into a URL
-//   - it is not service discovery. The CLI reads `cli.json` (signed RPC), the
-//     MCP bridge uses its own session file and `tools.json`, and the server
-//     writes live runtime state to `server.json`. None of those belong here.
+// It is a bare JSON number: packaging scripts read it with `cat` and paste the
+// value into a URL. It is not service discovery: the CLI talks to the running
+// server through the temporary signed `cli.json` descriptor, the MCP bridge
+// uses the server's live listener.port, and `server.json` holds runtime state.
 
 const MIN_PORT = 1;
 const MAX_PORT = 65535;
 
 export type PortHost = { kind: string; distribution?: string };
+
+export type SavedPort =
+  | { state: 'saved'; port: number }
+  | { state: 'missing' }
+  | { state: 'invalid' }
+  | { state: 'unreadable'; code: string };
 
 export function portFile(data: string, environment: PortHost): string {
   return path.join(data, environment.kind === 'wsl'
@@ -28,24 +31,27 @@ export function validPort(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= MIN_PORT && value <= MAX_PORT;
 }
 
-// Returns the persisted port, or 0 when the file is missing or unusable. A
-// damaged file is treated like a first launch instead of crashing the app.
-export function readSavedPort(file: string): number {
+const readText = (file: string) => fs.readFileSync(file, 'utf8');
+
+// Missing means ENOENT only. A read that fails for any other reason (EBUSY,
+// EACCES, ...) says nothing about the file's contents and is never a first launch.
+export function readSavedPort(file: string, read: (file: string) => string = readText): SavedPort {
+  let text: string;
+  try { text = read(file); }
+  catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code || 'UNKNOWN';
+    return code === 'ENOENT' ? { state: 'missing' } : { state: 'unreadable', code };
+  }
   try {
-    const saved: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (validPort(saved)) return saved;
-    // Tolerate a quoted number written by an older build.
-    if (typeof saved === 'string' && /^\d+$/.test(saved)) {
-      const parsed = Number(saved);
-      if (validPort(parsed)) return parsed;
-    }
-  } catch { /* missing or malformed */ }
-  return 0;
+    const saved: unknown = JSON.parse(text);
+    if (validPort(saved)) return { state: 'saved', port: saved };
+    if (typeof saved === 'string' && /^\d+$/.test(saved) && validPort(Number(saved))) return { state: 'saved', port: Number(saved) };
+  } catch { /* unparsable */ }
+  return { state: 'invalid' };
 }
 
 export function writePortFile(file: string, port: number): void {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  // Write then rename so an interrupted write never leaves half a number.
   const temporary = `${file}.${process.pid}.tmp`;
   try {
     fs.writeFileSync(temporary, JSON.stringify(port), { mode: 0o600 });
@@ -57,24 +63,24 @@ export function writePortFile(file: string, port: number): void {
 }
 
 export interface RecordedPort {
-  // The port the file keeps for the next launch.
+  // Port kept in the file for the next launch, or 0 when there is none.
   saved: number;
-  // True only when the file was created or repaired with `bound`.
   written: boolean;
-  // True when the backend had to move off the saved port; the file is untouched.
   conflict: boolean;
+  error?: string;
 }
 
-// `saved` is the port read before this launch and `bound` is the port the
-// backend actually listened on. The saved port stays authoritative:
-//   - first launch (no usable saved port): remember the port the server chose
-//   - the backend bound the saved port: nothing to persist
-//   - the saved port was busy so the server moved: leave the file alone, so the
-//     next launch retries the original port instead of permanently switching
-//     origins. The caller reports the conflict; it is never overwritten silently.
-export function recordPort(file: string, saved: number, bound: number): RecordedPort {
-  if (!validPort(bound)) return { saved, written: false, conflict: false };
-  if (validPort(saved)) return { saved, written: false, conflict: saved !== bound };
-  writePortFile(file, bound);
+// `read` is the state read before this launch and `bound` the port the backend
+// actually listened on. The saved port stays authoritative:
+//   - saved: never rewrite; a different `bound` is a reported conflict
+//   - missing or invalid: first usable launch, persist `bound`
+//   - unreadable: leave the file alone; a failed read is not proof it is absent
+// Write failures are returned instead of thrown so both callers stay safe.
+export function recordPort(file: string, read: SavedPort, bound: number): RecordedPort {
+  if (!validPort(bound)) return { saved: read.state === 'saved' ? read.port : 0, written: false, conflict: false };
+  if (read.state === 'saved') return { saved: read.port, written: false, conflict: read.port !== bound };
+  if (read.state === 'unreadable') return { saved: 0, written: false, conflict: false, error: read.code };
+  try { writePortFile(file, bound); }
+  catch (error) { return { saved: 0, written: false, conflict: false, error: (error as NodeJS.ErrnoException)?.code || 'UNKNOWN' }; }
   return { saved: bound, written: true, conflict: false };
 }
