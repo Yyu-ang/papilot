@@ -172,7 +172,7 @@ interface LinkAttachment {
 export class WorkstationDO {
   private readonly pending = new Map<
     string,
-    { resolve: (r: ToolCallResult) => void; timer: ReturnType<typeof setTimeout> }
+    { ws: WebSocket; resolve: (r: ToolCallResult) => void; timer: ReturnType<typeof setTimeout> }
   >();
 
   constructor(private readonly state: DurableObjectState) {}
@@ -236,7 +236,7 @@ export class WorkstationDO {
           this.pending.delete(requestId);
           resolve({ ok: false, code: "tool_timeout", message: "tool call timed out", delivery_state: "delivery_uncertain" });
         }, body.timeout_ms);
-        this.pending.set(requestId, { resolve, timer });
+        this.pending.set(requestId, { ws: active.ws, resolve, timer });
         try {
           active.ws.send(
             JSON.stringify({
@@ -358,7 +358,7 @@ export class WorkstationDO {
     if (frame.type === "tool_result" || frame.type === "tool_error") {
       const requestId = typeof frame.request_id === "string" ? frame.request_id : "";
       const pending = this.pending.get(requestId);
-      if (!pending) return;
+      if (!pending || pending.ws !== ws) return;
       this.pending.delete(requestId);
       clearTimeout(pending.timer);
       pending.resolve(
@@ -374,8 +374,8 @@ export class WorkstationDO {
   }
 
   webSocketClose(ws: WebSocket): void {
-    void ws;
     for (const [requestId, pending] of this.pending) {
+      if (pending.ws !== ws) continue;
       clearTimeout(pending.timer);
       pending.resolve({ ok: false, code: "workstation_offline", message: "link closed", delivery_state: "delivery_uncertain" });
       this.pending.delete(requestId);
