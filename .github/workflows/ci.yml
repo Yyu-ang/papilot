@@ -754,7 +754,9 @@ jobs:
 
   dependency-review:
     name: Dependency review
-    if: github.event_name == 'pull_request'
+    # Dependency review reads a dependency graph, and a fork has none: the
+    # compare API answers Forbidden there. Only the upstream repository runs it.
+    if: github.event_name == 'pull_request' && github.repository == 'PapilotAI/papilot'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -780,6 +782,7 @@ jobs:
           INTERFACE_RESULT: ${{ needs.interface.result }}
           VSCODE_RESULT: ${{ needs.vscode.result }}
           WINDOWS_RESULT: ${{ needs.windows.result }}
+          REPOSITORY: ${{ github.repository }}
           DEPENDENCY_REVIEW_RESULT: ${{ needs.dependency-review.result }}
           CHANGES_RESULT: ${{ needs.changes.result }}
           DESKTOP_SCOPE: ${{ needs.changes.outputs.desktop }}
