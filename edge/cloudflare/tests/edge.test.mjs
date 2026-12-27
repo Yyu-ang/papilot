@@ -589,6 +589,21 @@ test("a stale socket cannot settle or close a replacement request", async () => 
   assert.deepEqual(await response.json(), { ok: true, result: "current" });
 });
 
+test("replacing an in-memory link retires the original request and its callback", async () => {
+  const links = new MemoryLinkDirectory();
+  const retired = links.attach("host", { send() {} });
+  const previous = links.callTool("host", "write", {}, null, 500);
+  const current = links.attach("host", {
+    send(data) {
+      const frame = { type: "tool_result", request_id: JSON.parse(data).request_id };
+      retired(JSON.stringify({ ...frame, result: "stale" }));
+      current(JSON.stringify({ ...frame, result: "current" }));
+    },
+  });
+  assert.equal((await previous).code, "workstation_offline");
+  assert.deepEqual(await links.callTool("host", "write", {}, null, 500), { ok: true, result: "current" });
+});
+
 test("WorkstationDO distinguishes pre-send offline from lost acknowledgement", async () => {
   const sockets = [];
   const worker = new WorkstationDO({ getWebSockets: () => sockets });
