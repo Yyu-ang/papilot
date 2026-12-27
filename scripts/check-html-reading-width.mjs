@@ -101,6 +101,7 @@ let stateRequests;
 let changesError;
 let changesState;
 const decideRequests = [];
+const retryRequests = [];
 
 function resetFixture() {
   htmlState = { status: 'ready', key: 'html-1', builtAt: 1, document: 'main.tex' };
@@ -115,6 +116,7 @@ function resetFixture() {
   contentRequests = 0;
   stateRequests = 0;
   decideRequests.length = 0;
+  retryRequests.length = 0;
   report.decideRequests = decideRequests;
 }
 
@@ -141,6 +143,7 @@ const handleApi = async route => {
   if (pathname.endsWith('/manuscript')) return json(manuscript);
   if (pathname.endsWith('/manuscript/html')) {
     stateRequests++;
+    retryRequests.push(url.searchParams.get('retry') === '1');
     if (htmlGate) await htmlGate.promise;
     return json(htmlState);
   }
@@ -819,6 +822,33 @@ async function errorRecoveryFlow() {
   }
 }
 
+async function compilingFailureFlow() {
+  resetFixture();
+  const originalBuild = manuscript.build;
+  // The HTML view failed for a version the paper is still compiling.
+  htmlState = { status: 'failed', document: 'main.tex',
+    error: 'HTML conversion is incomplete (1 of 2 sections). Open the PDF to read the full document.' };
+  manuscript.build = { ...originalBuild, status: 'building', current: false };
+  const context = await newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const page = await context.newPage();
+    page.on('pageerror', error => report.errors.push(error.message));
+    await page.goto(origin);
+    await openManuscript(page);
+    await switchMode(page, 'HTML');
+    await expect.poll(() => stateRequests).toBeGreaterThan(0);
+    // The compile still running may clear the failure: wait for it instead of
+    // sending the reader to the PDF, and do not spend a bypass yet.
+    await expect(page.locator('.review-placeholder')).toContainText('Preparing the HTML reading view');
+    await expect(page.locator('.review-placeholder').getByRole('button', { name: 'Back to PDF' })).toHaveCount(0);
+    assert.equal(retryRequests.filter(Boolean).length, 0, 'a failure during the compile does not bypass the cache');
+    check('a failure while the paper still compiles waits for the build');
+  } finally {
+    manuscript.build = originalBuild;
+    await context.close();
+  }
+}
+
 async function incompleteFlow(name, options) {
   resetFixture();
   htmlState = { ...htmlState, status: 'failed', stale: true, error: 'HTML conversion is incomplete (0 of 4 sections).' };
@@ -949,6 +979,7 @@ async function mobileFlow() {
 try {
   browser = await chromium.launch({ channel: process.env.PAPILOT_BROWSER_CHANNEL || 'chrome', headless: true });
   console.log('Checking HTML reading width in the built workspace');
+  await compilingFailureFlow();
   await incompleteFlow('desktop', { viewport: { width: 1440, height: 900 } });
   await incompleteFlow('mobile', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'dark' });
   await selectionReloadFlow();
