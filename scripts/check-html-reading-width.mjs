@@ -854,9 +854,15 @@ async function compilingFailureFlow() {
     const retry = page.getByRole('button', { name: 'Try building again' });
     await expect(retry).toBeVisible();
     htmlState = { status: 'ready', document: 'main.tex', key: 'html-1', builtAt: 1 };
+    await page.route('**/manuscript/html?*retry=1*', route =>
+      route.fulfill({ status: 503, json: { error: 'Temporary outage' } }), { times: 1 });
+    const outage = page.waitForResponse(response => response.status() === 503 && response.url().includes('retry=1'));
     await retry.click();
+    await outage;
+    await expect(page.locator('.html-reading-frame')).toBeVisible({ timeout: 12000 });
     await waitForHtml(page);
-    assert.equal(retryRequests.filter(Boolean).length, 2);
+    // The manual request was intercepted above. The automatic poll must not bypass again.
+    assert.equal(retryRequests.filter(Boolean).length, 1);
     const count = stateRequests;
     manuscript.build = { ...originalBuild, key: 'pdf-2' };
     await page.evaluate(() => window.dispatchEvent(new Event('papilot:manuscript')));

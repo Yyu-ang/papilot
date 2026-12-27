@@ -1590,8 +1590,9 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     const poll = async () => {
       request = new AbortController();
       try {
-        const next = await load(retryOnce, request.signal);
+        const bypass = retryOnce;
         retryOnce = false;
+        const next = await load(bypass, request.signal);
         if (cancelled) return;
         setLoadError('');
         // Do not flash a provisional error while waiting for the terminal recheck.
