@@ -3,6 +3,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { backendEnvironment, desktopRelaunchOptions, layerFiles, refreshWindowsPath, startBackend, startServer, switchServer, writeJson, type Bundle } from './runtime.js';
+import { portFile, readSavedPort, recordPort } from './port-file.js';
 import { activateDesktopInstaller, createElectronFetch, detectDesktopInstall, openDownloadedInstaller, stageDesktopInstaller, type StagedInstaller } from './desktop-update.js';
 import { isUpdateCanceled } from './update-download.mjs';
 import { desktopNotifications } from './notifications.js';
@@ -533,12 +534,9 @@ else {
       }
     }
     // A stable localhost origin preserves renderer drafts and preferences.
-    const portFile = path.join(data, environment.kind === 'wsl' ? `desktop-port-wsl-${Buffer.from(environment.distribution).toString('hex')}.json` : 'desktop-port.json');
-    let port = 0;
-    try {
-      const saved = JSON.parse(fs.readFileSync(portFile, 'utf8'));
-      if (Number.isInteger(saved) && saved > 0 && saved < 65536) port = saved;
-    } catch { /* first launch */ }
+    const portPath = portFile(data, environment);
+    let saved = readSavedPort(portPath);
+    let port = saved.state === 'saved' ? saved.port : 0;
     // Run startup host probes concurrently so update capability detection adds no launch latency.
     const canHostInstall = Boolean(bundle.fingerprint) && process.env.PAPILOT_INSTALL_METHOD !== 'managed';
     const [proxy, inheritedEnv, desktopInstall] = await Promise.all([
@@ -624,6 +622,21 @@ else {
     if (process.env.PAPILOT_UPDATE_PROBE === '1') (globalThis as Record<string, unknown>).__papilotElectronFetch = electronFetch;
     const installerFetch: typeof fetch = process.env.PAPILOT_DESKTOP_UPDATE_SOURCE ? fetch : electronFetch;
     const fatal = (message: string) => { dialog.showErrorBox('Papilot stopped', `${message}\n\nLog: ${log}`); app.quit(); };
+    // The saved port stays authoritative: a busy port only moves this launch and
+    // a failed read never rewrites the file. Both are reported in the log.
+    let portNotice = '';
+    const keepPort = (bound: number) => {
+      const recorded = recordPort(portPath, saved, bound);
+      port = bound;
+      if (recorded.written) saved = { state: 'saved', port: bound };
+      const line = recorded.conflict
+        ? `Port ${recorded.saved} is in use, so this launch uses ${bound}; the next launch will try ${recorded.saved} again.`
+        : recorded.error ? `Could not keep the saved port file when binding ${bound} (${recorded.error}).` : '';
+      if (!line || line === portNotice) return;
+      portNotice = line;
+      console.warn(line);
+      try { fs.appendFileSync(log, `${new Date().toISOString()} ${line}\n`); } catch { /* the log is best effort */ }
+    };
     // Starts a backend and resolves once it serves requests. The window follows
     // it if an occupied port moved it to a new origin.
     const launch = async (folder: string) => {
@@ -653,7 +666,7 @@ else {
         if (environment.kind === 'wsl' && request?.type === 'papilot:ready') {
           const url = new URL(request.url);
           if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !Number(url.port)) return;
-          port = Number(url.port); fs.writeFileSync(portFile, JSON.stringify(port));
+          keepPort(Number(url.port));
           if (origin && url.origin !== origin) { origin = url.origin; void window?.loadURL(origin); }
           return;
         }
@@ -730,8 +743,7 @@ else {
           .catch(error => fatal(`Papilot could not restart after the update: ${error instanceof Error ? error.message : error}`))
           .finally(() => { switching = false; });
       });
-      port = Number(new URL(url).port);
-      fs.writeFileSync(portFile, JSON.stringify(port), { mode: 0o600 });
+      keepPort(Number(new URL(url).port));
       // A window opens only once the origin is known; by then the layout has
       // long been read, so this rarely waits.
       windowButtons = await windowButtonsLayout;
