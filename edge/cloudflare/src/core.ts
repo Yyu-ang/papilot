@@ -2002,7 +2002,8 @@ export interface LinkStatus {
 
 export type ToolCallResult =
   | { ok: true; result: unknown }
-  | { ok: false; code: "workstation_offline" | "tool_timeout" | "tool_error"; message: string };
+  | { ok: false; code: "tool_error"; message: string }
+  | { ok: false; code: "workstation_offline" | "tool_timeout"; message: string; delivery_state: "not_delivered" | "delivery_uncertain" };
 
 export interface LinkDirectory {
   status(workstationId: string): Promise<LinkStatus>;
@@ -2065,7 +2066,7 @@ export class MemoryLinkDirectory implements LinkDirectory {
     const entry = this.links.get(workstationId);
     if (!entry) return;
     for (const pending of entry.pending.values()) {
-      pending.resolve({ ok: false, code: "workstation_offline", message: "link closed" });
+      pending.resolve({ ok: false, code: "workstation_offline", message: "link closed", delivery_state: "delivery_uncertain" });
     }
     this.links.delete(workstationId);
   }
@@ -2148,13 +2149,13 @@ export class MemoryLinkDirectory implements LinkDirectory {
   ): Promise<ToolCallResult> {
     const entry = this.links.get(workstationId);
     if (!entry) {
-      return { ok: false, code: "workstation_offline", message: "workstation is offline" };
+      return { ok: false, code: "workstation_offline", message: "workstation is offline", delivery_state: "not_delivered" };
     }
     const requestId = randomHex(16);
     return new Promise<ToolCallResult>((resolve) => {
       const timer = setTimeout(() => {
         entry.pending.delete(requestId);
-        resolve({ ok: false, code: "tool_timeout", message: "tool call timed out" });
+        resolve({ ok: false, code: "tool_timeout", message: "tool call timed out", delivery_state: "delivery_uncertain" });
       }, timeoutMs);
       entry.pending.set(requestId, {
         timer,
@@ -2163,17 +2164,23 @@ export class MemoryLinkDirectory implements LinkDirectory {
           resolve(r);
         },
       });
-      entry.socket.send(
-        JSON.stringify({
-          type: "tool_request",
-          protocol_version: 1,
-          workstation_id: workstationId,
-          request_id: requestId,
-          tool,
-          args,
-          connector_id: connectorId,
-        }),
-      );
+      try {
+        entry.socket.send(
+          JSON.stringify({
+            type: "tool_request",
+            protocol_version: 1,
+            workstation_id: workstationId,
+            request_id: requestId,
+            tool,
+            args,
+            connector_id: connectorId,
+          }),
+        );
+      } catch (error) {
+        clearTimeout(timer);
+        entry.pending.delete(requestId);
+        throw error;
+      }
     });
   }
 }
@@ -3783,7 +3790,7 @@ async function poll(){
           return rpcResult({
             isError: true,
             content: [{ type: "text", text: `${selected.code}: ${selected.message}` }],
-            structuredContent: { code: selected.code, retryable: true },
+            structuredContent: { code: selected.code, delivery_state: "not_delivered", retryable: true },
           });
         }
         const outcome = await deps.links.callTool(
@@ -3792,12 +3799,17 @@ async function poll(){
           args,
           connectorId,
           toolTimeoutMs,
-        );
+        ).catch((): ToolCallResult => ({
+          ok: false, code: "workstation_offline", message: "link request failed", delivery_state: "delivery_uncertain",
+        }));
         if (!outcome.ok) {
+          // Device tools are dynamic. Only explicit pre-dispatch failures are safe to retry.
+          const delivery = outcome.code === "tool_error" ? undefined : outcome.delivery_state ?? "delivery_uncertain";
+          const warning = delivery === "delivery_uncertain" ? ". Execution unknown. Do not retry before checking state." : "";
           return rpcResult({
             isError: true,
-            content: [{ type: "text", text: `${outcome.code}: ${outcome.message}` }],
-            structuredContent: { code: outcome.code, retryable: outcome.code !== "tool_error" },
+            content: [{ type: "text", text: `${outcome.code}: ${outcome.message}${warning}` }],
+            structuredContent: { code: outcome.code, delivery_state: delivery, retryable: delivery === "not_delivered" },
           });
         }
         const result = outcome.result;

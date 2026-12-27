@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { WorkstationDO } from "../dist/index.js";
 import { test } from "node:test";
 import {
   MemoryLinkDirectory,
@@ -535,7 +536,58 @@ test("mcp tools/list + tools/call through fake link socket; offline error", asyn
   );
   const offlineBody = await offline.json();
   assert.equal(offlineBody.result.isError, true);
-  assert.equal(offlineBody.result.structuredContent.code, "workstation_offline");
+  assert.deepEqual(offlineBody.result.structuredContent, {
+    code: "workstation_offline", delivery_state: "not_delivered", retryable: true,
+  });
+});
+
+for (const failure of ["timeout", "disconnect", "send error"]) {
+  test(`tools/call: ${failure} never authorizes replay after dispatch`, async () => {
+    const links = new MemoryLinkDirectory();
+    const edge = makeEdge({ links, config: { toolTimeoutMs: 30 } });
+    const { device } = await pairDevice(edge);
+    const id = device.workstation_id;
+    const sent = [];
+    const feed = links.attach(id, {
+      send(data) {
+        sent.push(JSON.parse(data));
+        if (failure === "disconnect") links.detach(id);
+        if (failure === "send error") throw new Error("socket closed");
+      },
+    });
+    const response = await edge.json("/mcp", {
+      jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "unknown_write", arguments: {} },
+    }, operator);
+    const { result } = await response.json();
+    assert.equal(links.links.get(id)?.pending.size ?? 0, 0);
+    feed(JSON.stringify({ type: "tool_result", request_id: sent[0].request_id, result: {} }));
+    assert.equal(sent.length, 1);
+    assert.equal(result.isError, true);
+    assert.equal(result.structuredContent.retryable, false);
+    assert.equal(result.structuredContent.delivery_state, "delivery_uncertain");
+    assert.match(result.content[0].text, /do not retry/i);
+  });
+}
+
+test("WorkstationDO distinguishes pre-send offline from lost acknowledgement", async () => {
+  const sockets = [];
+  const worker = new WorkstationDO({ getWebSockets: () => sockets });
+  const call = async (timeout_ms = 500) => (await worker.fetch(new Request("https://ws.internal/internal/tool-call", {
+    method: "POST", body: JSON.stringify({ tool: "write", args: {}, timeout_ms }),
+  }))).json();
+  assert.equal((await call()).delivery_state, "not_delivered");
+  const ws = {
+    deserializeAttachment: () => ({ workstation_id: "w", hello_done: true }),
+    send: () => queueMicrotask(() => worker.webSocketClose(ws)),
+  };
+  sockets.push(ws);
+  const closed = await call();
+  assert.equal(closed.code, "workstation_offline");
+  assert.equal(closed.delivery_state, "delivery_uncertain");
+  ws.send = () => {};
+  const timeout = await call(5);
+  assert.equal(timeout.code, "tool_timeout");
+  assert.equal(timeout.delivery_state, "delivery_uncertain");
 });
 
 test("Ed25519 direct-only pairing + challenge fleet-admin; self-claim binds key", async () => {
