@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import Fastify from 'fastify';
-import { gzipSync, gunzipSync } from 'node:zlib';
+import compress from '@fastify/compress';
+import { brotliCompressSync, gzipSync, gunzipSync } from 'node:zlib';
 import { registerFrontend } from '../src/server/frontend.ts';
 
 test('frontend rebuilds serve new assets without a restart and missing assets never return HTML', async () => {
@@ -47,6 +48,7 @@ test('only static assets negotiate gzip and identity, including across rebuilds'
     fs.writeFileSync(path.join(root, url + '.gz'), gzipSync(text));
     fs.writeFileSync(path.join(root, 'index.html'), 'current');
     fs.writeFileSync(path.join(root, 'index.html.gz'), gzipSync('stale'));
+    await app.register(compress);
     await registerFrontend(app, root);
     const compressed = await app.inject({ url, headers });
     assert.equal(compressed.statusCode, 200);
@@ -62,6 +64,11 @@ test('only static assets negotiate gzip and identity, including across rebuilds'
       assert.match(String(plain.headers.vary), /accept-encoding/i);
     }
     assert.equal((await app.inject({ url: '/index.html', headers })).body, 'current');
+    const br = brotliCompressSync(text);
+    fs.writeFileSync(path.join(root, url + '.br'), br);
+    const preferred = await app.inject({ url, headers: { 'accept-encoding': 'gzip, deflate, br' } });
+    assert.equal(preferred.headers['content-encoding'], 'br');
+    assert.deepEqual(preferred.rawPayload, br);
     fs.unlinkSync(path.join(root, url + '.gz'));
     assert.equal((await app.inject({ url, headers })).body, text);
     assert.equal((await app.inject({ url: '/assets/missing.js', headers })).statusCode, 404);
