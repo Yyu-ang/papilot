@@ -926,16 +926,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const [retry, setRetry] = useState(0);
   // The failure backoff is bypassed for one state request only: a manual
   // retry, or a compile that just finished (the same PDF key included).
-  const bypassOnce = useRef(0);
-  const seenRetry = useRef(retry);
-  const seenBuild = useRef(`${buildKey ?? ''}|${buildStatus ?? ''}`);
-  if (retry !== seenRetry.current) { seenRetry.current = retry; bypassOnce.current = 1; }
-  const buildMark = `${buildKey ?? ''}|${buildStatus ?? ''}`;
-  if (buildMark !== seenBuild.current) {
-    const wasReady = seenBuild.current.endsWith('|ready');
-    seenBuild.current = buildMark;
-    if (buildStatus === 'ready' && !wasReady) bypassOnce.current = 1;
-  }
+  const previous = useRef({ projectId, retry, buildStatus });
   const frame = useRef<HTMLIFrameElement>(null);
   const parkedRef = useRef(parked); parkedRef.current = parked;
   const sizeRef = useRef(size);
@@ -1590,17 +1581,21 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   useEffect(() => {
     if (parked) return;
     let cancelled = false, timer: ReturnType<typeof setTimeout> | undefined;
+    const last = previous.current;
+    let retryOnce = last.projectId === projectId && (last.retry !== retry
+      || (last.buildStatus === 'building' && buildStatus === 'ready'));
+    previous.current = { projectId, retry, buildStatus };
     let request: AbortController;
     const lostAccess = (error: unknown) => [401, 403, 404].includes((error as { status?: number })?.status ?? 0);
     const poll = async () => {
       request = new AbortController();
       try {
-        const bypass = bypassOnce.current > 0;
-        if (bypass) bypassOnce.current = 0;
-        const next = await load(bypass, request.signal);
+        const next = await load(retryOnce, request.signal);
+        retryOnce = false;
         if (cancelled) return;
         setLoadError('');
-        setState(next);
+        // Do not flash a provisional error while waiting for the terminal recheck.
+        setState(buildStatus === 'building' && next.status === 'failed' ? null : next);
         setShownKey(next.status === 'ready' || next.status === 'building' ? next.key ?? '' : '');
         // Show any stale page immediately. A lost wake-up or an older server
         // falls back to polling. Only a fresh state response can change the key.

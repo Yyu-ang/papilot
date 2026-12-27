@@ -842,7 +842,27 @@ async function compilingFailureFlow() {
     await expect(page.locator('.review-placeholder')).toContainText('Preparing the HTML reading view');
     await expect(page.locator('.review-placeholder').getByRole('button', { name: 'Back to PDF' })).toHaveCount(0);
     assert.equal(retryRequests.filter(Boolean).length, 0, 'a failure during the compile does not bypass the cache');
-    check('a failure while the paper still compiles waits for the build');
+    await expect.poll(() => stateRequests).toBeGreaterThan(1);
+    let release;
+    htmlGate = { promise: new Promise(resolve => { release = resolve; }) };
+    manuscript.build = originalBuild;
+    await page.evaluate(() => window.dispatchEvent(new Event('papilot:manuscript')));
+    await expect.poll(() => retryRequests.filter(Boolean).length).toBe(1);
+    await expect(page.locator('.review-placeholder')).toContainText('Preparing the HTML reading view');
+    release();
+    htmlGate = null;
+    const retry = page.getByRole('button', { name: 'Try building again' });
+    await expect(retry).toBeVisible();
+    htmlState = { status: 'ready', document: 'main.tex', key: 'html-1', builtAt: 1 };
+    await retry.click();
+    await waitForHtml(page);
+    assert.equal(retryRequests.filter(Boolean).length, 2);
+    const count = stateRequests;
+    manuscript.build = { ...originalBuild, key: 'pdf-2' };
+    await page.evaluate(() => window.dispatchEvent(new Event('papilot:manuscript')));
+    await expect.poll(() => stateRequests).toBeGreaterThan(count);
+    assert.equal(retryRequests.at(-1), false);
+    check('a provisional failure waits, rechecks once at the same key and allows a single manual retry');
   } finally {
     manuscript.build = originalBuild;
     await context.close();
