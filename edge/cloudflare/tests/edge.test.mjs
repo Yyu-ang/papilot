@@ -569,6 +569,26 @@ for (const failure of ["timeout", "disconnect", "send error"]) {
   });
 }
 
+test("a stale socket cannot settle or close a replacement request", async () => {
+  const stale = { deserializeAttachment: () => ({ workstation_id: "host", hello_done: true }), serializeAttachment() {} };
+  const active = {
+    ...stale,
+    send(data) {
+      const { request_id } = JSON.parse(data);
+      queueMicrotask(async () => {
+        await worker.webSocketMessage(stale, JSON.stringify({ type: "tool_result", request_id, result: "old" }));
+        worker.webSocketClose(stale);
+        await worker.webSocketMessage(active, JSON.stringify({ type: "tool_result", request_id, result: "current" }));
+      });
+    },
+  };
+  const worker = new WorkstationDO({ getWebSockets: () => [active] });
+  const response = await worker.fetch(new Request("https://ws.internal/internal/tool-call", {
+    method: "POST", body: JSON.stringify({ tool: "mock", args: {}, timeout_ms: 500 }),
+  }));
+  assert.deepEqual(await response.json(), { ok: true, result: "current" });
+});
+
 test("WorkstationDO distinguishes pre-send offline from lost acknowledgement", async () => {
   const sockets = [];
   const worker = new WorkstationDO({ getWebSockets: () => sockets });
