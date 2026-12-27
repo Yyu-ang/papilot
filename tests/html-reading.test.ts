@@ -1301,6 +1301,9 @@ test('a heading-only section needs its visible title and the following section s
   fs.writeFileSync(main, source.join('\n'));
   await render('<h2>Wrong</h2>', '<p>CobaltTail</p>', 'failed');
   await render('<h2 hidden>Opening</h2>', '<p>CobaltTail</p>', 'failed');
+  await render('<h2><span hidden>Opening</span></h2>', '<p>CobaltTail</p>', 'failed');
+  await render('<h2><span style="display:none">Opening</span></h2>', '<p>CobaltTail</p>', 'failed');
+  await render('<h2>Open<span hidden>ing</span></h2>', '<p>CobaltTail</p>', 'failed');
   await render('<h2>Opening</h2>', '', 'failed');
   await render('<h2><span>1 </span>Opening</h2>', '<p>CobaltTail</p>', 'ready');
   source.splice(2, 0, 'Missing paragraph');

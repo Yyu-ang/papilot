@@ -447,7 +447,7 @@ function convertedSectionCount(html: string, titles: ReturnType<typeof sourceSec
     if ('tagName' in node && node.tagName === 'img') return node.attrs.some(a => a.name === 'src' && a.value !== '#');
     return 'childNodes' in node && node.childNodes.some(body);
   };
-  const text = (node: Node): string => 'value' in node ? node.value
+  const text = (node: Node): string => !visible(node) ? '' : 'value' in node ? node.value
     : 'childNodes' in node ? node.childNodes.map(text).join('') : '';
   let sections = 0, position = 0, plain = 0, structured = false;
   const visit = (node: Node) => {
