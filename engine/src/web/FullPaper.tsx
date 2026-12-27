@@ -203,7 +203,12 @@ export function FullPaper({
     // replaced the pages, so that it stays there.
     anchor = useRef<{ stop: string; offset: number } | null>(null);
   onHiddenStopsRef.current = onHiddenStops;
+  // A side-by-side start already opens the revised PDF. Load this reader
+  // on first use, then keep it warm when switching back and forth.
+  const [wanted, setWanted] = useState(active);
+  useEffect(() => { if (active) setWanted(true); }, [active]);
   useEffect(() => {
+    if (!wanted) return;
     let live = true;
     const stop = new AbortController(),
       tasks: ReturnType<typeof pdfjs.getDocument>[] = [];
@@ -258,7 +263,7 @@ export function FullPaper({
       stop.abort();
       for (const task of tasks) void task.destroy();
     };
-  }, [url, passes, resource]);
+  }, [url, passes, resource, wanted]);
   // A newer version replaces the one on screen once its pages are in place.
   useEffect(() => {
     const previous = shown.current;
@@ -267,10 +272,10 @@ export function FullPaper({
   }, [loaded]);
   useEffect(() => {
     // Only the first wait shows a clock here; the toolbar times a later one.
-    if (loaded || error) return;
+    if (!wanted || loaded || error) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [loaded, error]);
+  }, [loaded, error, wanted]);
   useEffect(() => {
     if (!loaded) return;
     let live = true;

@@ -1620,10 +1620,11 @@ test("side by side shows both versions' whole pages, paired with a blank page, a
     oldDocument.close(); newDocument.close();
   }
   try {
-    let oldRequests = 0;
+    let oldRequests = 0, newRequests = 0;
     await page.route("**/compare-fixture/*", async (route) => {
       const name = path.basename(new URL(route.request().url()).pathname);
       if (name === "old.pdf") oldRequests++;
+      if (name === "new.pdf") newRequests++;
       await route.fulfill({ body: fs.readFileSync(path.join(folder, name)), contentType: name.endsWith(".pdf") ? "application/pdf" : "image/svg+xml" });
     });
     await page.route(/\/api\/tasks\/tighten-design\/rounds\/\d+$/, async (route) => {
@@ -1730,11 +1731,22 @@ test("side by side shows both versions' whole pages, paired with a blank page, a
     expect(states.length).toBeGreaterThan(0);
     expect(states).toEqual(states.map(() => 2));
     // The choice is remembered; narrow windows keep the stacked layout.
+    oldRequests = newRequests = 0;
     await page.reload();
     await expect(page.locator(".compare-row")).toHaveCount(2);
+    await expect(page.locator(".compare-page canvas")).toHaveCount(3);
+    // Reloading in side-by-side mode must not start a hidden third reader.
+    expect([oldRequests, newRequests]).toEqual([1, 1]);
     await page.setViewportSize({ width: 600, height: 1000 });
     await expect(page.locator(".compare-row")).toHaveCount(0);
     await expect(toggle).toHaveCount(0);
+    await expect(page.locator(".paper-page")).toHaveCount(2);
+    expect([oldRequests, newRequests]).toEqual([1, 2]);
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await expect(page.locator(".compare-row")).toHaveCount(2);
+    await toggle.click();
+    await expect(page.locator(".paper-page")).toHaveCount(2);
+    expect([oldRequests, newRequests]).toEqual([1, 2]);
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
   }
