@@ -10,7 +10,12 @@ event=${GITHUB_EVENT_NAME:-}
 if [[ "$event" == push && "${GITHUB_REF:-}" != refs/heads/main ]]; then event=workflow_call; fi
 case "$event" in
   pull_request)
-    [[ "${DEPENDENCY_REVIEW_RESULT:-}" == success ]] || exit 1
+    if [[ "${REPOSITORY:-}" == "PapilotAI/papilot" ]]; then
+      [[ "${DEPENDENCY_REVIEW_RESULT:-}" == success ]] || exit 1
+    else
+      # A fork has no dependency graph, so the check cannot run there.
+      [[ "${DEPENDENCY_REVIEW_RESULT:-}" == skipped ]] || exit 1
+    fi
     [[ "${CHANGES_RESULT:-}" == success ]] || exit 1
     case "${DESKTOP_SCOPE:-}" in
       none) [[ "${DESKTOP_RESULT:-}" == skipped ]] || exit 1 ;;
