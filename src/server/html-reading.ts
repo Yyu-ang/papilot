@@ -469,10 +469,12 @@ function convertedSectionCount(html: string, titles: ReturnType<typeof sourceSec
       structured = true;
       const expected = titles[position++];
       const label = node.childNodes.find(child => visible(child) && heading(child));
-      // An empty wrapper alone is never evidence that a heading survived.
-      if (body(node) || (expected?.headingOnly && label
-        && text(label).trim().replace(/^\d+(?:\.\d+)*\s+/, '') === expected.title)) sections++;
-      return;
+      // An empty wrapper alone is never evidence that a heading survived. A
+      // section that has no paragraph of its own only owes its heading.
+      if (body(node) || (expected?.bodyless && label
+        && text(label).trim().replace(/^\d+(?:\.\d+)*\s+/, '').endsWith(expected.title))) sections++;
+      // A chapter can sit inside another (a boxed or minipage section): its
+      // wrapper is nested, and it still counts.
     }
     // Plain HTML has no section wrappers. Require the next source heading and body content before another heading.
     let pending = false;
