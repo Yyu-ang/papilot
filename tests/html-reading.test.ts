@@ -700,6 +700,26 @@ fs.writeFileSync(dest, '<html><body><section class="ltx_section"><h2>One</h2><p>
   assert.ok(runs() >= 2, 'the current sources convert again after the discarded verdict');
 });
 
+test('a section on the \\begin{document} line counts and is checked like any other', async t => {
+  const { root, reading, script } = fixture(t);
+  // One-line manuscripts put the first (and last) heading on the document
+  // environment's own line. Those sections used to be invisible to the
+  // check, so a conversion that dropped them passed as ready (#50).
+  fs.writeFileSync(path.join(root, 'main.tex'),
+    '\\begin{document}\\section{Introduction}Opening\\section{Method}Runs\\end{document}');
+  fs.writeFileSync(script, "import fs from 'node:fs'; fs.writeFileSync(process.argv[3].slice(7), "
+    + "'<html><body><p>Opening</p><p>Runs</p></body></html>');");
+  const failed = await untilState(reading, root, 'main.tex', 'failed');
+  assert.match(failed.error ?? '', /incomplete.*0 of 2/);
+  assert.match(failed.error ?? '', /Missing: Introduction, Method\./);
+  fs.writeFileSync(script, "import fs from 'node:fs'; fs.writeFileSync(process.argv[3].slice(7), "
+    + "'<html><body><section class=\"ltx_section\"><h2>Introduction</h2><p>Opening</p></section>"
+    + "<section class=\"ltx_section\"><h2>Method</h2><p>Runs</p></section></body></html>');");
+  await reading.state('paper-1', root, 'main.tex', true);
+  const ready = await untilState(reading, root, 'main.tex', 'ready');
+  assert.ok(ready.key && !ready.stale, 'the same paper is ready once both sections convert');
+});
+
 test('converter errors reported with exit zero surface diagnostics instead of HTML', async t => {
   const { root, reading, runs } = fixture(t);
   const main = path.join(root, 'main.tex');

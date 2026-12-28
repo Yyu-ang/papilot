@@ -129,10 +129,17 @@ function flatten(root: string, document: string, onBodyLine?: (line: string, nex
     let started = !(stack.length > 1 && inDocument
       && lines.some(line => /\\begin\s*\{document\}/.test(stripComment(line))));
     for (let index = 0; index < lines.length && !done; index++) {
-      const raw = lines[index], line = stripComment(raw), number = index + 1;
+      let raw = lines[index], line = stripComment(raw);
+      const number = index + 1;
       if (!started) {
-        if (/\\begin\s*\{document\}/.test(line)) started = true;
-        continue;
+        const opening = /\\begin\s*\{document\}/.exec(line);
+        if (!opening) continue;
+        // A subfile may open its body on the same line as the environment.
+        started = true;
+        const cut = opening.index + opening[0].length;
+        raw = raw.slice(cut);
+        line = line.slice(cut);
+        if (!line.trim()) continue;
       }
       if (literal) {
         segments.push({ file: rel, line: number, raw });
@@ -155,30 +162,53 @@ function flatten(root: string, document: string, onBodyLine?: (line: string, nex
         continue;
       }
       if (!inDocument) {
-        if (/\\begin\s*\{document\}/.test(line)) { inDocument = true; continue; }
-        if (/\\(?:title|author|date)\b/.test(line)) { segments.push({ file: rel, line: number, raw }); continue; }
-        // Preamble includes still matter for macros and a title defined there.
-        for (const match of line.matchAll(INCLUDE)) {
-          const target = includeTarget(root, rel, match[1] ?? path.posix.join(match[2], match[3]), missed);
-          if (target && !stack.includes(target)) expand(target, [...stack, target]);
+        const opening = /\\begin\s*\{document\}/.exec(line);
+        if (!opening) {
+          if (/\\(?:title|author|date)\b/.test(line)) { segments.push({ file: rel, line: number, raw }); continue; }
+          // Preamble includes still matter for macros and a title defined there.
+          for (const match of line.matchAll(INCLUDE)) {
+            const target = includeTarget(root, rel, match[1] ?? path.posix.join(match[2], match[3]), missed);
+            if (target && !stack.includes(target)) expand(target, [...stack, target]);
+          }
+          continue;
         }
-        continue;
+        // The manuscript may start on the same line as \begin{document}; only
+        // the preamble before it is dropped. Headings written there are body
+        // like any other (#50: a same-line \section used to be invisible to
+        // the section check, which then never noticed the section at all).
+        inDocument = true;
+        const cut = opening.index + opening[0].length;
+        raw = raw.slice(cut);
+        line = line.slice(cut);
       }
-      if (/\\end\s*\{document\}/.test(line)) { if (stack.length === 1) done = true; return; }
-      onBodyLine?.(line, lines[number] ?? '');
-      const includes = [...line.matchAll(INCLUDE)];
-      if (!includes.length) { segments.push({ file: rel, line: number, raw }); continue; }
-      let at = 0;
-      for (const match of includes) {
-        const before = raw.slice(at, match.index);
-        if (before.trim()) segments.push({ file: rel, line: number, raw: before });
-        const target = includeTarget(root, rel, match[1] ?? path.posix.join(match[2], match[3]), missed);
-        if (target && !stack.includes(target)) expand(target, [...stack, target]);
-        at = match.index + match[0].length;
-        if (done) return;
+      // A line may also close the document, possibly after real body text.
+      const closing = /\\end\s*\{document\}/.exec(line);
+      if (closing) {
+        raw = raw.slice(0, closing.index);
+        line = line.slice(0, closing.index);
       }
-      const after = raw.slice(at);
-      if (after.trim()) segments.push({ file: rel, line: number, raw: after });
+      if (line.trim()) {
+        onBodyLine?.(line, lines[number] ?? '');
+        const includes = [...line.matchAll(INCLUDE)];
+        if (!includes.length) segments.push({ file: rel, line: number, raw });
+        else {
+          let at = 0;
+          for (const match of includes) {
+            const before = raw.slice(at, match.index);
+            if (before.trim()) segments.push({ file: rel, line: number, raw: before });
+            const target = includeTarget(root, rel, match[1] ?? path.posix.join(match[2], match[3]), missed);
+            if (target && !stack.includes(target)) expand(target, [...stack, target]);
+            at = match.index + match[0].length;
+            if (done) return;
+          }
+          const after = raw.slice(at);
+          if (after.trim()) segments.push({ file: rel, line: number, raw: after });
+        }
+      }
+      if (closing) {
+        if (stack.length === 1) done = true;
+        return;
+      }
     }
   };
   expand(document, [document]);
