@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mergeText } from "./text-edits.ts";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { capture, run, startTracked, which } from "./process.ts";
 import { realPath, same } from "./files.ts";
 import { moveLegacyState } from "./legacy-state.ts";
@@ -20,6 +20,14 @@ const LFS_INSTALL = 'install Git LFS (https://git-lfs.com) and run "git lfs inst
 /** A Git LFS pointer as stored in a Git blob: the file's content lives in
  *  the LFS object store, addressed by its SHA-256. */
 export interface LfsPointer { oid: string; size: number }
+/** A blob's id and size, read without its contents. */
+export interface BlobInfo { oid: string; size: number }
+// Content per Git process stays below process.ts's output buffer, so a
+// comparison with many changed files cannot overflow it.
+const BLOB_BATCH_BYTES = 48 * 1024 * 1024;
+// The first bytes of an oversized blob, enough to tell binary from text.
+const BLOB_HEAD_BYTES = 8 * 1024;
+const GIT_FLAGS = ["-c", "core.quotepath=off", "-c", "core.autocrlf=false", "--literal-pathspecs"];
 // Keys are alphabetical after `version`, so extension lines precede `oid`.
 const LFS_EXT = String.raw`(?:ext-[0-9]+-[A-Za-z0-9._-]{1,32} [0-9]+ sha256:[0-9a-f]{64}\r?\n)*`;
 const LFS_POINTER = new RegExp(
@@ -111,6 +119,19 @@ function parseEntries(output: Buffer) {
     return type === "blob" ? [{ mode, oid, size: Number(size), file: entry.slice(tab + 1) }] : [];
   });
 }
+// `cat-file --batch-check -z` output for these names, in order.
+function parseBlobInfo(names: string[], output: Buffer) {
+  const lines = output.toString().split("\n"),
+    result: Record<string, BlobInfo | null> = {};
+  names.forEach((name, index) => {
+    const fields = (lines[index] ?? "").split(" ");
+    result[name] =
+      fields.length >= 3 && fields[1] === "blob" && Number.isFinite(Number(fields[2]))
+        ? { oid: fields[0], size: Number(fields[2]) }
+        : null;
+  });
+  return result;
+}
 // `cat-file --batch` output for these names, in order.
 function parseBlobs(names: string[], output: Buffer) {
   const result: Record<string, Buffer | null> = {};
@@ -163,7 +184,7 @@ export class Repo {
         // Papilot compares working-tree bytes with Git blobs. Windows Git
         // defaults to converting line endings, which would make a checkout
         // differ from its own blob; every operation here treats files as-is.
-        ["-c", "core.quotepath=off", "-c", "core.autocrlf=false", "--literal-pathspecs", ...args],
+        [...GIT_FLAGS, ...args],
         { cwd: this.root, ...options },
       ).stdout;
     } catch (error) {
@@ -178,7 +199,7 @@ export class Repo {
     try {
       return (await capture(
         gitBinary(),
-        ["-c", "core.quotepath=off", "-c", "core.autocrlf=false", "--literal-pathspecs", ...args],
+        [...GIT_FLAGS, ...args],
         { cwd: this.root, ...options },
       )).stdout;
     } catch (error) {
@@ -217,6 +238,103 @@ export class Repo {
     return parseBlobs(names, await this.runAsync(["cat-file", "--batch", "-z"], {
       input: names.map((p) => `${rev}:${p}\0`).join(""),
     }));
+  }
+  blobInfo(rev: string, paths: string[]) {
+    const names = [...new Set(paths)];
+    if (!names.length) return {} as Record<string, BlobInfo | null>;
+    return parseBlobInfo(names, this.run(["cat-file", "--batch-check", "-z"], {
+      input: names.map((p) => `${rev}:${p}\0`).join(""),
+    }));
+  }
+  async blobInfoAsync(rev: string, paths: string[]) {
+    const names = [...new Set(paths)];
+    if (!names.length) return {} as Record<string, BlobInfo | null>;
+    return parseBlobInfo(names, await this.runAsync(["cat-file", "--batch-check", "-z"], {
+      input: names.map((p) => `${rev}:${p}\0`).join(""),
+    }));
+  }
+  /** The first `maxBytes` of a blob, spent only on oversized files so the
+   *  comparison can still tell a huge text file from a binary one. The child
+   *  is stopped after one pipe chunk, never after the whole blob. */
+  blobHead(oid: string, maxBytes: number): Buffer {
+    const result = spawnSync(gitBinary(), [...GIT_FLAGS, "cat-file", "blob", oid], {
+      cwd: this.root, windowsHide: true, maxBuffer: maxBytes,
+    });
+    const out = result.stdout;
+    if (out && out.length) return out.subarray(0, maxBytes);
+    if (result.status === 0) return Buffer.alloc(0);
+    if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ENOBUFS") return Buffer.alloc(0);
+    throw new GitError(result.stderr?.toString().trim() || result.error?.message || `git cat-file failed for ${oid}`);
+  }
+  async blobHeadAsync(oid: string, maxBytes: number): Promise<Buffer> {
+    return new Promise<Buffer>((resolve, reject) => {
+      const child = spawn(gitBinary(), [...GIT_FLAGS, "cat-file", "blob", oid], {
+        cwd: this.root, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }, windowsHide: true,
+      });
+      const chunks: Buffer[] = [];
+      let size = 0, stderr = "", settled = false;
+      const finish = (error: Error | null, output?: Buffer) => {
+        if (settled) return;
+        settled = true; child.kill(); error ? reject(error) : resolve(output ?? Buffer.alloc(0));
+      };
+      child.stdout.on("data", (chunk: Buffer) => {
+        const take = Math.min(chunk.length, maxBytes - size);
+        if (take > 0) { chunks.push(chunk.subarray(0, take)); size += take; }
+        if (size >= maxBytes) finish(null, Buffer.concat(chunks));
+      });
+      child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 4096) stderr += chunk.toString("utf8"); });
+      child.on("error", (error) => finish(error));
+      child.on("close", (code) => code === 0
+        ? finish(null, Buffer.concat(chunks))
+        : finish(new GitError(stderr.trim() || `git cat-file failed (${code})`)));
+    });
+  }
+  /** `blobs` that skips blobs over `maxBytes` instead of loading them, and
+   *  keeps each Git process's output below its buffer. Oversized entries
+   *  still carry their first bytes, for telling text from binary. */
+  blobsWithin(rev: string, paths: string[], maxBytes: number) {
+    const names = [...new Set(paths)], info = this.blobInfo(rev, names),
+      result: Record<string, { data: Buffer | null; oversized: boolean; head?: Buffer | null }> = {};
+    let batch: string[] = [], bytes = 0;
+    const flush = () => {
+      if (!batch.length) return;
+      const loaded = this.blobs(rev, batch);
+      for (const name of batch) result[name] = { data: loaded[name] ?? null, oversized: false };
+      batch = []; bytes = 0;
+    };
+    for (const name of names) {
+      const entry = info[name];
+      if (!entry) { flush(); result[name] = { data: null, oversized: false }; }
+      else if (entry.size > maxBytes) { flush(); result[name] = { data: null, oversized: true, head: this.blobHead(entry.oid, BLOB_HEAD_BYTES) }; }
+      else {
+        if (batch.length && bytes + entry.size > BLOB_BATCH_BYTES) flush();
+        batch.push(name); bytes += entry.size;
+      }
+    }
+    flush();
+    return result;
+  }
+  async blobsWithinAsync(rev: string, paths: string[], maxBytes: number) {
+    const names = [...new Set(paths)], info = await this.blobInfoAsync(rev, names),
+      result: Record<string, { data: Buffer | null; oversized: boolean; head?: Buffer | null }> = {};
+    let batch: string[] = [], bytes = 0;
+    const flush = async () => {
+      if (!batch.length) return;
+      const loaded = await this.blobsAsync(rev, batch);
+      for (const name of batch) result[name] = { data: loaded[name] ?? null, oversized: false };
+      batch = []; bytes = 0;
+    };
+    for (const name of names) {
+      const entry = info[name];
+      if (!entry) { result[name] = { data: null, oversized: false }; }
+      else if (entry.size > maxBytes) { result[name] = { data: null, oversized: true, head: await this.blobHeadAsync(entry.oid, BLOB_HEAD_BYTES) }; }
+      else {
+        if (batch.length && bytes + entry.size > BLOB_BATCH_BYTES) await flush();
+        batch.push(name); bytes += entry.size;
+      }
+    }
+    await flush();
+    return result;
   }
   blob(rev: string, file: string) {
     return this.blobs(rev, [file])[file];
@@ -704,6 +822,9 @@ export class Repo {
   }
   hashObject(data: Buffer) {
     return this.text(["hash-object", "-w", "--stdin"], { input: data });
+  }
+  hashObjectId(data: Buffer) {
+    return this.text(["hash-object", "--stdin"], { input: data });
   }
   commitTree(tree: string, parent: string | null, message: string) {
     return this.text(

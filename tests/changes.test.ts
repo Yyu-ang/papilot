@@ -552,3 +552,47 @@ test('a document with hundreds of changes answers without holding the event loop
     fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(state, { recursive: true, force: true });
   }
 });
+
+// Two 70 MB changed files overflowed Git's 128 MB output buffer when a
+// comparison loaded every blob; oversized files must compare as whole files,
+// and an oversized text file must stay text with a truncated excerpt.
+test('source-only comparison handles changed files larger than Git\'s output buffer', async () => {
+  const { root, git, commit } = repository();
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-changes-large-')), changes = new Changes(state);
+  const size = 70 * 1024 * 1024, one = Buffer.alloc(size), two = Buffer.alloc(size); two[0] = 1;
+  try {
+    fs.writeFileSync(path.join(root, 'main.tex'), '\\documentclass{article}\n\\begin{document}\nHello.\n\\end{document}\n');
+    fs.writeFileSync(path.join(root, 'a.bin'), one);
+    fs.writeFileSync(path.join(root, 'b.bin'), one);
+    fs.writeFileSync(path.join(root, 'big.tex'), 'y'.repeat(9 * 1024 * 1024) + '\n');
+    git('add', '.'); commit('Initial');
+    fs.writeFileSync(path.join(root, 'a.bin'), two);
+    fs.writeFileSync(path.join(root, 'b.bin'), two);
+    fs.writeFileSync(path.join(root, 'big.tex'), 'x'.repeat(9 * 1024 * 1024) + '\n');
+    let page: any = await changes.sourceState('p', root);
+    const byFile = (state: any) => Object.fromEntries(state.units.map((unit: any) => [unit.file, unit]));
+    let units = byFile(page);
+    assert.deepEqual([units['a.bin'].kind, units['a.bin'].wholeFile, units['a.bin'].truncated], ['binary', true, false]);
+    assert.deepEqual([units['b.bin'].kind, units['b.bin'].wholeFile, units['b.bin'].truncated], ['binary', true, false]);
+    assert.deepEqual([units['big.tex'].kind, units['big.tex'].wholeFile, units['big.tex'].truncated], ['text', true, true]);
+    assert.equal(units['a.bin'].before, '');
+    assert.ok(units['big.tex'].before.startsWith('y') && units['big.tex'].before.length > 0, 'oversized text keeps an opening excerpt');
+    assert.ok(units['big.tex'].after.startsWith('x') && units['big.tex'].after.length === units['big.tex'].before.length);
+    const a = units['a.bin'], b = units['big.tex'];
+    page = await changes.act('p', root, 'token', 'stage', 0, [`${a.id}:${a.signature}`]);
+    units = byFile(page);
+    assert.equal(units['a.bin'].decision, 'accepted');
+    assert.equal(units['b.bin'].decision, 'pending');
+    assert.equal(units['big.tex'].decision, 'pending');
+    assert.equal(git('diff', '--cached', '--name-only'), 'a.bin');
+    page = await changes.act('p', root, 'token', 'unstage', 0, [`${a.id}:${a.signature}`]);
+    assert.equal(byFile(page)['a.bin'].decision, 'pending');
+    assert.equal(git('diff', '--cached', '--name-only'), '');
+    page = await changes.act('p', root, 'token', 'revert', 0, [`${b.id}:${b.signature}`]);
+    assert.equal(fs.readFileSync(path.join(root, 'big.tex'), 'utf8').startsWith('y'), true);
+    assert.equal(fs.readFileSync(path.join(root, 'a.bin')).at(0), 1);
+    assert.equal(git('diff', '--name-only'), 'a.bin\nb.bin');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(state, { recursive: true, force: true });
+  }
+});

@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import fs, { existsSync, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { GitDiff, GitHistory, GitVersion, GitVersionDetail } from '../shared.ts';
-import { commitSignArgs, gitStatus } from './manuscript.ts';
+import { commitSignArgs, gitStatus, limitedGit } from './manuscript.ts';
 
 const exec = promisify(execFile);
 async function git(root: string, args: string[], env: NodeJS.ProcessEnv = {}) {
@@ -63,8 +63,8 @@ export async function gitVersionDiff(root: string, hash: string, file: string): 
   const detail = await gitVersion(root, hash), entry = detail.files.find(item => item.path === file);
   if (!entry) throw Object.assign(new Error('This file did not change in this version.'), { statusCode: 404 });
   // --diff-merges=first-parent makes a merge's changes match the version list.
-  const diff = await git(root, ['show', '--no-show-signature', '--format=', '--no-color', '--diff-merges=first-parent', '--no-ext-diff', '--no-textconv', '--find-renames', hash, '--', ...(entry.from ? [entry.from, file] : [file])]);
-  return { path: file, diff: diff.slice(0, 400_000), truncated: diff.length > 400_000 };
+  const { output, truncated } = await limitedGit(root, ['-c', 'core.autocrlf=false', 'show', '--no-show-signature', '--format=', '--no-color', '--diff-merges=first-parent', '--no-ext-diff', '--no-textconv', '--find-renames', hash, '--', ...(entry.from ? [entry.from, file] : [file])], 400_000, { GIT_LITERAL_PATHSPECS: '1' });
+  return { path: file, diff: output, truncated };
 }
 
 function overwritesIgnoredFiles(root: string, targets: string[], ignored: string[]) {

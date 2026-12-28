@@ -1,11 +1,15 @@
 import { createHash } from "node:crypto";
 import { Repo, parseLfsPointer, within } from "./git.ts";
+import type { BlobInfo } from "./git.ts";
 import { groups, opcodes } from "./diff.ts";
 import { entrySpans, isHayagrivaText } from "./bib.ts";
 import { consolidateRewrites, textEdits } from "./text-edits.ts";
 import { groupEnvironmentEdits } from "./environment-edits.ts";
 import type { Scope, Unit, Op } from "../types.ts";
 export const EXCERPT = 6000;
+/** Larger changed files are compared as one whole-file change: loading their
+ *  bytes for a line diff can overflow Git's output buffer and memory. */
+export const MAX_DIFF_FILE_BYTES = 8 * 1024 * 1024;
 export function textOf(data: Buffer | null): string | null {
   if (data === null) return "";
   if (data.includes(0)) return null;
@@ -24,12 +28,13 @@ export function diffUnits(
   isFigure: (p: string) => boolean = () => false,
 ): Unit[] {
   const files = repo.changedFiles(before, after);
-  return unitsOf(
-    files,
-    repo.blobs(before, files),
-    repo.blobs(after, files),
-    isFigure,
-  );
+  const window = (rev: string) =>
+    typeof repo.blobsWithin === "function"
+      ? repo.blobsWithin(rev, files, MAX_DIFF_FILE_BYTES)
+      : Object.fromEntries(
+          Object.entries(repo.blobs(rev, files)).map(([file, data]) => [file, { data, oversized: false }]),
+        );
+  return unitsFromBlobs(files, window(before), window(after), isFigure);
 }
 /** `diffUnits` for servers, which keep answering requests meanwhile. */
 export async function diffUnitsAsync(
@@ -40,40 +45,79 @@ export async function diffUnitsAsync(
 ): Promise<Unit[]> {
   const files = await repo.changedFilesAsync(before, after),
     [old, next] = await Promise.all([
-      repo.blobsAsync(before, files),
-      repo.blobsAsync(after, files),
+      repo.blobsWithinAsync(before, files, MAX_DIFF_FILE_BYTES),
+      repo.blobsWithinAsync(after, files, MAX_DIFF_FILE_BYTES),
     ]);
-  return unitsOf(files, old, next, isFigure);
+  return unitsFromBlobs(files, old, next, isFigure);
 }
+type Oversized = { old: Buffer | null; next: Buffer | null; binary: boolean };
+function unitsFromBlobs(
+  files: string[],
+  oldBounded: Record<string, { data: Buffer | null; oversized: boolean; head?: Buffer | null }>,
+  newBounded: Record<string, { data: Buffer | null; oversized: boolean; head?: Buffer | null }>,
+  isFigure: (p: string) => boolean,
+): Unit[] {
+  const old: Record<string, Buffer | null> = {},
+    next: Record<string, Buffer | null> = {},
+    oversized = new Map<string, Oversized>();
+  for (const file of files) {
+    const a = oldBounded[file], b = newBounded[file];
+    if (a.oversized || b.oversized) {
+      // Oversized files compare as one whole-file change. Their first bytes
+      // still tell a huge text chapter (excerpted, marked truncated) from a
+      // binary file, so text is never presented as "binary".
+      const oldSource = a.oversized ? a.head ?? null : a.data,
+        newSource = b.oversized ? b.head ?? null : b.data,
+        isBinary = (source: Buffer | null, wasOversized: boolean) =>
+          source !== null && (wasOversized ? source.includes(0) : textOf(source) === null);
+      oversized.set(file, {
+        old: oldSource,
+        next: newSource,
+        binary: isBinary(oldSource, a.oversized) || isBinary(newSource, b.oversized),
+      });
+    }
+    // Present oversized sides keep a non-null placeholder so `unitsOf`
+    // still reports added/deleted against a missing side.
+    old[file] = a.oversized ? Buffer.alloc(0) : a.data;
+    next[file] = b.oversized ? Buffer.alloc(0) : b.data;
+  }
+  return unitsOf(files, old, next, isFigure, oversized);
+}
+const excerptOf = (data: Buffer | null) =>
+  data === null ? "" : new TextDecoder("utf-8").decode(data.subarray(0, EXCERPT * 4)).slice(0, EXCERPT);
 // The changes between two versions of these files; diffUnits reads them from Git.
 export function unitsOf(
   files: string[],
   oldBlobs: Record<string, Buffer | null>,
   newBlobs: Record<string, Buffer | null>,
   isFigure: (p: string) => boolean,
+  oversized?: ReadonlyMap<string, Oversized>,
 ): Unit[] {
   const units: Unit[] = [];
   for (const file of files) {
-    const old = oldBlobs[file],
+    const large = oversized?.get(file),
+      tooLarge = large !== undefined,
+      old = oldBlobs[file],
       next = newBlobs[file],
-      a = textOf(old),
-      b = textOf(next);
+      a = tooLarge ? null : textOf(old),
+      b = tooLarge ? null : textOf(next);
     const status =
         old === null ? "added" : next === null ? "deleted" : "modified",
       // An LFS pointer is one indivisible version of a file: its oid and
       // size lines must never be accepted separately.
-      binary = a === null || b === null || !!parseLfsPointer(old) || !!parseLfsPointer(next);
-    const left = binary ? [] : splitLines(a!),
-      right = binary ? [] : splitLines(b!);
-    let hunks = binary ? [] : groups(opcodes(left, right), 0);
+      binary = large ? large.binary : a === null || b === null || !!parseLfsPointer(old) || !!parseLfsPointer(next);
+    const left = binary || tooLarge ? [] : splitLines(a!),
+      right = binary || tooLarge ? [] : splitLines(b!);
+    let hunks = binary || tooLarge ? [] : groups(opcodes(left, right), 0);
     const isBib =
       !binary &&
+      !tooLarge &&
       (file.endsWith(".bib") ||
         (/\.ya?ml$/i.test(file) && (isHayagrivaText(a!) || isHayagrivaText(b!))));
     if (isBib)
       hunks = byEntry(hunks, entrySpans(a!, file), entrySpans(b!, file));
     const whole =
-      binary || status !== "modified" || isFigure(file) || !hunks.length;
+      binary || tooLarge || status !== "modified" || isFigure(file) || !hunks.length;
     if (whole) hunks = [[["replace", 0, left.length, 0, right.length]]];
     const offsets = (lines: string[]) => {
       const result = [0];
@@ -128,9 +172,9 @@ export function unitsOf(
         old_end: Math.max(i + 1, j),
         new_start: x + 1,
         new_end: Math.max(x + 1, y),
-        old_text: binary ? "" : oldText.slice(0, EXCERPT),
-        new_text: binary ? "" : newText.slice(0, EXCERPT),
-        truncated: oldText.length > EXCERPT || newText.length > EXCERPT,
+        old_text: binary ? "" : large ? excerptOf(large.old) : oldText.slice(0, EXCERPT),
+        new_text: binary ? "" : large ? excerptOf(large.next) : newText.slice(0, EXCERPT),
+        truncated: oldText.length > EXCERPT || newText.length > EXCERPT || (tooLarge && !binary),
       });
     }
   }
@@ -230,8 +274,24 @@ export function versionHash(unit: Unit, old: Buffer | null, next: Buffer | null)
  *  `after`. Units derived from another round's are hashed again. */
 export async function withHashesAsync(repo: Repo, before: string, after: string, units: Unit[]) {
   const files = [...new Set(units.map((u) => u.file))],
-    [old, next] = await Promise.all([repo.blobsAsync(before, files), repo.blobsAsync(after, files)]);
-  return units.map((u) => ({ ...u, hash: versionHash(u, old[u.file] ?? null, next[u.file] ?? null) }));
+    [old, next] = await Promise.all([
+      repo.blobsWithinAsync(before, files, MAX_DIFF_FILE_BYTES),
+      repo.blobsWithinAsync(after, files, MAX_DIFF_FILE_BYTES),
+    ]);
+  const oversized = files.filter((file) => old[file]?.oversized || next[file]?.oversized),
+    empty: Record<string, BlobInfo | null> = {};
+  const [oldInfo, nextInfo]: [Record<string, BlobInfo | null>, Record<string, BlobInfo | null>] = oversized.length
+    ? await Promise.all([repo.blobInfoAsync(before, oversized), repo.blobInfoAsync(after, oversized)])
+    : [empty, empty];
+  return units.map((u) =>
+    old[u.file]?.oversized || next[u.file]?.oversized
+      ? {
+          ...u,
+          hash: sha(JSON.stringify([2, u.file, u.status, u.kind,
+            oldInfo[u.file]?.oid ?? null, nextInfo[u.file]?.oid ?? null])),
+        }
+      : { ...u, hash: versionHash(u, old[u.file]?.data ?? null, next[u.file]?.data ?? null) },
+  );
 }
 export function applyUnits(
   old: Buffer | null,
