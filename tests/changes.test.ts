@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { Changes, stageLines, stagedLines, unstageLines } from '../src/server/changes.ts';
 import { gitCommit, gitDiscard, gitStage, gitStatus } from '../src/server/manuscript.ts';
 import { opcodes } from '../engine/src/core/diff.ts';
@@ -514,6 +515,38 @@ test('source-only HTML decisions handle unrenderable LaTeX, stale signatures and
     assert.match(git('diff', '--cached'), /changes again/);
     assert.match(git('diff', '--cached'), /undefinedcommand/);
     assert.equal(git('rev-parse', 'HEAD'), head);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(state, { recursive: true, force: true });
+  }
+});
+
+// A paper under revision can hold hundreds of changes in one file. Reading
+// which of them are staged must cost one comparison per file, not one per
+// change, or the server stops answering its own health check while it reads.
+test('a document with hundreds of changes answers without holding the event loop', async () => {
+  const { root, git, commit } = repository();
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-changes-many-')), changes = new Changes(state);
+  const main = path.join(root, 'main.tex'), paragraphs = 500, edits = 250;
+  const paper = (edit: (i: number) => string) => [
+    '\\documentclass{article}', '\\begin{document}',
+    ...Array.from({ length: paragraphs }, (_, i) => `Paragraph ${i} of the manuscript describes the method in ordinary prose.${edit(i)}`),
+    '\\end{document}', '',
+  ].join('\n\n');
+  try {
+    fs.writeFileSync(main, paper(() => '')); git('add', '.'); commit('Initial');
+    fs.writeFileSync(main, paper(i => i % 2 === 0 && i < edits * 2 ? ` Revised phrase ${i}.` : ''));
+    const histogram = monitorEventLoopDelay({ resolution: 10 });
+    histogram.enable();
+    const first = await changes.sourceState('p', root), again = await changes.sourceState('p', root);
+    histogram.disable();
+    assert.equal(first.units.length, edits);
+    assert.ok(first.units.every(unit => unit.decision === 'pending'));
+    assert.deepEqual(again.units.map(unit => unit.decision), first.units.map(unit => unit.decision));
+    // The server's own health check must be answered within a second, so no
+    // request may hold the loop longer than that.
+    assert.ok(histogram.max / 1e6 < 1000, `the event loop was held for ${(histogram.max / 1e6).toFixed(0)} ms`);
+    const staged = await changes.act('p', root, 'token', 'stage', 0, [`${first.units[3].id}:${first.units[3].signature}`]);
+    assert.deepEqual(staged.units.filter(unit => unit.decision === 'accepted').map(unit => unit.id), [first.units[3].id]);
   } finally {
     fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(state, { recursive: true, force: true });
   }
