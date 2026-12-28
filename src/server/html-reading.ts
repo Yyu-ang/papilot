@@ -7,7 +7,7 @@ import type { HtmlReadingState } from '../shared.ts';
 import { DATA } from './paths.ts';
 import { documentFormat } from './paper-format.ts';
 import { parse, serialize, type DefaultTreeAdapterMap } from 'parse5';
-import { annotateHtmlAnchors, buildHtmlSourceIndex, sourceSectionTitles, type HtmlSourceIndex } from './html-anchors.ts';
+import { annotateHtmlAnchors, buildHtmlSourceIndex, headingKey, headingTitleText, sourceSectionTitles, type HtmlSourceIndex } from './html-anchors.ts';
 import type { TaskCenter } from './task-center.ts';
 
 // HTML reading mode: the LaTeX manuscript converted to HTML+MathML by
@@ -447,42 +447,78 @@ async function stageConverterSource(root: string, document: string, stageRoot: s
   return stagedDocument && fs.existsSync(stagedDocument) ? { root: absoluteStageRoot, document: documentRelative } : undefined;
 }
 
+type DocNode = DefaultTreeAdapterMap['node'];
+
+/** Visible in the reading surface: not document apparatus, and not hidden by
+ *  an attribute or inline style. */
+const visibleInDocument = (node: DocNode) => !('tagName' in node) || (
+  !['head', 'style', 'template', 'nav', 'noscript'].includes(node.tagName)
+  && !node.attrs.some(attr => attr.name === 'hidden' || (attr.name === 'style'
+    && /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(attr.value))));
+
+const isHeadingNode = (node: DocNode) => 'tagName' in node && /^h[1-6]$/.test(node.tagName);
+
+// Part, chapter, section and appendix wrappers are the divisions whose headings
+// and bodies the completeness check owes. A subsection is content of its parent
+// division, not a division of its own.
+const DIVISION_CLASS = /\bltx_(?:part|chapter|section|appendix)\b/;
+const isDivisionNode = (node: DocNode) => 'tagName' in node
+  && node.attrs.some(attr => attr.name === 'class' && DIVISION_CLASS.test(attr.value));
+
+/** Whether a node holds typeset content of its own. `own` false skips nested
+ *  divisions, so a division with no paragraph of its own cannot borrow a
+ *  subsection's body to look complete. */
+const hasBody = (node: DocNode, own = true): boolean => {
+  if (!visibleInDocument(node) || isHeadingNode(node)) return false;
+  if (!own && isDivisionNode(node)) return false;
+  if ('value' in node) return Boolean(node.value.trim());
+  if ('tagName' in node && node.tagName === 'img') return node.attrs.some(a => a.name === 'src' && a.value !== '#');
+  return 'childNodes' in node && node.childNodes.some(child => hasBody(child, false));
+};
+
+/** Text of a heading as the page shows it. Typeset math is dropped: the same
+ *  formula reads differently in source and HTML, so it never decides a title. */
+function headingLabel(node: DocNode, visible: (node: DocNode) => boolean = visibleInDocument): string {
+  const parts: string[] = [];
+  const visit = (current: DocNode) => {
+    if (!visible(current)) return;
+    if ('value' in current) { parts.push(current.value); return; }
+    if ('tagName' in current && ['math', 'annotation', 'svg'].includes(current.tagName)) return;
+    if ('childNodes' in current) for (const child of current.childNodes) visit(child);
+  };
+  visit(node);
+  return parts.join('').replace(/\s+/g, ' ').trim();
+}
+
+const titleKey = (title: string) => headingKey(headingTitleText(title));
+
 function convertedSectionCount(html: string, titles: ReturnType<typeof sourceSectionTitles>): number {
   const document = sanitizedDocument(html, value => value);
-  type Node = DefaultTreeAdapterMap['node'];
-  const visible = (node: Node) => !('tagName' in node) || (
-    !['head', 'style', 'template', 'nav', 'noscript'].includes(node.tagName)
-    && !node.attrs.some(attr => attr.name === 'hidden' || (attr.name === 'style'
-      && /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(attr.value))));
-  const heading = (node: Node) => 'tagName' in node && /^h[1-6]$/.test(node.tagName);
-  const body = (node: Node): boolean => {
-    if (!visible(node) || heading(node)) return false;
-    if ('value' in node) return Boolean(node.value.trim());
-    if ('tagName' in node && node.tagName === 'img') return node.attrs.some(a => a.name === 'src' && a.value !== '#');
-    return 'childNodes' in node && node.childNodes.some(body);
-  };
-  const text = (node: Node): string => !visible(node) ? '' : 'value' in node ? node.value
-    : 'childNodes' in node ? node.childNodes.map(text).join('') : '';
   let sections = 0, position = 0, plain = 0, structured = false;
-  const visit = (node: Node) => {
-    if (!visible(node) || !('childNodes' in node)) return;
-    if ('tagName' in node && node.attrs.some(a => a.name === 'class' && /\bltx_(section|appendix)\b/.test(a.value))) {
+  const visit = (node: DocNode) => {
+    if (!visibleInDocument(node) || !('childNodes' in node)) return;
+    if (isDivisionNode(node)) {
       structured = true;
       const expected = titles[position++];
-      const label = node.childNodes.find(child => visible(child) && heading(child));
+      const label = node.childNodes.find(child => visibleInDocument(child) && isHeadingNode(child));
       // An empty wrapper alone is never evidence that a heading survived. A
-      // section that has no paragraph of its own only owes its heading.
-      if (body(node) || (expected?.bodyless && label
-        && text(label).trim().replace(/^\d+(?:\.\d+)*\s+/, '').endsWith(expected.title))) sections++;
-      // A chapter can sit inside another (a boxed or minipage section): its
+      // division that has no paragraph of its own only owes its heading, and
+      // the title is compared as text: markup, math and a wrapped source line
+      // all print differently from the way they are written.
+      const expectedKey = expected ? titleKey(expected.title) : '';
+      if (hasBody(node) || (expected?.bodyless && label
+        && (!expectedKey || headingKey(headingLabel(label)).endsWith(expectedKey)))) sections++;
+      // A division can sit inside another (a boxed or minipage section): its
       // wrapper is nested, and it still counts.
     }
-    // Plain HTML has no section wrappers. Require the next source heading and body content before another heading.
+    // Plain HTML has no division wrappers. Require the next source heading and body content before another heading.
     let pending = false;
     for (const child of node.childNodes) {
-      if (!visible(child)) continue;
-      if (heading(child)) pending = Boolean(titles[plain]) && text(child).trim().endsWith(titles[plain].title);
-      else if (pending && body(child)) { plain++; pending = false; }
+      if (!visibleInDocument(child)) continue;
+      if (isHeadingNode(child)) {
+        const expectedKey = titles[plain] ? titleKey(titles[plain].title) : '';
+        pending = Boolean(titles[plain]) && (!expectedKey || headingKey(headingLabel(child)).endsWith(expectedKey));
+      } else if (pending && hasBody(child)) { plain++; pending = false; }
       visit(child);
     }
   };
@@ -490,18 +526,22 @@ function convertedSectionCount(html: string, titles: ReturnType<typeof sourceSec
   return structured ? sections : plain;
 }
 
-/** The heading texts the converted page shows, normalized the way section
- *  titles are compared: whitespace collapsed and numbering dropped. */
+/** Whether a converted page shows any typeset body content at all. */
+function convertedHasContent(html: string): boolean {
+  return hasBody(sanitizedDocument(html, value => value));
+}
+
+/** The heading texts the converted page shows, each reduced to the key a
+ *  source title is compared by: whitespace collapsed, math dropped, letters
+ *  and digits folded. */
 function visibleHeadings(html: string): string[] {
   const document = sanitizedDocument(html, value => value);
   const found: string[] = [];
-  const text = (node: DefaultTreeAdapterMap['node']): string => 'value' in node ? node.value
-    : 'childNodes' in node ? node.childNodes.map(text).join('') : '';
-  const visit = (node: DefaultTreeAdapterMap['node']) => {
+  const visit = (node: DocNode) => {
     if (!('childNodes' in node)) return;
-    if ('tagName' in node && /^h[1-6]$/.test(node.tagName)) {
-      const label = text(node).replace(/\s+/g, ' ').trim();
-      if (label) found.push(label.replace(/^\d+(?:\.\d+)*\s+/, ''));
+    if (isHeadingNode(node)) {
+      const label = headingLabel(node, () => true);
+      if (label) found.push(headingKey(label));
       return;
     }
     for (const child of node.childNodes) visit(child);
@@ -519,11 +559,18 @@ function incompleteConversion(found: number, expected: number, html: string, tit
     // A title built from macros or math cannot be matched against the
     // converted heading, so it is never named as missing.
     .filter(title => title && !/[\\{}$]/.test(title))
-    .filter(title => !headings.some(heading => heading.endsWith(title)));
+    .filter(title => { const key = titleKey(title); return !key || !headings.some(heading => heading.endsWith(key)); });
   const named = missing.length
     ? ` Missing: ${missing.slice(0, 3).join(', ')}${missing.length > 3 ? ` and ${missing.length - 3} more` : ''}.`
     : '';
   return new Error(`HTML conversion is incomplete (${found} of ${expected} sections with visible content).${named}`
+    + ' The converted page cannot show the whole paper; try building again, and open the PDF meanwhile.');
+}
+
+/** The converter exited cleanly but the page has nothing to read: a paper
+ *  without headings has no other evidence that its text survived. */
+function emptyConversion(): Error {
+  return new Error('HTML conversion produced no visible content: the converter returned a page with nothing to read.'
     + ' The converted page cannot show the whole paper; try building again, and open the PDF meanwhile.');
 }
 
@@ -979,7 +1026,12 @@ export class HtmlReading {
         await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
         throw new Error('The converter finished without producing HTML.');
       }
-      const rawHtml = await fs.promises.readFile(indexFile, 'utf8').catch(() => '');
+      let rawHtml: string;
+      try { rawHtml = await fs.promises.readFile(indexFile, 'utf8'); }
+      catch (error) {
+        await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
+        throw new Error(`The converted HTML could not be read: ${error instanceof Error ? error.message : String(error)}`);
+      }
       if (/\bltx_ERROR\b/.test(rawHtml)) {
         const lines = converterStderr.split(/\r?\n/)
           .filter(line => /^(?:Fatal error|Error):/.test(line) || /^Conversion complete:/.test(line))
@@ -991,9 +1043,12 @@ export class HtmlReading {
       const titles = sourceSectionTitles(sourceRoot, snapshot);
       const expected = titles.length;
       const found = expected ? convertedSectionCount(rawHtml, titles) : 0;
-      if (!rawHtml.trim() || found < expected) {
+      const verdict = !rawHtml.trim() ? emptyConversion()
+        : expected ? (found < expected ? incompleteConversion(found, expected, rawHtml, titles) : null)
+        : (convertedHasContent(rawHtml) ? null : emptyConversion());
+      if (verdict) {
         await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
-        throw incompleteConversion(found, expected, rawHtml, titles);
+        throw verdict;
       }
       const meta: BuildMeta = { key, projectId, document, builtAt: Date.now() };
       await fs.promises.writeFile(path.join(staging, 'meta.json'), JSON.stringify(meta));

@@ -66,7 +66,71 @@ function includeTarget(root: string, fromFile: string, target: string, missed?: 
   return null;
 }
 
-const SECTION_COMMAND = /(?<!\\)\\section\s*\*?\s*(?:\[[^\]]*\]\s*)?\{([^}]*)/g;
+// Part, chapter and section headings are the divisions a printed page
+// carries; a subsection is content of its parent division. The title is the
+// brace group that follows, which may nest markup and wrap across lines.
+const HEADING_COMMAND = /(?<!\\)\\(part|chapter|section)\b\s*\*?\s*(?:\[[^\]]*\]\s*)?(?=\{)/g;
+
+/** The plain text a LaTeX heading title sets, for comparing it with the
+ *  converted heading: markup commands keep only their arguments, math is
+ *  dropped (the same formula reads differently in source and HTML), and
+ *  braces, ties and accents become spacing. */
+export function headingTitleText(title: string): string {
+  let out = '';
+  let index = 0;
+  while (index < title.length) {
+    const char = title[index];
+    if (char === '\\') {
+      const named = /^\\([A-Za-z@]+)\*?/.exec(title.slice(index));
+      if (named) {
+        const fixed = FIXED_TEXT[named[1]];
+        index += named[0].length;
+        out += fixed !== undefined ? ` ${fixed} ` : ' ';
+        continue;
+      }
+      const symbol = title[index + 1] ?? '';
+      if (symbol === '(' || symbol === '[') {
+        const close = title.indexOf(symbol === '(' ? '\\)' : '\\]', index + 2);
+        if (close >= 0) { index = close + 2; out += ' '; continue; }
+      }
+      if (symbol && '&%$#_{}'.includes(symbol)) out += symbol;
+      else out += ' ';
+      index += 2;
+      continue;
+    }
+    if (char === '$') {
+      const display = title[index + 1] === '$';
+      const close = title.indexOf(display ? '$$' : '$', index + (display ? 2 : 1));
+      if (close >= 0) { index = close + (display ? 2 : 1); out += ' '; continue; }
+      index++;
+      continue;
+    }
+    if (char === '~') out += ' ';
+    else if (!'{}^_'.includes(char)) out += char;
+    index++;
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
+
+/** A heading comparison key: the letters and digits a rendered heading and a
+ *  source title share, independent of numbering, spacing and punctuation. */
+export function headingKey(text: string): string {
+  return normalize(text);
+}
+
+/** Whether the brace group opened at `at` closes in `text`, counting nested
+ *  braces and skipping escaped characters. */
+function braceGroupCloses(text: string, at: number): boolean {
+  let depth = 0;
+  for (let index = at; index < text.length; index++) {
+    const char = text[index];
+    if (char === '\\') { index++; continue; }
+    if (char === '%') return false;
+    if (char === '{') depth++;
+    else if (char === '}' && --depth === 0) return true;
+  }
+  return false;
+}
 
 /** Whether a stretch of source typesets anything. Commands, labels and
  *  spacing alone leave the page empty, so a section holding only them needs
@@ -79,7 +143,8 @@ function typesetText(source: string): boolean {
     .replace(/[\s.,;:!?()'"|]+/g, '') !== '';
 }
 
-/** The section headings the sources print, in reading order, using the same
+/** The division headings (part, chapter, section) the sources print, in
+ *  reading order, using the same
  *  includes, comments and literal exclusions as anchoring. `bodyless` marks a
  *  section that has no paragraph of its own: the converted page then only
  *  owes its heading. Headings inside an \if... \fi block are left out: the
@@ -93,14 +158,16 @@ export function sourceSectionTitles(root: string, document: string) {
     if (/^\s*\\(?:newcommand|renewcommand|providecommand|def)\b/.test(content)) return;
     let cursor = 0;
     let current: { title: string; bodyless: boolean } | undefined;
-    for (const heading of content.matchAll(SECTION_COMMAND)) {
+    for (const heading of content.matchAll(HEADING_COMMAND)) {
       const start = heading.index ?? 0;
+      const group = readGroup(content, start + heading[0].length);
+      if (!group) continue;
       // Text between two headings of one line is the earlier section's body.
       if (current && typesetText(content.slice(cursor, start))) current.bodyless = false;
-      cursor = start + heading[0].length;
+      cursor = group.next;
       current = undefined;
       if (optional) continue;
-      current = { title: heading[1].trim(), bodyless: true };
+      current = { title: group.inner.trim(), bodyless: true };
       titles.push(current);
     }
     if (!typesetText(content.slice(cursor))) return;
@@ -235,6 +302,21 @@ function flatten(root: string, document: string, onBodyLine?: (line: string, opt
       if (closing) {
         raw = raw.slice(0, closing.index);
         line = line.slice(0, closing.index);
+      }
+      // A heading title may wrap onto following source lines and may nest
+      // braces (\textbf{...}): read that brace group whole so the title is
+      // not cut at the first line break or inner brace.
+      for (const heading of line.matchAll(HEADING_COMMAND)) {
+        const open = (heading.index ?? 0) + heading[0].length;
+        if (braceGroupCloses(line, open)) continue;
+        let joinedRaw = raw, joinedLine = line;
+        while (!braceGroupCloses(joinedLine, open) && index + 1 < lines.length && joinedLine.length < 4000) {
+          index++;
+          joinedRaw += `\n${lines[index]}`;
+          joinedLine += `\n${stripComment(lines[index])}`;
+        }
+        raw = joinedRaw; line = joinedLine;
+        break;
       }
       if (line.trim()) {
         onBodyLine?.(line, optional[number - 1] ?? false);
