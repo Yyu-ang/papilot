@@ -1286,3 +1286,27 @@ fs.writeFileSync(dest, '<html><body><p class="ltx_p">Authorized paragraph long e
   });
   assert.equal(revoked.statusCode, 401);
 });
+
+test('a heading-only section needs its visible title and the following section still needs its body', async t => {
+  const { root, reading, script } = fixture(t);
+  const main = path.join(root, 'main.tex');
+  const source = ['\\begin{document}', '\\section{Opening}', '\\section{Closing}', 'CobaltTail', '\\end{document}'];
+  const render = async (first: string, last: string, state: 'failed' | 'ready') => {
+    const html = '<section class="ltx_section">' + first + '</section>'
+      + '<section class="ltx_section"><h2>Closing</h2>' + last + '</section>';
+    fs.writeFileSync(script, 'import fs from "node:fs";fs.writeFileSync(process.argv[3].slice(7),' + JSON.stringify(html) + ');');
+    await reading.state('paper-1', root, 'main.tex', true);
+    await untilState(reading, root, 'main.tex', state);
+  };
+  fs.writeFileSync(main, source.join('\n'));
+  await render('<h2>Wrong</h2>', '<p>CobaltTail</p>', 'failed');
+  await render('<h2 hidden>Opening</h2>', '<p>CobaltTail</p>', 'failed');
+  await render('<h2><span hidden>Opening</span></h2>', '<p>CobaltTail</p>', 'failed');
+  await render('<h2><span style="display:none">Opening</span></h2>', '<p>CobaltTail</p>', 'failed');
+  await render('<h2>Open<span hidden>ing</span></h2>', '<p>CobaltTail</p>', 'failed');
+  await render('<h2>Opening</h2>', '', 'failed');
+  await render('<h2><span>1 </span>Opening</h2>', '<p>CobaltTail</p>', 'ready');
+  source.splice(2, 0, 'Missing paragraph');
+  fs.writeFileSync(main, source.join('\n'));
+  await render('<h2>Opening</h2>', '<p>CobaltTail</p>', 'failed');
+});

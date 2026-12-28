@@ -871,6 +871,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   place: string;
   /** The PDF build on screen; a new build may mean a new reading view. */
   buildKey?: string;
+  /** The PDF build's status; a finished compile may unblock the HTML view. */
+  buildStatus?: string;
   load: (retry: boolean, signal: AbortSignal) => Promise<HtmlReadingState>;
   waitForBuild: (document: string, signal: AbortSignal) => Promise<{ recheck?: boolean }>;
   lead?: ReactNode;
@@ -913,7 +915,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   onEditing?: (editing: boolean) => void;
   /** Another manuscript mode is in front; keep the frame loaded but pause polling and hide controls. */
   parked?: boolean;
-}>(function HtmlReading({ projectId, place, buildKey, load, waitForBuild, lead, tools, onBackToPdf, notes = NO_NOTES, onAnnotate, onViewInPdf, loadChanges, decideChanges, undoChanges, onOpenChanges, compare = false, parked = false,
+}>(function HtmlReading({ projectId, place, buildKey, buildStatus, load, waitForBuild, lead, tools, onBackToPdf, notes = NO_NOTES, onAnnotate, onViewInPdf, loadChanges, decideChanges, undoChanges, onOpenChanges, compare = false, parked = false,
   active = '', locate, onSelectNote, onDeselect, group = null, onGroupChange, history, markingDisabled, onSource, noteActions, inFlightMarks = NO_IN_FLIGHT_MARKS, onOpenTask,
   evidence = NO_EVIDENCE, evidenceActions, evidenceFocus, onEditing }, ref) {
   const [state, setState] = useState<HtmlReadingState | null>(null);
@@ -922,6 +924,9 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const [size, setSize] = useState(savedSize);
   const [zoom, setZoom] = useState<{ src: string; alt: string } | null>(null);
   const [retry, setRetry] = useState(0);
+  // The failure backoff is bypassed for one state request only: a manual
+  // retry, or a compile that just finished (the same PDF key included).
+  const previous = useRef({ projectId, retry, buildStatus });
   const frame = useRef<HTMLIFrameElement>(null);
   const parkedRef = useRef(parked); parkedRef.current = parked;
   const sizeRef = useRef(size);
@@ -1576,16 +1581,22 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   useEffect(() => {
     if (parked) return;
     let cancelled = false, timer: ReturnType<typeof setTimeout> | undefined;
-    let request: AbortController, retryOnce = retry > 0;
+    const last = previous.current;
+    let retryOnce = last.projectId === projectId && (last.retry !== retry
+      || (last.buildStatus === 'building' && buildStatus === 'ready'));
+    previous.current = { projectId, retry, buildStatus };
+    let request: AbortController;
     const lostAccess = (error: unknown) => [401, 403, 404].includes((error as { status?: number })?.status ?? 0);
     const poll = async () => {
       request = new AbortController();
       try {
-        const next = await load(retryOnce, request.signal);
+        const bypass = retryOnce;
         retryOnce = false;
+        const next = await load(bypass, request.signal);
         if (cancelled) return;
         setLoadError('');
-        setState(next);
+        // Do not flash a provisional error while waiting for the terminal recheck.
+        setState(buildStatus === 'building' && next.status === 'failed' ? null : next);
         setShownKey(next.status === 'ready' || next.status === 'building' ? next.key ?? '' : '');
         // Show any stale page immediately. A lost wake-up or an older server
         // falls back to polling. Only a fresh state response can change the key.
@@ -1604,7 +1615,10 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         // ready rechecks occasionally so external source edits refresh.
         const delay = next.status === 'building' ? 2000
           : next.status === 'ready' ? 30_000
-          : next.stale ? 30_000 : 0;
+          : next.stale ? 30_000
+          // While the paper is still compiling, its finished build rechecks
+          // this view; keep waiting instead of sitting on a failure.
+          : buildStatus === 'building' ? 2000 : 0;
         if (delay) timer = setTimeout(poll, delay);
       } catch (error) {
         if (cancelled) return;
@@ -1618,7 +1632,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     return () => { cancelled = true; clearTimeout(timer); request.abort(); };
     // A new PDF build or an explicit retry asks the server again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, buildKey, retry, parked]);
+  }, [projectId, buildKey, buildStatus, retry, parked]);
 
   const onFrameLoad = () => {
     setOffer(null);
@@ -2535,7 +2549,10 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     <span className="html-reading-stamp"><Icon name="spark" size={12}/>{note.stamp}</span>;
 
   const status = state?.status;
-  const blocked = status === 'failed' || status === 'unsupported' || status === 'unavailable' || Boolean(loadError && !shownKey);
+  // A compile still running may yet produce what the HTML view needs: wait
+  // for it to finish, then recheck the same document once it is ready.
+  const compiling = buildStatus === 'building';
+  const blocked = (!compiling && status === 'failed') || status === 'unsupported' || status === 'unavailable' || Boolean(loadError && !shownKey);
   const banner = shownKey && status === 'building'
     ? state?.stale ? t('Showing an earlier version while the reading view updates.') : t('Updating the HTML reading view…')
     : '';

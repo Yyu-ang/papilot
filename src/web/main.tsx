@@ -1124,7 +1124,7 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
       data-undo-scope={pdfActive ? 'manuscript' : undefined} data-undo-project={pdfActive ? project.id : undefined}
       aria-busy={pdfActive ? !build || build.status === 'building' : undefined}>
       {latexDoc && seenViews.current.html && <div className="manuscript-view" data-active={htmlViewActive ? 'true' : 'false'} aria-hidden={!htmlViewActive || undefined} inert={!htmlViewActive}>
-        <HtmlReading ref={htmlView} compare={mode === 'html-changes'} projectId={project.id} place={place} buildKey={build?.key} lead={htmlViewActive ? switcher : null} tools={htmlViewActive ? pdfTools : null} parked={!htmlViewActive} onBackToPdf={() => setMode('pdf')}
+        <HtmlReading ref={htmlView} compare={mode === 'html-changes'} projectId={project.id} place={place} buildKey={build?.key} buildStatus={build?.status} lead={htmlViewActive ? switcher : null} tools={htmlViewActive ? pdfTools : null} parked={!htmlViewActive} onBackToPdf={() => setMode('pdf')}
         notes={notes} active={active} locate={htmlLocate}
         onSelectNote={note => { void closeReadingNotes().then(ok => { if (ok) setActive(note.id); }); }}
         onDeselect={() => setActive('')}

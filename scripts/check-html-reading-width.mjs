@@ -101,6 +101,7 @@ let stateRequests;
 let changesError;
 let changesState;
 const decideRequests = [];
+const retryRequests = [];
 
 function resetFixture() {
   htmlState = { status: 'ready', key: 'html-1', builtAt: 1, document: 'main.tex' };
@@ -115,6 +116,7 @@ function resetFixture() {
   contentRequests = 0;
   stateRequests = 0;
   decideRequests.length = 0;
+  retryRequests.length = 0;
   report.decideRequests = decideRequests;
 }
 
@@ -141,6 +143,7 @@ const handleApi = async route => {
   if (pathname.endsWith('/manuscript')) return json(manuscript);
   if (pathname.endsWith('/manuscript/html')) {
     stateRequests++;
+    retryRequests.push(url.searchParams.get('retry') === '1');
     if (htmlGate) await htmlGate.promise;
     return json(htmlState);
   }
@@ -819,6 +822,59 @@ async function errorRecoveryFlow() {
   }
 }
 
+async function compilingFailureFlow() {
+  resetFixture();
+  const originalBuild = manuscript.build;
+  // The HTML view failed for a version the paper is still compiling.
+  htmlState = { status: 'failed', document: 'main.tex',
+    error: 'HTML conversion is incomplete (1 of 2 sections). Open the PDF to read the full document.' };
+  manuscript.build = { ...originalBuild, status: 'building', current: false };
+  const context = await newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const page = await context.newPage();
+    page.on('pageerror', error => report.errors.push(error.message));
+    await page.goto(origin);
+    await openManuscript(page);
+    await switchMode(page, 'HTML');
+    await expect.poll(() => stateRequests).toBeGreaterThan(0);
+    // The compile still running may clear the failure: wait for it instead of
+    // sending the reader to the PDF, and do not spend a bypass yet.
+    await expect(page.locator('.review-placeholder')).toContainText('Preparing the HTML reading view');
+    await expect(page.locator('.review-placeholder').getByRole('button', { name: 'Back to PDF' })).toHaveCount(0);
+    assert.equal(retryRequests.filter(Boolean).length, 0, 'a failure during the compile does not bypass the cache');
+    await expect.poll(() => stateRequests).toBeGreaterThan(1);
+    let release;
+    htmlGate = { promise: new Promise(resolve => { release = resolve; }) };
+    manuscript.build = originalBuild;
+    await page.evaluate(() => window.dispatchEvent(new Event('papilot:manuscript')));
+    await expect.poll(() => retryRequests.filter(Boolean).length).toBe(1);
+    await expect(page.locator('.review-placeholder')).toContainText('Preparing the HTML reading view');
+    release();
+    htmlGate = null;
+    const retry = page.getByRole('button', { name: 'Try building again' });
+    await expect(retry).toBeVisible();
+    htmlState = { status: 'ready', document: 'main.tex', key: 'html-1', builtAt: 1 };
+    await page.route('**/manuscript/html?*retry=1*', route =>
+      route.fulfill({ status: 503, json: { error: 'Temporary outage' } }), { times: 1 });
+    const outage = page.waitForResponse(response => response.status() === 503 && response.url().includes('retry=1'));
+    await retry.click();
+    await outage;
+    await expect(page.locator('.html-reading-frame')).toBeVisible({ timeout: 12000 });
+    await waitForHtml(page);
+    // The manual request was intercepted above. The automatic poll must not bypass again.
+    assert.equal(retryRequests.filter(Boolean).length, 1);
+    const count = stateRequests;
+    manuscript.build = { ...originalBuild, key: 'pdf-2' };
+    await page.evaluate(() => window.dispatchEvent(new Event('papilot:manuscript')));
+    await expect.poll(() => stateRequests).toBeGreaterThan(count);
+    assert.equal(retryRequests.at(-1), false);
+    check('a provisional failure waits, rechecks once at the same key and allows a single manual retry');
+  } finally {
+    manuscript.build = originalBuild;
+    await context.close();
+  }
+}
+
 async function incompleteFlow(name, options) {
   resetFixture();
   htmlState = { ...htmlState, status: 'failed', stale: true, error: 'HTML conversion is incomplete (0 of 4 sections).' };
@@ -949,6 +1005,7 @@ async function mobileFlow() {
 try {
   browser = await chromium.launch({ channel: process.env.PAPILOT_BROWSER_CHANNEL || 'chrome', headless: true });
   console.log('Checking HTML reading width in the built workspace');
+  await compilingFailureFlow();
   await incompleteFlow('desktop', { viewport: { width: 1440, height: 900 } });
   await incompleteFlow('mobile', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'dark' });
   await selectionReloadFlow();
