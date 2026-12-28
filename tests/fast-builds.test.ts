@@ -686,22 +686,25 @@ test('the manuscript compiles what applying a task will write ahead of time, and
     assert.equal(ready.status, 'ready', ready.error);
     assert.ok(ready.current);
     assert.equal(teX.runs(), before, 'applying the task needed no TeX run: its build was already done');
-    // An edit needing several passes shows the first while the build goes on.
+    // An edit needing several passes keeps the last complete PDF while the
+    // newer tree compiles; only the finished build replaces it.
     fs.writeFileSync(path.join(f.root, 'main.tex'), document('\\section{One}\\label{one}See page~\\pageref{three}.\n\\section{Two}\\label{two}Text.\n\\section{Three}\\label{three}More.\n'));
     await manuscripts.refresh('paper', f.root);
-    let preview: string | undefined, observed = ready;
+    let observedOld: string | undefined, observed = ready;
     const previewDeadline = performance.now() + 60000;
-    while (!preview && performance.now() < previewDeadline) {
+    while (!observedOld && performance.now() < previewDeadline) {
       const { build } = await manuscripts.state('paper', f.root); observed = build;
-      if (build.status === 'building' && build.key !== ready.key) preview = build.key;
+      if (build.status === 'building' && build.key === ready.key) observedOld = build.key;
       else if (build.status !== 'building') break;
       await new Promise(r => setTimeout(r, 25));
     }
-    assert.ok(preview, `a pass replaced the previous PDF before the build finished: ${JSON.stringify(observed)}`);
-    assert.ok(fs.existsSync(manuscripts.pdf('paper', preview!)));
+    assert.equal(observedOld, ready.key, `the last complete PDF stays while compiling: ${JSON.stringify(observed)}`);
+    assert.equal(observed.version, 'old');
+    assert.ok(fs.existsSync(manuscripts.pdf('paper', ready.key!)));
     const done = await settled();
     assert.equal(done.status, 'ready', done.error);
-    assert.notEqual(done.key, preview, 'the finished build replaces the pass');
+    assert.notEqual(done.key, ready.key, 'the finished build replaces the old complete PDF');
+    assert.equal(done.version, 'current');
     // An edit made while a build runs is compiled right after it, unasked.
     fs.writeFileSync(path.join(f.root, 'main.tex'), document('\\section{One}First edit.\n'));
     await manuscripts.refresh('paper', f.root);

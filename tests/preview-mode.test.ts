@@ -9,13 +9,14 @@ import { Store } from '../src/server/store.ts';
 import { Workspace } from '../src/server/workspace.ts';
 import { buildApp, gitQueue } from '../src/server/app.ts';
 import {
+  buildVersionState,
+  htmlVersionState,
   previewState,
   previewStatusText,
-  PreviewModeSelector,
-  PreviewStatusPill,
+  VersionStatus,
   PreviewStatusBanner,
 } from '../src/web/preview-mode.tsx';
-import type { ManuscriptBuild, PreviewMode } from '../src/shared.ts';
+import type { HtmlReadingState, ManuscriptBuild } from '../src/shared.ts';
 
 const tex = (() => {
   try { for (const command of ['latexmk', 'pdflatex']) execFileSync(command, ['--version'], { stdio: 'ignore' }); return true; }
@@ -305,30 +306,48 @@ test('adaptive shows the draft preview first, replaces it with the final PDF, an
   } finally { await f.close(); }
 });
 
-// The interface's preview state is derived from the build, never guessed from
-// the selected mode: a draft stays a draft until the final build replaces it.
-test('preview UI state labels drafts, finalizing, failures and final PDFs', () => {
-  const build = (patch: Partial<ManuscriptBuild>): ManuscriptBuild => ({ status: 'ready', key: 'k', current: true, ...patch });
+// The interface's version state is derived from the build/HTML state and the
+// same labels appear in PDF, HTML, phone and Android layouts.
+test('version UI labels current, old and draft builds and HTML states', () => {
+  const build = (patch: Partial<ManuscriptBuild>): ManuscriptBuild => ({ status: 'ready', key: 'k', current: true, version: 'current', ...patch });
+  const html = (patch: Partial<HtmlReadingState>): HtmlReadingState => ({ status: 'ready', key: 'h', version: 'current', ...patch });
   assert.deepEqual(previewState(undefined), { draft: false, finalizing: false, finalFailed: false });
   assert.deepEqual(previewState(build({ mode: 'standard', quality: 'final' })), { draft: false, finalizing: false, finalFailed: false });
-  assert.deepEqual(previewState(build({ mode: 'fast', quality: 'draft' })), { draft: true, finalizing: false, finalFailed: false });
-  assert.deepEqual(previewState(build({ mode: 'adaptive', quality: 'draft', finalStatus: 'building' })), { draft: true, finalizing: true, finalFailed: false });
-  assert.deepEqual(previewState(build({ mode: 'adaptive', quality: 'draft', finalStatus: 'failed' })), { draft: true, finalizing: false, finalFailed: true });
+  assert.deepEqual(previewState(build({ mode: 'fast', quality: 'draft', version: 'draft' })), { draft: true, finalizing: false, finalFailed: false });
+  assert.deepEqual(previewState(build({ mode: 'adaptive', quality: 'draft', finalStatus: 'building', version: 'draft' })), { draft: true, finalizing: true, finalFailed: false });
+  assert.deepEqual(previewState(build({ mode: 'adaptive', quality: 'draft', finalStatus: 'failed', version: 'draft' })), { draft: true, finalizing: false, finalFailed: true });
   // A failed build keeps the previous PDF's quality, so it is not a draft.
-  assert.deepEqual(previewState(build({ status: 'failed', mode: 'fast', quality: 'final' })), { draft: false, finalizing: false, finalFailed: false });
-  assert.equal(previewStatusText(build({ mode: 'fast', quality: 'draft' }), 'fast'), 'Draft preview');
-  assert.equal(previewStatusText(build({ mode: 'adaptive', quality: 'draft', finalStatus: 'building' }), 'adaptive'), 'Draft preview · final compiling');
-  assert.equal(previewStatusText(build({ mode: 'adaptive', quality: 'draft', finalStatus: 'failed' }), 'adaptive'), 'Draft preview · final failed');
-  assert.equal(previewStatusText(build({ mode: 'standard', quality: 'final' }), 'adaptive'), 'Final PDF');
-  assert.equal(previewStatusText(build({ mode: 'standard', quality: 'final' }), 'standard'), '');
-  const modes: PreviewMode[] = ['standard', 'fast', 'adaptive'];
-  const selector = JSON.stringify(PreviewModeSelector({ mode: 'adaptive', onChange: () => undefined }));
-  for (const mode of modes) assert.ok(selector.includes(`"data-preview-mode":"${mode}"`), mode);
-  assert.ok(selector.includes('"aria-pressed":true'), 'the selected mode is pressed');
-  assert.ok(JSON.stringify(PreviewStatusBanner({ build: build({ mode: 'fast', quality: 'draft' }) })).includes('preview-status'));
-  assert.equal(JSON.stringify(PreviewStatusBanner({ build: build({ mode: 'fast', quality: 'final' }) })) ?? 'null', 'null');
-  assert.ok(JSON.stringify(PreviewStatusPill({ build: build({ mode: 'adaptive', quality: 'draft', finalStatus: 'failed' }), mode: 'adaptive' })).includes('failed'));
-  // A pill and a banner are absent for a final PDF in Standard mode.
-  assert.equal(JSON.stringify(PreviewStatusPill({ build: build({ mode: 'standard', quality: 'final' }), mode: 'standard' })) ?? 'null', 'null');
-  assert.equal(JSON.stringify(PreviewStatusBanner({ build: build({ mode: 'standard', quality: 'final' }) })) ?? 'null', 'null');
+  assert.deepEqual(previewState(build({ status: 'failed', mode: 'fast', quality: 'final', version: 'old' })), { draft: false, finalizing: false, finalFailed: false });
+  assert.equal(buildVersionState(undefined), undefined);
+  assert.equal(buildVersionState({ status: 'building', current: false }), undefined);
+  assert.equal(buildVersionState(build({ status: 'ready', quality: 'final' })), 'current');
+  assert.equal(buildVersionState(build({ status: 'building', quality: 'final', current: false, version: 'old' })), 'old');
+  assert.equal(buildVersionState(build({ status: 'failed', quality: 'final', current: false, version: 'old' })), 'old');
+  assert.equal(buildVersionState(build({ mode: 'fast', quality: 'draft', version: 'draft' })), 'draft');
+  // Fallback for fixtures without the server's version field.
+  assert.equal(buildVersionState({ status: 'ready', key: 'k', current: true }), 'current');
+  assert.equal(buildVersionState({ status: 'building', key: 'k', current: false, quality: 'final' }), 'old');
+  assert.equal(htmlVersionState(undefined), undefined);
+  assert.equal(htmlVersionState({ status: 'building', document: 'main.tex' }), undefined);
+  assert.equal(htmlVersionState(html({})), 'current');
+  assert.equal(htmlVersionState(html({ status: 'building', stale: true, key: 'old', version: 'old' })), 'old');
+  assert.equal(htmlVersionState(html({ status: 'failed', stale: true, key: 'old', version: 'old' })), 'old');
+  assert.equal(htmlVersionState(html({ status: 'ready', stale: true, key: 'old', version: 'old' })), 'old');
+  assert.equal(previewStatusText(build({ mode: 'fast', quality: 'draft', version: 'draft' })), 'Draft preview');
+  assert.equal(previewStatusText(build({ mode: 'adaptive', quality: 'draft', finalStatus: 'building', version: 'draft' })), 'Draft preview · final compiling');
+  assert.equal(previewStatusText(build({ mode: 'adaptive', quality: 'draft', finalStatus: 'failed', version: 'draft' })), 'Draft preview · final failed');
+  assert.equal(previewStatusText(build({ version: 'current' })), 'Current version');
+  assert.equal(previewStatusText(build({ version: 'old', status: 'building', current: false })), 'Old version');
+  const current = JSON.stringify(VersionStatus({ state: 'current', build: build({}) }));
+  const old = JSON.stringify(VersionStatus({ state: 'old', build: build({ version: 'old', status: 'building', current: false }) }));
+  const draft = JSON.stringify(VersionStatus({ state: 'draft', build: build({ mode: 'adaptive', quality: 'draft', finalStatus: 'failed', version: 'draft' }) }));
+  assert.ok(current.includes('"data-version-state":"current"') && current.includes('Current version'));
+  assert.ok(old.includes('"data-version-state":"old"') && old.includes('Old version'));
+  assert.ok(draft.includes('"data-version-state":"draft"') && draft.includes('"data-preview-quality":"failed"'));
+  // The same component renders every state: PDF, HTML, phone and Android use it.
+  assert.ok(JSON.stringify(VersionStatus({ state: 'old' })).includes('Old version'));
+  assert.ok(JSON.stringify(PreviewStatusBanner({ build: build({ mode: 'fast', quality: 'draft', version: 'draft' }) })).includes('preview-status'));
+  assert.ok(JSON.stringify(PreviewStatusBanner({ build: build({ status: 'building', current: false, version: 'old' }) })).includes('"data-version-state":"old"'));
+  assert.equal(JSON.stringify(PreviewStatusBanner({ build: build({ quality: 'final' }) })) ?? 'null', 'null');
+  assert.equal(JSON.stringify(PreviewStatusBanner({ build: build({ status: 'failed', quality: 'final', version: 'old' }) })) ?? 'null', 'null');
 });

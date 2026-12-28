@@ -779,7 +779,10 @@ export type PreviewMode = 'standard' | 'fast' | 'adaptive';
  *  review, annotations, or export. */
 export type PreviewQuality = 'final' | 'draft';
 export interface PreviewModeState { mode: PreviewMode }
-export interface ManuscriptBuild { status: 'building' | 'ready' | 'failed'; key?: string; pages?: [number, number][]; builtAt?: number; failedAt?: number; error?: string; failureId?: string; current: boolean;
+/** What the version on screen is: the latest complete build, the last
+ *  complete version while an update runs or failed, or a Fast Preview draft. */
+export type VersionState = 'current' | 'old' | 'draft';
+export interface ManuscriptBuild { status: 'building' | 'ready' | 'failed'; key?: string; pages?: [number, number][]; builtAt?: number; failedAt?: number; error?: string; failureId?: string; current: boolean; version?: VersionState;
   /** In the demo, Git can change the working tree without starting a build. */
   workingTree?: string;
   /** The working tree this build compiles or compiled, failed or not. */
@@ -908,7 +911,7 @@ export interface Manuscript { git: GitStatus; build: ManuscriptBuild; document?:
 // converted output of one source fingerprint, served by the html/content and
 // html/asset routes. While a newer conversion runs, the previous key is
 // served with `stale` set so the reader keeps its place.
-export interface HtmlReadingState { status: 'ready' | 'building' | 'failed' | 'unsupported' | 'unavailable'; key?: string; error?: string; builtAt?: number; stale?: boolean; document?: string }
+export interface HtmlReadingState { status: 'ready' | 'building' | 'failed' | 'unsupported' | 'unavailable'; key?: string; error?: string; builtAt?: number; stale?: boolean; document?: string; version?: VersionState }
 // A source file for manual editing, as it is on disk: `revision` names its
 // bytes, so a save refuses when the file changed meanwhile, and `base` is the
 // file at the last commit (null when it has none), to show what changed.

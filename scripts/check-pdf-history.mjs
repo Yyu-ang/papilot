@@ -243,9 +243,10 @@ Final page after recompilation.
     assert.ok(await toolbar.evaluate(el => el.clientHeight < 55), 'Desktop PDF toolbar stays on one row');
     const viewport = page.viewportSize();
     await page.setViewportSize({ ...viewport, width: 1840 });
-    await expect(toolbar.locator('.preview-mode-selector')).toBeVisible();
+    await expect(toolbar.locator('.version-status')).toBeVisible();
+    await expect(toolbar.locator('.preview-mode-selector')).toHaveCount(0);
     await expect(toolbar.locator('.pdf-modes button')).toHaveCount(4);
-    assert.ok(await toolbar.evaluate(el => el.clientHeight < 55), 'Four modes fit beside the expanded preview selector');
+    assert.ok(await toolbar.evaluate(el => el.clientHeight < 55), 'Four modes fit beside the version status');
     await page.setViewportSize(viewport);
 
     const dispatchMouseSide = (target, button) => target.evaluate((el, button) => {
