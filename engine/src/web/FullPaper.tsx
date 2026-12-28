@@ -194,6 +194,7 @@ export function FullPaper({
   const [loaded, setLoaded] = useState<Loaded | null>(null),
     [inferredColumns, setInferredColumns] = useState<Map<number, PageColumnLayout> | undefined>(undefined),
     [error, setError] = useState(""),
+    [attempt, setAttempt] = useState(0),
     [started, setStarted] = useState(() => Date.now()),
     [now, setNow] = useState(() => Date.now()),
     shown = useRef<PDFDocumentProxy | null>(null),
@@ -263,7 +264,14 @@ export function FullPaper({
       stop.abort();
       for (const task of tasks) void task.destroy();
     };
-  }, [url, passes, resource, wanted]);
+  }, [url, passes, resource, wanted, attempt]);
+  // A failed fetch usually means a compile is rewriting the PDF. Try again
+  // without requiring the author to leave the view or reload the page.
+  useEffect(() => {
+    if (!error || !wanted) return;
+    const timer = setTimeout(() => setAttempt((value) => value + 1), 2000);
+    return () => clearTimeout(timer);
+  }, [error, wanted]);
   // A newer version replaces the one on screen once its pages are in place.
   useEffect(() => {
     const previous = shown.current;
@@ -376,11 +384,19 @@ export function FullPaper({
   }
   if (error)
     return (
-      <div className="paper-status" role="alert">
+      <div className="paper-status pdf-unavailable" role="alert">
         <p>{t("The full PDF could not be loaded.")}</p>
-        <button className="ghost" onClick={onUnavailable}>
-          {t("Changes")}
-        </button>
+        <p className="pdf-unavailable-detail">
+          {t("The PDF is temporarily unavailable while it is being compiled or rewritten. Retrying automatically; your decisions are kept.")}
+        </p>
+        <div className="pdf-unavailable-actions">
+          <button className="ghost" onClick={() => setAttempt((value) => value + 1)}>
+            {t("Retry now")}
+          </button>
+          <button className="ghost" onClick={onUnavailable}>
+            {t("Changes")}
+          </button>
+        </div>
       </div>
     );
   if (!paper)

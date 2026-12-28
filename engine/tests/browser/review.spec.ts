@@ -111,6 +111,156 @@ test("full-paper load failure does not attach completed diagnostics to a partial
   await page.getByRole('alert').getByRole('button', { name: 'Changes', exact: true }).click();
   await expect(page.locator('.change').first()).toBeVisible();
 });
+test("full PDF recovers automatically once a compile stops rewriting it", async ({ page }) => {
+  const pdf = readFileSync(new URL('../../../tests/fixtures/outline.pdf', import.meta.url));
+  let ready = false, requests = 0;
+  await page.route('**/rounds/1', async route => {
+    const response = await route.fetch(), detail = await response.json();
+    await route.fulfill({ response, json: { ...detail, pdf: '/reader.pdf', passes: undefined } });
+  });
+  await page.route('**/reader.pdf*', route => {
+    requests++;
+    return ready
+      ? route.fulfill({ contentType: 'application/pdf', body: pdf })
+      : route.fulfill({ status: 404, json: { error: 'The PDF is being rewritten.' } });
+  });
+  await page.reload();
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText('The full PDF could not be loaded.');
+  await expect(alert).toContainText('Retrying automatically');
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 1000 : 844 });
+    await expect(alert).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    await page.screenshot({ path: `.cache/pdf-unavailable-alert-${width}.png` });
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await expect.poll(() => requests, { timeout: 10000 }).toBeGreaterThan(1);
+  ready = true;
+  await expect(page.locator('.paper-page').first()).toBeVisible({ timeout: 10000 });
+  await expect(alert).toHaveCount(0);
+});
+test("PDF unavailability notice keeps decisions and recovers from the fallback", async ({ page }) => {
+  const pdf = readFileSync(new URL('../../../tests/fixtures/outline.pdf', import.meta.url));
+  let ready = false;
+  await page.route('**/rounds/1', async route => {
+    const response = await route.fetch(), detail = await response.json();
+    await route.fulfill({ response, json: { ...detail, pdf: '/reader.pdf', passes: undefined } });
+  });
+  await page.route('**/reader.pdf*', route => ready
+    ? route.fulfill({ contentType: 'application/pdf', body: pdf })
+    : route.fulfill({ status: 404, json: { error: 'The PDF is being rewritten.' } }));
+  await page.reload();
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText('The full PDF could not be loaded.');
+  await alert.getByRole('button', { name: 'Changes', exact: true }).click();
+  const notice = page.locator('.pdf-unavailable-notice');
+  await expect(notice).toContainText('temporarily unavailable');
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 1000 : 844 });
+    await expect(notice).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    await page.screenshot({ path: `.cache/pdf-unavailable-notice-${width}.png` });
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const first = page.locator('#paper .change').first();
+  await first.getByRole('button', { name: /^Accept/ }).click();
+  await expect(page.locator('.change[data-state="accepted"]')).not.toHaveCount(0);
+  ready = true;
+  await expect(page.locator('.paper-page').first()).toBeVisible({ timeout: 12000 });
+  await expect(notice).toHaveCount(0);
+  await expect(page.locator('.change[data-state="accepted"]')).not.toHaveCount(0);
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
+  await expect(page.locator('.change[data-state="accepted"]')).toHaveCount(0);
+});
+test("a host compile signal retries the full PDF immediately", async ({ page }) => {
+  const pdf = readFileSync(new URL('../../../tests/fixtures/outline.pdf', import.meta.url));
+  let ready = false;
+  await page.route('**/rounds/1', async route => {
+    const response = await route.fetch(), detail = await response.json();
+    await route.fulfill({ response, json: { ...detail, pdf: '/reader.pdf', passes: undefined } });
+  });
+  await page.route('**/reader.pdf*', route => ready
+    ? route.fulfill({ contentType: 'application/pdf', body: pdf })
+    : route.fulfill({ status: 404, json: { error: 'Still compiling.' } }));
+  await page.reload();
+  await page.getByRole('alert').getByRole('button', { name: 'Changes', exact: true }).click();
+  const notice = page.locator('.pdf-unavailable-notice');
+  await expect(notice).toBeVisible();
+  await page.evaluate(() => { document.documentElement.dataset.papilotRetry = 'busy'; });
+  await expect(notice).toHaveCount(0, { timeout: 1000 });
+  await expect(page.getByRole('alert')).toContainText('The full PDF could not be loaded.');
+  ready = true;
+  await expect(page.locator('.paper-page').first()).toBeVisible({ timeout: 10000 });
+});
+test("changes in other files stay folded out of the paper and remain decidable", async ({ page }) => {
+  const pdf = readFileSync(new URL('../../../tests/fixtures/outline.pdf', import.meta.url));
+  let moved = '';
+  await page.route('**/rounds/1', async route => {
+    const response = await route.fetch(), detail = await response.json();
+    let block: any, sectionIndex = -1, blockIndex = -1;
+    for (let s = detail.sections.length - 1; s >= 0 && !block; s--)
+      for (let b = detail.sections[s].blocks.length - 1; b >= 0; b--) {
+        const candidate = detail.sections[s].blocks[b];
+        if (candidate.kind === 'change' && candidate.units?.length) {
+          block = candidate; sectionIndex = s; blockIndex = b; break;
+        }
+      }
+    if (!block) throw new Error('The fixture has no change block to move.');
+    moved = block.units[0];
+    const movedUnits = new Set<string>(block.units);
+    const sections = detail.sections
+      .map((section: any, index: number) => index === sectionIndex
+        ? { ...section, blocks: section.blocks.filter((_: unknown, at: number) => at !== blockIndex) }
+        : section)
+      .filter((section: any) => section.blocks.length > 0);
+    const units = detail.units.map((unit: any) => movedUnits.has(unit.id) ? { ...unit, file: 'paper/references.bib' } : unit);
+    const loose = [...detail.loose.filter((item: any) => !item.units?.some((id: string) => movedUnits.has(id))), block];
+    await route.fulfill({ response, json: { ...detail, pdf: '/reader.pdf', passes: undefined, units, sections, loose } });
+  });
+  await page.route('**/reader.pdf*', route => route.fulfill({ contentType: 'application/pdf', body: pdf }));
+  await page.reload();
+  await expect(page.locator('.paper-page').first()).toBeVisible();
+  const group = page.locator('details.other-file-changes').first();
+  await expect(group).toBeVisible();
+  await expect(group).not.toHaveAttribute('open', '');
+  const card = group.locator(`.change[data-units~="${moved}"]`);
+  await expect(card).toBeHidden();
+  await expect(page.locator('#paper .paper .change').first()).toBeVisible();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 1000 : 844 });
+    await expect(group).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    await page.screenshot({ path: `.cache/other-file-changes-closed-${width}.png` });
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await group.locator('summary').click();
+  await expect(group).toHaveAttribute('open', '');
+  await expect(card).toBeVisible();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 1000 : 844 });
+    await expect(card).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    await page.screenshot({ path: `.cache/other-file-changes-open-${width}.png` });
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await card.getByRole('button', { name: /^Accept/ }).click();
+  await expect(card).toHaveAttribute('data-state', 'accepted');
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
+  await expect(page.locator('.change[data-state="accepted"]')).toHaveCount(0);
+});
+test("loose-only reviews without a rendered paper keep every change visible", async ({ page }) => {
+  const ids = ['c1', 'c2'];
+  await page.route('**/rounds/1', route => route.fulfill({ json: {
+    task: 'tighten-design', round: 1, before: 'before', after: 'after', warnings: [], files: '', sections: [],
+    loose: ids.map(id => ({ kind: 'change', units: [id], identical: false, before: [], after: [] })),
+    units: ids.map((id, i) => ({ id, file: 'main.tex', status: 'modified', kind: 'text', whole_file: false, ops: [], old_start: i + 1, old_end: i + 1, new_start: i + 1, new_end: i + 1, old_text: `Original ${i}`, new_text: `Revised ${i}`, truncated: false })),
+  } }));
+  await page.reload();
+  await expect(page.locator('.change[data-stop="0"]')).toContainText('main.tex:1');
+  await expect(page.locator('.change[data-stop="1"]')).toBeVisible();
+  await expect(page.locator('details.other-file-changes')).toHaveCount(0);
+});
 test("recovered revised errors stay separate from baseline errors and clear after repair", async ({ page }) => {
   const revised = 'main.tex:12: Undefined control sequence.', baseline = 'main.tex:5: Missing number.';
   let repaired = false;

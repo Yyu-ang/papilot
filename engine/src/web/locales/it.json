@@ -263,5 +263,8 @@
   "{sources} could not be reached.": "Impossibile raggiungere {sources}.",
   "{source} has this work with other details. Compare them below.": "{source} riporta questo lavoro con altri dettagli. Confrontali di seguito.",
   "{staged} of {total} staged": "{staged} di {total} preparate",
-  "↵ send · Esc cancel": "↵ invia · Esc annulla"
+  "↵ send · Esc cancel": "↵ invia · Esc annulla",
+  "Changes in other files ({n})": "Modifiche in altri file ({n})",
+  "Retry now": "Riprova ora",
+  "The PDF is temporarily unavailable while it is being compiled or rewritten. Retrying automatically; your decisions are kept.": "Il PDF è temporaneamente non disponibile mentre viene compilato o riscritto. Nuovo tentativo automatico; le tue decisioni vengono conservate."
 }

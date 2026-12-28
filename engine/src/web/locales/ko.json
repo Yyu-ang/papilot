@@ -263,5 +263,8 @@
   "{sources} could not be reached.": "{sources}에 연결할 수 없습니다.",
   "{source} has this work with other details. Compare them below.": "{source}에 이 저작물의 다른 세부 정보가 있습니다. 아래에서 비교해 보세요.",
   "{staged} of {total} staged": "{total}개 중 {staged}개 스테이징됨",
-  "↵ send · Esc cancel": "↵ 전송 · Esc 취소"
+  "↵ send · Esc cancel": "↵ 전송 · Esc 취소",
+  "Changes in other files ({n})": "다른 파일의 변경 ({n})",
+  "Retry now": "지금 재시도",
+  "The PDF is temporarily unavailable while it is being compiled or rewritten. Retrying automatically; your decisions are kept.": "PDF가 컴파일 중이거나 다시 작성 중이어서 일시적으로 사용할 수 없습니다. 자동으로 다시 시도합니다. 결정은 유지됩니다."
 }

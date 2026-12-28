@@ -263,5 +263,8 @@
   "{sources} could not be reached.": "無法連線至 {sources}。",
   "{source} has this work with other details. Compare them below.": "{source} 中收錄的此著作具有其他詳細資訊。請在下方進行比對。",
   "{staged} of {total} staged": "已暫存 {staged} / {total}",
-  "↵ send · Esc cancel": "↵ 傳送 · Esc 取消"
+  "↵ send · Esc cancel": "↵ 傳送 · Esc 取消",
+  "Changes in other files ({n})": "其他檔案中的變更（{n}）",
+  "Retry now": "立即重試",
+  "The PDF is temporarily unavailable while it is being compiled or rewritten. Retrying automatically; your decisions are kept.": "PDF 正在編譯或被重寫，暫時無法使用。正在自動重試；你的決定會保留。"
 }

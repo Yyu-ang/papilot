@@ -41,7 +41,17 @@ function isAbsolutePath(file: string, windows: boolean) {
   return hasWindowsRoot(file) || file.startsWith("/") || file.startsWith("\\");
 }
 
+function plainWindowsPath(file: string) {
+  if (/^[\\/]{2}\?[\\/](?=[a-zA-Z]:)/.test(file)) return file.slice(4);
+  if (/^[\\/]{2}\?[\\/]UNC[\\/]/i.test(file)) return "//" + file.slice(8);
+  return file;
+}
+
 function resolvePlatformPath(file: string, windows: boolean, base?: string) {
+  if (windows) {
+    file = plainWindowsPath(file);
+    if (base) base = plainWindowsPath(base);
+  }
   if (windows && (hasWindowsRoot(file) || (base ? hasWindowsRoot(base) : false))) {
     const resolved = base
       ? path.win32.resolve(base, file)
