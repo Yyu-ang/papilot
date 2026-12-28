@@ -71,6 +71,7 @@
     "test": "node scripts/with-test-worktrees.mjs test:unit",
     "test:tokens": "node --import tsx scripts/check-design-tokens.mjs",
     "test:unit": "tsx --test --test-timeout=180000 tests/*.test.ts",
+    "test:html-matrix": "node --import tsx scripts/check-html-conversion-matrix.mjs",
     "test:manuscript-source": "npm run build && node --import tsx scripts/check-manuscript-source.mjs",
     "test:task-source": "npm run build && npm --prefix engine run build && node --import tsx scripts/check-task-source.mjs",
     "test:review-batching": "npm run build && npm --prefix engine run build && node --import tsx scripts/check-review-batching.mjs && node --import tsx scripts/check-review-application.mjs",
