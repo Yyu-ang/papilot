@@ -28,16 +28,16 @@ const conflict = (message: string) => Object.assign(new Error(message), { status
 
 async function engine() {
   const load = (file: string) => import(pathToFileURL(path.join(ENGINE, file)).href);
-  const [{ Builder, BuildError, buildDate }, { Repo }, { loadProject, isFigure }, { diffUnits, diffUnitsAsync, revertUnits, withUnits, splitLines, textOf }, { opcodes }, { textEdits }, { render, more, sourceComparison }] = await Promise.all(
+  const [{ Builder, BuildError, buildDate }, { Repo }, { loadProject, isFigure }, { diffUnits, diffUnitsAsync, revertUnits, withUnits, splitLines, textOf, MAX_DIFF_FILE_BYTES }, { opcodes }, { textEdits }, { render, more, sourceComparison }] = await Promise.all(
     ['src/core/build.ts', 'src/core/git.ts', 'src/core/config.ts', 'src/core/changes.ts', 'src/core/diff.ts', 'src/core/text-edits.ts', 'src/core/publish.ts'].map(load));
-  return { Builder, BuildError, buildDate, Repo, loadProject, isFigure, diffUnits, diffUnitsAsync, revertUnits, withUnits, splitLines, textOf, opcodes, textEdits, render, more, sourceComparison } as {
+  return { Builder, BuildError, buildDate, Repo, loadProject, isFigure, diffUnits, diffUnitsAsync, revertUnits, withUnits, splitLines, textOf, MAX_DIFF_FILE_BYTES, opcodes, textEdits, render, more, sourceComparison } as {
     buildDate: () => { SOURCE_DATE_EPOCH: string; FORCE_SOURCE_DATE?: string };
     Builder: any; BuildError: any; Repo: any; loadProject: (root: string, overrides?: unknown, document?: string) => any; isFigure: (project: any, file: string) => boolean;
     diffUnits: (repo: any, before: string, after: string, isFigure: (file: string) => boolean) => Unit[];
     diffUnitsAsync: (repo: any, before: string, after: string, isFigure: (file: string) => boolean) => Promise<Unit[]>;
     revertUnits: (old: Buffer | null, next: Buffer | null, units: Unit[]) => Buffer | null;
     withUnits: (repo: any, before: string, after: string, units: Unit[]) => string;
-    splitLines: (text: string) => string[]; textOf: (data: Buffer | null) => string | null;
+    splitLines: (text: string) => string[]; textOf: (data: Buffer | null) => string | null; MAX_DIFF_FILE_BYTES: number;
     opcodes: (a: string[], b: string[]) => Op[];
     textEdits: (a: string, b: string) => Op[];
     render: (output: string, request: unknown, variant?: (units: Unit[]) => Promise<unknown>) => Promise<void>;
@@ -79,9 +79,6 @@ function indexEntry(repo: any, file: string): Entry | null {
   return sha ? { mode, sha } : null;
 }
 const same = (a: Buffer | null, b: Buffer | null) => a === null || b === null ? a === b : a.equals(b);
-// A short stand-in for a file's bytes, so that a cached comparison notices the
-// index or the working tree changing.
-const digest = (data: Buffer | null) => data === null ? '-' : createHash('sha256').update(data).digest('hex').slice(0, 24);
 /** Lets the event loop answer other requests between two files' comparisons. */
 const yieldToLoop = () => new Promise<void>(resolve => setImmediate(resolve));
 const readBytes = (file: string) => { try { return fs.readFileSync(file); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; } };
@@ -169,14 +166,22 @@ export class Changes {
   // trees or the changes themselves move.
   private async staged(projectId: string, root: string, snapshot: Snapshot, units: Unit[]) {
     const comparison = this.comparison(projectId);
-    const { Repo, splitLines, textOf, opcodes, textEdits } = await engine(), repo = new Repo(root);
+    const { Repo, splitLines, textOf, opcodes, textEdits, MAX_DIFF_FILE_BYTES } = await engine(), repo = new Repo(root);
     const files = [...new Set(units.map(unit => unit.file))];
-    const [work, index] = await Promise.all([repo.blobsAsync(snapshot.after, files), repo.blobsAsync('', files)]);
+    const [workInfo, indexInfo] = await Promise.all([repo.blobInfoAsync(snapshot.after, files), repo.blobInfoAsync('', files)]);
     const key = createHash('sha256').update(JSON.stringify([snapshot.before, snapshot.after,
-      files.map(file => [file, digest(index[file]), digest(work[file])]), units.map(unit => unit.id)])).digest('hex');
+      files.map(file => [file, indexInfo[file]?.oid ?? null, workInfo[file]?.oid ?? null]), units.map(unit => unit.id)])).digest('hex');
     if (comparison.staged?.key === key) return comparison.staged.value;
+    // Whole-file changes compare blob ids; only text changes need contents,
+    // read in bounded batches so oversized files are never loaded.
+    const textFiles = [...new Set(units.filter(unit => !unit.whole_file).map(unit => unit.file))];
+    const [work, index] = await Promise.all([
+      repo.blobsWithinAsync(snapshot.after, textFiles, MAX_DIFF_FILE_BYTES),
+      repo.blobsWithinAsync('', textFiles, MAX_DIFF_FILE_BYTES),
+    ]);
+    const indexData = (file: string) => index[file]?.data ?? null, workData = (file: string) => work[file]?.data ?? null;
     const staged = new Set<string>(), compared = new Map<string, { lines?: Op[]; text?: Op[] }>();
-    const indexText = (file: string) => textOf(index[file]) ?? '', workText = (file: string) => textOf(work[file]) ?? '';
+    const indexText = (file: string) => textOf(indexData(file)) ?? '', workText = (file: string) => textOf(workData(file)) ?? '';
     let comparing: string | null = null;
     for (const unit of units) {
       // Reading the working tree of a long file is synchronous; let other
@@ -184,9 +189,9 @@ export class Changes {
       if (unit.file !== comparing) { comparing = unit.file; await yieldToLoop(); }
       let entry = compared.get(unit.file);
       if (!entry) compared.set(unit.file, entry = {});
-      const ready = unit.whole_file ? same(index[unit.file], work[unit.file])
+      const ready = unit.whole_file ? (indexInfo[unit.file]?.oid ?? null) === (workInfo[unit.file]?.oid ?? null)
         : unit.text_ops ? !(entry.text ??= textEdits(indexText(unit.file), workText(unit.file))).some(op => unit.text_ops!.some(([, , , x, y]) => meets([op[3], op[4]], [x, y])))
-        : index[unit.file] !== null && !(entry.lines ??= opcodes(splitLines(indexText(unit.file)), splitLines(workText(unit.file))))
+        : indexData(unit.file) !== null && !(entry.lines ??= opcodes(splitLines(indexText(unit.file)), splitLines(workText(unit.file))))
             .some(([tag, , , x, y]) => tag !== 'equal' && meets([x, y], workRange(unit)));
       if (ready) staged.add(unit.id);
     }
@@ -479,9 +484,20 @@ export class Changes {
     const { comparison, snapshot, units } = number === 0
       ? await this.chosenSource(projectId, root, ids)
       : await this.chosen(projectId, root, number, ids);
-    const { Repo, splitLines, textOf, opcodes, textEdits, revertUnits } = await engine(), repo = new Repo(root);
+    const { Repo, splitLines, textOf, opcodes, textEdits, revertUnits, MAX_DIFF_FILE_BYTES } = await engine(), repo = new Repo(root);
     const files = [...new Set(units.map(unit => unit.file))];
-    const head = repo.blobs(snapshot.before, files), work = repo.blobs(snapshot.after, files), index = repo.blobs('', files);
+    const whole = (file: string) => units.some(unit => unit.file === file && unit.whole_file);
+    // Whole-file changes use Git's own add/reset/checkout, so their content
+    // never needs to be loaded; only partial text changes read byte buffers.
+    const partial = files.filter(file => !whole(file));
+    const blobs = (rev: string) => Object.fromEntries(partial.length
+      ? Object.entries(repo.blobsWithin(rev, partial, MAX_DIFF_FILE_BYTES)).map(([file, item]: [string, any]) => [file, item.data])
+      : []);
+    const head = blobs(snapshot.before!), work = blobs(snapshot.after), index = blobs('');
+    const [headInfo, workInfo] = [repo.blobInfo(snapshot.before!, files), repo.blobInfo(snapshot.after, files)];
+    const changedOnDisk = (file: string, disk: Buffer | null) => whole(file)
+      ? (workInfo[file]?.oid ?? null) !== (disk === null ? null : repo.hashObjectId(disk))
+      : !same(disk, work[file]);
     const lines = (data: Buffer | null) => splitLines(textOf(data) ?? '');
     const entry = (file: string) => indexEntry(repo, file);
     const writeIndex = (file: string, text: string[]) => {
@@ -506,17 +522,17 @@ export class Changes {
     if (action === 'revert') {
       // Validate and compute every file's revert before mutating disk or the index.
       const planned = files.map(file => {
-        const part = units.filter(unit => unit.file === file), whole = part.some(unit => unit.whole_file);
+        const part = units.filter(unit => unit.file === file), fileWhole = part.some(unit => unit.whole_file);
         const absolute = path.join(root, file);
         const stat = fs.lstatSync(absolute, { throwIfNoEntry: false });
         if (stat && !stat.isFile()) throw new Error(`${file} is not a regular file, so it cannot be reverted here.`);
-        const headMode = head[file] === null ? null : repo.mode(snapshot.before, file);
+        const headMode = headInfo[file] === null ? null : repo.mode(snapshot.before, file);
         if (headMode && headMode !== '100644' && headMode !== '100755') throw new Error(`${file} is not a regular file, so it cannot be reverted here.`);
         const disk = readBytes(absolute);
-        if (!same(disk, work[file])) throw conflict(`${file} changed on disk since this comparison. Wait for it to update.`);
-        const next = head[file] !== null && !whole ? revertUnits(head[file], work[file], part) : null;
-        if (head[file] !== null && !whole && next === null) throw conflict(`${file} changed on disk since this comparison. Wait for it to update.`);
-        return { file, part, whole, absolute, next };
+        if (changedOnDisk(file, disk)) throw conflict(`${file} changed on disk since this comparison. Wait for it to update.`);
+        const next = headInfo[file] !== null && !fileWhole ? revertUnits(head[file], work[file], part) : null;
+        if (headInfo[file] !== null && !fileWhole && next === null) throw conflict(`${file} changed on disk since this comparison. Wait for it to update.`);
+        return { file, part, whole: fileWhole, absolute, next };
       });
       const applied: Revert['files'] = [];
       try {
@@ -526,7 +542,7 @@ export class Changes {
           const stat = fs.lstatSync(item.absolute, { throwIfNoEntry: false });
           if (stat && !stat.isFile()) throw new Error(`${item.file} is not a regular file, so it cannot be reverted here.`);
           const disk = readBytes(item.absolute);
-          if (!same(disk, work[item.file])) throw conflict(`${item.file} changed on disk since this comparison. Wait for it to update.`);
+          if (changedOnDisk(item.file, disk)) throw conflict(`${item.file} changed on disk since this comparison. Wait for it to update.`);
           const record: Revert['files'][number] = {
             path: item.file,
             disk,
@@ -536,7 +552,7 @@ export class Changes {
             indexAfter: null,
           };
           applied.push(record);
-          if (head[item.file] === null) { repo.run(['rm', '--cached', '-q', '--ignore-unmatch', '--', item.file]); fs.rmSync(item.absolute, { force: true }); }
+          if (headInfo[item.file] === null) { repo.run(['rm', '--cached', '-q', '--ignore-unmatch', '--', item.file]); fs.rmSync(item.absolute, { force: true }); }
           else if (item.whole) repo.run(['checkout', 'HEAD', '--', item.file]);
           else { fs.writeFileSync(item.absolute, item.next!); unstage(item.file, item.part); }
           record.written = readBytes(item.absolute);

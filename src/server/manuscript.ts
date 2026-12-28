@@ -4,8 +4,9 @@ import { markedPage } from './note-pages.ts';
 import type { Project as BuildProject } from '../../engine/src/core/config.ts';
 import type { BuildInfo } from '../../engine/src/types.ts';
 import { ReviewSnapshots } from './review-snapshot.ts';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import { StringDecoder } from 'node:string_decoder';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -659,25 +660,64 @@ export function conflictMarkers(root: string, file: string, size = 7) {
 const literal = { GIT_LITERAL_PATHSPECS: '1' };
 const DIFF_LIMIT = 400_000;
 
+/** Runs Git and keeps only the first `limit` characters of stdout, stopping
+ *  the process when it produces more. */
+export function limitedGit(root: string, args: string[], limit: number, env: NodeJS.ProcessEnv = {}, okCodes: number[] = [0], timeout = 30_000) {
+  return new Promise<{ output: string; truncated: boolean }>((resolve, reject) => {
+    const child = spawn('git', args, { cwd: root, env: { ...process.env, ...env, GIT_TERMINAL_PROMPT: '0' }, windowsHide: true });
+    const decoder = new StringDecoder('utf8');
+    let output = '', stderr = '', truncated = false, settled = false;
+    const finish = (done: () => void) => {
+      if (settled) return;
+      settled = true; clearTimeout(timer); done();
+    };
+    const timer = setTimeout(() => {
+      child.kill();
+      finish(() => reject(Object.assign(new Error(`git ${args.filter(arg => !arg.startsWith('-'))[0] ?? 'diff'} timed out.`), { code: 'ETIMEDOUT' })));
+    }, timeout);
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (truncated) return;
+      output += decoder.write(chunk);
+      if (output.length > limit) {
+        output = output.slice(0, limit); truncated = true; child.kill();
+      }
+    });
+    child.stderr.on('data', (chunk: Buffer) => { if (stderr.length < 64_000) stderr += chunk.toString('utf8'); });
+    child.on('error', error => finish(() => reject(error)));
+    child.on('close', code => {
+      if (!truncated) output += decoder.end();
+      if (truncated || code === 0 || (code !== null && okCodes.includes(code)))
+        finish(() => resolve({ output, truncated }));
+      else finish(() => reject(Object.assign(new Error(stderr.trim() || `git exited with code ${code}`), { code: 'EGIT' })));
+    });
+  });
+}
+
 // One changed file's diff against HEAD; an untracked file shows as all new.
 export async function gitDiff(root: string, file: string, scope: GitDiffScope = 'all') {
   const entry = (await gitStatus(root)).files.find(item => item.path === file);
   if (!entry || (scope === 'staged' && !entry.staged) || (scope === 'unstaged' && !entry.unstaged)) throw Object.assign(new Error('That file has no uncommitted changes.'), { statusCode: 404 });
-  const diff = await fileDiff(root, entry, scope);
-  return { path: file, diff: diff.slice(0, DIFF_LIMIT), truncated: diff.length > DIFF_LIMIT };
+  const { output, truncated } = await limitedGit(root, diffArgs(entry, scope), DIFF_LIMIT, entry.status === '?' ? {} : literal, entry.status === '?' ? [0, 1] : [0]);
+  return { path: file, diff: output, truncated };
 }
-// A file's diff against HEAD, or with staged, what its index holds.
-function fileDiff(root: string, entry: GitFile, scope: GitDiffScope = 'all') {
+function diffArgs(entry: GitFile, scope: GitDiffScope = 'all') {
   const names = ['--', ...(entry.from ? [entry.from] : []), entry.path];
   // An unmerged index has multiple stages, not a single staged version.
   // Compare the working file with HEAD so conflict markers and both sides
   // reach the two-column viewer as an ordinary diff, rather than diff --cc.
-  if (entry.status === 'U') return git(root, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', 'HEAD', ...names], literal);
-  if (scope === 'staged') return git(root, ['diff', '--cached', '--no-color', '--find-renames', ...names], literal);
+  if (entry.status === 'U') return ['diff', '--no-color', '--no-ext-diff', '--no-textconv', 'HEAD', ...names];
+  if (scope === 'staged') return ['diff', '--cached', '--no-color', '--find-renames', ...names];
   return entry.status === '?'
-    // `git diff --no-index` exits with 1 when the files differ.
-    ? exec('git', ['diff', '--no-index', '--no-color', '--', '/dev/null', entry.path], { cwd: root, maxBuffer: 64 * 1024 * 1024 }).then(r => r.stdout, (e: { stdout?: string }) => e.stdout || '')
-    : git(root, ['diff', '--no-color', '--find-renames', ...(scope === 'all' ? ['HEAD'] : []), ...names], literal);
+    ? ['diff', '--no-index', '--no-color', '--', '/dev/null', entry.path]
+    : ['diff', '--no-color', '--find-renames', ...(scope === 'all' ? ['HEAD'] : []), ...names];
+}
+// A file's diff against HEAD, or with staged, what its index holds.
+function fileDiff(root: string, entry: GitFile, scope: GitDiffScope = 'all') {
+  const args = diffArgs(entry, scope);
+  // `git diff --no-index` exits with 1 when the files differ.
+  return entry.status === '?'
+    ? exec('git', args, { cwd: root, maxBuffer: 64 * 1024 * 1024 }).then(r => r.stdout, (e: { stdout?: string }) => e.stdout || '')
+    : git(root, args, literal);
 }
 
 // What a commit message is written from: the chosen files' diffs, or what is

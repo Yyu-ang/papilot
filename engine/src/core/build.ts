@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
 import type { ChildProcess } from "node:child_process";
-import { cleanPath, Repo } from "./git.ts";
+import { cleanPath, GitError, Repo } from "./git.ts";
 import { acquireLock, readJson, realPath, writeJsonAsync, withLock, now } from "./files.ts";
 import { stripComments } from "./outline.ts";
 import { signature, type Project } from "./config.ts";
@@ -611,17 +611,29 @@ export class Builder {
     );
   }
   plan(before: string, after: string, changed: string[]) {
-    return this.choose(this.documentTexts(before), this.documentTexts(after), changed);
+    try {
+      return this.choose(this.documentTexts(before), this.documentTexts(after), changed);
+    } catch (error) {
+      if (!(error instanceof GitError)) throw error;
+      // Sources Git cannot hand back as one text batch (for example a huge
+      // generated chapter) still compile; a full build is the safe plan.
+      return ["full"];
+    }
   }
   /** `plan` for servers, which keep answering requests meanwhile. */
   async planAsync(before: string, after: string, changed: string[], seedRevision?: string) {
-    const [old, next, accepted] = await Promise.all([
-      this.documentTextsAsync(before), this.documentTextsAsync(after),
-      seedRevision ? this.repo.changedFilesAsync(seedRevision, before) : [],
-    ]);
-    // Omitted chapters must still match the fixed seed. Otherwise an error
-    // accepted in an earlier round disappears when the next edit is elsewhere.
-    return this.choose(old, next, [...new Set([...changed, ...accepted])]);
+    try {
+      const [old, next, accepted] = await Promise.all([
+        this.documentTextsAsync(before), this.documentTextsAsync(after),
+        seedRevision ? this.repo.changedFilesAsync(seedRevision, before) : [],
+      ]);
+      // Omitted chapters must still match the fixed seed. Otherwise an error
+      // accepted in an earlier round disappears when the next edit is elsewhere.
+      return this.choose(old, next, [...new Set([...changed, ...accepted])]);
+    } catch (error) {
+      if (!(error instanceof GitError)) throw error;
+      return ["full"];
+    }
   }
   private choose(old: Record<string, string>, next: Record<string, string>, changed: string[]) {
     const p = this.project,
