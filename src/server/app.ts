@@ -276,8 +276,10 @@ export async function buildApp(options: AppOptions) {
   // with their own setting keep it; this only fills the shared fallback.
   applyWorkspaceDefault(store);
   // HTML reading conversions, shared by the html routes and the manuscript
-  // route's background prewarm.
-  const htmlReading = options.htmlReading ?? new HtmlReading();
+  // route's background prewarm. The task center is shared by every job source.
+  const taskCenter = manuscripts.taskCenter;
+  const htmlReading = options.htmlReading ?? new HtmlReading({ taskCenter });
+  if (!htmlReading.taskCenter) htmlReading.taskCenter = taskCenter;
   const changes = options.changes || new Changes(fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-changes-')));
   let inputHistory = inputHistoryByStore.get(store);
   if (!inputHistory) { inputHistory = new ServerInputHistory(store.file); inputHistoryByStore.set(store, inputHistory); }
@@ -1151,6 +1153,7 @@ export async function buildApp(options: AppOptions) {
     app.post('/api/updates/install', request => updates.install((request.body as any)?.version, local(request)));
     app.post('/api/updates/cancel', request => updates.cancel(local(request)));
   }
+  app.get('/api/task-center', () => taskCenter.snapshot());
   app.get('/api/state', async (request, reply) => {
     await options.prepareDemo?.();
     // Check the backend environment (Linux when using WSL), again on each poll
@@ -1346,6 +1349,9 @@ export async function buildApp(options: AppOptions) {
     // instead of at its next poll. The event names no paper.
     let paperTimer: NodeJS.Timeout | undefined;
     const paper = () => { paperTimer ??= setTimeout(() => { paperTimer = undefined; reply.raw.write('event: manuscript\ndata: {}\n\n'); }, 100); };
+    // A compile, preview or conversion task changed: the task center refreshes.
+    let taskCenterTimer: NodeJS.Timeout | undefined;
+    const taskCenterChanged = () => { taskCenterTimer ??= setTimeout(() => { taskCenterTimer = undefined; reply.raw.write('event: task-center\ndata: {}\n\n'); }, 100); };
     // Coauthors' cursors on Overleaf come with the event, as they move.
     let presenceTimer: NodeJS.Timeout | undefined;
     const sendPresence = () => { presenceTimer = undefined; reply.raw.write(`event: presence\ndata: ${JSON.stringify(overleaf.cursors())}\n\n`); };
@@ -1355,6 +1361,7 @@ export async function buildApp(options: AppOptions) {
     overleaf.on('change', change);
     overleaf.on('presence', presence);
     manuscripts.on('change', paper);
+    taskCenter.on('change', taskCenterChanged);
     const heartbeat = setInterval(() => reply.raw.write(': heartbeat\n\n'), 15000);
     let sessionExpiryTimer: NodeJS.Timeout | undefined;
     let offSessionRevoked: (() => void) | undefined;
@@ -1373,7 +1380,7 @@ export async function buildApp(options: AppOptions) {
       eventStreams.delete(reply.raw);
       offSessionRevoked?.();
       if (sessionExpiryTimer) clearTimeout(sessionExpiryTimer);
-      clearInterval(heartbeat); if (timer) clearTimeout(timer); if (paperTimer) clearTimeout(paperTimer); if (presenceTimer) clearTimeout(presenceTimer); workspace.off('change', change); overleaf.off('change', change); overleaf.off('presence', presence); manuscripts.off('change', paper);
+      clearInterval(heartbeat); if (timer) clearTimeout(timer); if (paperTimer) clearTimeout(paperTimer); if (taskCenterTimer) clearTimeout(taskCenterTimer); if (presenceTimer) clearTimeout(presenceTimer); workspace.off('change', change); overleaf.off('change', change); overleaf.off('presence', presence); manuscripts.off('change', paper); taskCenter.off('change', taskCenterChanged);
     });
   });
   app.post('/api/reconnect', async () => { await workspace.connect(true); return workspace.snapshot().runtime; });
@@ -3140,7 +3147,7 @@ export async function buildApp(options: AppOptions) {
     const onClose = () => { if (!reply.raw.writableEnded) abort.abort(); };
     reply.raw.on('close', onClose);
     try {
-      const result = await compileTypstPreview({ projectId: paper.id, root: paper.path, document: doc, file, text, signal: abort.signal });
+      const result = await compileTypstPreview({ projectId: paper.id, root: paper.path, document: doc, file, text, signal: abort.signal, taskCenter });
       reply.header('Cache-Control', 'no-store');
       if (result.ok) return reply.type('application/pdf').send(result.pdf);
       return reply.type('application/json').send(result);

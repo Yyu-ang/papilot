@@ -7,6 +7,7 @@ import type { BuildProblem } from '../shared.ts';
 import { typstProblems } from './build-problems.ts';
 import { relativeInside } from './note-location.ts';
 import { ENGINE } from './paths.ts';
+import type { TaskCenter } from './task-center.ts';
 
 const MAX_TEXT_BYTES = 2_000_000;
 const MAX_PDF_BYTES = 64 * 1024 * 1024;
@@ -154,6 +155,7 @@ export async function compileTypstPreview(options: {
   text: string;
   signal?: AbortSignal;
   spawnProcess?: typeof spawn;
+  taskCenter?: TaskCenter;
 }): Promise<TypstPreviewResult> {
   const { projectId, root, text, signal, spawnProcess = spawn } = options;
   if (signal?.aborted) return { ok: false, aborted: true };
@@ -166,6 +168,12 @@ export async function compileTypstPreview(options: {
   }
   const file = safeProjectRelative(root, options.file);
 
+  const task = options.taskCenter?.begin({ projectId, document: main, type: 'preview', status: 'running', stage: 'preparing' });
+  const abortedResult = (): TypstPreviewResult => {
+    if (task) options.taskCenter?.cancel(task.id, 'Live preview cancelled.');
+    return { ok: false, aborted: true };
+  };
+  try {
   inFlight.get(projectId)?.abort();
   const controller = new AbortController();
   inFlight.set(projectId, controller);
@@ -175,9 +183,9 @@ export async function compileTypstPreview(options: {
   let overlay: string | null = null;
   let waitForExit: Promise<void> | null = null;
   try {
-    if (controller.signal.aborted) return { ok: false, aborted: true };
+    if (controller.signal.aborted) return abortedResult();
     const { sourceDir, docDir, mainBase } = await typstPreviewLayout(root, main);
-    if (controller.signal.aborted) return { ok: false, aborted: true };
+    if (controller.signal.aborted) return abortedResult();
     const sourceRoot = sourceDir ? path.resolve(root, ...sourceDir.split('/')) : path.resolve(root);
     const rawDocRel = path.posix.relative(sourceDir || '.', docDir || '.');
     const docRel = rawDocRel === '.' ? '' : rawDocRel;
@@ -186,14 +194,18 @@ export async function compileTypstPreview(options: {
     let compileRoot = sourceRoot;
     if (!useStdin && fileRel !== null) {
       overlay = await makeOverlay(sourceRoot, fileRel, text, controller.signal);
-      if (!overlay || controller.signal.aborted) return { ok: false, aborted: true };
+      if (!overlay || controller.signal.aborted) return abortedResult();
       compileRoot = overlay;
     }
-    if (controller.signal.aborted) return { ok: false, aborted: true };
+    if (controller.signal.aborted) return abortedResult();
     const compileCwd = docRel ? path.join(compileRoot, ...docRel.split('/')) : compileRoot;
     const inputArg = useStdin ? '-' : (mainBase.startsWith('-') ? './' + mainBase : mainBase);
     const args = ['compile', '--root', compileRoot, '--diagnostic-format', 'short', '-f', 'pdf', inputArg, '-'];
 
+    if (task) {
+      options.taskCenter?.update(task.id, { stage: 'compiling' });
+      options.taskCenter?.log(task.id, 'info', 'Compiling Typst preview.');
+    }
     return await new Promise<TypstPreviewResult>(resolve => {
       let settled = false;
       let closed = false;
@@ -211,6 +223,11 @@ export async function compileTypstPreview(options: {
         settled = true;
         clearTimeout(timer);
         controller.signal.removeEventListener('abort', killChild);
+        if (task) {
+          if (result.ok) options.taskCenter?.succeed(task.id, 'Live preview compiled.');
+          else if (result.aborted) options.taskCenter?.cancel(task.id, 'Live preview cancelled.');
+          else options.taskCenter?.fail(task.id, result.error || 'Typst live preview failed.', result.problems?.map(problem => problem.message));
+        }
         resolve(result);
       };
 
@@ -289,5 +306,9 @@ export async function compileTypstPreview(options: {
       }
       await fs.promises.rm(overlay, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => undefined);
     }
+  }
+  } catch (error) {
+    if (task) options.taskCenter?.fail(task.id, error instanceof Error ? error.message : String(error));
+    throw error;
   }
 }

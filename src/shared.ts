@@ -746,6 +746,30 @@ export interface GitOverview { worktrees: GitWorktree[]; commits: GitGraphCommit
 // A running compilation, from latexmk's output: its step, the TeX pass, and
 // the pages typeset in that pass against the last known page count.
 export interface BuildProgress { step: 'tex' | 'bibliography' | 'pdf'; pass: number; pages: number; total: number | null; startedAt: number }
+/** A task in the global task center (issue #54, part F): a real compile,
+ *  live preview or conversion job, with its actual stages and redacted
+ *  diagnostic log. No synthetic percentage is ever reported. */
+export type TaskCenterTaskType = 'compile' | 'preview' | 'convert';
+export type TaskCenterTaskStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+export type TaskCenterStage = 'preparing' | 'queued' | 'compiling' | 'tex' | 'bibliography' | 'pdf' | 'converting' | 'finalizing' | 'done' | 'failed' | 'cancelled';
+export interface TaskCenterLogEntry { at: number; level: 'info' | 'warning' | 'error'; message: string }
+export interface TaskCenterProgress { step: 'tex' | 'bibliography' | 'pdf'; pass: number; pages: number; total: number | null }
+export interface TaskCenterTask {
+  id: string;
+  projectId?: string;
+  /** Display name only: the document's file name, never a local path. */
+  document: string;
+  type: TaskCenterTaskType;
+  status: TaskCenterTaskStatus;
+  stage: TaskCenterStage;
+  startedAt: number;
+  finishedAt?: number;
+  durationMs?: number;
+  progress?: TaskCenterProgress;
+  error?: string;
+  logs: TaskCenterLogEntry[];
+}
+export interface TaskCenterSnapshot { tasks: TaskCenterTask[]; active: number }
 /** How a paper is previewed while editing (issue #34): Standard compiles the
  *  full PDF; Fast Preview compiles a temporary graphicx-draft PDF; Adaptive
  *  shows the Fast Preview and then compiles the full-quality PDF. */

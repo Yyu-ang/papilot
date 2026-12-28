@@ -38,7 +38,7 @@ export interface WorkspaceCommandsInput {
   readonly activeTaskRunning: boolean;
   readonly activeTaskHasSource: boolean;
   readonly canRegenerateComparison: boolean;
-  readonly page: 'manuscript' | 'library' | 'git';
+  readonly page: 'manuscript' | 'library' | 'git' | 'task-center';
   readonly manuscriptOpen: boolean;
   readonly isMarkdownDoc: boolean;
   readonly isPlayground: boolean;

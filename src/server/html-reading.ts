@@ -8,6 +8,7 @@ import { DATA } from './paths.ts';
 import { documentFormat } from './paper-format.ts';
 import { parse, serialize, type DefaultTreeAdapterMap } from 'parse5';
 import { annotateHtmlAnchors, buildHtmlSourceIndex, sourceSectionTitles, type HtmlSourceIndex } from './html-anchors.ts';
+import type { TaskCenter } from './task-center.ts';
 
 // HTML reading mode: the LaTeX manuscript converted to HTML+MathML by
 // latexml-oxide, so a phone can read it as flowing text instead of PDF
@@ -633,7 +634,7 @@ export function assetFile(buildDir: string, relpath: string): string | null {
 }
 
 interface BuildMeta { key: string; projectId: string; document: string; builtAt: number }
-interface Job { key: string; wanted?: string; done: Promise<void>; waiters: Set<() => void> }
+interface Job { key: string; wanted?: string; taskId?: string; done: Promise<void>; waiters: Set<() => void> }
 interface Failure { projectId: string; key: string; error: string; at: number }
 interface FileStamp { size: number; mtimeMs: number; ino: number }
 interface CachedContent {
@@ -692,14 +693,17 @@ export class HtmlReading {
   private readonly prewarmReadyAt: number;
   private readonly prewarmQueue: { slot: string; projectId: string; root: string; document: string; canStart?: () => boolean }[] = [];
   private prewarmRunning = false;
+  /** Global task center shared with the server routes; attached by buildApp. */
+  taskCenter?: TaskCenter;
 
-  constructor(options: { cacheRoot?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; converter?: Converter; prewarmIntervalMs?: number; prewarmDelayMs?: number } = {}) {
+  constructor(options: { cacheRoot?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; converter?: Converter; prewarmIntervalMs?: number; prewarmDelayMs?: number; taskCenter?: TaskCenter } = {}) {
     this.cacheRoot = options.cacheRoot ?? path.join(DATA, 'html-reading');
     this.env = options.env ?? process.env;
     this.timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
     this.converterOverride = options.converter;
     this.prewarmIntervalMs = options.prewarmIntervalMs ?? PREWARM_INTERVAL_MS;
     this.prewarmReadyAt = Date.now() + (options.prewarmDelayMs ?? PREWARM_DELAY_MS);
+    this.taskCenter = options.taskCenter;
   }
 
   /** Clears in-memory caches, failure windows, and queued prewarms for a
@@ -891,19 +895,25 @@ export class HtmlReading {
 
   private start(slot: string, projectId: string, root: string, document: string, key: string, converter: Converter) {
     const epoch = this.projectEpoch(projectId);
-    const job: Job = { key, done: Promise.resolve(), waiters: new Set() };
-    job.done = this.convert(projectId, root, document, key, converter)
+    const task = this.taskCenter?.begin({ projectId, document, type: 'convert', status: 'running', stage: 'preparing' });
+    const job: Job = { key, taskId: task?.id, done: Promise.resolve(), waiters: new Set() };
+    this.taskCenter?.log(job.taskId, 'info', 'Preparing HTML conversion.');
+    job.done = this.convert(projectId, root, document, key, converter, job.taskId)
       .then(() => {
-        if (this.projectEpoch(projectId) === epoch && this.failures.get(slot)?.key === key) this.failures.delete(slot);
+        if (this.projectEpoch(projectId) !== epoch) { this.taskCenter?.cancel(job.taskId, 'Document was removed or moved.'); return; }
+        this.taskCenter?.succeed(job.taskId, 'HTML conversion finished.');
+        if (this.failures.get(slot)?.key === key) this.failures.delete(slot);
       })
       .catch((error: Error) => {
-        if (this.projectEpoch(projectId) !== epoch) return;
+        if (this.projectEpoch(projectId) !== epoch) { this.taskCenter?.cancel(job.taskId, 'Document was removed or moved.'); return; }
         // #50: output for sources that moved on is not this paper's failure.
         // Convert what is current now rather than showing a stale verdict.
         if (error instanceof StaleSources) {
+          this.taskCenter?.cancel(job.taskId, 'Sources changed during conversion.');
           void this.state(projectId, root, document).catch(() => undefined);
           return;
         }
+        this.taskCenter?.fail(job.taskId, error.message || 'HTML conversion failed.');
         this.failures.set(slot, { projectId, key, error: error.message, at: Date.now() });
       })
       .finally(() => {
@@ -919,7 +929,7 @@ export class HtmlReading {
     return job;
   }
 
-  private async convert(projectId: string, root: string, document: string, key: string, converter: Converter) {
+  private async convert(projectId: string, root: string, document: string, key: string, converter: Converter, taskId?: string) {
     const dir = this.projectDir(projectId);
     const destination = path.join(dir, key);
     if (fs.existsSync(path.join(destination, 'index.html'))) {
@@ -952,6 +962,8 @@ export class HtmlReading {
       }
       let converterStderr = '';
       try {
+        this.taskCenter?.update(taskId, { stage: 'converting' });
+        this.taskCenter?.log(taskId, 'info', 'Running the HTML converter.');
         await execCommand(converter.command, [...(converter.args ?? []), sourceArg, `--dest=${path.join(staging, 'index.html')}`, `--log=${devNull}`],
           { cwd: sourceRoot, env: this.env, timeout: this.timeoutMs, killSignal: 'SIGTERM',
             onStderr: (chunk: Buffer | string) => { converterStderr = (converterStderr + chunk.toString()).slice(-64 * 1024); } });

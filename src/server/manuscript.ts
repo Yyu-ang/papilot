@@ -27,6 +27,7 @@ import { MEMORY_PATHS } from './memory.ts';
 import { MARKDOWN_FILE, readOrigin } from './documents.ts';
 import { followLines, sourceExcerpt, type LineOp, type Located } from './note-location.ts';
 import { WATCH_MAX_WAIT_MS, watchManuscript, type ManuscriptWatch } from './manuscript-watch.ts';
+import { TaskCenter } from './task-center.ts';
 // Where a note comes from in the source, worked out in the PDF reader's worker.
 export { anchor, followLines, parseSynctex, settleLines, sourceExcerpt, type Anchor } from './note-location.ts';
 
@@ -980,6 +981,8 @@ interface Build {
   requestedMode?: PreviewMode;
   // Stops the compilation when the paper compiles another document instead.
   stop?: AbortController;
+  /** The task center entry for this build, when one was registered. */
+  taskId?: string;
 }
 
 interface WatchEntry {
@@ -1010,6 +1013,8 @@ function canonicalRoot(root: string) {
 }
 
 export class Manuscripts extends EventEmitter {
+  /** Global compile/preview/conversion task registry shared with the app routes. */
+  readonly taskCenter: TaskCenter;
   private reviewSnapshots = new ReviewSnapshots();
   // Notes are located and placed on PDFs off the event loop.
   private pdfReader = new PdfReader();
@@ -1083,8 +1088,9 @@ export class Manuscripts extends EventEmitter {
     return { mode };
   }
   // Every open event stream listens for builds.
-  constructor(options: { watchDebounceMs?: number; watchMaxWaitMs?: number; snapshotFallbackMs?: number; watch?: boolean } = {}) {
+  constructor(options: { watchDebounceMs?: number; watchMaxWaitMs?: number; snapshotFallbackMs?: number; watch?: boolean; taskCenter?: TaskCenter } = {}) {
     super(); this.setMaxListeners(0);
+    this.taskCenter = options.taskCenter ?? new TaskCenter();
     this.watchOptions = { debounceMs: options.watchDebounceMs, maxWaitMs: options.watchMaxWaitMs };
     this.snapshotFallbackMs = options.snapshotFallbackMs ?? 30_000;
     this.watchSettleMs = (options.watchMaxWaitMs ?? WATCH_MAX_WAIT_MS) + 1000;
@@ -1318,6 +1324,7 @@ export class Manuscripts extends EventEmitter {
   /** Stops every compiler this process started, also paused ones, so that
    *  nothing keeps running after Papilot quits. */
   async stop() {
+    this.taskCenter.cancelActive('Server stopped.');
     for (const projectId of [...this.watchers.keys()]) this.closeWatch(projectId);
     const stopping = Promise.all([this.reviewSnapshots.stop(), this.pdfReader.stop()]);
     const { stopAll } = await import(pathToFileURL(path.join(ENGINE, 'src/core/process.ts')).href);
@@ -1362,6 +1369,24 @@ export class Manuscripts extends EventEmitter {
       this.emit(event, sessionId);
     }
   }
+  private cancelBuildTask(build: Build | undefined, reason: string) {
+    if (build?.taskId) this.taskCenter.cancel(build.taskId, reason);
+  }
+  private applyBuildProgress(taskId: string | undefined, progress: BuildProgress, last: { step?: BuildProgress['step']; pass?: number }) {
+    if (!taskId) return;
+    const stage = progress.step === 'tex' ? 'tex' : progress.step === 'bibliography' ? 'bibliography' : 'pdf';
+    this.taskCenter.update(taskId, {
+      status: 'running',
+      stage,
+      progress: { step: progress.step, pass: progress.pass, pages: progress.pages, total: progress.total },
+    });
+    if (last.step !== progress.step || (stage === 'tex' && last.pass !== progress.pass)) {
+      last.step = progress.step; last.pass = progress.pass;
+      this.taskCenter.log(taskId, 'info', stage === 'tex'
+        ? (progress.pass > 0 ? `Stage: TeX pass ${progress.pass}.` : 'Stage: TeX.')
+        : stage === 'bibliography' ? 'Stage: bibliography.' : 'Stage: PDF output.');
+    }
+  }
   private retireSlot(slot: BuildSlot) {
     if (slot.closed) return;
     if (this.buildSlots.get(slot.key) === slot) this.buildSlots.delete(slot.key);
@@ -1370,7 +1395,8 @@ export class Manuscripts extends EventEmitter {
       if (this.builds.get(sessionId) === slot.build) this.builds.delete(sessionId);
     }
     slot.sessions.clear();
-    slot.build.stop?.abort();
+    this.cancelBuildTask(slot.build, 'Build cancelled.');
+    slot.build?.stop?.abort();
   }
   private assignSession(slot: BuildSlot, sessionId: string, root: string, document?: string) {
     slot.sessions.add(sessionId);
@@ -1413,7 +1439,10 @@ export class Manuscripts extends EventEmitter {
       if (!slot.sessions.size) this.retireSlot(slot);
     }
     for (const build of builds) {
-      if (![...this.builds.values()].includes(build)) build.stop?.abort();
+      if (![...this.builds.values()].includes(build)) {
+        this.cancelBuildTask(build, 'Document was removed.');
+        build.stop?.abort();
+      }
     }
   }
 
@@ -1709,6 +1738,7 @@ export class Manuscripts extends EventEmitter {
       // Only the last subscriber leaving this document cancels its shared build.
       if (!slot.sessions.size) this.retireSlot(slot);
     } else if (previous && ![...this.builds.values()].includes(previous)) {
+      this.cancelBuildTask(previous, 'Document changed.');
       previous.stop?.abort();
     }
     this.documents.set(projectId, document);
@@ -1771,7 +1801,10 @@ export class Manuscripts extends EventEmitter {
     // The incoming build supersedes the target slot's build. Abort the old
     // compiler before changing ownership so its completion cannot publish.
     if (existing.key && existing.pdf && existing.quality !== 'draft') this.oldPdfs.set(`${root}:${existing.key}`, existing.pdf);
-    if (existing.status === 'building' || existing.finalStatus === 'building') existing.stop?.abort();
+    if (existing.status === 'building' || existing.finalStatus === 'building') {
+      this.cancelBuildTask(existing, 'Superseded by a newer build.');
+      existing.stop?.abort();
+    }
     if (!build.pdf && existing.pdf) Object.assign(build, this.previewFallback(existing));
     else if (existing.pdf && (existing.builtAt ?? 0) > (build.builtAt ?? 0)) Object.assign(build, this.previewFallback(existing));
     for (const sessionId of targetSessions) {
@@ -1827,9 +1860,13 @@ export class Manuscripts extends EventEmitter {
     if (oldBuild) {
       // A build of an older tree that is still running is superseded; its
       // async completion sees its slot/build is stale and changes nothing.
-      if (oldBuild.status === 'building' || oldBuild.finalStatus === 'building') oldBuild.stop?.abort();
+      if (oldBuild.status === 'building' || oldBuild.finalStatus === 'building') {
+        this.cancelBuildTask(oldBuild, 'Superseded by a newer build.');
+        oldBuild.stop?.abort();
+      }
       if (oldBuild.key && oldBuild.pdf && oldBuild.quality !== 'draft') this.oldPdfs.set(`${root}:${oldBuild.key}`, oldBuild.pdf);
     } else if (previous?.status === 'building' || previous?.finalStatus === 'building') {
+      this.cancelBuildTask(previous, 'Superseded by a newer build.');
       previous.stop?.abort();
     }
     const base = oldBuild ?? previous;
@@ -1840,6 +1877,13 @@ export class Manuscripts extends EventEmitter {
       pages: base?.pages, builtAt: base?.builtAt, problems: base?.problems, problemsKey: base?.problemsKey,
       log: base?.log, logFolder: base?.logFolder,
     };
+    build.taskId = this.taskCenter.begin({
+      projectId: this.sessions.get(projectId)?.projectId || projectId,
+      document: requestedDocument ?? this.documents.get(projectId) ?? 'document',
+      type: 'compile',
+      status: 'queued',
+      stage: 'preparing',
+    }).id;
     slot.build = build;
     slot.root = root;
     if (requestedDocument !== undefined) slot.document ??= requestedDocument;
@@ -1872,7 +1916,11 @@ export class Manuscripts extends EventEmitter {
           this.roots.set(sessionId, root);
           this.roots.set(this.sessions.get(sessionId)?.projectId || sessionId, root);
         }
+        this.taskCenter.update(build.taskId, { document: project.main });
+        this.taskCenter.log(build.taskId, 'info', `Building ${path.posix.basename(project.main)} (${project.format}).`);
         const startedAt = Date.now();
+        const lastProgress: { step?: BuildProgress['step']; pass?: number } = {};
+        let lastState = '';
         const sizes = (pdf: string) => pageSizes(PdfDocument, pdf);
         const liveSessions = () => this.liveSlotSessions(slot);
         // A pass that latexmk follows with more work already shows the edit;
@@ -1892,6 +1940,17 @@ export class Manuscripts extends EventEmitter {
         let finalBuild: Promise<BuildInfo> | undefined;
         const first = tested?.result ?? await new Builder(project, new Repo(root)).build(tree, ['full'], null, {
           force, mode,
+          onState: state => {
+            if (!this.slotActive(slot, build)) return;
+            if (state === 'queued') {
+              this.taskCenter.update(build.taskId, { status: 'queued', stage: 'queued' });
+              if (lastState !== 'queued') this.taskCenter.log(build.taskId, 'info', 'Waiting for an available compiler slot.');
+            } else {
+              this.taskCenter.update(build.taskId, { status: 'running', stage: 'compiling' });
+              if (lastState !== 'running') this.taskCenter.log(build.taskId, 'info', 'Compiler slot acquired.');
+            }
+            lastState = state;
+          },
           afterPreview: (_draft, promise) => {
             finalBuild = promise;
             // A final build can fail before the draft PDF has been measured.
@@ -1906,6 +1965,7 @@ export class Manuscripts extends EventEmitter {
           progress: (progress: Omit<BuildProgress, 'startedAt'>) => {
             if (!this.slotActive(slot, build) || (build.status !== 'building' && build.finalStatus !== 'building')) return;
             build.progress = { ...progress, startedAt };
+            this.applyBuildProgress(build.taskId, build.progress, lastProgress);
             this.publishSlot(slot);
           },
         });
@@ -1939,6 +1999,14 @@ export class Manuscripts extends EventEmitter {
             const target = liveSessions()[0];
             if (target) void this.problems(target).catch(() => undefined);
           }
+          this.taskCenter.update(build.taskId, { status: 'running', stage: 'finalizing' });
+          if (adapting) {
+            this.taskCenter.log(build.taskId, 'info', 'Fast Preview ready; compiling the full-quality PDF.');
+          } else {
+            const counts = countProblems(problems);
+            this.taskCenter.log(build.taskId, 'info', `Result: ${quality} output, ${pages.length} page${pages.length === 1 ? '' : 's'}, ${counts.errors} error${counts.errors === 1 ? '' : 's'}, ${counts.warnings} warning${counts.warnings === 1 ? '' : 's'}.`);
+            this.taskCenter.succeed(build.taskId, 'Compilation finished.');
+          }
           this.publishSlot(slot);
         };
         await publish(first, mode);
@@ -1952,6 +2020,7 @@ export class Manuscripts extends EventEmitter {
           const detail = error as { message?: string; details?: string[] };
           const message = [detail.message, ...(detail.details || [])].filter(Boolean).join('\n') || 'The full-quality build could not be compiled.';
           Object.assign(build, { finalStatus: 'failed', finalFailureId: randomUUID(), finalError: message, progress: undefined });
+          this.taskCenter.fail(build.taskId, detail.message || 'The full-quality build could not be compiled.', detail.details);
           this.publishSlot(slot);
         }
       } catch (error) {
@@ -1981,6 +2050,9 @@ export class Manuscripts extends EventEmitter {
         Object.assign(build, { key: previous?.key, pdf: previous?.pdf, root: previous?.root, cwd: previous?.cwd, sourceDir: previous?.sourceDir, pages: previous?.pages, builtAt: previous?.builtAt, mode: previous?.mode, quality: previous?.quality, finalStatus: undefined, finalFailureId: undefined });
         const shown = build.problemsKey && build.problemsKey === build.key ? (build.problems || []).filter(problem => problem.severity !== 'error') : [];
         Object.assign(build, { status: 'failed', failureId: randomUUID(), failedAt: Date.now(), failedProject: project, error: message, problems: [...problems, ...shown], problemsKey: shown.length ? build.problemsKey : undefined, log: detail.log && fs.existsSync(detail.log) ? detail.log : undefined, logFolder });
+        const taskDetails = [...(detail.details ?? [])];
+        if (!taskDetails.length) taskDetails.push(...problems.filter(problem => problem.severity === 'error').map(problem => problem.message));
+        this.taskCenter.fail(build.taskId, detail.message || 'The manuscript could not be compiled.', taskDetails);
         if (!this.slotActive(slot, build)) return;
         this.publishSlot(slot);
       }
@@ -2187,9 +2259,28 @@ export class Manuscripts extends EventEmitter {
     const { Builder, BuildError, Repo, config } = await engine();
     // The task's root document, as the engine compiles it.
     const tree = await workingTree(worktree), project = config.projectFor(root, document);
+    const task = this.taskCenter.begin({ document: project.main, type: 'compile', status: 'running', stage: 'preparing' });
+    const lastProgress: { step?: BuildProgress['step']; pass?: number } = {};
     let result;
-    try { result = await new Builder(project, new Repo(root)).build(tree, ['full']); }
-    catch (error) { throw error instanceof BuildError ? new Error('The manuscript could not be compiled for AI review. Fix the errors shown in the manuscript preview, then try again.') : error; }
+    try {
+      result = await new Builder(project, new Repo(root)).build(tree, ['full'], null, {
+        onState: state => {
+          if (state === 'queued') {
+            this.taskCenter.update(task.id, { status: 'queued', stage: 'queued' });
+            this.taskCenter.log(task.id, 'info', 'Waiting for an available compiler slot.');
+          } else {
+            this.taskCenter.update(task.id, { status: 'running', stage: 'compiling' });
+            this.taskCenter.log(task.id, 'info', 'Compiler slot acquired.');
+          }
+        },
+        progress: progress => this.applyBuildProgress(task.id, { ...progress, startedAt: Date.now() }, lastProgress),
+      });
+    } catch (error) {
+      const detail = error as { message?: string; details?: string[] };
+      this.taskCenter.fail(task.id, detail.message || 'The manuscript could not be compiled for AI review.', detail.details);
+      throw error instanceof BuildError ? new Error('The manuscript could not be compiled for AI review. Fix the errors shown in the manuscript preview, then try again.') : error;
+    }
+    this.taskCenter.succeed(task.id, 'Review PDF compiled.');
     const snapshot = await this.reviewSnapshot(project.state, result);
     // The task does not exist yet, so a PDF kept by an earlier failed attempt is replaced.
     return { ...snapshot, ...(result.errors?.length ? { errors: result.errors } : {}), pdf: await this.preserveReviewPdf(root, taskId, result.pdf, true) };
