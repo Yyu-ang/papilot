@@ -52,6 +52,8 @@ const paths: Record<string, React.ReactNode> & Record<SkillIcon, React.ReactNode
   pdf: <><path d="M4 9V4a2 2 0 0 1 2-2h9l5 5v2M14 2v5h6M4 20a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2"/><path strokeWidth="1.5" d="M2.5 18v-6h2a2 2 0 0 1 0 4h-2M9.5 12v6h1.5a3 3 0 0 0 0-6ZM17 18v-6h4m-4 3h3"/></>,
   chat: <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"/>,
   split: <><rect x="3" y="3" width="18" height="18" rx="2.5"/><path d="M14 3v18"/></>,
+  // Comparison of HTML changes: code brackets around the added and removed lines.
+  htmlCompare: <><path d="M8 4 3 12l5 8M16 4l5 8-5 8"/><path d="M12 7v5M9.5 9.5h5M10 16h4"/></>,
   terminal: <path d="m4 17 6-6-6-6m8 14h8"/>,
   diff: <><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M9 10h6m-3-3v6m-3 4h6"/></>,
   tool: <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9Z"/>,
