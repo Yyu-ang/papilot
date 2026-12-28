@@ -378,7 +378,8 @@ export function ReviewApp({
   // Changes are shown in place on the full PDF whenever it is available;
   // fall back to the changed sections only when the full PDF cannot be loaded.
   const [paperUnavailable, setPaperUnavailable] = useState(false);
-  useEffect(() => { setPaperUnavailable(false); }, [detail?.round, detail?.pdf, detail?.renderJob]);
+  const [paperRetry, setPaperRetry] = useState(0);
+  useEffect(() => { setPaperUnavailable(false); setPaperRetry(0); }, [detail?.round, detail?.pdf, detail?.renderJob]);
   const [expandedEffects, setExpandedEffects] = useState(readExpandedEffects);
   // Per-edit disclosure is temporary and scoped to its round. Changing the
   // global preference resets those overrides without reloading the review.
@@ -413,6 +414,7 @@ export function ReviewApp({
     return () => query.removeEventListener("change", changed);
   }, []);
   const [compareUnavailable, setCompareUnavailable] = useState(false);
+  const otherFileGroup = useRef<HTMLDetailsElement>(null);
   const [pdfCrop, setPdfCrop] = useState<PdfReaderCrop>([0, 0, 1, 1]);
   const applyPdfCrop = useCallback((next: PdfReaderCrop) => {
     setPdfCrop((previous) => previous.every((value, index) => value === next[index]) ? previous : next);
@@ -493,6 +495,33 @@ export function ReviewApp({
       for (const block of detail.loose) list.push({ block, index: list.length });
       return list;
     }, [detail]),
+    // Changes outside the document being viewed (bibliography, styles, assets)
+    // are folded out of the paper so they do not bury its pages.
+    documentFiles = useMemo(() => {
+      const files = new Set<string>();
+      if (detail?.markdown?.file) files.add(detail.markdown.file);
+      for (const section of detail?.sections ?? [])
+        for (const block of section.blocks)
+          if (block.kind === "change")
+            for (const id of block.units) {
+              const file = units.get(id)?.file;
+              if (file) files.add(file);
+            }
+      return files;
+    }, [detail, units]),
+    otherPlaced = useMemo(() => {
+      // Without a rendered document (loose-only fallback) every change is the
+      // paper's own content; folding them would hide the whole review.
+      if (!detail || (!detail.sections.length && !detail.markdown?.file)) return [];
+      const loose = new Set(detail.loose);
+      return placed.filter(({ block }) =>
+        loose.has(block) && block.units.length > 0 &&
+        block.units.every((id) => {
+          const file = units.get(id)?.file;
+          return Boolean(file && !documentFiles.has(file));
+        }),
+      );
+    }, [detail, placed, units, documentFiles]),
     // An edit's places show under the first change that includes it.
     firstStop = useMemo(() => {
       const found = new Map<string, number>();
@@ -997,6 +1026,17 @@ export function ReviewApp({
       if (hostRetryTimer.current) clearTimeout(hostRetryTimer.current);
     };
   }, []);
+  const seenHostRetry = useRef(hostRetry);
+  useEffect(() => {
+    if (seenHostRetry.current === hostRetry) return;
+    seenHostRetry.current = hostRetry;
+    if (!hostRetry) return;
+    // A compile started or finished in the host: try the PDFs again at once
+    // instead of waiting for the next background probe.
+    setPaperRetry((value) => value + 1);
+    setPaperUnavailable(false);
+    setCompareUnavailable(false);
+  }, [hostRetry]);
   useEffect(() => {
     let cancelled = false,
       polling = false,
@@ -2037,7 +2077,7 @@ export function ReviewApp({
     }
     const box = paper.current.getBoundingClientRect(),
       regions = [...paper.current.querySelectorAll<HTMLElement>("[data-stop]")]
-        .filter((article) => !article.closest("[hidden]") && navigation.includes(Number(article.dataset.stop)) && isCardReadable(article, box, true))
+        .filter((article) => !article.closest("[hidden]") && !article.closest("details:not([open])") && navigation.includes(Number(article.dataset.stop)) && isCardReadable(article, box, true))
         .map((article) => {
           const b = article.getBoundingClientRect();
           return {
@@ -2947,7 +2987,48 @@ export function ReviewApp({
   // not placed again on every render.
   const compareChanges = useMemo(() => placed.map(compareChange),
     [placed, previewing, optionPreview, optionBlocks, variants, decisions, mixedPreviews, changes, history, stops, detail]);
+  const otherIndexes = useMemo(() => new Set(otherPlaced.map(({ index }) => index)), [otherPlaced]);
+  const blockIndex = useMemo(() => new Map(placed.map(({ block, index }) => [block, index])), [placed]);
+  const documentPlaced = useMemo(() => {
+    const folded = new Set(otherPlaced.map(({ block }) => block));
+    return placed.filter(({ block }) => !folded.has(block));
+  }, [placed, otherPlaced]);
   useEffect(() => { setCompareUnavailable(false); }, [detail?.round, detail?.pdfBefore]);
+  useEffect(() => {
+    if (otherFileGroup.current) otherFileGroup.current.open = false;
+  }, [detail?.round]);
+  useEffect(() => {
+    if (current >= 0 && otherIndexes.has(current) && otherFileGroup.current) otherFileGroup.current.open = true;
+  }, [current, otherIndexes]);
+  // A failed PDF fetch usually means a compilation is rewriting the files.
+  // Retry until the PDF is readable again; review decisions live in the state
+  // polled separately and are never discarded by a retry.
+  useEffect(() => {
+    if (!compareUnavailable || !detail?.pdfBefore || !detail?.pdf) return;
+    const timer = setTimeout(() => setCompareUnavailable(false), 2500);
+    return () => clearTimeout(timer);
+  }, [compareUnavailable, detail?.pdf, detail?.pdfBefore]);
+  useEffect(() => {
+    if (!paperUnavailable || !detail?.pdf || detail.rendering) return;
+    let cancelled = false, timer: ReturnType<typeof setTimeout>;
+    const probe = async () => {
+      try {
+        const url = resource ? await resource(detail.pdf!) : detail.pdf!;
+        if (cancelled) return;
+        const response = await fetch(url, { cache: "no-store" });
+        const pdf = (response.headers.get("content-type") ?? "").toLowerCase().includes("pdf");
+        void response.body?.cancel().catch(() => undefined);
+        if (!cancelled && response.ok && pdf) {
+          setPaperUnavailable(false);
+          setPaperRetry((value) => value + 1);
+          return;
+        }
+      } catch { /* The PDF is still being written. */ }
+      if (!cancelled) timer = setTimeout(probe, 2500);
+    };
+    timer = setTimeout(probe, 1500);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [paperUnavailable, detail?.pdf, detail?.rendering, resource]);
   // Switching layouts hands the workspace's page controls from one view's
   // reader to the other's without clearing them; a new round still clears
   // them while its PDF loads, as the workspace expects.
@@ -3477,6 +3558,26 @@ export function ReviewApp({
           <div className={`document${compare ? " compare-view" : ""}`}>
             {detail && paperView ? (
               <>
+                {otherPlaced.length > 0 && (
+                  <details ref={otherFileGroup} className="other-file-changes">
+                    <summary>{t("Changes in other files ({n})", { n: otherPlaced.length })}</summary>
+                    {otherPlaced.map(({ block, index }) => change(block, index, false))}
+                  </details>
+                )}
+                {compareUnavailable && !paperUnavailable && (
+                  <div className="pdf-unavailable-notice" role="status">
+                    <div className="pdf-unavailable-text">
+                      <span>{t("The PDF is temporarily unavailable while it is being compiled or rewritten. Retrying automatically; your decisions are kept.")}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={() => setCompareUnavailable(false)}
+                    >
+                      {t("Retry now")}
+                    </button>
+                  </div>
+                )}
                 {/* Once opened, both views stay loaded and only the one shown
                     renders its pages, so switching keeps the review in place. */}
                 {(compare || compareOpened) && (
@@ -3519,13 +3620,13 @@ export function ReviewApp({
                 )}
                 <Suspense fallback={compare ? null : <div className="paper-status" role="status"><div className="pulse" /></div>}>
                 <FullPaper
-                  key={`${placeKey}:pdf:${detail.round}:${detail.pdf}`}
+                  key={`${placeKey}:pdf:${detail.round}:${detail.pdf}:${paperRetry}`}
                   active={!compare}
                   url={detail.pdf!}
                   resource={resource}
                   passes={detail.passes}
                   errors={detail.revisedErrors}
-                  changes={placed}
+                  changes={documentPlaced}
                   pageColumns={detail.pageColumns}
                   render={(block, at) => change(block, at, true)}
                   scrollRoot={paper}
@@ -3551,6 +3652,21 @@ export function ReviewApp({
               </>
             ) : detail ? (
               <>
+                {paperUnavailable && (
+                  <div className="pdf-unavailable-notice" role="status">
+                    <div className="pdf-unavailable-text">
+                      <strong>{t("The full PDF could not be loaded.")}</strong>
+                      <span>{t("The PDF is temporarily unavailable while it is being compiled or rewritten. Retrying automatically; your decisions are kept.")}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={() => { setPaperUnavailable(false); setPaperRetry((value) => value + 1); }}
+                    >
+                      {t("Retry now")}
+                    </button>
+                  </div>
+                )}
                 {showWaitingBanner && (
                   <div className="comparison-progress-banner">
                     <div className="comparison-progress-head">
@@ -3604,7 +3720,16 @@ export function ReviewApp({
                     {detail.sections.length > 0 && (
                       <h2 className="part-title">{t("Other changes")}</h2>
                     )}
-                    {detail.loose.map((block) => change(block, index++, false))}
+                    {detail.loose.map((block) => {
+                      const at = blockIndex.get(block);
+                      return at === undefined || otherIndexes.has(at) ? null : change(block, at, false);
+                    })}
+                    {otherPlaced.length > 0 && (
+                      <details ref={otherFileGroup} className="other-file-changes">
+                        <summary>{t("Changes in other files ({n})", { n: otherPlaced.length })}</summary>
+                        {otherPlaced.map(({ block, index }) => change(block, index, false))}
+                      </details>
+                    )}
                   </section>
                 )}
                 {!stops.length && !changes && (

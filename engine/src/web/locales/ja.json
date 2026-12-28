@@ -263,5 +263,8 @@
   "{sources} could not be reached.": "{sources} に接続できませんでした。",
   "{source} has this work with other details. Compare them below.": "{source} にはこの文献の異なる詳細情報が登録されています。以下で比較してください。",
   "{staged} of {total} staged": "{total} 件中 {staged} 件ステージ済み",
-  "↵ send · Esc cancel": "↵ 送信 · Esc キャンセル"
+  "↵ send · Esc cancel": "↵ 送信 · Esc キャンセル",
+  "Changes in other files ({n})": "他のファイルの変更 ({n})",
+  "Retry now": "今すぐ再試行",
+  "The PDF is temporarily unavailable while it is being compiled or rewritten. Retrying automatically; your decisions are kept.": "PDF はコンパイル中または書き換え中のため、一時的に利用できません。自動的に再試行しています。決定は保持されます。"
 }

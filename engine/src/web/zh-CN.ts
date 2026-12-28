@@ -314,4 +314,8 @@ export const zhCN: Record<string, string> = {
   "Show before and after side by side": "并排显示修改前后",
   "Pairing pages…": "正在匹配页面…",
   "Opening both versions…": "正在打开两个版本…",
+  "Changes in other files ({n})": "其他文件中的修改（{n}）",
+  "Retry now": "立即重试",
+  "The PDF is temporarily unavailable while it is being compiled or rewritten. Retrying automatically; your decisions are kept.": "PDF 正在编译或被重写，暂时无法使用。正在自动重试；你的决定会保留。",
+
 };

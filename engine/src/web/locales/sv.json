@@ -263,5 +263,8 @@
   "{sources} could not be reached.": "{sources} kunde inte nås.",
   "{source} has this work with other details. Compare them below.": "{source} har detta verk med andra uppgifter. Jämför dem nedan.",
   "{staged} of {total} staged": "{staged} av {total} köade",
-  "↵ send · Esc cancel": "↵ skicka · Esc avbryt"
+  "↵ send · Esc cancel": "↵ skicka · Esc avbryt",
+  "Changes in other files ({n})": "Ändringar i andra filer ({n})",
+  "Retry now": "Försök igen nu",
+  "The PDF is temporarily unavailable while it is being compiled or rewritten. Retrying automatically; your decisions are kept.": "PDF:en är tillfälligt otillgänglig medan den kompileras eller skrivs om. Försöker igen automatiskt; dina beslut sparas."
 }

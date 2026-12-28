@@ -19,10 +19,11 @@ type Decision = 'pending' | 'accepted' | 'rejected' | 'commented';
 export type ChangeAction = 'stage' | 'unstage' | 'revert';
 interface Round { number: number; before: string; after: string; key: string; units: Unit[]; folder: string; warnings: string[]; decisions: Record<string, Decision>; pdf?: string; markdown?: { file: string; before: string; after: string }; baselineErrors?: string[]; revisedErrors?: string[] }
 interface Job { key: string; phase: 'build' | 'render'; status: 'running' | 'failed'; created: number; error?: string; details?: string[]; log?: string }
+interface Recovery { key: string; attempts: number; next: number }
 interface Snapshot { before: string | null; after: string }
 interface Entry { mode: string; sha: string }
 interface Revert { id: string; files: { path: string; disk: Buffer | null; diskMode: number | null; written: Buffer | null; index: Entry | null; indexAfter: Entry | null }[]; signatures: string[]; unitIds: string[] }
-interface Comparison { rounds: Round[]; job: Job | null; next: number; settingsVersion: number; undo: Revert | null; reverted: Set<string>; snapshot?: { at: number; value: Promise<Snapshot> }; current?: { key: string; units: Unit[] }; staged?: { key: string; value: Set<string> } }
+interface Comparison { rounds: Round[]; job: Job | null; next: number; settingsVersion: number; undo: Revert | null; reverted: Set<string>; recovery?: Recovery; snapshot?: { at: number; value: Promise<Snapshot> }; current?: { key: string; units: Unit[] }; staged?: { key: string; value: Set<string> } }
 
 const conflict = (message: string) => Object.assign(new Error(message), { statusCode: 409 });
 
@@ -204,7 +205,15 @@ export class Changes {
   // comparison stays readable meanwhile.
   private schedule(projectId: string, root: string, snapshot: Snapshot) {
     const indirect = this.indirectChanges(), comparison = this.comparison(projectId), latest = comparison.rounds.at(-1), key = `${snapshot.before}:${snapshot.after}:${indirect}:${comparison.settingsVersion}`;
-    if (!snapshot.before || latest?.key === key || comparison.job?.status === 'running' || comparison.job?.key === key) return;
+    // A cached round whose PDF disappeared (for example after build-cache
+    // cleanup or an interrupted compile) rebuilds in place; retry a failed
+    // recovery a few times with a gap so a transient lock can clear.
+    const pdfMissing = Boolean(latest?.pdf && !fs.existsSync(latest.pdf)),
+      recovery = comparison.recovery?.key === key ? comparison.recovery : undefined,
+      canRecover = pdfMissing && comparison.job?.status !== 'running' &&
+        (comparison.job?.key !== key || ((recovery?.attempts ?? 0) < 3 && Date.now() >= (recovery?.next ?? 0)));
+    if (!snapshot.before || (latest?.key === key && !pdfMissing) || comparison.job?.status === 'running' || (comparison.job?.key === key && !canRecover)) return;
+    if (pdfMissing) comparison.recovery = { key, attempts: (recovery?.attempts ?? 0) + 1, next: Date.now() + 10_000 };
     const job: Job = { key, phase: 'build', status: 'running', created: Date.now() };
     comparison.job = job;
     void (async () => {
@@ -243,6 +252,7 @@ export class Changes {
         pdf = next.pdf;
       } else fs.writeFileSync(path.join(folder, 'round.json'), JSON.stringify({ units: {}, sections: [], loose: [] }));
       comparison.rounds.push({ number, before: snapshot.before!, after: snapshot.after, key, units, folder, warnings, decisions: {}, pdf, markdown, baselineErrors, revisedErrors });
+      comparison.recovery = undefined;
       // The viewer may still show the round before; older ones go.
       for (const old of comparison.rounds.splice(0, Math.max(0, comparison.rounds.length - 3))) fs.rmSync(old.folder, { recursive: true, force: true });
       if (comparison.job === job) comparison.job = null;

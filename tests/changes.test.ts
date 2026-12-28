@@ -12,6 +12,7 @@ import { PdfDocument } from '../engine/src/render/pdf.ts';
 
 const lines = (...items: string[]) => items.map(item => item + '\n');
 const hasTeX = (() => { try { execFileSync('latexmk', ['-v'], { stdio: 'ignore' }); return true; } catch { return false; } })();
+const hasPhitex = (() => { try { execFileSync('phitex', ['--version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
 
 test('uncommitted comparisons retain both compiler diagnostics and clear repaired or empty rounds', { skip: !hasTeX && 'needs latexmk' }, async () => {
   const { root, git, commit } = repository();
@@ -53,6 +54,52 @@ test('uncommitted comparisons retain both compiler diagnostics and clear repaire
     fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(state, { recursive: true, force: true });
   }
 });
+
+function cachedPdfRecoveryTest(name: string, compiler: 'latexmk' | 'phitex', available: boolean) {
+  test(name, { skip: !available && `needs ${compiler}` }, async () => {
+    const previousData = process.env.PAPILOT_DATA, data = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-changes-data-'));
+    if (compiler === 'phitex') {
+      fs.writeFileSync(path.join(data, 'compiler.json'), JSON.stringify({ compiler }));
+      process.env.PAPILOT_DATA = data;
+    }
+    const { root, git, commit } = repository();
+    const state = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-changes-state-')), changes = new Changes(state);
+    const paper = (word: string) => `\\documentclass{article}\n\\begin{document}\n${word} text.\n\\end{document}\n`;
+    try {
+      fs.writeFileSync(path.join(root, 'main.tex'), paper('Original')); git('add', '.'); commit('Baseline');
+      fs.writeFileSync(path.join(root, 'main.tex'), paper('Revised'));
+      let page: any;
+      for (let tries = 0; tries < 240; tries++) {
+        page = await changes.state('p', root, 'token');
+        if (page.state === 'reviewing' && page.latest) break;
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+      assert.equal(page.state, 'reviewing', JSON.stringify(page.job));
+      const first = page.latest, pdf = changes.pdf('p', first);
+      assert.ok(fs.existsSync(pdf));
+      fs.rmSync(pdf);
+      let recovered: any;
+      for (let tries = 0; tries < 240; tries++) {
+        page = await changes.state('p', root, 'token');
+        if (page.latest > first && page.state === 'reviewing') { recovered = changes.detail('p', page.latest); break; }
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+      assert.ok(recovered, 'The comparison rebuilt after its PDF disappeared');
+      assert.ok(fs.existsSync(changes.pdf('p', recovered.round)));
+      assert.equal(recovered.units.length, 1);
+      assert.equal(recovered.units[0].visual, 'text');
+    } finally {
+      for (let tries = 0; changes.busyForUpdate && tries < 240; tries++) await new Promise(resolve => setTimeout(resolve, 500));
+      fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(state, { recursive: true, force: true }); fs.rmSync(data, { recursive: true, force: true });
+      if (compiler === 'phitex') {
+        if (previousData === undefined) delete process.env.PAPILOT_DATA; else process.env.PAPILOT_DATA = previousData;
+      }
+    }
+  });
+}
+
+cachedPdfRecoveryTest('an uncommitted comparison whose cached PDF disappeared rebuilds on poll', 'latexmk', hasTeX);
+cachedPdfRecoveryTest('an uncommitted PhiTeX comparison whose cached PDF disappeared rebuilds on poll', 'phitex', hasPhitex);
 
 function repository() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-changes-'));
