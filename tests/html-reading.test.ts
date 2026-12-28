@@ -720,6 +720,46 @@ test('a section on the \\begin{document} line counts and is checked like any oth
   assert.ok(ready.key && !ready.stale, 'the same paper is ready once both sections convert');
 });
 
+test('a section the sources only print conditionally is not required', async t => {
+  const { root, reading, script } = fixture(t);
+  const main = path.join(root, 'main.tex');
+  fs.writeFileSync(main, [
+    '\\begin{document}', '\\section{Always}', 'Always body.', '\\ifdefined\\SOMETHING',
+    '\\section{Conditional}', 'Conditional body.', '\\fi', '\\section{Also}', 'Also body.',
+    '\\end{document}',
+  ].join('\n'));
+  // The converter evaluates \ifdefined and rightly prints nothing for that
+  // section; requiring it failed a correct conversion (#50).
+  const always = '<section class="ltx_section"><h2>Always</h2><p>Always body.</p></section>';
+  const also = '<section class="ltx_section"><h2>Also</h2><p>Also body.</p></section>';
+  const write = (html: string) => fs.writeFileSync(script,
+    'import fs from "node:fs";fs.writeFileSync(process.argv[3].slice(7),' + JSON.stringify(html) + ');');
+  write(always + also);
+  const ready = await untilState(reading, root, 'main.tex', 'ready');
+  assert.ok(ready.key && !ready.stale);
+  // An unconditional section is still required: losing it stays a failure.
+  fs.appendFileSync(main, '\n% revision');
+  write(always);
+  const failed = await untilState(reading, root, 'main.tex', 'failed');
+  assert.match(failed.error ?? '', /Missing: Also\./);
+});
+
+test('a section nested inside another still counts', async t => {
+  const { root, reading, script } = fixture(t);
+  fs.writeFileSync(path.join(root, 'main.tex'), [
+    '\\begin{document}', '\\section{Outer}', 'Outer body.',
+    '\\begin{minipage}{0.8\\textwidth}', '\\section{Inner}', 'Inner body.', '\\end{minipage}',
+    '\\end{document}',
+  ].join('\n'));
+  // latexml-oxide nests the inner wrapper inside the outer one; stopping at
+  // the outer wrapper lost it and reported a correct conversion incomplete.
+  const html = '<section class="ltx_section"><h2>Outer</h2><div class="ltx_para">Outer body.'
+    + '<section class="ltx_section"><h2>Inner</h2><p>Inner body.</p></section></div></section>';
+  fs.writeFileSync(script, 'import fs from "node:fs";fs.writeFileSync(process.argv[3].slice(7),' + JSON.stringify(html) + ');');
+  const ready = await untilState(reading, root, 'main.tex', 'ready');
+  assert.ok(ready.key && !ready.stale);
+});
+
 test('converter errors reported with exit zero surface diagnostics instead of HTML', async t => {
   const { root, reading, runs } = fixture(t);
   const main = path.join(root, 'main.tex');

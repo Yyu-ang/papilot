@@ -66,30 +66,78 @@ function includeTarget(root: string, fromFile: string, target: string, missed?: 
   return null;
 }
 
-/** Count only explicit body headings, using the same includes, comments and literal exclusions as anchoring. */
+const SECTION_COMMAND = /(?<!\\)\\section\s*\*?\s*(?:\[[^\]]*\]\s*)?\{([^}]*)/g;
+
+/** Whether a stretch of source typesets anything. Commands, labels and
+ *  spacing alone leave the page empty, so a section holding only them needs
+ *  its heading and nothing else. */
+function typesetText(source: string): boolean {
+  return source
+    .replace(/\\(?:label|index|hypertarget|vspace|hspace|vskip|hfill|clearpage|newpage|noindent|par|bigskip|medskip|smallskip|centering|protect|relax|raggedright|raggedleft|displaystyle|qquad|quad|item|appendix)\*?(?:\s*(?:\[[^\]]*\])?\s*\{[^{}]*\})*/g, ' ')
+    .replace(/\\[a-zA-Z@]+\*?(\[[^\]]*\])?(\{[^{}]*\})?/g, ' ')
+    .replace(/[{}$&~^_\[\]\\<>+*/-]/g, ' ')
+    .replace(/[\s.,;:!?()'"|]+/g, '') !== '';
+}
+
+/** The section headings the sources print, in reading order, using the same
+ *  includes, comments and literal exclusions as anchoring. `bodyless` marks a
+ *  section that has no paragraph of its own: the converted page then only
+ *  owes its heading. Headings inside an \if... \fi block are left out: the
+ *  converter evaluates the condition, so requiring a heading it may rightly
+ *  skip would fail a correct conversion (#50). */
 export function sourceSectionTitles(root: string, document: string) {
-  const titles: { title: string; headingOnly: boolean }[] = [];
-  flatten(root, document, (line, nextLine) => {
+  const titles: { title: string; bodyless: boolean }[] = [];
+  flatten(root, document, (line, optional) => {
     // A heading can immediately follow the keywords or another section on the same line.
     const content = line.replace(/\\verb\*?([^\sa-zA-Z]).*?\1/g, '');
     if (/^\s*\\(?:newcommand|renewcommand|providecommand|def)\b/.test(content)) return;
-    for (const heading of content.matchAll(/(?<!\\)\\section\s*\*?\s*(?:\[[^\]]*\]\s*)?\{([^}]*)/g)) {
-      // An explicitly empty section can have a heading but no paragraph.
-      // Only infer this for consecutive literal commands in the same file.
-      const title = heading[1].trim();
-      const headingOnly = Boolean(title) && line.trim() === '\\section{' + title + '}'
-        && /^\s*\\section\{/.test(nextLine);
-      titles.push({ title, headingOnly });
+    let cursor = 0;
+    let current: { title: string; bodyless: boolean } | undefined;
+    for (const heading of content.matchAll(SECTION_COMMAND)) {
+      const start = heading.index ?? 0;
+      // Text between two headings of one line is the earlier section's body.
+      if (current && typesetText(content.slice(cursor, start))) current.bodyless = false;
+      cursor = start + heading[0].length;
+      current = undefined;
+      if (optional) continue;
+      current = { title: heading[1].trim(), bodyless: true };
+      titles.push(current);
+    }
+    if (!typesetText(content.slice(cursor))) return;
+    // Text after the last heading is that section's body; text on a line
+    // without a heading belongs to the section it follows.
+    if (current) current.bodyless = false;
+    else if (!optional) {
+      const previous = titles[titles.length - 1];
+      if (previous) previous.bodyless = false;
     }
   });
   return titles;
+}
+
+/** Lines inside an \if... \fi block that closes again in the same file: the
+ *  converter decides whether that stretch prints, so nothing there can be
+ *  required of it. A region left open (a TeX-internal \if macro with no
+ *  \fi, such as \ifthenelse) marks nothing. */
+function optionalLines(lines: string[]): boolean[] {
+  const inside = new Array<boolean>(lines.length).fill(false);
+  const open: number[] = [];
+  for (let index = 0; index < lines.length; index++) {
+    for (const token of stripComment(lines[index]).matchAll(/\\(if[a-zA-Z@]*|fi)\b/g)) {
+      if (token[1] === 'fi') {
+        const start = open.pop();
+        if (start !== undefined) for (let line = start; line <= index; line++) inside[line] = true;
+      } else if (!/^if(?:false|true)$/.test(token[1])) open.push(index);
+    }
+  }
+  return inside;
 }
 
 /** The manuscript flattened in reading order: \input/\include expanded in
  *  place, preamble dropped except the title block, so the stream follows
  *  the converted document. Macro definitions are collected from every file
  *  reached, preamble included, for simple text macros. */
-function flatten(root: string, document: string, onBodyLine?: (line: string, nextLine: string) => void): { segments: Segment[]; macros: Map<string, string>; fileLines: Map<string, string[]>; missedPaths: string[] } {
+function flatten(root: string, document: string, onBodyLine?: (line: string, optional: boolean) => void): { segments: Segment[]; macros: Map<string, string>; fileLines: Map<string, string[]>; missedPaths: string[] } {
   const segments: Segment[] = [], macros = new Map<string, string>(), fileLines = new Map<string, string[]>(), missed = new Set<string>();
   const read = (rel: string): string[] | null => {
     const known = fileLines.get(rel);
@@ -123,6 +171,7 @@ function flatten(root: string, document: string, onBodyLine?: (line: string, nex
     const lines = read(rel);
     if (!lines) return;
     collectMacros(lines);
+    const optional = optionalLines(lines);
     // A subfile carries its own preamble and document environment; only
     // its body belongs to the manuscript, and its \end{document} ends
     // the subfile, not the paper.
@@ -188,7 +237,7 @@ function flatten(root: string, document: string, onBodyLine?: (line: string, nex
         line = line.slice(0, closing.index);
       }
       if (line.trim()) {
-        onBodyLine?.(line, lines[number] ?? '');
+        onBodyLine?.(line, optional[number - 1] ?? false);
         const includes = [...line.matchAll(INCLUDE)];
         if (!includes.length) segments.push({ file: rel, line: number, raw });
         else {
