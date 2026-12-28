@@ -58,6 +58,7 @@ import { SettingsSyncAgent } from './connect/settings-sync.ts';
 import { ConnectSignInGate, type ConnectSessionBootstrap } from './connect/sign-in-gate.tsx';
 import { NewPaperDialog } from './new-paper-dialog.tsx';
 import { CompileButton } from './compile-button.tsx';
+import { TaskCenter } from './task-center.tsx';
 import { ProblemsButton, fixRequest, type ProblemsHandle } from './build-problems.tsx';
 import { useSourceEdit } from './source-panel.tsx';
 import type { OpenSource, ReviewChanges } from '../../engine/src/web/review-events.ts';
@@ -1397,7 +1398,10 @@ function App() {
   };
   // Without a task, the main area shows the manuscript or a tool from the
   // sidebar's Tools menu, such as the reference check.
-  const [page, setPage] = useState<'manuscript' | 'library' | 'git'>(() => browserStorage.getItem('papilot:page') === 'git' ? 'git' : 'manuscript');
+  const [page, setPage] = useState<'manuscript' | 'library' | 'git' | 'task-center'>(() => {
+    const saved = browserStorage.getItem('papilot:page');
+    return saved === 'git' || saved === 'task-center' ? saved : 'manuscript';
+  });
   useEffect(() => { browserStorage.setItem('papilot:page', page); }, [page]);
   const [region, setRegion] = useState(false);
   const [activeNote, setActiveNote] = useState('');
@@ -1655,6 +1659,8 @@ function App() {
         events.addEventListener('change', () => { if (cycle === generation) void refresh(); });
         // A manuscript build started or ended: the open PDF view reloads now.
         events.addEventListener('manuscript', () => { if (cycle === generation) window.dispatchEvent(new Event('papilot:manuscript')); });
+        // Compile, preview and conversion tasks changed: the task center refreshes.
+        events.addEventListener('task-center', () => { if (cycle === generation) window.dispatchEvent(new Event('papilot:task-center')); });
         // Coauthors' cursors on Overleaf, as they move.
         events.addEventListener('presence', event => { if (cycle === generation) { try { setPresence(JSON.parse((event as MessageEvent).data)); } catch { /* The next report replaces it. */ } } });
         events.addEventListener('settings-sync', () => { if (cycle === generation) window.dispatchEvent(new Event('papilot:settings-sync-dirty')); });
@@ -2251,6 +2257,7 @@ function App() {
   useEffect(() => { if (!manuscriptOpen) setLibraryRequest(0); }, [manuscriptOpen]);
   const libraryOpen = !task && Boolean(project) && page === 'library';
   const gitOpen = !task && Boolean(project) && page === 'git' && gitAvailable;
+  const taskCenterOpen = !task && page === 'task-center';
   const [comparison, setComparison] = useState<{ projectId: string; version: GitVersion } | null>(null);
   const comparing = gitOpen && comparison?.projectId === project?.id ? comparison : null;
   useEffect(() => { if (!gitOpen || comparison?.projectId !== project?.id) setComparison(null); }, [gitOpen, comparison?.projectId, project?.id]);
@@ -2739,7 +2746,7 @@ function App() {
   });
 
   const waiting = state?.tasks.filter(t => t.status === 'waiting_input').length || 0;
-  useEffect(() => { document.title = isPlayground ? 'Papilot Demo' : (waiting ? `(${waiting}) ` : '') + (task ? `${task.title} · Papilot` : gitOpen && project ? `${t('Version Management')} · ${project.name} · Papilot` : manuscriptOpen && project ? `${project.name} · Papilot` : 'Papilot'); }, [waiting, task?.title, manuscriptOpen, gitOpen, project?.name, uiLanguage]);
+  useEffect(() => { document.title = isPlayground ? 'Papilot Demo' : (waiting ? `(${waiting}) ` : '') + (task ? `${task.title} · Papilot` : gitOpen && project ? `${t('Version Management')} · ${project.name} · Papilot` : taskCenterOpen && state ? `${t('Task center')} · Papilot` : manuscriptOpen && project ? `${project.name} · Papilot` : 'Papilot'); }, [waiting, task?.title, manuscriptOpen, gitOpen, taskCenterOpen, project?.name, uiLanguage]);
   const replyNeeded = Boolean(task && state?.requests.some(r => r.taskId === task.id));
   const pending = task?.review?.counts?.pending || 0;
   const localReview = useReviewDraft(task?.id || '');
@@ -3826,6 +3833,7 @@ function App() {
         <button className="icon-button" aria-label={t('Hide task list')} title={t('Hide task list')} onClick={hideSidebar}><Icon name={narrow ? 'close' : 'sidebar'} size={18}/></button>
       </div>}
       <div className="sidebar-actions">
+        <button type="button" className={'nav-link task-center-link' + (taskCenterOpen ? ' active' : '')} aria-current={taskCenterOpen ? 'page' : undefined} aria-label={t('Task center')} title={t('Compile, preview, and conversion tasks across documents.')} onClick={() => { setSelected(''); setPage('task-center'); setSidebar(false); }}><Icon name="activity" size={16}/><span className="nav-label">{t('Task center')}</span></button>
         {project && <>
           <button data-notes-home="manuscript" aria-label={t('Manuscript')} aria-description={countDescription} className={'nav-link manuscript-link' + (manuscriptOpen ? ' active' : '')} aria-current={manuscriptOpen ? 'page' : undefined} title={t('Switch tasks and manuscript') + ' (' + workspaceShortcutLabel + ')'} aria-keyshortcuts={workspaceModifier + '+`'} onClick={() => void switchWorkspace('')}><Icon name={project.origin ? 'paper' : 'pdf'} size={16}/><span className="nav-label">{t('Manuscript')}</span>{manuscriptCount}</button>
           {/* A Markdown document is one file whose history Papilot keeps itself. */}
@@ -3902,7 +3910,7 @@ function App() {
     </aside>}
     {!onboardingOpen && sidebar && narrow && <button tabIndex={-1} className="sidebar-scrim" aria-label={t('Close task list')} onClick={() => setSidebar(false)}/>}
     <main className="main" inert={!onboardingOpen && narrow && sidebar}>
-      <h1 className="sr-only">{task ? task.title : manuscriptOpen ? t('Manuscript') : libraryOpen ? t('Library') : gitOpen ? t('Version Management') : 'Papilot'}</h1>
+      <h1 className="sr-only">{task ? task.title : manuscriptOpen ? t('Manuscript') : libraryOpen ? t('Library') : gitOpen ? t('Version Management') : taskCenterOpen ? t('Task center') : 'Papilot'}</h1>
       {flyingTask && <TaskFlight task={flyingTask} sidebarShown={sidebarShown} onArrive={taskArrived}/>}
       <span className="sr-only" role="status" aria-atomic="true">{addedTask ? t('Task added: {title}', { title: addedTask.title }) : ''}</span>
       {!onboardingOpen && !gitOpen && (mobile || (!task && !manuscriptOpen)) && (sidebarToggle || task || manuscriptOpen) && <div className="workspace-navigation">
@@ -3951,6 +3959,7 @@ function App() {
           show={mobile ? task ? (taskTab === 'source' ? TASK_SOURCE : taskChat) : manuscriptView === 'source' ? SOURCE : NEW_TASK : undefined}
           className={(task ? 'task-view' : 'manuscript') + (mobile ? (task ? taskTab !== 'review' : manuscriptView !== 'pdf') ? ' show-panel' : ' show-middle' : '')}
           onResize={() => manuscriptPdf.current?.fitWidth()}/>
+      : taskCenterOpen && state ? <TaskCenter api={api}/>
       : gitOpen && project ? <GitWorkspace key={project.id + project.path} projectId={project.id} navigation={sidebarToggle} git={projectGit} onCompare={isPlayground ? undefined : version => setComparison({ projectId: project.id, version })} hosted={Boolean(state?.host)} onStatus={status => updateGit(project.id, status)} resolver={conflictWriter} resolution={resolution?.busy || resolution?.merge === mergeId ? resolution : undefined} setResolution={value => setGitResolutions(resolutions => {
         if (value) return { ...resolutions, [commitContextKey]: value };
         const { [commitContextKey]: _, ...others } = resolutions;

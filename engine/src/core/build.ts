@@ -795,6 +795,8 @@ export class Builder {
       /** In adaptive mode, the full-quality build that follows the preview,
        *  and the preview it follows. */
       afterPreview?: (preview: BuildInfo, final: Promise<BuildInfo>) => void;
+      /** Reports when the build enters the compiler pool queue and when a slot is acquired. */
+      onState?: (state: "queued" | "running") => void;
     } = {},
   ): Promise<BuildInfo> {
     // Adaptive: the draft preview first, then the full-quality build for the
@@ -948,7 +950,7 @@ export class Builder {
     date: ReturnType<typeof buildDate>,
     dated: boolean,
     partial: boolean,
-    options: { force?: boolean; progress?: (progress: BuildProgress) => void; pastErrors?: boolean; perlEnv?: NodeJS.ProcessEnv; mode?: PreviewMode },
+    options: { force?: boolean; progress?: (progress: BuildProgress) => void; pastErrors?: boolean; perlEnv?: NodeJS.ProcessEnv; mode?: PreviewMode; onState?: (state: "queued" | "running") => void },
     requestKey = this.scopeKey(key),
     signal?: AbortSignal,
     forceGuard?: { key: string; token: number },
@@ -984,7 +986,7 @@ export class Builder {
     try {
       for (;;) {
         try {
-          result = await this.compile(rev, tree, key, targets, seed, date, dated, continuation, tikzDirectories, progress, run, signal, pastErrors, options.perlEnv, context, options.mode ?? "standard");
+          result = await this.compile(rev, tree, key, targets, seed, date, dated, continuation, tikzDirectories, progress, run, signal, pastErrors, options.perlEnv, context, options.mode ?? "standard", options.onState);
           break;
         } catch (error) {
           if (error instanceof Cancelled || signal?.aborted) throw error;
@@ -1121,6 +1123,7 @@ export class Builder {
     perlEnv?: NodeJS.ProcessEnv,
     context = "",
     mode: PreviewMode = "standard",
+    onState?: (state: "queued" | "running") => void,
   ): Promise<BuildInfo> {
     const p = this.project,
       haltOnError = p.halt_on_error && !pastErrors,
@@ -1145,12 +1148,14 @@ export class Builder {
       main = path.posix.basename(p.main),
       job = path.posix.basename(main, path.posix.extname(main)),
       out = path.join(cwd, "build");
-    if (p.format === "markdown")
+    if (p.format === "markdown") {
+      onState?.("running");
       return this.compileMarkdown(tree, key, source, cwd, main);
+    }
     if (!(await prepareBuildDirectory(source, out)))
       throw new BuildError("LaTeX failed to compile.", ["The build output path must be a directory inside the snapshot."]);
     if (p.format === "typst")
-      return this.compileTypst(tree, key, source, cwd, out, main, job, date, progress, scheduled, signal);
+      return this.compileTypst(tree, key, source, cwd, out, main, job, date, progress, scheduled, signal, onState);
     const included = includes(await fs.promises.readFile(path.join(cwd, main), "utf8"));
     const auxDirectories = [...new Set(included.map(target => path.dirname(path.resolve(out, target + ".aux"))))];
     const prepared = await Promise.all(auxDirectories.map(dir => prepareBuildDirectory(source, dir)));
@@ -1164,7 +1169,7 @@ export class Builder {
     // A manual recompilation, or a retry after leftover state broke a build,
     // starts clean (start is then null).
     if (p.compiler === "phitex" && !partial)
-      return this.compilePhitex(tree, key, source, cwd, out, main, included, tikzDirectories, date, start === null, haltOnError, progress, scheduled, signal, context, mode);
+      return this.compilePhitex(tree, key, source, cwd, out, main, included, tikzDirectories, date, start === null, haltOnError, progress, scheduled, signal, context, mode, onState);
     // Preview outputs carry across days. A dated comparison can still use
     // older auxiliary state, but TeX must refresh the date on its pages.
     // Pages of other targets, such as a chapter build's full seed, are never
@@ -1321,9 +1326,11 @@ export class Builder {
     // Waiting for a slot ends at once.
     const release = () => void lease.release();
     signal?.addEventListener("abort", release, { once: true });
+    onState?.("queued");
     try {
       await lease.ready;
       if (signal?.aborted) throw new Cancelled();
+      onState?.("running");
     } catch (error) {
       signal?.removeEventListener("abort", release);
       if (scheduled) scheduled.lease = undefined;
@@ -1454,6 +1461,7 @@ export class Builder {
     progress?: (progress: BuildProgress) => void,
     scheduled?: Active,
     signal?: AbortSignal,
+    onState?: (state: "queued" | "running") => void,
   ): Promise<BuildInfo> {
     const p = this.project,
       folder = path.dirname(source),
@@ -1473,10 +1481,12 @@ export class Builder {
     signal?.addEventListener("abort", release, { once: true });
     let failure: Error | null = null, output = "", ran = now();
     try {
+      onState?.("queued");
       try { await lease.ready; }
       catch (error) { if (signal?.aborted) return await abandon(); throw error; }
       signal?.removeEventListener("abort", release);
       if (signal?.aborted) return await abandon();
+      onState?.("running");
       progress?.({ step: "tex", pass: 1, pages: 0, total: null });
       ran = now();
       try {
@@ -1573,6 +1583,7 @@ export class Builder {
     signal?: AbortSignal,
     context = "",
     mode: PreviewMode = "standard",
+    onState?: (state: "queued" | "running") => void,
   ): Promise<BuildInfo> {
     const p = this.project,
       folder = path.dirname(source),
@@ -1595,10 +1606,12 @@ export class Builder {
     let failure: Error | null = null, fresh = false, ran = now();
     try {
       // Waiting for a slot ends at once when the build is cancelled.
+      onState?.("queued");
       try { await lease.ready; }
       catch (error) { if (signal?.aborted) return await abandon(); throw error; }
       signal?.removeEventListener("abort", release);
       if (signal?.aborted) return await abandon();
+      onState?.("running");
       // `context` covers the compiler choice, engine version, SELF and
       // selected environment; the working folder itself is already keyed by
       // the project signature. Include the effective date, entry, engine
