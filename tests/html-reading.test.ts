@@ -521,6 +521,46 @@ fs.writeFileSync(dest, '<html><body><p>Normalized include.</p></body></html>');
   assert.equal(fs.readFileSync(preamble, 'utf8'), originalPreamble, 'the included paper file is never edited');
 });
 
+test('sections reached through \\input survive the staged conversion', async t => {
+  const { root, script, reading, runs } = fixture(t);
+  const main = path.join(root, 'main.tex');
+  fs.mkdirSync(path.join(root, 'sections'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'sections', 'one.tex'), '\\section{One}\nFirst chapter.\n');
+  fs.writeFileSync(path.join(root, 'sections', 'two.tex'), '\\section{Two}\nSecond chapter.\n');
+  const original = '\\documentclass{article}\n'
+    + '\\setCJKmainfont{SourceHanSerifCN-Regular.otf}[Path=fonts/, BoldFont=SourceHanSerifCN-Bold.otf]\n'
+    + '\\begin{document}\n\\input{sections/one}\n\\input{sections/two}\n\\end{document}\n';
+  fs.writeFileSync(main, original);
+  // Like latexml-oxide, this converter finds \input beside the document it
+  // was handed. A staged copy holding only the rewritten files converts the
+  // paper with its chapters missing, which then reads as an incomplete
+  // conversion (#50).
+  fs.writeFileSync(script, `
+import fs from 'node:fs';
+import path from 'node:path';
+const [main, destArg] = process.argv.slice(2);
+const dest = destArg.replace(/^--dest=/, '');
+const dir = path.dirname(main);
+const section = name => {
+  let text;
+  try { text = fs.readFileSync(path.join(dir, 'sections', name + '.tex'), 'utf8'); } catch { return ''; }
+  const title = text.slice(text.indexOf('{') + 1, text.indexOf('}'));
+  const body = text.slice(text.indexOf('}') + 1).trim();
+  return '<section class="ltx_section"><h2>' + title + '</h2><p>' + body + '</p></section>';
+};
+fs.mkdirSync(path.dirname(dest), { recursive: true });
+if (process.env.FAKE_COUNT) fs.appendFileSync(process.env.FAKE_COUNT, 'run\\n');
+fs.writeFileSync(dest, '<html><body>' + section('one') + section('two') + '</body></html>');
+`);
+  const ready = await untilState(reading, root, 'main.tex', 'ready');
+  const content = await reading.content('paper-1', ready.key!);
+  assert.equal(content!.html.match(/ltx_section/g)?.length, 2, 'both included sections are converted');
+  assert.match(content!.html, /First chapter/);
+  assert.match(content!.html, /Second chapter/);
+  assert.equal(runs(), 1, 'a complete conversion is not retried');
+  assert.equal(fs.readFileSync(main, 'utf8'), original, 'the paper source is never edited');
+});
+
 for (const [label, count, html] of [
   ['front matter headings', 2, '<h2>Abstract</h2><p>Summary</p><h2>Keywords</h2><p>Sample</p>'],
   ['empty section shells', 4, '<section class="ltx_section"></section>'.repeat(4)],
@@ -608,6 +648,56 @@ test('a failed rebuild keeps the last conversion, stale marker and converter dia
   assert.ok(await reading.content('paper-1', ready.key!), 'the stale HTML is still readable after failure');
   assert.equal(fs.readFileSync(main, 'utf8'), original + '\n% FAILME\n', 'failure leaves the paper untouched');
   assert.equal(runs(), 2);
+});
+
+test('an incomplete conversion names the sections the converter dropped', async t => {
+  const { root, reading, script } = fixture(t);
+  fs.writeFileSync(path.join(root, 'main.tex'),
+    ['\\begin{document}', '\\section{Introduction}', 'Opening', '\\section{Method}', 'Runs', '\\end{document}'].join('\n'));
+  fs.writeFileSync(script, "import fs from 'node:fs'; fs.writeFileSync(process.argv[3].slice(7), "
+    + "'<html><body><section class=\"ltx_section\"><h2>Introduction</h2><p>Opening</p></section></body></html>');");
+  const failed = await untilState(reading, root, 'main.tex', 'failed');
+  assert.match(failed.error ?? '', /incomplete.*1 of 2/);
+  assert.match(failed.error ?? '', /Missing: Method\./);
+  assert.match(failed.error ?? '', /open the PDF/, 'the error says what to do instead');
+});
+
+test('a verdict for sources that moved on is rechecked instead of reported as a failure', async t => {
+  const { base, root, script, reading, runs } = fixture(t);
+  const main = path.join(root, 'main.tex');
+  const extra = path.join(root, 'extra.tex');
+  fs.writeFileSync(main, ['\\begin{document}', '\\section{One}', 'First', '\\input{extra}', '\\end{document}'].join('\n'));
+  fs.writeFileSync(extra, '% nothing yet');
+  // The paper gains a chapter while the converter runs, exactly as a save or
+  // a build script would: the output then describes a version nobody reads
+  // any more, and must not become that paper's failure (#50).
+  fs.writeFileSync(script, `
+import fs from 'node:fs';
+import path from 'node:path';
+const [main, destArg] = process.argv.slice(2);
+const dest = destArg.replace(/^--dest=/, '');
+const bs = String.fromCharCode(92);
+const marker = ${JSON.stringify(path.join(base, 'edited'))};
+if (!fs.existsSync(marker)) {
+  fs.writeFileSync(marker, '');
+  fs.writeFileSync(path.join(path.dirname(main), 'extra.tex'), bs + 'section{Two}Second');
+}
+if (process.env.FAKE_COUNT) fs.appendFileSync(process.env.FAKE_COUNT, 'run\\n');
+fs.mkdirSync(path.dirname(dest), { recursive: true });
+fs.writeFileSync(dest, '<html><body><section class="ltx_section"><h2>One</h2><p>First</p></section></body></html>');
+`);
+  assert.equal((await reading.state('paper-1', root, 'main.tex')).status, 'building');
+  await reading.waitForBuild('paper-1', 'main.tex', new AbortController().signal);
+  // The edit is reverted before the next state request: the paper the reader
+  // is looking at converts completely, so it must never be reported failed.
+  fs.writeFileSync(extra, '% nothing yet');
+  const after = await reading.state('paper-1', root, 'main.tex');
+  assert.notEqual(after.status, 'failed', `a stale verdict is not shown (${after.error ?? ''})`);
+  const ready = await untilState(reading, root, 'main.tex', 'ready');
+  assert.ok(ready.key && !ready.stale, 'the build published is the one for the current sources');
+  const content = await reading.content('paper-1', ready.key!, root);
+  assert.match(content!.html, /First/);
+  assert.ok(runs() >= 2, 'the current sources convert again after the discarded verdict');
 });
 
 test('converter errors reported with exit zero surface diagnostics instead of HTML', async t => {
