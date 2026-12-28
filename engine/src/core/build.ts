@@ -740,7 +740,13 @@ export class Builder {
       perlContext = perlEnv ? [perlEnv] : [],
       // A draft rewrites sources. Never use it as a standard continuation.
       previewContext = options.mode && options.mode !== "standard" ? [["preview source v2", options.mode]] : [],
-      context = hash(JSON.stringify([signature(p), version, ...(fixedDate ? [fixedDate] : []), ...perlContext, ...previewContext])),
+      // TeX search paths can select different installed packages and fonts.
+      // Keep keys stable when none is set, as existing caches expect.
+      latexEnv = p.format === "latex"
+        ? ["TEXINPUTS", "BIBINPUTS", "BSTINPUTS", "TEXMFHOME", "TEXMFVAR", "TEXMFCNF", "OSFONTDIR", "FONTCONFIG_FILE"].map((name) => process.env[name] ?? "")
+        : [],
+      envContext = latexEnv.some(Boolean) ? [latexEnv] : [],
+      context = hash(JSON.stringify([signature(p), version, ...(fixedDate ? [fixedDate] : []), ...perlContext, ...previewContext, ...envContext])),
       cacheKey = hash(
         JSON.stringify([
           tree,
@@ -753,6 +759,7 @@ export class Builder {
           ...perlContext,
           // A fast or adaptive build compiles a draft copy, so it is cached apart from the standard build.
           ...previewContext,
+          ...envContext,
           // Existing keys stay valid: only a build past errors adds this.
           ...(options.pastErrors ? ["past errors"] : []),
         ]),
@@ -760,7 +767,7 @@ export class Builder {
     return { partial, tree, date, dated, context, cacheKey, perlEnv };
   }
   /** The completed build of `rev`, if there is one, without compiling. */
-  async cached(rev: string, targets: string[], seed: BuildInfo | null, options: { date?: ReturnType<typeof buildDate>; pastErrors?: boolean } = {}) {
+  async cached(rev: string, targets = ["full"], seed: BuildInfo | null = null, options: { date?: ReturnType<typeof buildDate>; pastErrors?: boolean; mode?: PreviewMode } = {}) {
     const { cacheKey } = await this.resolve(rev, targets, seed, options),
       preferred = this.preferred(cacheKey);
     // A refresh replaced the build of this key (see build()).
@@ -1079,9 +1086,12 @@ export class Builder {
     return entries;
   }
   private async remember(targets: string[], entry: Recent) {
-    const entries = [entry, ...this.recent(targets).filter((r) => r.key !== entry.key)].slice(0, RECENT);
-    await writeJsonAsync(this.recentFile(targets), entries);
-    await writeJsonAsync(this.latestFile(targets), entry);
+    // Concurrent builds of different versions rewrite this shared history.
+    await withLock(this.recentFile(targets) + ".lock", async () => {
+      const entries = [entry, ...this.recent(targets).filter((r) => r.key !== entry.key)].slice(0, RECENT);
+      await writeJsonAsync(this.recentFile(targets), entries);
+      await writeJsonAsync(this.latestFile(targets), entry);
+    });
   }
   // Of the recent builds that can be continued, the one whose sources differ
   // in the fewest files from `tree`, preferring the newer: after a review or a
@@ -1612,13 +1622,13 @@ export class Builder {
       signal?.removeEventListener("abort", release);
       if (signal?.aborted) return await abandon();
       onState?.("running");
-      // `context` covers the compiler choice, engine version, SELF and
-      // selected environment; the working folder itself is already keyed by
-      // the project signature. Include the effective date, entry, engine
-      // binary, the `phitex` executable itself (an upgrade changes what it
-      // writes, even for the same TeX engine) and its version, halt setting
-      // and included/tikz inputs. Everything that can change the PDF or
-      // companion files must match the published marker.
+      // `context` covers the compiler choice, engine version and selected
+      // environment; the working folder itself is already keyed by the
+      // project signature. Include this engine's own build (SELF), the
+      // effective date, entry, engine binary, the `phitex` executable itself
+      // (an upgrade changes what it writes, even for the same TeX engine)
+      // and its version, halt setting and included/tikz inputs. Everything
+      // that can change the PDF or companion files must match the marker.
       const executableIdentity = async (command: string) => {
           const found = which(command);
           if (!found) return "";
@@ -1631,6 +1641,7 @@ export class Builder {
         env = { ...process.env, ...date },
         fingerprint = hash(JSON.stringify([
           context,
+          SELF,
           tree,
           date.SOURCE_DATE_EPOCH,
           date.FORCE_SOURCE_DATE ?? null,
