@@ -108,15 +108,7 @@ try {
     if (spacing.navGap !== undefined) assert.ok(spacing.navGap >= 0 && spacing.navGap <= 6.1, 'Navigation stays next to PDF modes');
     assert.ok(spacing.contained, 'Initial toolbar actions remain inside the panel');
     if (width === 390) {
-      const modes = page.getByRole('button', { name: 'Preview mode', exact: true });
-      await modes.click();
-      await expect(page.getByRole('menuitemradio', { name: 'Standard' })).toHaveAttribute('aria-checked', 'true');
-      await page.getByRole('menuitemradio', { name: 'Fast Preview' }).click();
-      await expect.poll(() => snapshot.previewMode).toBe('fast');
-      await modes.click();
-      await expect(page.getByRole('menuitemradio', { name: 'Fast Preview' })).toHaveAttribute('aria-checked', 'true');
-      await page.getByRole('menuitemradio', { name: 'Standard' }).click();
-      await expect.poll(() => snapshot.previewMode).toBe('standard');
+      await expect(page.getByRole('button', { name: 'Preview mode', exact: true })).toHaveCount(0);
     }
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     await initialToolbar.screenshot({ path: `test-results/compile-initial-${width}-${colorScheme}.png` });
@@ -215,7 +207,7 @@ try {
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.locator('.preview-status')).toBeVisible();
   await expect(compile).toBeInViewport({ ratio: 1 });
-  await expect(page.getByRole('button', { name: 'Preview mode', exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('.version-status')).toBeVisible();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   delete build.quality; delete build.finalStatus;
   await compile.click();

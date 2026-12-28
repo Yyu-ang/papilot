@@ -16,7 +16,7 @@ import { pathToFileURL } from 'node:url';
 import { ENGINE, ROOT } from './paths.ts';
 import { stateDir } from './state.ts';
 import { isPreviewMode, readPreviewMode, writePreviewMode, type PreviewMode } from '../../engine/src/core/preview-mode.ts';
-import type { Annotation, BuildProblem, BuildProgress, BuildRepairResult, GitDiffScope, GitFile, GitPdfComparison, GitStatus, ManuscriptBuild, ManuscriptProblems, PreviewModeState, PreviewQuality, SourcePlace } from '../shared.ts';
+import type { Annotation, BuildProblem, BuildProgress, BuildRepairResult, GitDiffScope, GitFile, GitPdfComparison, GitStatus, ManuscriptBuild, ManuscriptProblems, PreviewModeState, PreviewQuality, SourcePlace, VersionState } from '../shared.ts';
 import { ignorePattern } from '../commit.ts';
 import { PdfReader } from './pdf-reader.ts';
 import { buildHistoryPair } from './history-build.ts';
@@ -1018,6 +1018,8 @@ interface Build {
   finalFailureId?: string;
   /** The adaptive full-quality build's failure message, when it failed. */
   finalError?: string;
+  /** An intermediate pass shown before the first complete PDF exists. */
+  provisional?: boolean;
   requestedMode?: PreviewMode;
   // Stops the compilation when the paper compiles another document instead.
   stop?: AbortController;
@@ -1588,7 +1590,7 @@ export class Manuscripts extends EventEmitter {
       const matches = current.previewOnly();
       const error = rebuild || !matches ? 'Install Git to compile changes to the example paper.' : undefined;
       return { git: { branch: null, upstream: null, ahead: 0, behind: 0, files: [], head: null },
-        build: { status: error ? 'failed' : 'ready', key: current.key, pages: current.pages, builtAt: current.builtAt, current: matches, error } };
+        build: { status: error ? 'failed' : 'ready', key: current.key, pages: current.pages, builtAt: current.builtAt, current: matches, version: current.key ? (matches ? 'current' : 'old') : undefined, error } };
     }
     // Polling an in-flight build needs its status, not another source snapshot.
     // Watched edits arrive after the debounce and supersede the build; snapshot
@@ -1644,7 +1646,14 @@ export class Manuscripts extends EventEmitter {
     }
     if (!build) return { git: status, build: { status: 'failed', current: false, tree, error: 'The project was closed.' } };
     const { status: state, key, pages, builtAt, failedAt, error, failureId } = build, document = key ? this.documentOf(projectId, key) : undefined;
-    return { git: status, build: { status: pending ? 'building' : state, key, ...(document ? { document } : {}), pages, builtAt, failedAt, error, failureId, tree: pending ? tree : build.tree, current: !pending && build.tree === tree && state === 'ready' && !(watch.healthy && watch.dirty), problems: build.problems && countProblems(build.problems), mode: build.mode, quality: build.quality, finalStatus: build.finalStatus, finalFailureId: build.finalFailureId, finalError: build.finalError,
+    const isCurrent = !pending && build.tree === tree && state === 'ready' && !(watch.healthy && watch.dirty);
+    // A draft stays a draft; an intermediate pass before any complete PDF has
+    // no version label; every other keyed PDF is current or the last complete one.
+    const draft = build.quality === 'draft' || (build.mode === 'fast' && build.quality !== 'final');
+    const version: VersionState | undefined = key && !build.provisional
+      ? (draft ? 'draft' : isCurrent ? 'current' : 'old')
+      : undefined;
+    return { git: status, build: { status: pending ? 'building' : state, key, ...(document ? { document } : {}), pages, builtAt, failedAt, error, failureId, tree: pending ? tree : build.tree, current: isCurrent, version, problems: build.problems && countProblems(build.problems), mode: build.mode, quality: build.quality, finalStatus: build.finalStatus, finalFailureId: build.finalFailureId, finalError: build.finalError,
       ...(!pending && (state === 'building' || build.finalStatus === 'building') && build.progress ? { progress: build.progress } : {}) } };
   }
   /** Compiles the working tree if it changed, without waiting for anyone to
@@ -1914,7 +1923,8 @@ export class Manuscripts extends EventEmitter {
       tree, treeOrder: order, slotKey: slot.key, forced: force, status: 'building', stop: new AbortController(),
       requestedMode: this.previewModeValue(), mode: base?.mode, quality: base?.quality,
       key: base?.key, pdf: base?.pdf, root: base?.root, cwd: base?.cwd, sourceDir: base?.sourceDir,
-      pages: base?.pages, builtAt: base?.builtAt, problems: base?.problems, problemsKey: base?.problemsKey,
+      pages: base?.pages, builtAt: base?.builtAt, provisional: base?.provisional,
+      problems: base?.problems, problemsKey: base?.problemsKey,
       log: base?.log, logFolder: base?.logFolder,
     };
     build.taskId = this.taskCenter.begin({
@@ -1973,7 +1983,7 @@ export class Manuscripts extends EventEmitter {
           for (const sessionId of liveSessions()) {
             this.remember(sessionId, key, preview.pdf, preview.root, project!.source_dir || '', project!.main, preview.cwd);
           }
-          Object.assign(build, { key, mode: 'standard', quality: 'final', pdf: preview.pdf, root: preview.root, cwd: preview.cwd, sourceDir: project!.source_dir || '', pages, builtAt: Date.now() });
+          Object.assign(build, { key, mode: 'standard', quality: 'final', provisional: true, pdf: preview.pdf, root: preview.root, cwd: preview.cwd, sourceDir: project!.source_dir || '', pages, builtAt: Date.now() });
           this.publishSlot(slot);
         };
         const mode = !tested && project.format === 'latex' ? build.requestedMode ?? 'standard' : 'standard';
@@ -2001,7 +2011,12 @@ export class Manuscripts extends EventEmitter {
             const viewed = liveSessions().reduce((latest, sessionId) => Math.max(latest, this.viewed.get(sessionId) ?? 0), 0);
             return viewed && Date.now() - viewed < 15000 ? 'foreground' : 'normal';
           },
-          pass: mode !== 'standard' ? undefined : (preview: { pdf: string; root: string; cwd?: string }) => void pass(preview).catch(() => undefined),
+          // Keep the last complete PDF on screen while a newer tree compiles;
+          // only a first build without a complete version shows its passes.
+          pass: mode !== 'standard' ? undefined : (preview: { pdf: string; root: string; cwd?: string }) => {
+            if (build.key && !build.provisional) return;
+            void pass(preview).catch(() => undefined);
+          },
           progress: (progress: Omit<BuildProgress, 'startedAt'>) => {
             if (!this.slotActive(slot, build) || (build.status !== 'building' && build.finalStatus !== 'building')) return;
             build.progress = { ...progress, startedAt };
@@ -2033,7 +2048,7 @@ export class Manuscripts extends EventEmitter {
           else try { problems = collectProblems(await fs.promises.readFile(log), { cwd: result.cwd, root: result.root, sourceDir: project!.source_dir || '', outDir: path.dirname(result.pdf) }); } catch { /* A build without a readable log reports no problems. */ }
           problems.push(...unexplainedErrors(result.errors || [], problems).map((message): StoredProblem => ({ kind: 'error', severity: 'error', message: scrubLog(message, path.dirname(result.root)) })));
           if (!this.slotActive(slot, build)) return;
-          Object.assign(build, { status: 'ready', key, mode, quality, progress: undefined, finalStatus: adapting ? 'building' : undefined, pdf: result.pdf, root: result.root, cwd: result.cwd, sourceDir: project!.source_dir || '', pages, builtAt: Date.now(), error: undefined, problems, problemsKey: key, log: log && fs.existsSync(log) ? log : undefined, logFolder: path.dirname(result.root) });
+          Object.assign(build, { status: 'ready', key, mode, quality, provisional: undefined, progress: undefined, finalStatus: adapting ? 'building' : undefined, pdf: result.pdf, root: result.root, cwd: result.cwd, sourceDir: project!.source_dir || '', pages, builtAt: Date.now(), error: undefined, problems, problemsKey: key, log: log && fs.existsSync(log) ? log : undefined, logFolder: path.dirname(result.root) });
           // Place the problems now, so the list is ready when someone opens it.
           if (problems.length) {
             const target = liveSessions()[0];
@@ -2087,7 +2102,7 @@ export class Manuscripts extends EventEmitter {
         // The previous PDF stays on screen, and so do its warnings and places;
         // a pass of this build that was shown went with its folder. A newer
         // tree's build is never replaced by an older build's failure.
-        Object.assign(build, { key: previous?.key, pdf: previous?.pdf, root: previous?.root, cwd: previous?.cwd, sourceDir: previous?.sourceDir, pages: previous?.pages, builtAt: previous?.builtAt, mode: previous?.mode, quality: previous?.quality, finalStatus: undefined, finalFailureId: undefined });
+        Object.assign(build, { key: previous?.key, pdf: previous?.pdf, root: previous?.root, cwd: previous?.cwd, sourceDir: previous?.sourceDir, pages: previous?.pages, builtAt: previous?.builtAt, mode: previous?.mode, quality: previous?.quality, provisional: previous?.provisional, finalStatus: undefined, finalFailureId: undefined });
         const shown = build.problemsKey && build.problemsKey === build.key ? (build.problems || []).filter(problem => problem.severity !== 'error') : [];
         Object.assign(build, { status: 'failed', failureId: randomUUID(), failedAt: Date.now(), failedProject: project, error: message, problems: [...problems, ...shown], problemsKey: shown.length ? build.problemsKey : undefined, log: detail.log && fs.existsSync(detail.log) ? detail.log : undefined, logFolder });
         const taskDetails = [...(detail.details ?? [])];

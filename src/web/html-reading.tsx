@@ -8,7 +8,8 @@ import { ReadingWidthHandles } from './reading-width.tsx';
 import { migrateHtmlAnchors, pdfAnchorsKey, readPdfAnchors, savePdfAnchors, type PdfAnchor } from './pdf-anchors.ts';
 import { findInSegments, type FindSegment } from './html-find.ts';
 import { clearWordMarks, elementText, locateSpanMatch, paintWordMarks, selectionSpan, spanFromCaret, type SpanMatchPrecision, type TextSpan, type WordNote } from './html-note-span.ts';
-import { AGENT_NAMES, isTaskReviewNote, type Annotation, type EvidenceMark, type HtmlReadingState, type InFlightMark, type MarkKind } from '../shared.ts';
+import { AGENT_NAMES, isTaskReviewNote, type Annotation, type EvidenceMark, type HtmlReadingState, type InFlightMark, type MarkKind, type VersionState } from '../shared.ts';
+import { htmlVersionState } from './preview-mode.tsx';
 import { CitedSentence, VerdictLabel, verdictName, type EvidenceActions } from './evidence-marks.tsx';
 import type { NoteGroup } from '../note-groups.ts';
 import { PdfToolRail, TOOL_KEYS, type PdfTool, type PdfToolRailHandle } from './pdf-tool-rail.tsx';
@@ -915,7 +916,10 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   onEditing?: (editing: boolean) => void;
   /** Another manuscript mode is in front; keep the frame loaded but pause polling and hide controls. */
   parked?: boolean;
-}>(function HtmlReading({ projectId, place, buildKey, buildStatus, load, waitForBuild, lead, tools, onBackToPdf, notes = NO_NOTES, onAnnotate, onViewInPdf, loadChanges, decideChanges, undoChanges, onOpenChanges, compare = false, parked = false,
+  /** The PDF build's draft state applies to the whole manuscript, HTML included. */
+  versionOverride?: VersionState;
+  onVersionStateChange?: (state: VersionState | null) => void;
+}>(function HtmlReading({ projectId, place, buildKey, buildStatus, load, waitForBuild, lead, tools, onBackToPdf, notes = NO_NOTES, onAnnotate, onViewInPdf, loadChanges, decideChanges, undoChanges, onOpenChanges, compare = false, parked = false, versionOverride, onVersionStateChange,
   active = '', locate, onSelectNote, onDeselect, group = null, onGroupChange, history, markingDisabled, onSource, noteActions, inFlightMarks = NO_IN_FLIGHT_MARKS, onOpenTask,
   evidence = NO_EVIDENCE, evidenceActions, evidenceFocus, onEditing }, ref) {
   const [state, setState] = useState<HtmlReadingState | null>(null);
@@ -1633,6 +1637,12 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     // A new PDF build or an explicit retry asks the server again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, buildKey, buildStatus, retry, parked]);
+
+  const htmlUnavailable = state && (state.status === 'failed' || state.status === 'unavailable' || state.status === 'unsupported');
+  const htmlVersion = versionOverride ?? (htmlUnavailable ? undefined : htmlVersionState(state));
+  useEffect(() => {
+    if (!parked) onVersionStateChange?.(htmlVersion ?? null);
+  }, [parked, htmlVersion, onVersionStateChange]);
 
   const onFrameLoad = () => {
     setOffer(null);
@@ -2706,7 +2716,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     {markError && <div className="pdf-suggestion-undo html-reading-toast" role="alert">{markError}<button type="button" onClick={() => setMarkError('')}>{t('Close')}</button></div>}
     {jumpNotice && <div className="pdf-suggestion-undo html-reading-toast" role="status">{jumpNotice}<button type="button" onClick={() => setJumpNotice('')}>{t('Close')}</button></div>}
     {dismissed && <div className="pdf-suggestion-undo html-reading-toast" role="status">{dismissed.aiReview ? t('Suggestion ignored.') : t('Note deleted.')}<button type="button" disabled={sheetLocked} onClick={() => { const note = dismissed; void noteActions?.restore(note).then(() => setDismissed(null)).catch(error => setMarkError(error instanceof Error ? error.message : String(error))); }}>{t('Undo')}</button><button type="button" onClick={() => setDismissed(null)}>{t('Close')}</button></div>}
-    {banner && <div className="manuscript-note html-reading-banner" role="status">
+    {banner && <div className="manuscript-note html-reading-banner" role="status" data-version-state={htmlVersion}>
       <span>{banner}</span>
     </div>}
     {shownKey && !blocked ? <div className="pdf-body html-reading-body">

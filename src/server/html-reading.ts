@@ -916,9 +916,9 @@ export class HtmlReading {
     const key = await sourceFingerprint(root, document);
     const builds = this.builds(projectId, document);
     const current = builds.find(build => build.key === key);
-    if (current) return { state: { status: 'ready', key, builtAt: current.builtAt, document } };
+    if (current) return { state: { status: 'ready', key, builtAt: current.builtAt, document, version: 'current' } };
     const stale = builds[0];
-    const staleState = stale ? { key: stale.key, builtAt: stale.builtAt, stale: true } : {};
+    const staleState = stale ? { key: stale.key, builtAt: stale.builtAt, stale: true, version: 'old' as const } : {};
 
     const resolved = this.converterOverride ? { converter: this.converterOverride } : resolveConverter(this.env);
     if ('error' in resolved) return { state: { status: 'unavailable', document, error: resolved.error, ...staleState } };

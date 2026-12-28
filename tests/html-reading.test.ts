@@ -620,6 +620,7 @@ test('exit zero with only front matter cannot publish or replace a complete manu
   convert(4);
   await reading.state('paper-1', root, 'main.tex', true);
   const ready = await untilState(reading, root, 'main.tex', 'ready');
+  assert.equal(ready.version, 'current');
   const content = await reading.content('paper-1', ready.key!, root);
   assert.equal(content!.html.match(/ltx_section/g)?.length, 4);
   assert.match(content!.html, /End marker/);
@@ -628,7 +629,7 @@ test('exit zero with only front matter cannot publish or replace a complete manu
   convert(2);
   const partial = await untilState(reading, root, 'main.tex', 'failed');
   assert.match(partial.error ?? '', /incomplete.*2 of 4/);
-  assert.deepEqual([partial.stale, partial.key], [true, ready.key]);
+  assert.deepEqual([partial.stale, partial.key, partial.version], [true, ready.key, 'old']);
 });
 
 test('a failed rebuild keeps the last conversion, stale marker and converter diagnostics', async t => {
@@ -638,12 +639,14 @@ test('a failed rebuild keeps the last conversion, stale marker and converter dia
   fs.writeFileSync(main, original);
   const ready = await untilState(reading, root, 'main.tex', 'ready');
   assert.ok(ready.key && !ready.stale);
+  assert.equal(ready.version, 'current');
   fs.appendFileSync(main, '\n% FAILME\n');
   const rebuilding = await reading.state('paper-1', root, 'main.tex');
-  assert.deepEqual([rebuilding.status, rebuilding.key, rebuilding.stale], ['building', ready.key, true]);
+  assert.deepEqual([rebuilding.status, rebuilding.key, rebuilding.stale, rebuilding.version], ['building', ready.key, true, 'old']);
   const failed = await untilState(reading, root, 'main.tex', 'failed');
   assert.equal(failed.key, ready.key, 'the last good conversion stays available');
   assert.equal(failed.stale, true);
+  assert.equal(failed.version, 'old');
   assert.match(failed.error ?? '', /boom details/);
   assert.ok(await reading.content('paper-1', ready.key!), 'the stale HTML is still readable after failure');
   assert.equal(fs.readFileSync(main, 'utf8'), original + '\n% FAILME\n', 'failure leaves the paper untouched');
