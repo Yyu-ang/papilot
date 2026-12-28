@@ -22,7 +22,7 @@ interface Job { key: string; phase: 'build' | 'render'; status: 'running' | 'fai
 interface Snapshot { before: string | null; after: string }
 interface Entry { mode: string; sha: string }
 interface Revert { id: string; files: { path: string; disk: Buffer | null; diskMode: number | null; written: Buffer | null; index: Entry | null; indexAfter: Entry | null }[]; signatures: string[]; unitIds: string[] }
-interface Comparison { rounds: Round[]; job: Job | null; next: number; settingsVersion: number; undo: Revert | null; reverted: Set<string>; snapshot?: { at: number; value: Promise<Snapshot> }; current?: { key: string; units: Unit[] } }
+interface Comparison { rounds: Round[]; job: Job | null; next: number; settingsVersion: number; undo: Revert | null; reverted: Set<string>; snapshot?: { at: number; value: Promise<Snapshot> }; current?: { key: string; units: Unit[] }; staged?: { key: string; value: Set<string> } }
 
 const conflict = (message: string) => Object.assign(new Error(message), { statusCode: 409 });
 
@@ -79,6 +79,11 @@ function indexEntry(repo: any, file: string): Entry | null {
   return sha ? { mode, sha } : null;
 }
 const same = (a: Buffer | null, b: Buffer | null) => a === null || b === null ? a === b : a.equals(b);
+// A short stand-in for a file's bytes, so that a cached comparison notices the
+// index or the working tree changing.
+const digest = (data: Buffer | null) => data === null ? '-' : createHash('sha256').update(data).digest('hex').slice(0, 24);
+/** Lets the event loop answer other requests between two files' comparisons. */
+const yieldToLoop = () => new Promise<void>(resolve => setImmediate(resolve));
 const readBytes = (file: string) => { try { return fs.readFileSync(file); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; } };
 function restoreDisk(root: string, file: Revert['files'][number]) {
   const absolute = path.join(root, file.path);
@@ -156,18 +161,36 @@ export class Changes {
     return units;
   }
 
-  // Which of the current changes are staged, read from the index.
-  private async staged(root: string, snapshot: Snapshot, units: Unit[]) {
+  // Which of the current changes are staged, read from the index. A file's
+  // index-to-working-tree comparison answers for every change in that file,
+  // so it is made once per file rather than once per change: a document with
+  // hundreds of edits would otherwise re-diff its whole source per edit and
+  // hold the server for seconds. The result is kept until the index, the
+  // trees or the changes themselves move.
+  private async staged(projectId: string, root: string, snapshot: Snapshot, units: Unit[]) {
+    const comparison = this.comparison(projectId);
     const { Repo, splitLines, textOf, opcodes, textEdits } = await engine(), repo = new Repo(root);
     const files = [...new Set(units.map(unit => unit.file))];
     const [work, index] = await Promise.all([repo.blobsAsync(snapshot.after, files), repo.blobsAsync('', files)]);
-    const staged = new Set<string>();
+    const key = createHash('sha256').update(JSON.stringify([snapshot.before, snapshot.after,
+      files.map(file => [file, digest(index[file]), digest(work[file])]), units.map(unit => unit.id)])).digest('hex');
+    if (comparison.staged?.key === key) return comparison.staged.value;
+    const staged = new Set<string>(), compared = new Map<string, { lines?: Op[]; text?: Op[] }>();
+    const indexText = (file: string) => textOf(index[file]) ?? '', workText = (file: string) => textOf(work[file]) ?? '';
+    let comparing: string | null = null;
     for (const unit of units) {
+      // Reading the working tree of a long file is synchronous; let other
+      // requests through between one file and the next.
+      if (unit.file !== comparing) { comparing = unit.file; await yieldToLoop(); }
+      let entry = compared.get(unit.file);
+      if (!entry) compared.set(unit.file, entry = {});
       const ready = unit.whole_file ? same(index[unit.file], work[unit.file])
-        : unit.text_ops ? !textEdits(textOf(index[unit.file]) ?? '', textOf(work[unit.file]) ?? '').some(op => unit.text_ops!.some(u => meets([op[3], op[4]], [u[3], u[4]])))
-        : index[unit.file] !== null && stagedLines(splitLines(textOf(index[unit.file]) ?? ''), splitLines(textOf(work[unit.file]) ?? ''), workRange(unit), opcodes);
+        : unit.text_ops ? !(entry.text ??= textEdits(indexText(unit.file), workText(unit.file))).some(op => unit.text_ops!.some(([, , , x, y]) => meets([op[3], op[4]], [x, y])))
+        : index[unit.file] !== null && !(entry.lines ??= opcodes(splitLines(indexText(unit.file)), splitLines(workText(unit.file))))
+            .some(([tag, , , x, y]) => tag !== 'equal' && meets([x, y], workRange(unit)));
       if (ready) staged.add(unit.id);
     }
+    comparison.staged = { key, value: staged };
     return staged;
   }
 
@@ -233,7 +256,7 @@ export class Changes {
     const latest = comparison.rounds.at(-1) ?? null, round = comparison.rounds.find(item => item.number === number) ?? latest;
     let decisionLock: string | null = mergeInProgress(root) ? 'Finish or abort the merge in the Git panel before staging or reverting changes.' : null;
     if (round && snapshot.before && round.before === snapshot.before) {
-      const units = await this.units(projectId, root, snapshot), staged = await this.staged(root, snapshot, units);
+      const units = await this.units(projectId, root, snapshot), staged = await this.staged(projectId, root, snapshot, units);
       const current = new Map(units.map(unit => [signature(unit), unit]));
       round.decisions = Object.fromEntries(round.units.map(unit => {
         const key = signature(unit), found = current.get(key);
@@ -348,7 +371,7 @@ export class Changes {
     const decisionLock = mergeInProgress(root) ? 'Finish or abort the merge in the Git panel before staging or reverting changes.'
       : !snapshot.before ? 'This repository has no commits yet. Commit once to compare later changes.' : null;
     if (!snapshot.before) return { decisionLock, units: [], undo: null };
-    const units = await this.units(projectId, root, snapshot), staged = await this.staged(root, snapshot, units);
+    const units = await this.units(projectId, root, snapshot), staged = await this.staged(projectId, root, snapshot, units);
     return {
       decisionLock,
       units: units.map(unit => ({
