@@ -546,6 +546,7 @@ test('a document with hundreds of changes answers without holding the event loop
     // request may hold the loop longer than that.
     assert.ok(histogram.max / 1e6 < 1000, `the event loop was held for ${(histogram.max / 1e6).toFixed(0)} ms`);
     const staged = await changes.act('p', root, 'token', 'stage', 0, [`${first.units[3].id}:${first.units[3].signature}`]);
+    assert.ok('units' in staged, 'staging a source-only change returns the source state');
     assert.deepEqual(staged.units.filter(unit => unit.decision === 'accepted').map(unit => unit.id), [first.units[3].id]);
   } finally {
     fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(state, { recursive: true, force: true });
