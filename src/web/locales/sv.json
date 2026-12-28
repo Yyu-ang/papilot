@@ -2722,5 +2722,6 @@
   "Not shown inline": "Visas inte inline",
   "Undo revert": "Ångra återställning",
   "Old version": "Äldre version",
-  "The reading view could not be updated. Showing the last complete version.": "Läsvyn kunde inte uppdateras. Den senaste kompletta versionen visas."
+  "Old": "Äldre",
+  "Draft": "Utkast"
 }

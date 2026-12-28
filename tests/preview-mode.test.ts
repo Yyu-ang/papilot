@@ -347,7 +347,7 @@ test('version UI labels current, old and draft builds and HTML states', () => {
   // The same component renders every state: PDF, HTML, phone and Android use it.
   assert.ok(JSON.stringify(VersionStatus({ state: 'old' })).includes('Old version'));
   assert.ok(JSON.stringify(PreviewStatusBanner({ build: build({ mode: 'fast', quality: 'draft', version: 'draft' }) })).includes('preview-status'));
-  assert.ok(JSON.stringify(PreviewStatusBanner({ build: build({ status: 'building', current: false, version: 'old' }) })).includes('"data-version-state":"old"'));
+  assert.equal(JSON.stringify(PreviewStatusBanner({ build: build({ status: 'building', current: false, version: 'old' }) })) ?? 'null', 'null');
   assert.equal(JSON.stringify(PreviewStatusBanner({ build: build({ quality: 'final' }) })) ?? 'null', 'null');
   assert.equal(JSON.stringify(PreviewStatusBanner({ build: build({ status: 'failed', quality: 'final', version: 'old' }) })) ?? 'null', 'null');
 });

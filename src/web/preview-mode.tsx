@@ -43,6 +43,14 @@ export function versionLabel(state: VersionState | undefined) {
         : '';
 }
 
+/** Narrow toolbars keep the state readable without widening the row. */
+function versionShortLabel(state: VersionState | undefined) {
+  return state === 'current' ? t('Current')
+    : state === 'old' ? t('Old')
+      : state === 'draft' ? t('Draft')
+        : '';
+}
+
 export function previewStatusText(build: ManuscriptBuild | undefined) {
   const state = buildVersionState(build);
   if (state === 'draft') {
@@ -58,6 +66,7 @@ export function previewStatusText(build: ManuscriptBuild | undefined) {
 export function VersionStatus({ state, build }: { state?: VersionState | null; build?: ManuscriptBuild }) {
   if (!state) return null;
   const text = state === 'draft' && build ? previewStatusText(build) : versionLabel(state);
+  const short = versionShortLabel(state);
   const preview = state === 'draft' ? previewState(build) : { draft: false, finalizing: false, finalFailed: false };
   const quality = state === 'old' ? 'old' : state === 'draft' ? (preview.finalFailed ? 'failed' : 'draft') : 'final';
   const detail = state === 'draft'
@@ -70,7 +79,8 @@ export function VersionStatus({ state, build }: { state?: VersionState | null; b
       ? t('Showing an earlier version while the reading view updates.')
       : '';
   return <span className="preview-quality-pill version-status" data-version-state={state} data-preview-quality={quality} role="status" aria-live="polite" title={detail || undefined}>
-    <span>{text}</span>
+    <span className="version-full">{text}</span>
+    <span className="version-short" aria-hidden="true">{short}</span>
     {detail && <span className="sr-only">{detail}</span>}
   </span>;
 }
@@ -78,11 +88,6 @@ export function VersionStatus({ state, build }: { state?: VersionState | null; b
 /** The banner above the pages that explains a draft or an old version. */
 export function PreviewStatusBanner({ build, onShowProblems }: { build: ManuscriptBuild | undefined; onShowProblems?: () => void }) {
   const state = buildVersionState(build);
-  if (state === 'old' && build?.status === 'building') {
-    return <div className="manuscript-note preview-status old" role="status" data-version-state="old">
-      <span>{t('Showing an earlier version while the reading view updates.')}</span>
-    </div>;
-  }
   if (state !== 'draft') return null;
   const preview = previewState(build);
   return <div className={`manuscript-note preview-status${preview.finalFailed ? ' failed' : ''}`} role="status" data-version-state="draft" data-preview-quality={preview.finalFailed ? 'failed' : 'draft'}>

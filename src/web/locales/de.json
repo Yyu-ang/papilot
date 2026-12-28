@@ -2722,5 +2722,6 @@
   "Not shown inline": "Nicht inline angezeigt",
   "Undo revert": "Zurücksetzen rückgängig",
   "Old version": "Alte Version",
-  "The reading view could not be updated. Showing the last complete version.": "Die Leseansicht konnte nicht aktualisiert werden. Die letzte vollständige Version wird angezeigt."
+  "Old": "Alt",
+  "Draft": "Entwurf"
 }

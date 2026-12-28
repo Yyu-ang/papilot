@@ -2061,7 +2061,7 @@
     "model": "codex"
   },
   "Current": {
-    "revision": "bb20626b544ee33d80c36d3418187c48157ca365fcb79f4cfc597be6073b25d0",
+    "revision": "93871098a405d2391e44b41c0ca85b3b36270bc2df2fe3779f7aae08489308ce",
     "textHash": "f4d865ae1b77220880738db8d0b4b45e625de3aefd318703ecaad5d7006f9dd6",
     "model": "gemini-4-argon-medium"
   },

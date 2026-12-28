@@ -10,7 +10,6 @@ export const zhCN: Record<string, string> = {
   "Fast Preview draft · The full-quality build failed. Notes and export wait for a successful final build.": "Fast Preview 草稿 · 完整质量编译失败。批注和导出需要等待正式版编译成功。",
   "Figures are shown as placeholders. For quick reading only: notes and export need the full-quality PDF.": "图片以占位符显示。仅供快速阅读：批注和导出需要使用完整质量的 PDF。",
   "Old version": "旧版",
-  "The reading view could not be updated. Showing the last complete version.": "阅读视图未能更新，当前显示的是上一次完整版本。",
   "Open the draft preview (not final)": "打开草稿预览（非正式版）",
   "The full-quality PDF is compiling automatically. Notes and export wait for it.": "正在自动编译完整质量的 PDF，批注和导出将等待其完成。",
   "The full-quality build failed. Notes and export wait for a successful final build.": "完整质量编译失败。批注和导出需要等待正式版编译成功。",
@@ -302,7 +301,7 @@ export const zhCN: Record<string, string> = {
 
   // Git
   'Open task: {title}': '打开任务：{title}', 'Archived task': '已归档任务', 'No linked task': '未关联任务',
-  'Retry': '重试', 'Worktrees': '工作树', 'Current': '当前', 'Commit graph': '提交关系图',
+  'Retry': '重试', 'Worktrees': '工作树', 'Current': '当前', 'Old': '旧版', 'Draft': '草稿', 'Commit graph': '提交关系图',
   '{n} conflicts': '{n} 个冲突', '{n} staged': '{n} 个已暂存', '{n} unstaged': '{n} 个未暂存', '{n} untracked': '{n} 个未跟踪',
   'Refresh worktrees and history': '刷新工作树和提交历史', 'Reading worktrees and history…': '正在读取工作树和提交历史…',
   'Could not refresh the repository.': '无法刷新仓库状态。', 'Showing the last update.': '正在显示最近一次更新。',

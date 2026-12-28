@@ -2722,5 +2722,6 @@
   "Not shown inline": "未在正文中顯示",
   "Undo revert": "復原還原",
   "Old version": "舊版",
-  "The reading view could not be updated. Showing the last complete version.": "閱讀檢視未能更新，目前顯示的是上一次完整版本。"
+  "Old": "舊版",
+  "Draft": "草稿"
 }

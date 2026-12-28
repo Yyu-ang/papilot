@@ -1220,6 +1220,7 @@ button.collab-note-pill.is-linked:focus-visible{outline:2px solid var(--accent);
 .manuscript-note.preview-status.failed{background:var(--red-soft);color:var(--red)}
 .manuscript-note.preview-status .note-link{color:inherit;text-decoration:underline}
 .preview-quality-pill>span:first-child{overflow:hidden;text-overflow:ellipsis}
+.version-status .version-short{display:none}
 .workspace-nav-end:has(.preview-quality-pill){min-width:0;flex-shrink:1}
 .workspace-nav-end .preview-quality-pill{min-width:0;padding-inline:4px}
 .preview-quality-pill{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:var(--r-pill);font-size:11px;font-weight:500;line-height:1;white-space:nowrap;background:var(--amber-soft);color:var(--amber-text)}
@@ -1305,7 +1306,9 @@ progress.pdf-preparing::-moz-progress-bar{background:none}
 .pdf-zoom{padding:0 6px 0 4px;margin-right:2px;border-right:1px solid var(--line)}
 .pdf-toolbar .icon-button{width:28px;height:28px}
 .pdf-toolbar .icon-button.active,.pdf-find .icon-button.active{background:var(--bg-active);color:var(--text)}
-@container (max-width:1120px){.review-host-bar.pdf-toolbar .pdf-zoom>.icon-button{display:none}}
+@container (max-width:1120px){.review-host-bar.pdf-toolbar .pdf-zoom>.icon-button{display:none}
+  .pdf-toolbar .version-status .version-full{display:none}.pdf-toolbar .version-status .version-short{display:inline}
+}
 @container (max-width:760px){
   html:not([data-desktop]) .pdf-toolbar .pdf-zoom,.pdf-toolbar .pdf-zoom>.icon-button,.review-host-bar.pdf-toolbar .pdf-pager>.icon-button{display:none}
 }

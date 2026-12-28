@@ -2722,5 +2722,6 @@
   "Not shown inline": "インライン表示なし",
   "Undo revert": "復元を元に戻す",
   "Old version": "旧バージョン",
-  "The reading view could not be updated. Showing the last complete version.": "閲覧ビューを更新できませんでした。最後に完了したバージョンを表示しています。"
+  "Old": "旧版",
+  "Draft": "ドラフト"
 }

@@ -701,7 +701,7 @@ test('the manuscript compiles what applying a task will write ahead of time, and
     assert.equal(observedOld, ready.key, `the last complete PDF stays while compiling: ${JSON.stringify(observed)}`);
     assert.equal(observed.version, 'old');
     assert.ok(fs.existsSync(manuscripts.pdf('paper', ready.key!)));
-    const done = await settled();
+    const done = await settled(true);
     assert.equal(done.status, 'ready', done.error);
     assert.notEqual(done.key, ready.key, 'the finished build replaces the old complete PDF');
     assert.equal(done.version, 'current');

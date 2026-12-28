@@ -2722,5 +2722,6 @@
   "Not shown inline": "인라인으로 표시되지 않음",
   "Undo revert": "되돌리기 취소",
   "Old version": "이전 버전",
-  "The reading view could not be updated. Showing the last complete version.": "읽기 보기를 업데이트하지 못했습니다. 마지막으로 완료된 버전을 표시합니다."
+  "Old": "이전",
+  "Draft": "초안"
 }

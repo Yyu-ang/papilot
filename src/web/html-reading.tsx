@@ -1599,10 +1599,9 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         const next = await load(bypass, request.signal);
         if (cancelled) return;
         setLoadError('');
-        // Do not flash a provisional error while waiting for the terminal recheck;
-        // a failed update that still has the last complete conversion keeps it.
-        setState(buildStatus === 'building' && next.status === 'failed' && !next.key ? null : next);
-        setShownKey(next.key && (next.status === 'ready' || next.status === 'building' || next.stale) ? next.key : '');
+        // Do not flash a provisional error while waiting for the terminal recheck.
+        setState(buildStatus === 'building' && next.status === 'failed' ? null : next);
+        setShownKey(next.status === 'ready' || next.status === 'building' ? next.key ?? '' : '');
         // Show any stale page immediately. A lost wake-up or an older server
         // falls back to polling. Only a fresh state response can change the key.
         if (next.status === 'building' && next.document) {
@@ -1639,7 +1638,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, buildKey, buildStatus, retry, parked]);
 
-  const htmlVersion = versionOverride ?? htmlVersionState(state);
+  const htmlUnavailable = state && (state.status === 'failed' || state.status === 'unavailable' || state.status === 'unsupported');
+  const htmlVersion = versionOverride ?? (htmlUnavailable ? undefined : htmlVersionState(state));
   useEffect(() => {
     if (!parked) onVersionStateChange?.(htmlVersion ?? null);
   }, [parked, htmlVersion, onVersionStateChange]);
@@ -2562,13 +2562,10 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   // A compile still running may yet produce what the HTML view needs: wait
   // for it to finish, then recheck the same document once it is ready.
   const compiling = buildStatus === 'building';
-  const blocked = !shownKey && ((!compiling && status === 'failed') || status === 'unsupported' || status === 'unavailable' || Boolean(loadError));
-  const staleFailure = Boolean(shownKey && (status === 'failed' || status === 'unavailable'));
+  const blocked = (!compiling && status === 'failed') || status === 'unsupported' || status === 'unavailable' || Boolean(loadError && !shownKey);
   const banner = shownKey && status === 'building'
     ? state?.stale ? t('Showing an earlier version while the reading view updates.') : t('Updating the HTML reading view…')
-    : staleFailure
-      ? t('The reading view could not be updated. Showing the last complete version.')
-      : '';
+    : '';
   const blockedTitle = status === 'unsupported'
     ? t('HTML reading is not supported for this document.')
     : status === 'unavailable'
@@ -2721,7 +2718,6 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     {dismissed && <div className="pdf-suggestion-undo html-reading-toast" role="status">{dismissed.aiReview ? t('Suggestion ignored.') : t('Note deleted.')}<button type="button" disabled={sheetLocked} onClick={() => { const note = dismissed; void noteActions?.restore(note).then(() => setDismissed(null)).catch(error => setMarkError(error instanceof Error ? error.message : String(error))); }}>{t('Undo')}</button><button type="button" onClick={() => setDismissed(null)}>{t('Close')}</button></div>}
     {banner && <div className="manuscript-note html-reading-banner" role="status" data-version-state={htmlVersion}>
       <span>{banner}</span>
-      {staleFailure && <button type="button" className="note-link" onClick={() => { setLoadError(''); setRetry(value => value + 1); }}>{t('Try building again')}</button>}
     </div>}
     {shownKey && !blocked ? <div className="pdf-body html-reading-body">
         {!parked && onAnnotate && <PdfToolRail controller={railRef} tool={spaceHand ? 'hand' : tool} onTool={pickToolKey} group={group} onGroup={onGroupChange}

@@ -62,51 +62,62 @@ async function open(contextOptions = {}) {
   return { context, page, errors, build, setHtmlState: next => { htmlState = next; } };
 }
 
-const label = page => page.locator('.version-status:visible').first().locator('span').first();
+const label = page => page.locator('.version-status:visible').first();
+const visibleText = page => label(page).evaluate(element => {
+  for (const span of element.querySelectorAll('.version-full,.version-short'))
+    if (getComputedStyle(span).display !== 'none') return (span.textContent || '').trim();
+  return '';
+});
+const expectLabel = async (page, state, text) => {
+  await expect.poll(() => visibleText(page)).toMatch(text);
+  await expect(label(page)).toHaveAttribute('data-version-state', state);
+};
 const sync = page => page.evaluate(() => window.dispatchEvent(new Event('focus')));
 
 try {
   // 1. Desktop PDF: current, old while compiling, draft while finalizing.
   const pdf = await open();
   try {
-    await expect(label(pdf.page)).toHaveText('Current version');
+    await expectLabel(pdf.page, 'current', /^Current( version)?$/);
     await expect(pdf.page.locator('.pdfViewer canvas').first()).toBeVisible();
     Object.assign(pdf.build, { status: 'building', current: false, version: 'old', quality: 'final' });
     await sync(pdf.page);
-    await expect(label(pdf.page)).toHaveText('Old version');
-    await expect(pdf.page.locator('.preview-status:visible')).toContainText('Showing an earlier version');
+    await expectLabel(pdf.page, 'old', /^Old( version)?$/);
+    await expect(label(pdf.page)).toHaveAttribute('title', /Showing an earlier version/);
     await expect(pdf.page.locator('.pdfViewer canvas').first()).toBeVisible();
     Object.assign(pdf.build, { status: 'ready', current: true, version: 'draft', quality: 'draft', mode: 'fast', finalStatus: 'building' });
     await sync(pdf.page);
-    await expect(label(pdf.page)).toHaveText('Draft preview · final compiling');
+    await expectLabel(pdf.page, 'draft', /^Draft( preview.*)?$/);
     await expect(pdf.page.locator('.preview-status:visible')).toContainText('Fast Preview draft');
     assert.deepEqual(pdf.errors, []);
   } finally { await pdf.context.close(); }
 
-  // 2. Desktop HTML: current, stale old while converting, failed stale keeps
-  //    the old frame, then the draft state applies to the whole manuscript.
+  // 2. Desktop HTML: current, stale old while converting, a failed conversion
+  //    shows its error instead of a stale frame, then the draft state applies
+  //    to the whole manuscript.
   const html = await open();
   try {
     await html.page.getByRole('button', { name: 'HTML', exact: true }).click();
     await expect.poll(() => html.page.frames().some(frame => frame.url().includes('/manuscript/html/content'))).toBe(true);
-    await expect(label(html.page)).toHaveText('Current version');
+    await expectLabel(html.page, 'current', /^Current( version)?$/);
     const oldSrc = await html.page.locator('.html-reading-frame').getAttribute('src');
     assert.match(oldSrc, /key=html-1/);
     Object.assign(html.build, { status: 'building', current: false, version: 'old', quality: 'final' });
     html.setHtmlState({ status: 'building', key: 'html-1', stale: true, version: 'old', document: 'main.tex', builtAt: 1 });
     await sync(html.page);
-    await expect(label(html.page)).toHaveText('Old version');
+    await expectLabel(html.page, 'old', /^Old( version)?$/);
     await expect(html.page.locator('.html-reading-banner:visible')).toContainText('Showing an earlier version');
     assert.equal(await html.page.locator('.html-reading-frame').getAttribute('src'), oldSrc);
     Object.assign(html.build, { status: 'ready', current: true, version: 'current', quality: 'final' });
     html.setHtmlState({ status: 'failed', key: 'html-1', stale: true, version: 'old', document: 'main.tex', builtAt: 1, error: 'converter failed' });
     await sync(html.page);
-    await expect(label(html.page)).toHaveText('Old version');
-    await expect(html.page.locator('.html-reading-banner:visible')).toContainText('Showing the last complete version');
-    assert.equal(await html.page.locator('.html-reading-frame').getAttribute('src'), oldSrc, 'the old HTML frame is not blanked or replaced');
+    await expect(html.page.locator('.review-placeholder')).toContainText('The HTML reading view could not be built.');
+    await expect(html.page.locator('.review-placeholder')).toContainText('converter failed');
+    await expect(html.page.locator('.html-reading-frame')).toHaveCount(0);
+    await expect(html.page.locator('.version-status:visible')).toHaveCount(0);
     Object.assign(html.build, { status: 'ready', current: true, version: 'draft', quality: 'draft', mode: 'adaptive', finalStatus: 'failed' });
     await sync(html.page);
-    await expect(label(html.page)).toHaveText('Draft preview · final failed');
+    await expectLabel(html.page, 'draft', /^Draft( preview.*)?$/);
     assert.deepEqual(html.errors, []);
   } finally { await html.context.close(); }
 
@@ -117,15 +128,15 @@ try {
   ]) {
     const mobile = await open(options);
     try {
-      await expect(label(mobile.page)).toHaveText('Current version');
+      await expectLabel(mobile.page, 'current', /^Current( version)?$/);
       await expect(label(mobile.page)).toBeInViewport({ ratio: 1 });
       Object.assign(mobile.build, { status: 'building', current: false, version: 'old', quality: 'final' });
       await sync(mobile.page);
-      await expect(label(mobile.page)).toHaveText('Old version');
-      await expect(mobile.page.locator('.preview-status:visible')).toContainText('Showing an earlier version');
+      await expectLabel(mobile.page, 'old', /^Old( version)?$/);
+      await expect(label(mobile.page)).toHaveAttribute('title', /Showing an earlier version/);
       Object.assign(mobile.build, { status: 'ready', current: true, version: 'draft', quality: 'draft', mode: 'fast', finalStatus: 'building' });
       await sync(mobile.page);
-      await expect(label(mobile.page)).toHaveText('Draft preview · final compiling');
+      await expectLabel(mobile.page, 'draft', /^Draft( preview.*)?$/);
       assert.ok(await mobile.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${name} does not overflow`);
       await expect(mobile.page.getByRole('button', { name: 'Preview mode', exact: true })).toHaveCount(0);
       assert.deepEqual(mobile.errors, []);
