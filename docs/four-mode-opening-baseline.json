@@ -1,0 +1,7680 @@
+{
+  "schema": 1,
+  "task": "Yyu-ang/papilot#54 subtask A: four-mode reading measurement baseline",
+  "recordedAt": "2026-12-28T12:05:34.567Z",
+  "environment": {
+    "platform": "win32",
+    "arch": "x64",
+    "osRelease": "10.0.19045",
+    "cpus": 16,
+    "totalMemMB": 32706,
+    "node": "v22.23.3",
+    "browser": "msedge.exe",
+    "headless": true,
+    "viewport": "1440x1000",
+    "runs": 5,
+    "document": {
+      "source": "examples/papilot-paper",
+      "variant": "measurement variant: TikZ, pgfplots, algorithm/algpseudocode and cleveref constructs stripped for latexml-oxide 0.8.0",
+      "initialDirtyEdit": "appended one sentence in sections/06-building.tex before measurement",
+      "updateEdit": "appended one marker paragraph in sections/07-geometry.tex per update measurement"
+    },
+    "git": {
+      "branch": "feat/54-measure-matrix",
+      "head": "35a9d700",
+      "dirty": false
+    },
+    "compiler": {
+      "configured": "latexmk",
+      "execution": "stand-in-latexmk",
+      "realCompilerAvailableOnPath": false,
+      "evidence": {
+        "markerInvocations": 85,
+        "compileOnceSpans": 85,
+        "pdfArtifactsAttempted": 5,
+        "pdfArtifactsMatchPreviewBytes": 5,
+        "sampleArtifact": {
+          "keyPrefix": "68a2d802d753",
+          "bytes": 560279,
+          "equalsPreviewBytes": true
+        },
+        "invoked": true
+      }
+    },
+    "htmlConverter": {
+      "configured": "latexml-oxide",
+      "version": "latexml_oxide 0.8.0 (revision b954c9e5162)",
+      "available": true,
+      "resolution": "resolved via PAPILOT_LATEXML_OXIDE or PATH",
+      "evidence": {
+        "spawnSpans": 41,
+        "readyStateKeys": 11,
+        "contentResponses": 8,
+        "invoked": true
+      }
+    },
+    "definitions": {
+      "timePoints": {
+        "uiMs": "first animation frame where the target mode's UI (mode switch pressed and target view container) is visible",
+        "contentMs": "first animation frame where readable content of the correct version is visible",
+        "interactiveMs": "first animation frame where the correct content is readable and the mode's review controls are usable; requires two consecutive frames"
+      },
+      "frames": {
+        "placeholder": "no readable content yet (loading placeholder or empty target view)",
+        "stale": "older/earlier version visibly displayed while a newer version is expected or being built, or product stale/carried marker visible",
+        "real": "current version content visibly displayed"
+      },
+      "timingOrigin": "browser performance.now relative to navigation start for opens, or to the measured mode-switch click/edit start for mode switch and update"
+    },
+    "notes": [
+      "PDF modes use a stand-in latexmk that copies the repository preview PDF because no TeX distribution is installed on the measuring host. The configured compiler is latexmk and the stand-in was actually invoked (marker file and spawn spans, plus PDF bytes matching the preview).",
+      "HTML modes use latexml-oxide 0.8.0 on the measurement variant of examples/papilot-paper with TikZ, pgfplots, algorithm/algpseudocode and cleveref constructs stripped. The unmodified paper exercises those constructs and the converter on this host reported errors for them; HTML measurements of the unmodified paper are recorded as not measured with reason.",
+      "Cold open uses a fresh fixture/server/data directory and a fresh browser context; warm open uses a fresh browser context against the same fixture/server/build and HTML caches.",
+      "Mode switch measures hot switches after all four views were visited once in the same page; the warm-up cycle is discarded. First-visit behavior is covered by cold/warm open.",
+      "Update after edit starts at the observer start immediately before appending the marker paragraph to sections/07-geometry.tex and waits for the new version to become readable and interactive.",
+      "Concurrent open launches the four modes simultaneously in four separate browser contexts against one fresh fixture per trial.",
+      "Frame counts are requestAnimationFrame samples classified from measurement start until interactive-ready or timeout. Counts and milliseconds are reported separately for placeholders, stale content and real content.",
+      "Summary fields report n = number of finite measured values; cell.n is runs attempted and cell.errorRate counts runs with a failure or runtime/HTTP error."
+    ],
+    "notMeasured": [
+      {
+        "cell": "real TeX compilation (latexmk/xelatex/pdflatex)",
+        "detail": "No TeX distribution is installed on the measuring host; the configured latexmk is exercised through the stand-in latexmk that copies the repository preview PDF."
+      },
+      {
+        "cell": "html-reading and html-comparison on the unmodified examples/papilot-paper",
+        "detail": "latexml-oxide 0.8.0 on this host reports errors for TikZ, pgfplots, algorithm/algpseudocode and cleveref constructs; HTML baseline uses the documented measurement variant with those constructs stripped."
+      }
+    ]
+  },
+  "scenarios": {
+    "coldOpen": {
+      "pdf-reading": {
+        "scenario": "coldOpen",
+        "mode": "pdf-reading",
+        "n": 5,
+        "successful": 5,
+        "failures": 0,
+        "errorRate": 0,
+        "failureCauses": {},
+        "uiMs": {
+          "n": 5,
+          "min": 346.4,
+          "median": 444,
+          "p95": 544.3,
+          "max": 544.3,
+          "mean": 429
+        },
+        "contentMs": {
+          "n": 5,
+          "min": 3062.9,
+          "median": 3710.5,
+          "p95": 5860.8,
+          "max": 5860.8,
+          "mean": 3945.5
+        },
+        "interactiveMs": {
+          "n": 5,
+          "min": 3212.9,
+          "median": 3827.1,
+          "p95": 5994.1,
+          "max": 5994.1,
+          "mean": 4088.8
+        },
+        "frames": {
+          "placeholder": {
+            "n": 5,
+            "min": 169,
+            "median": 203,
+            "p95": 328,
+            "max": 328,
+            "mean": 218.2
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 2,
+            "median": 2,
+            "p95": 2,
+            "max": 2,
+            "mean": 2
+          },
+          "total": {
+            "n": 5,
+            "min": 171,
+            "median": 205,
+            "p95": 330,
+            "max": 330,
+            "mean": 220.2
+          }
+        },
+        "frameTotals": {
+          "placeholder": 1091,
+          "stale": 0,
+          "real": 10,
+          "total": 1101
+        },
+        "kindMs": {
+          "placeholder": {
+            "n": 5,
+            "min": 2999.9,
+            "median": 3649.8,
+            "p95": 5783,
+            "max": 5783,
+            "mean": 3876.48
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 133.3,
+            "median": 166.6,
+            "p95": 183.3,
+            "max": 183.3,
+            "mean": 159.98
+          }
+        },
+        "kindMsTotals": {
+          "placeholder": 19382.4,
+          "stale": 0,
+          "real": 799.9
+        },
+        "elapsedMs": {
+          "n": 5,
+          "min": 3285.2,
+          "median": 3985.5,
+          "p95": 6178.6,
+          "max": 6178.6,
+          "mean": 4196.5
+        },
+        "stageSummary": {
+          "manuscripts.state": {
+            "n": 5,
+            "min": 378,
+            "median": 752.4,
+            "p95": 1038.92,
+            "max": 1038.92,
+            "mean": 724.07
+          },
+          "manuscripts.document": {
+            "n": 5,
+            "min": 9.83,
+            "median": 13.07,
+            "p95": 25.67,
+            "max": 25.67,
+            "mean": 15.75
+          },
+          "builder.build": {
+            "n": 5,
+            "min": 626.6,
+            "median": 900.45,
+            "p95": 1882.49,
+            "max": 1882.49,
+            "mean": 999.57
+          },
+          "builder.resolve": {
+            "n": 5,
+            "min": 75.8,
+            "median": 97.63,
+            "p95": 252.59,
+            "max": 252.59,
+            "mean": 143.6
+          },
+          "manuscripts.reanchor": {
+            "n": 5,
+            "min": 0.03,
+            "median": 0.04,
+            "p95": 0.14,
+            "max": 0.14,
+            "mean": 0.06
+          },
+          "spawn:node.exe": {
+            "n": 5,
+            "min": 126.86,
+            "median": 187.12,
+            "p95": 501.38,
+            "max": 501.38,
+            "mean": 247.77
+          },
+          "spawn:git.exe": {
+            "n": 5,
+            "min": 380.53,
+            "median": 501.64,
+            "p95": 988.8,
+            "max": 988.8,
+            "mean": 560.2
+          },
+          "builder.compileOnce": {
+            "n": 5,
+            "min": 535.13,
+            "median": 683.15,
+            "p95": 1647.4,
+            "max": 1647.4,
+            "mean": 836.32
+          },
+          "manuscripts.documentOf": {
+            "n": 5,
+            "min": 0.01,
+            "median": 0.02,
+            "p95": 0.22,
+            "max": 0.22,
+            "mean": 0.06
+          },
+          "htmlReading.prewarm": {
+            "n": 5,
+            "min": 0.04,
+            "median": 0.06,
+            "p95": 0.43,
+            "max": 0.43,
+            "mean": 0.13
+          },
+          "manuscripts.refresh": {
+            "n": 3,
+            "min": 300.26,
+            "median": 493.76,
+            "p95": 565.4,
+            "max": 565.4,
+            "mean": 453.14
+          }
+        },
+        "resourceSummary": {
+          "/api/indirect-changes": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 1.8,
+              "median": 2.2,
+              "p95": 27.3,
+              "max": 27.3,
+              "mean": 7.6
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 1.5,
+              "median": 1.8,
+              "p95": 27,
+              "max": 27,
+              "mean": 7.2
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 325,
+              "median": 325,
+              "p95": 325,
+              "max": 325,
+              "mean": 325
+            }
+          },
+          "/api/note-alternatives": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 1.9,
+              "median": 2.4,
+              "p95": 26.3,
+              "max": 26.3,
+              "mean": 8.04
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 1.6,
+              "median": 2.1,
+              "p95": 25.8,
+              "max": 25.8,
+              "mean": 7.7
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 355,
+              "median": 355,
+              "p95": 355,
+              "max": 355,
+              "mean": 355
+            }
+          },
+          "/api/state": {
+            "requests": 11,
+            "duration": {
+              "n": 11,
+              "min": 9.5,
+              "median": 12.8,
+              "p95": 130.3,
+              "max": 130.3,
+              "mean": 23.47
+            },
+            "ttfb": {
+              "n": 11,
+              "min": 9.1,
+              "median": 12.3,
+              "p95": 129.9,
+              "max": 129.9,
+              "mean": 23.06
+            },
+            "transferBytes": {
+              "n": 11,
+              "min": 300,
+              "median": 300,
+              "p95": 834,
+              "max": 834,
+              "mean": 542.36
+            }
+          },
+          "/api/updates": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 1.7,
+              "median": 2.2,
+              "p95": 4.1,
+              "max": 4.1,
+              "mean": 2.54
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 1.4,
+              "median": 1.8,
+              "p95": 3.7,
+              "max": 3.7,
+              "mean": 2.16
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 441,
+              "median": 441,
+              "p95": 441,
+              "max": 441,
+              "mean": 441
+            }
+          },
+          "/api/runtime/requirements": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 109.6,
+              "median": 135.9,
+              "p95": 337.9,
+              "max": 337.9,
+              "mean": 175.1
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 109.2,
+              "median": 135.3,
+              "p95": 337.5,
+              "max": 337.5,
+              "mean": 174.7
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 768,
+              "median": 768,
+              "p95": 768,
+              "max": 768,
+              "mean": 768
+            }
+          },
+          "/api/projects/paper/manuscript": {
+            "requests": 11,
+            "duration": {
+              "n": 11,
+              "min": 7,
+              "median": 235.7,
+              "p95": 1099.6,
+              "max": 1099.6,
+              "mean": 356.85
+            },
+            "ttfb": {
+              "n": 11,
+              "min": 6.7,
+              "median": 235.4,
+              "p95": 1099.3,
+              "max": 1099.3,
+              "mean": 356.44
+            },
+            "transferBytes": {
+              "n": 11,
+              "min": 717,
+              "median": 801,
+              "p95": 1138,
+              "max": 1138,
+              "mean": 915.82
+            }
+          },
+          "/api/projects/paper/skills": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 101.3,
+              "median": 128.6,
+              "p95": 236.4,
+              "max": 236.4,
+              "mean": 146.9
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 100.7,
+              "median": 128.1,
+              "p95": 235.9,
+              "max": 235.9,
+              "mean": 146.42
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 951,
+              "median": 951,
+              "p95": 951,
+              "max": 951,
+              "mean": 951
+            }
+          },
+          "/api/projects/paper/manuscript.pdf": {
+            "requests": 11,
+            "duration": {
+              "n": 11,
+              "min": 1.1,
+              "median": 4.5,
+              "p95": 14.5,
+              "max": 14.5,
+              "mean": 6.33
+            },
+            "ttfb": {
+              "n": 11,
+              "min": 0.7,
+              "median": 1.9,
+              "p95": 4.4,
+              "max": 4.4,
+              "mean": 2.03
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 560579,
+              "median": 560579,
+              "p95": 560579,
+              "max": 560579,
+              "mean": 560579
+            }
+          },
+          "/api/projects/paper/manuscript/words": {
+            "requests": 10,
+            "duration": {
+              "n": 10,
+              "min": 75.9,
+              "median": 190.3,
+              "p95": 248.6,
+              "max": 248.6,
+              "mean": 177.54
+            },
+            "ttfb": {
+              "n": 10,
+              "min": 74.7,
+              "median": 189.9,
+              "p95": 247.7,
+              "max": 247.7,
+              "mean": 176.79
+            },
+            "transferBytes": {
+              "n": 10,
+              "min": 5355,
+              "median": 5355,
+              "p95": 5769,
+              "max": 5769,
+              "mean": 5562
+            }
+          }
+        }
+      },
+      "html-reading": {
+        "scenario": "coldOpen",
+        "mode": "html-reading",
+        "n": 5,
+        "successful": 5,
+        "failures": 0,
+        "errorRate": 0,
+        "failureCauses": {},
+        "uiMs": {
+          "n": 5,
+          "min": 849.6,
+          "median": 1805.3,
+          "p95": 2573.4,
+          "max": 2573.4,
+          "mean": 1759.38
+        },
+        "contentMs": {
+          "n": 5,
+          "min": 3799.4,
+          "median": 8704.7,
+          "p95": 10623,
+          "max": 10623,
+          "mean": 7422.46
+        },
+        "interactiveMs": {
+          "n": 5,
+          "min": 4282.7,
+          "median": 9454.7,
+          "p95": 11289.7,
+          "max": 11289.7,
+          "mean": 8145.76
+        },
+        "frames": {
+          "placeholder": {
+            "n": 5,
+            "min": 216,
+            "median": 498,
+            "p95": 607,
+            "max": 607,
+            "mean": 423.6
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 2,
+            "median": 3,
+            "p95": 4,
+            "max": 4,
+            "mean": 2.8
+          },
+          "total": {
+            "n": 5,
+            "min": 218,
+            "median": 501,
+            "p95": 610,
+            "max": 610,
+            "mean": 426.4
+          }
+        },
+        "frameTotals": {
+          "placeholder": 2118,
+          "stale": 0,
+          "real": 14,
+          "total": 2132
+        },
+        "kindMs": {
+          "placeholder": {
+            "n": 5,
+            "min": 3733.2,
+            "median": 8633,
+            "p95": 10449.6,
+            "max": 10449.6,
+            "mean": 7336.4
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 483.3,
+            "median": 683.3,
+            "p95": 1266.6,
+            "max": 1266.6,
+            "mean": 739.94
+          }
+        },
+        "kindMsTotals": {
+          "placeholder": 36682,
+          "stale": 0,
+          "real": 3699.7
+        },
+        "elapsedMs": {
+          "n": 5,
+          "min": 4754.1,
+          "median": 10029.5,
+          "p95": 11860.6,
+          "max": 11860.6,
+          "mean": 8598.68
+        },
+        "stageSummary": {
+          "spawn:latexml_oxide.exe": {
+            "n": 5,
+            "min": 2094.83,
+            "median": 4489.97,
+            "p95": 10575.3,
+            "max": 10575.3,
+            "mean": 4968.41
+          },
+          "manuscripts.state": {
+            "n": 5,
+            "min": 447.85,
+            "median": 1159.53,
+            "p95": 1716.64,
+            "max": 1716.64,
+            "mean": 1115.25
+          },
+          "manuscripts.document": {
+            "n": 5,
+            "min": 11.49,
+            "median": 17.19,
+            "p95": 25.66,
+            "max": 25.66,
+            "mean": 18.1
+          },
+          "builder.build": {
+            "n": 5,
+            "min": 765.01,
+            "median": 2021.29,
+            "p95": 3478.11,
+            "max": 3478.11,
+            "mean": 1952.61
+          },
+          "builder.resolve": {
+            "n": 5,
+            "min": 75.21,
+            "median": 238.97,
+            "p95": 387.14,
+            "max": 387.14,
+            "mean": 225.29
+          },
+          "manuscripts.reanchor": {
+            "n": 5,
+            "min": 0.04,
+            "median": 0.11,
+            "p95": 0.15,
+            "max": 0.15,
+            "mean": 0.1
+          },
+          "spawn:git.exe": {
+            "n": 5,
+            "min": 502.87,
+            "median": 1486.67,
+            "p95": 1875.5,
+            "max": 1875.5,
+            "mean": 1229.42
+          },
+          "htmlReading.state": {
+            "n": 5,
+            "min": 493.44,
+            "median": 1155.85,
+            "p95": 1710.5,
+            "max": 1710.5,
+            "mean": 1086.93
+          },
+          "spawn:git.EXE": {
+            "n": 5,
+            "min": 527.75,
+            "median": 1566.58,
+            "p95": 2158.2,
+            "max": 2158.2,
+            "mean": 1349.87
+          },
+          "builder.compileOnce": {
+            "n": 5,
+            "min": 674.78,
+            "median": 1607.08,
+            "p95": 3092.6,
+            "max": 3092.6,
+            "mean": 1677.26
+          },
+          "htmlReading.waitForBuild": {
+            "n": 5,
+            "min": 2211.98,
+            "median": 4902.55,
+            "p95": 5833.83,
+            "max": 5833.83,
+            "mean": 4239.56
+          },
+          "spawn:node.exe": {
+            "n": 5,
+            "min": 134.86,
+            "median": 297.06,
+            "p95": 983.53,
+            "max": 983.53,
+            "mean": 407.93
+          },
+          "manuscripts.documentOf": {
+            "n": 5,
+            "min": 0.02,
+            "median": 0.03,
+            "p95": 0.07,
+            "max": 0.07,
+            "mean": 0.04
+          },
+          "htmlReading.prewarm": {
+            "n": 5,
+            "min": 0.06,
+            "median": 0.09,
+            "p95": 0.19,
+            "max": 0.19,
+            "mean": 0.11
+          },
+          "htmlReading.content": {
+            "n": 5,
+            "min": 115.82,
+            "median": 162.99,
+            "p95": 298.41,
+            "max": 298.41,
+            "mean": 188.83
+          },
+          "htmlReading.asset": {
+            "n": 5,
+            "min": 10.42,
+            "median": 11.58,
+            "p95": 42.25,
+            "max": 42.25,
+            "mean": 18.71
+          }
+        },
+        "resourceSummary": {
+          "/api/indirect-changes": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 1.7,
+              "median": 12.5,
+              "p95": 20.1,
+              "max": 20.1,
+              "mean": 10.7
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 1.5,
+              "median": 12,
+              "p95": 19.7,
+              "max": 19.7,
+              "mean": 10.34
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 325,
+              "median": 325,
+              "p95": 325,
+              "max": 325,
+              "mean": 325
+            }
+          },
+          "/api/note-alternatives": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 2.1,
+              "median": 11.5,
+              "p95": 19.3,
+              "max": 19.3,
+              "mean": 10.28
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 1.8,
+              "median": 10.6,
+              "p95": 18.6,
+              "max": 18.6,
+              "mean": 9.7
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 355,
+              "median": 355,
+              "p95": 355,
+              "max": 355,
+              "mean": 355
+            }
+          },
+          "/api/state": {
+            "requests": 18,
+            "duration": {
+              "n": 18,
+              "min": 10.3,
+              "median": 14.7,
+              "p95": 115.9,
+              "max": 115.9,
+              "mean": 21.02
+            },
+            "ttfb": {
+              "n": 18,
+              "min": 9.9,
+              "median": 14.1,
+              "p95": 115.5,
+              "max": 115.5,
+              "mean": 20.52
+            },
+            "transferBytes": {
+              "n": 18,
+              "min": 300,
+              "median": 300,
+              "p95": 834,
+              "max": 834,
+              "mean": 447.89
+            }
+          },
+          "/api/updates": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 1.9,
+              "median": 3.8,
+              "p95": 16.1,
+              "max": 16.1,
+              "mean": 6.18
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 1.6,
+              "median": 3.3,
+              "p95": 15.5,
+              "max": 15.5,
+              "mean": 5.56
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 441,
+              "median": 441,
+              "p95": 441,
+              "max": 441,
+              "mean": 441
+            }
+          },
+          "/api/runtime/requirements": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 111.7,
+              "median": 236,
+              "p95": 397.1,
+              "max": 397.1,
+              "mean": 248.54
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 111.4,
+              "median": 235.4,
+              "p95": 396.6,
+              "max": 396.6,
+              "mean": 248.06
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 768,
+              "median": 768,
+              "p95": 768,
+              "max": 768,
+              "mean": 768
+            }
+          },
+          "/api/projects/paper/manuscript": {
+            "requests": 15,
+            "duration": {
+              "n": 15,
+              "min": 9.7,
+              "median": 19.9,
+              "p95": 1790.4,
+              "max": 1790.4,
+              "mean": 411.46
+            },
+            "ttfb": {
+              "n": 15,
+              "min": 9.3,
+              "median": 19.5,
+              "p95": 1789.9,
+              "max": 1789.9,
+              "mean": 410.96
+            },
+            "transferBytes": {
+              "n": 15,
+              "min": 717,
+              "median": 717,
+              "p95": 1800,
+              "max": 1800,
+              "mean": 934.8
+            }
+          },
+          "/api/projects/paper/skills": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 103.6,
+              "median": 204,
+              "p95": 291.1,
+              "max": 291.1,
+              "mean": 195.82
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 103.1,
+              "median": 203.4,
+              "p95": 290.6,
+              "max": 290.6,
+              "mean": 195.28
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 951,
+              "median": 951,
+              "p95": 951,
+              "max": 951,
+              "mean": 951
+            }
+          },
+          "/api/projects/paper/manuscript/html": {
+            "requests": 25,
+            "duration": {
+              "n": 25,
+              "min": 177,
+              "median": 512.3,
+              "p95": 2585.3,
+              "max": 4028.8,
+              "mean": 1082.5
+            },
+            "ttfb": {
+              "n": 20,
+              "min": 176.4,
+              "median": 489,
+              "p95": 2346.5,
+              "max": 2584.8,
+              "mean": 764.1
+            },
+            "transferBytes": {
+              "n": 20,
+              "min": 316,
+              "median": 343,
+              "p95": 405,
+              "max": 405,
+              "mean": 351.75
+            }
+          },
+          "/api/projects/paper/manuscript/html/content": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 124.7,
+              "median": 174.9,
+              "p95": 315.2,
+              "max": 315.2,
+              "mean": 209.56
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 123,
+              "median": 173.1,
+              "p95": 309.2,
+              "max": 309.2,
+              "mean": 201.68
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 53592,
+              "median": 53592,
+              "p95": 53592,
+              "max": 53592,
+              "mean": 53592
+            }
+          }
+        }
+      },
+      "pdf-comparison": {
+        "scenario": "coldOpen",
+        "mode": "pdf-comparison",
+        "n": 5,
+        "successful": 5,
+        "failures": 0,
+        "errorRate": 0,
+        "failureCauses": {},
+        "uiMs": {
+          "n": 5,
+          "min": 318.1,
+          "median": 566.9,
+          "p95": 628.7,
+          "max": 628.7,
+          "mean": 502.88
+        },
+        "contentMs": {
+          "n": 5,
+          "min": 8184.4,
+          "median": 17154.4,
+          "p95": 22099.4,
+          "max": 22099.4,
+          "mean": 15395.62
+        },
+        "interactiveMs": {
+          "n": 5,
+          "min": 8201.1,
+          "median": 17171,
+          "p95": 22116,
+          "max": 22116,
+          "mean": 15412.26
+        },
+        "frames": {
+          "placeholder": {
+            "n": 5,
+            "min": 479,
+            "median": 1006,
+            "p95": 1304,
+            "max": 1304,
+            "mean": 904.8
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 2,
+            "median": 2,
+            "p95": 2,
+            "max": 2,
+            "mean": 2
+          },
+          "total": {
+            "n": 5,
+            "min": 481,
+            "median": 1008,
+            "p95": 1306,
+            "max": 1306,
+            "mean": 906.8
+          }
+        },
+        "frameTotals": {
+          "placeholder": 4524,
+          "stale": 0,
+          "real": 10,
+          "total": 4534
+        },
+        "kindMs": {
+          "placeholder": {
+            "n": 5,
+            "min": 8132.9,
+            "median": 17082.8,
+            "p95": 22032.5,
+            "max": 22032.5,
+            "mean": 15332.74
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 33.2,
+            "median": 33.3,
+            "p95": 33.4,
+            "max": 33.4,
+            "mean": 33.3
+          }
+        },
+        "kindMsTotals": {
+          "placeholder": 76663.7,
+          "stale": 0,
+          "real": 166.5
+        },
+        "elapsedMs": {
+          "n": 5,
+          "min": 8236.5,
+          "median": 17244.1,
+          "p95": 22187.4,
+          "max": 22187.4,
+          "mean": 15477.62
+        },
+        "stageSummary": {
+          "manuscripts.state": {
+            "n": 5,
+            "min": 555.4,
+            "median": 808.24,
+            "p95": 1523.4,
+            "max": 1523.4,
+            "mean": 930.59
+          },
+          "changes.state": {
+            "n": 5,
+            "min": 1466.97,
+            "median": 5463.98,
+            "p95": 10284.54,
+            "max": 10284.54,
+            "mean": 5281.84
+          },
+          "spawn:git.exe": {
+            "n": 5,
+            "min": 3190.84,
+            "median": 8051.81,
+            "p95": 13223.61,
+            "max": 13223.61,
+            "mean": 7368.31
+          },
+          "manuscripts.document": {
+            "n": 5,
+            "min": 10.85,
+            "median": 16.48,
+            "p95": 50.69,
+            "max": 50.69,
+            "mean": 21.99
+          },
+          "builder.build": {
+            "n": 5,
+            "min": 3760.08,
+            "median": 9127.46,
+            "p95": 14456.76,
+            "max": 14456.76,
+            "mean": 8241.32
+          },
+          "builder.resolve": {
+            "n": 5,
+            "min": 280.66,
+            "median": 784.44,
+            "p95": 854.76,
+            "max": 854.76,
+            "mean": 609.63
+          },
+          "manuscripts.reanchor": {
+            "n": 5,
+            "min": 0.06,
+            "median": 0.14,
+            "p95": 0.21,
+            "max": 0.21,
+            "mean": 0.13
+          },
+          "builder.compileOnce": {
+            "n": 5,
+            "min": 3413.42,
+            "median": 8116.23,
+            "p95": 13473.91,
+            "max": 13473.91,
+            "mean": 7509.12
+          },
+          "spawn:node.exe": {
+            "n": 5,
+            "min": 5553.89,
+            "median": 11751.17,
+            "p95": 12966.67,
+            "max": 12966.67,
+            "mean": 9950.41
+          },
+          "manuscripts.documentOf": {
+            "n": 5,
+            "min": 0.04,
+            "median": 0.06,
+            "p95": 0.08,
+            "max": 0.08,
+            "mean": 0.06
+          },
+          "htmlReading.prewarm": {
+            "n": 5,
+            "min": 0.09,
+            "median": 0.15,
+            "p95": 0.31,
+            "max": 0.31,
+            "mean": 0.17
+          },
+          "spawn:git.EXE": {
+            "n": 3,
+            "min": 817.88,
+            "median": 1050.8,
+            "p95": 1827.49,
+            "max": 1827.49,
+            "mean": 1232.06
+          },
+          "spawn:latexml_oxide.exe": {
+            "n": 1,
+            "min": 5220.44,
+            "median": 5220.44,
+            "p95": 5220.44,
+            "max": 5220.44,
+            "mean": 5220.44
+          },
+          "changes.detail": {
+            "n": 5,
+            "min": 0.31,
+            "median": 0.44,
+            "p95": 0.59,
+            "max": 0.59,
+            "mean": 0.45
+          },
+          "manuscripts.refresh": {
+            "n": 1,
+            "min": 255.09,
+            "median": 255.09,
+            "p95": 255.09,
+            "max": 255.09,
+            "mean": 255.09
+          }
+        },
+        "resourceSummary": {
+          "/api/indirect-changes": {
+            "requests": 10,
+            "duration": {
+              "n": 10,
+              "min": 1.6,
+              "median": 3.3,
+              "p95": 49.1,
+              "max": 49.1,
+              "mean": 11.44
+            },
+            "ttfb": {
+              "n": 10,
+              "min": 1.4,
+              "median": 3,
+              "p95": 48.8,
+              "max": 48.8,
+              "mean": 11.09
+            },
+            "transferBytes": {
+              "n": 10,
+              "min": 325,
+              "median": 325,
+              "p95": 325,
+              "max": 325,
+              "mean": 325
+            }
+          },
+          "/api/note-alternatives": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 1.8,
+              "median": 4.2,
+              "p95": 25.3,
+              "max": 25.3,
+              "mean": 9.08
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 1.6,
+              "median": 3.6,
+              "p95": 24.6,
+              "max": 24.6,
+              "mean": 8.58
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 355,
+              "median": 355,
+              "p95": 355,
+              "max": 355,
+              "mean": 355
+            }
+          },
+          "/api/state": {
+            "requests": 32,
+            "duration": {
+              "n": 32,
+              "min": 10.1,
+              "median": 14.7,
+              "p95": 51.5,
+              "max": 79.9,
+              "mean": 20.96
+            },
+            "ttfb": {
+              "n": 32,
+              "min": 9.8,
+              "median": 14.3,
+              "p95": 51,
+              "max": 79.5,
+              "mean": 20.54
+            },
+            "transferBytes": {
+              "n": 32,
+              "min": 300,
+              "median": 300,
+              "p95": 832,
+              "max": 835,
+              "mean": 383.13
+            }
+          },
+          "/review/paper/": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 7.8,
+              "median": 16.9,
+              "p95": 241.2,
+              "max": 241.2,
+              "mean": 61.28
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 7.5,
+              "median": 16.3,
+              "p95": 240.7,
+              "max": 240.7,
+              "mean": 60.78
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 988,
+              "median": 988,
+              "p95": 988,
+              "max": 988,
+              "mean": 988
+            }
+          },
+          "/api/updates": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 2.1,
+              "median": 2.9,
+              "p95": 49.2,
+              "max": 49.2,
+              "mean": 13.06
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 1.7,
+              "median": 2.5,
+              "p95": 48.8,
+              "max": 48.8,
+              "mean": 12.66
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 441,
+              "median": 441,
+              "p95": 441,
+              "max": 441,
+              "mean": 441
+            }
+          },
+          "/api/runtime/requirements": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 113.4,
+              "median": 229.5,
+              "p95": 393.6,
+              "max": 393.6,
+              "mean": 249.38
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 112.9,
+              "median": 228.9,
+              "p95": 393.1,
+              "max": 393.1,
+              "mean": 248.92
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 768,
+              "median": 768,
+              "p95": 768,
+              "max": 768,
+              "mean": 768
+            }
+          },
+          "/api/projects/paper/manuscript": {
+            "requests": 25,
+            "duration": {
+              "n": 25,
+              "min": 8.9,
+              "median": 32.2,
+              "p95": 1099.8,
+              "max": 1631.4,
+              "mean": 231.08
+            },
+            "ttfb": {
+              "n": 25,
+              "min": 8.5,
+              "median": 31.6,
+              "p95": 1099.2,
+              "max": 1631,
+              "mean": 230.62
+            },
+            "transferBytes": {
+              "n": 25,
+              "min": 717,
+              "median": 1137,
+              "p95": 1802,
+              "max": 1802,
+              "mean": 1158.16
+            }
+          },
+          "/api/projects/paper/skills": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 103.2,
+              "median": 160.6,
+              "p95": 325.2,
+              "max": 325.2,
+              "mean": 180.12
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 102.8,
+              "median": 159.8,
+              "p95": 324.6,
+              "max": 324.6,
+              "mean": 179.5
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 951,
+              "median": 951,
+              "p95": 951,
+              "max": 951,
+              "mean": 951
+            }
+          }
+        }
+      },
+      "html-comparison": {
+        "scenario": "coldOpen",
+        "mode": "html-comparison",
+        "n": 5,
+        "successful": 5,
+        "failures": 0,
+        "errorRate": 0,
+        "failureCauses": {},
+        "uiMs": {
+          "n": 5,
+          "min": 904,
+          "median": 1521.9,
+          "p95": 1769.8,
+          "max": 1769.8,
+          "mean": 1447.94
+        },
+        "contentMs": {
+          "n": 5,
+          "min": 4403.8,
+          "median": 8488.3,
+          "p95": 9702.8,
+          "max": 9702.8,
+          "mean": 7647.7
+        },
+        "interactiveMs": {
+          "n": 5,
+          "min": 4770.5,
+          "median": 9055,
+          "p95": 10286.1,
+          "max": 10286.1,
+          "mean": 8161
+        },
+        "frames": {
+          "placeholder": {
+            "n": 5,
+            "min": 227,
+            "median": 445,
+            "p95": 523,
+            "max": 523,
+            "mean": 404
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 3,
+            "median": 4,
+            "p95": 5,
+            "max": 5,
+            "mean": 4
+          },
+          "total": {
+            "n": 5,
+            "min": 230,
+            "median": 450,
+            "p95": 527,
+            "max": 527,
+            "mean": 408
+          }
+        },
+        "frameTotals": {
+          "placeholder": 2020,
+          "stale": 0,
+          "real": 20,
+          "total": 2040
+        },
+        "kindMs": {
+          "placeholder": {
+            "n": 5,
+            "min": 3966.5,
+            "median": 7716.3,
+            "p95": 9049.6,
+            "max": 9049.6,
+            "mean": 7016.34
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 783.3,
+            "median": 1183.3,
+            "p95": 1283.4,
+            "max": 1283.4,
+            "mean": 1103.32
+          }
+        },
+        "kindMsTotals": {
+          "placeholder": 35081.7,
+          "stale": 0,
+          "real": 5516.6
+        },
+        "elapsedMs": {
+          "n": 5,
+          "min": 4830.1,
+          "median": 9127.9,
+          "p95": 10362.3,
+          "max": 10362.3,
+          "mean": 8231.96
+        },
+        "stageSummary": {
+          "manuscripts.state": {
+            "n": 5,
+            "min": 459.83,
+            "median": 855.71,
+            "p95": 1110.83,
+            "max": 1110.83,
+            "mean": 830.65
+          },
+          "manuscripts.document": {
+            "n": 5,
+            "min": 11.13,
+            "median": 18.73,
+            "p95": 19.35,
+            "max": 19.35,
+            "mean": 17.06
+          },
+          "builder.build": {
+            "n": 5,
+            "min": 941.72,
+            "median": 1651.9,
+            "p95": 2512.51,
+            "max": 2512.51,
+            "mean": 1698.08
+          },
+          "builder.resolve": {
+            "n": 5,
+            "min": 84.14,
+            "median": 171.17,
+            "p95": 221.02,
+            "max": 221.02,
+            "mean": 162.69
+          },
+          "manuscripts.reanchor": {
+            "n": 5,
+            "min": 0.04,
+            "median": 0.09,
+            "p95": 0.13,
+            "max": 0.13,
+            "mean": 0.08
+          },
+          "spawn:git.exe": {
+            "n": 5,
+            "min": 1441.83,
+            "median": 2885.64,
+            "p95": 3466.61,
+            "max": 3466.61,
+            "mean": 2562.7
+          },
+          "htmlReading.state": {
+            "n": 5,
+            "min": 515.49,
+            "median": 918.01,
+            "p95": 1263.84,
+            "max": 1263.84,
+            "mean": 895.71
+          },
+          "spawn:git.EXE": {
+            "n": 5,
+            "min": 613.89,
+            "median": 1214.29,
+            "p95": 1497.29,
+            "max": 1497.29,
+            "mean": 1077.5
+          },
+          "builder.compileOnce": {
+            "n": 5,
+            "min": 831.12,
+            "median": 1454.97,
+            "p95": 2251.39,
+            "max": 2251.39,
+            "mean": 1498.83
+          },
+          "htmlReading.waitForBuild": {
+            "n": 5,
+            "min": 2368.39,
+            "median": 4940.78,
+            "p95": 5824.27,
+            "max": 5824.27,
+            "mean": 4372.74
+          },
+          "spawn:latexml_oxide.exe": {
+            "n": 5,
+            "min": 2157.53,
+            "median": 5400.63,
+            "p95": 6137.49,
+            "max": 6137.49,
+            "mean": 4663.79
+          },
+          "spawn:node.exe": {
+            "n": 5,
+            "min": 129.61,
+            "median": 361.45,
+            "p95": 646.76,
+            "max": 646.76,
+            "mean": 334.61
+          },
+          "manuscripts.documentOf": {
+            "n": 5,
+            "min": 0.02,
+            "median": 0.04,
+            "p95": 0.06,
+            "max": 0.06,
+            "mean": 0.04
+          },
+          "htmlReading.prewarm": {
+            "n": 5,
+            "min": 0.06,
+            "median": 0.12,
+            "p95": 0.14,
+            "max": 0.14,
+            "mean": 0.11
+          },
+          "htmlReading.content": {
+            "n": 5,
+            "min": 91.37,
+            "median": 184.94,
+            "p95": 247.21,
+            "max": 247.21,
+            "mean": 174.71
+          },
+          "htmlReading.asset": {
+            "n": 5,
+            "min": 8.56,
+            "median": 21.81,
+            "p95": 38.54,
+            "max": 38.54,
+            "mean": 22.41
+          }
+        },
+        "resourceSummary": {
+          "/api/indirect-changes": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 1.7,
+              "median": 12.4,
+              "p95": 13.8,
+              "max": 13.8,
+              "mean": 9.1
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 1.4,
+              "median": 11.9,
+              "p95": 13.4,
+              "max": 13.4,
+              "mean": 8.7
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 325,
+              "median": 325,
+              "p95": 325,
+              "max": 325,
+              "mean": 325
+            }
+          },
+          "/api/note-alternatives": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 1.8,
+              "median": 11.8,
+              "p95": 12.8,
+              "max": 12.8,
+              "mean": 8.5
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 1.6,
+              "median": 11.1,
+              "p95": 12.1,
+              "max": 12.1,
+              "mean": 7.94
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 355,
+              "median": 355,
+              "p95": 355,
+              "max": 355,
+              "mean": 355
+            }
+          },
+          "/api/state": {
+            "requests": 17,
+            "duration": {
+              "n": 17,
+              "min": 10.9,
+              "median": 15.3,
+              "p95": 45.6,
+              "max": 45.6,
+              "mean": 20.28
+            },
+            "ttfb": {
+              "n": 17,
+              "min": 10.5,
+              "median": 14.8,
+              "p95": 45.3,
+              "max": 45.3,
+              "mean": 19.78
+            },
+            "transferBytes": {
+              "n": 17,
+              "min": 300,
+              "median": 300,
+              "p95": 834,
+              "max": 834,
+              "mean": 456.41
+            }
+          },
+          "/api/updates": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 1.8,
+              "median": 3.4,
+              "p95": 4.6,
+              "max": 4.6,
+              "mean": 3.32
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 1.6,
+              "median": 3,
+              "p95": 4.1,
+              "max": 4.1,
+              "mean": 2.92
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 441,
+              "median": 441,
+              "p95": 441,
+              "max": 441,
+              "mean": 441
+            }
+          },
+          "/api/runtime/requirements": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 112,
+              "median": 234.9,
+              "p95": 336.4,
+              "max": 336.4,
+              "mean": 244.86
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 111.6,
+              "median": 234.5,
+              "p95": 336,
+              "max": 336,
+              "mean": 242.32
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 768,
+              "median": 768,
+              "p95": 768,
+              "max": 768,
+              "mean": 768
+            }
+          },
+          "/api/projects/paper/manuscript": {
+            "requests": 15,
+            "duration": {
+              "n": 15,
+              "min": 8.3,
+              "median": 24.9,
+              "p95": 1163.7,
+              "max": 1163.7,
+              "mean": 305.56
+            },
+            "ttfb": {
+              "n": 15,
+              "min": 7.8,
+              "median": 24.4,
+              "p95": 1160.4,
+              "max": 1160.4,
+              "mean": 304.86
+            },
+            "transferBytes": {
+              "n": 15,
+              "min": 717,
+              "median": 801,
+              "p95": 1802,
+              "max": 1802,
+              "mean": 1012.8
+            }
+          },
+          "/api/projects/paper/skills": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 105,
+              "median": 195.9,
+              "p95": 267.6,
+              "max": 267.6,
+              "mean": 197.54
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 104.5,
+              "median": 195.5,
+              "p95": 267.1,
+              "max": 267.1,
+              "mean": 197.02
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 951,
+              "median": 951,
+              "p95": 951,
+              "max": 951,
+              "mean": 951
+            }
+          },
+          "/api/projects/paper/manuscript/html/changes": {
+            "requests": 10,
+            "duration": {
+              "n": 10,
+              "min": 462.6,
+              "median": 846.3,
+              "p95": 1643.7,
+              "max": 1643.7,
+              "mean": 963.33
+            },
+            "ttfb": {
+              "n": 10,
+              "min": 462.1,
+              "median": 845.8,
+              "p95": 1643.3,
+              "max": 1643.3,
+              "mean": 962.83
+            },
+            "transferBytes": {
+              "n": 10,
+              "min": 627,
+              "median": 627,
+              "p95": 627,
+              "max": 627,
+              "mean": 627
+            }
+          },
+          "/api/projects/paper/manuscript/html": {
+            "requests": 25,
+            "duration": {
+              "n": 25,
+              "min": 140.4,
+              "median": 447.8,
+              "p95": 2931.5,
+              "max": 3219.5,
+              "mean": 1078.77
+            },
+            "ttfb": {
+              "n": 20,
+              "min": 140.1,
+              "median": 388.1,
+              "p95": 2930.9,
+              "max": 3218.7,
+              "mean": 817.7
+            },
+            "transferBytes": {
+              "n": 20,
+              "min": 316,
+              "median": 343,
+              "p95": 405,
+              "max": 405,
+              "mean": 351.75
+            }
+          },
+          "/api/projects/paper/manuscript/html/content": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 99.3,
+              "median": 226.3,
+              "p95": 259.7,
+              "max": 259.7,
+              "mean": 192.9
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 97.7,
+              "median": 199.3,
+              "p95": 257.5,
+              "max": 257.5,
+              "mean": 184.6
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 53592,
+              "median": 53592,
+              "p95": 53592,
+              "max": 53592,
+              "mean": 53592
+            }
+          }
+        }
+      }
+    },
+    "warmOpen": {
+      "pdf-reading": {
+        "scenario": "warmOpen",
+        "mode": "pdf-reading",
+        "n": 5,
+        "successful": 5,
+        "failures": 0,
+        "errorRate": 0,
+        "failureCauses": {},
+        "uiMs": {
+          "n": 5,
+          "min": 291.2,
+          "median": 400.5,
+          "p95": 553.2,
+          "max": 553.2,
+          "mean": 391.96
+        },
+        "contentMs": {
+          "n": 5,
+          "min": 785.1,
+          "median": 883.8,
+          "p95": 1553.1,
+          "max": 1553.1,
+          "mean": 1021.94
+        },
+        "interactiveMs": {
+          "n": 5,
+          "min": 868.4,
+          "median": 974.5,
+          "p95": 1719.8,
+          "max": 1719.8,
+          "mean": 1145.28
+        },
+        "frames": {
+          "placeholder": {
+            "n": 5,
+            "min": 34,
+            "median": 37,
+            "p95": 68,
+            "max": 68,
+            "mean": 43.2
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 2,
+            "median": 2,
+            "p95": 2,
+            "max": 2,
+            "mean": 2
+          },
+          "total": {
+            "n": 5,
+            "min": 36,
+            "median": 39,
+            "p95": 70,
+            "max": 70,
+            "mean": 45.2
+          }
+        },
+        "frameTotals": {
+          "placeholder": 216,
+          "stale": 0,
+          "real": 10,
+          "total": 226
+        },
+        "kindMs": {
+          "placeholder": {
+            "n": 5,
+            "min": 733.3,
+            "median": 799.9,
+            "p95": 1466.6,
+            "max": 1466.6,
+            "mean": 946.6
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 100,
+            "median": 166.7,
+            "p95": 200,
+            "max": 200,
+            "mean": 153.36
+          }
+        },
+        "kindMsTotals": {
+          "placeholder": 4733,
+          "stale": 0,
+          "real": 766.8
+        },
+        "elapsedMs": {
+          "n": 5,
+          "min": 985.7,
+          "median": 1111.5,
+          "p95": 1942.4,
+          "max": 1942.4,
+          "mean": 1299.7
+        },
+        "stageSummary": {
+          "manuscripts.state": {
+            "n": 5,
+            "min": 1.03,
+            "median": 1.13,
+            "p95": 1.41,
+            "max": 1.41,
+            "mean": 1.2
+          },
+          "manuscripts.documentOf": {
+            "n": 5,
+            "min": 0.02,
+            "median": 0.03,
+            "p95": 0.06,
+            "max": 0.06,
+            "mean": 0.03
+          },
+          "manuscripts.document": {
+            "n": 5,
+            "min": 0.01,
+            "median": 0.01,
+            "p95": 0.01,
+            "max": 0.01,
+            "mean": 0.01
+          },
+          "htmlReading.prewarm": {
+            "n": 5,
+            "min": 0.03,
+            "median": 0.04,
+            "p95": 0.04,
+            "max": 0.04,
+            "mean": 0.04
+          },
+          "manuscripts.reanchor": {
+            "n": 5,
+            "min": 0.01,
+            "median": 0.02,
+            "p95": 0.02,
+            "max": 0.02,
+            "mean": 0.02
+          }
+        },
+        "resourceSummary": {
+          "/api/indirect-changes": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 1.6,
+              "median": 2.2,
+              "p95": 6.8,
+              "max": 6.8,
+              "mean": 2.96
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 1.3,
+              "median": 1.9,
+              "p95": 6.5,
+              "max": 6.5,
+              "mean": 2.64
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 325,
+              "median": 325,
+              "p95": 325,
+              "max": 325,
+              "mean": 325
+            }
+          },
+          "/api/note-alternatives": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 1.8,
+              "median": 2.4,
+              "p95": 6,
+              "max": 6,
+              "mean": 2.96
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 1.6,
+              "median": 2.1,
+              "p95": 5.4,
+              "max": 5.4,
+              "mean": 2.64
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 355,
+              "median": 355,
+              "p95": 355,
+              "max": 355,
+              "mean": 355
+            }
+          },
+          "/api/state": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 9.5,
+              "median": 13.1,
+              "p95": 23.8,
+              "max": 23.8,
+              "mean": 14.24
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 9.2,
+              "median": 12.6,
+              "p95": 23.2,
+              "max": 23.2,
+              "mean": 13.8
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 833,
+              "median": 833,
+              "p95": 834,
+              "max": 834,
+              "mean": 833.2
+            }
+          },
+          "/api/updates": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 2,
+              "median": 2,
+              "p95": 2.4,
+              "max": 2.4,
+              "mean": 2.1
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 1.5,
+              "median": 1.7,
+              "p95": 2,
+              "max": 2,
+              "mean": 1.72
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 441,
+              "median": 441,
+              "p95": 441,
+              "max": 441,
+              "mean": 441
+            }
+          },
+          "/api/runtime/requirements": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 106.3,
+              "median": 122.9,
+              "p95": 320.4,
+              "max": 320.4,
+              "mean": 159.06
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 106,
+              "median": 122.4,
+              "p95": 320.1,
+              "max": 320.1,
+              "mean": 158.66
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 768,
+              "median": 768,
+              "p95": 768,
+              "max": 768,
+              "mean": 768
+            }
+          },
+          "/api/projects/paper/manuscript": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 37.3,
+              "median": 49.8,
+              "p95": 61.9,
+              "max": 61.9,
+              "mean": 48.82
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 36.6,
+              "median": 49.3,
+              "p95": 61.4,
+              "max": 61.4,
+              "mean": 48.26
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 1800,
+              "median": 1802,
+              "p95": 1803,
+              "max": 1803,
+              "mean": 1801.4
+            }
+          },
+          "/api/projects/paper/skills": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 34.6,
+              "median": 45.2,
+              "p95": 57.1,
+              "max": 57.1,
+              "mean": 44.78
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 34.1,
+              "median": 44.7,
+              "p95": 56.6,
+              "max": 56.6,
+              "mean": 44.28
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 951,
+              "median": 951,
+              "p95": 951,
+              "max": 951,
+              "mean": 951
+            }
+          },
+          "/api/projects/paper/manuscript.pdf": {
+            "requests": 9,
+            "duration": {
+              "n": 9,
+              "min": 1,
+              "median": 6.9,
+              "p95": 23,
+              "max": 23,
+              "mean": 7.14
+            },
+            "ttfb": {
+              "n": 9,
+              "min": 0.7,
+              "median": 2.2,
+              "p95": 20.7,
+              "max": 20.7,
+              "mean": 4.21
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 560579,
+              "median": 560579,
+              "p95": 560579,
+              "max": 560579,
+              "mean": 560579
+            }
+          },
+          "/api/projects/paper/manuscript/words": {
+            "requests": 10,
+            "duration": {
+              "n": 10,
+              "min": 3.8,
+              "median": 4.5,
+              "p95": 30.1,
+              "max": 30.1,
+              "mean": 8.32
+            },
+            "ttfb": {
+              "n": 10,
+              "min": 3.1,
+              "median": 3.9,
+              "p95": 29.4,
+              "max": 29.4,
+              "mean": 7.64
+            },
+            "transferBytes": {
+              "n": 10,
+              "min": 5355,
+              "median": 5355,
+              "p95": 5769,
+              "max": 5769,
+              "mean": 5562
+            }
+          }
+        }
+      },
+      "html-reading": {
+        "scenario": "warmOpen",
+        "mode": "html-reading",
+        "n": 5,
+        "successful": 5,
+        "failures": 0,
+        "errorRate": 0,
+        "failureCauses": {},
+        "uiMs": {
+          "n": 5,
+          "min": 455.9,
+          "median": 688.4,
+          "p95": 712.6,
+          "max": 712.6,
+          "mean": 622.04
+        },
+        "contentMs": {
+          "n": 5,
+          "min": 772.6,
+          "median": 1090.1,
+          "p95": 1321.6,
+          "max": 1321.6,
+          "mean": 1055.38
+        },
+        "interactiveMs": {
+          "n": 5,
+          "min": 1279.9,
+          "median": 1690,
+          "p95": 2512.5,
+          "max": 2512.5,
+          "mean": 1748.64
+        },
+        "frames": {
+          "placeholder": {
+            "n": 5,
+            "min": 31,
+            "median": 42,
+            "p95": 59,
+            "max": 59,
+            "mean": 43.2
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 2,
+            "median": 3,
+            "p95": 4,
+            "max": 4,
+            "mean": 2.8
+          },
+          "total": {
+            "n": 5,
+            "min": 33,
+            "median": 45,
+            "p95": 62,
+            "max": 62,
+            "mean": 46
+          }
+        },
+        "frameTotals": {
+          "placeholder": 216,
+          "stale": 0,
+          "real": 14,
+          "total": 230
+        },
+        "kindMs": {
+          "placeholder": {
+            "n": 5,
+            "min": 716.7,
+            "median": 1016.6,
+            "p95": 1249.9,
+            "max": 1249.9,
+            "mean": 993.3
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 466.6,
+            "median": 616.7,
+            "p95": 1266.6,
+            "max": 1266.6,
+            "mean": 709.98
+          }
+        },
+        "kindMsTotals": {
+          "placeholder": 4966.5,
+          "stale": 0,
+          "real": 3549.9
+        },
+        "elapsedMs": {
+          "n": 5,
+          "min": 1760.1,
+          "median": 2311.8,
+          "p95": 2573.4,
+          "max": 2573.4,
+          "mean": 2211
+        },
+        "stageSummary": {
+          "manuscripts.state": {
+            "n": 5,
+            "min": 1.01,
+            "median": 1.21,
+            "p95": 1.71,
+            "max": 1.71,
+            "mean": 1.28
+          },
+          "manuscripts.documentOf": {
+            "n": 5,
+            "min": 0.02,
+            "median": 0.03,
+            "p95": 0.04,
+            "max": 0.04,
+            "mean": 0.03
+          },
+          "manuscripts.document": {
+            "n": 5,
+            "min": 0.01,
+            "median": 0.01,
+            "p95": 0.01,
+            "max": 0.01,
+            "mean": 0.01
+          },
+          "htmlReading.prewarm": {
+            "n": 5,
+            "min": 0.04,
+            "median": 0.05,
+            "p95": 0.18,
+            "max": 0.18,
+            "mean": 0.08
+          },
+          "manuscripts.reanchor": {
+            "n": 5,
+            "min": 0.01,
+            "median": 0.03,
+            "p95": 0.03,
+            "max": 0.03,
+            "mean": 0.02
+          },
+          "htmlReading.state": {
+            "n": 5,
+            "min": 187.05,
+            "median": 283.57,
+            "p95": 512.8,
+            "max": 512.8,
+            "mean": 325.2
+          },
+          "spawn:git.EXE": {
+            "n": 5,
+            "min": 154.18,
+            "median": 247.54,
+            "p95": 452.35,
+            "max": 452.35,
+            "mean": 284.02
+          },
+          "htmlReading.content": {
+            "n": 5,
+            "min": 12.55,
+            "median": 17.95,
+            "p95": 41.29,
+            "max": 41.29,
+            "mean": 23.27
+          },
+          "htmlReading.asset": {
+            "n": 5,
+            "min": 8.99,
+            "median": 9.6,
+            "p95": 12.38,
+            "max": 12.38,
+            "mean": 10.24
+          }
+        },
+        "resourceSummary": {
+          "/api/indirect-changes": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 2,
+              "median": 4.9,
+              "p95": 48.4,
+              "max": 48.4,
+              "mean": 17.8
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 1.6,
+              "median": 4.5,
+              "p95": 48.1,
+              "max": 48.1,
+              "mean": 17.4
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 325,
+              "median": 325,
+              "p95": 325,
+              "max": 325,
+              "mean": 325
+            }
+          },
+          "/api/note-alternatives": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 2.3,
+              "median": 4,
+              "p95": 47.7,
+              "max": 47.7,
+              "mean": 17.36
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 2,
+              "median": 3.4,
+              "p95": 47.1,
+              "max": 47.1,
+              "mean": 16.82
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 355,
+              "median": 355,
+              "p95": 355,
+              "max": 355,
+              "mean": 355
+            }
+          },
+          "/api/state": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 9.8,
+              "median": 14.7,
+              "p95": 18.4,
+              "max": 18.4,
+              "mean": 14.56
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 9.4,
+              "median": 14.3,
+              "p95": 17.8,
+              "max": 17.8,
+              "mean": 14.1
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 832,
+              "median": 832,
+              "p95": 834,
+              "max": 834,
+              "mean": 832.4
+            }
+          },
+          "/api/updates": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 2.4,
+              "median": 2.6,
+              "p95": 2.8,
+              "max": 2.8,
+              "mean": 2.56
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 2,
+              "median": 2.1,
+              "p95": 2.3,
+              "max": 2.3,
+              "mean": 2.1
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 441,
+              "median": 441,
+              "p95": 441,
+              "max": 441,
+              "mean": 441
+            }
+          },
+          "/api/runtime/requirements": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 124.9,
+              "median": 272.5,
+              "p95": 416.7,
+              "max": 416.7,
+              "mean": 264.18
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 124.4,
+              "median": 272,
+              "p95": 416.2,
+              "max": 416.2,
+              "mean": 263.68
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 768,
+              "median": 768,
+              "p95": 768,
+              "max": 768,
+              "mean": 768
+            }
+          },
+          "/api/projects/paper/manuscript": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 44.2,
+              "median": 48.7,
+              "p95": 59.9,
+              "max": 59.9,
+              "mean": 50.64
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 43.7,
+              "median": 48,
+              "p95": 59.3,
+              "max": 59.3,
+              "mean": 50
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 1800,
+              "median": 1802,
+              "p95": 1803,
+              "max": 1803,
+              "mean": 1801.4
+            }
+          },
+          "/api/projects/paper/skills": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 39.7,
+              "median": 44.8,
+              "p95": 54.5,
+              "max": 54.5,
+              "mean": 46.84
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 39.2,
+              "median": 44.3,
+              "p95": 54,
+              "max": 54,
+              "mean": 46.28
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 951,
+              "median": 951,
+              "p95": 951,
+              "max": 951,
+              "mean": 951
+            }
+          },
+          "/api/projects/paper/manuscript/html": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 206.1,
+              "median": 302,
+              "p95": 544.8,
+              "max": 544.8,
+              "mean": 348.06
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 205.7,
+              "median": 301.5,
+              "p95": 544.4,
+              "max": 544.4,
+              "mean": 347.58
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 405,
+              "median": 405,
+              "p95": 405,
+              "max": 405,
+              "mean": 405
+            }
+          },
+          "/api/projects/paper/manuscript/html/content": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 22.9,
+              "median": 27.4,
+              "p95": 56.7,
+              "max": 56.7,
+              "mean": 34.72
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 21.3,
+              "median": 26,
+              "p95": 51.7,
+              "max": 51.7,
+              "mean": 32.16
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 53592,
+              "median": 53592,
+              "p95": 53592,
+              "max": 53592,
+              "mean": 53592
+            }
+          }
+        }
+      },
+      "pdf-comparison": {
+        "scenario": "warmOpen",
+        "mode": "pdf-comparison",
+        "n": 5,
+        "successful": 5,
+        "failures": 0,
+        "errorRate": 0,
+        "failureCauses": {},
+        "uiMs": {
+          "n": 5,
+          "min": 319.5,
+          "median": 533.1,
+          "p95": 631.7,
+          "max": 631.7,
+          "mean": 487.62
+        },
+        "contentMs": {
+          "n": 5,
+          "min": 969.5,
+          "median": 2083,
+          "p95": 3758.4,
+          "max": 3758.4,
+          "mean": 2084.22
+        },
+        "interactiveMs": {
+          "n": 5,
+          "min": 986.2,
+          "median": 2099.6,
+          "p95": 3791.7,
+          "max": 3791.7,
+          "mean": 2104.22
+        },
+        "frames": {
+          "placeholder": {
+            "n": 5,
+            "min": 47,
+            "median": 103,
+            "p95": 202,
+            "max": 202,
+            "mean": 106.4
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 2,
+            "median": 2,
+            "p95": 2,
+            "max": 2,
+            "mean": 2
+          },
+          "total": {
+            "n": 5,
+            "min": 49,
+            "median": 105,
+            "p95": 204,
+            "max": 204,
+            "mean": 108.4
+          }
+        },
+        "frameTotals": {
+          "placeholder": 532,
+          "stale": 0,
+          "real": 10,
+          "total": 542
+        },
+        "kindMs": {
+          "placeholder": {
+            "n": 5,
+            "min": 916.6,
+            "median": 2016.5,
+            "p95": 3683.1,
+            "max": 3683.1,
+            "mean": 2019.88
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 33.3,
+            "median": 33.4,
+            "p95": 50,
+            "max": 50,
+            "mean": 36.68
+          }
+        },
+        "kindMsTotals": {
+          "placeholder": 10099.4,
+          "stale": 0,
+          "real": 183.4
+        },
+        "elapsedMs": {
+          "n": 5,
+          "min": 998.7,
+          "median": 2168.9,
+          "p95": 3854.9,
+          "max": 3854.9,
+          "mean": 2139.74
+        },
+        "stageSummary": {
+          "manuscripts.state": {
+            "n": 5,
+            "min": 1.02,
+            "median": 1.28,
+            "p95": 1.61,
+            "max": 1.61,
+            "mean": 1.31
+          },
+          "manuscripts.documentOf": {
+            "n": 5,
+            "min": 0.02,
+            "median": 0.03,
+            "p95": 0.03,
+            "max": 0.03,
+            "mean": 0.03
+          },
+          "manuscripts.document": {
+            "n": 5,
+            "min": 0.01,
+            "median": 0.01,
+            "p95": 0.01,
+            "max": 0.01,
+            "mean": 0.01
+          },
+          "htmlReading.prewarm": {
+            "n": 5,
+            "min": 0.04,
+            "median": 0.04,
+            "p95": 0.05,
+            "max": 0.05,
+            "mean": 0.04
+          },
+          "manuscripts.reanchor": {
+            "n": 5,
+            "min": 0.01,
+            "median": 0.03,
+            "p95": 0.03,
+            "max": 0.03,
+            "mean": 0.02
+          },
+          "changes.state": {
+            "n": 5,
+            "min": 389.99,
+            "median": 1056.69,
+            "p95": 2811.66,
+            "max": 2811.66,
+            "mean": 1170.52
+          },
+          "spawn:git.exe": {
+            "n": 5,
+            "min": 333.41,
+            "median": 761.6,
+            "p95": 1614.1,
+            "max": 1614.1,
+            "mean": 806.06
+          },
+          "changes.detail": {
+            "n": 5,
+            "min": 0.3,
+            "median": 0.32,
+            "p95": 0.42,
+            "max": 0.42,
+            "mean": 0.35
+          },
+          "spawn:git.EXE": {
+            "n": 1,
+            "min": 383.64,
+            "median": 383.64,
+            "p95": 383.64,
+            "max": 383.64,
+            "mean": 383.64
+          }
+        },
+        "resourceSummary": {
+          "/api/indirect-changes": {
+            "requests": 10,
+            "duration": {
+              "n": 10,
+              "min": 1.8,
+              "median": 2.8,
+              "p95": 15.1,
+              "max": 15.1,
+              "mean": 4.78
+            },
+            "ttfb": {
+              "n": 10,
+              "min": 1.6,
+              "median": 2.5,
+              "p95": 14.6,
+              "max": 14.6,
+              "mean": 4.45
+            },
+            "transferBytes": {
+              "n": 10,
+              "min": 325,
+              "median": 325,
+              "p95": 325,
+              "max": 325,
+              "mean": 325
+            }
+          },
+          "/api/note-alternatives": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 2,
+              "median": 3.5,
+              "p95": 14.1,
+              "max": 14.1,
+              "mean": 6.34
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 1.8,
+              "median": 2.8,
+              "p95": 13.5,
+              "max": 13.5,
+              "mean": 5.88
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 355,
+              "median": 355,
+              "p95": 355,
+              "max": 355,
+              "mean": 355
+            }
+          },
+          "/api/state": {
+            "requests": 6,
+            "duration": {
+              "n": 6,
+              "min": 9.8,
+              "median": 14.2,
+              "p95": 190.7,
+              "max": 190.7,
+              "mean": 43.28
+            },
+            "ttfb": {
+              "n": 6,
+              "min": 9.5,
+              "median": 13.8,
+              "p95": 190.3,
+              "max": 190.3,
+              "mean": 42.78
+            },
+            "transferBytes": {
+              "n": 6,
+              "min": 300,
+              "median": 831,
+              "p95": 835,
+              "max": 835,
+              "mean": 743.33
+            }
+          },
+          "/review/paper/": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 6.3,
+              "median": 9.2,
+              "p95": 18.3,
+              "max": 18.3,
+              "mean": 10.16
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 5.9,
+              "median": 8.6,
+              "p95": 17.8,
+              "max": 17.8,
+              "mean": 9.7
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 988,
+              "median": 988,
+              "p95": 988,
+              "max": 988,
+              "mean": 988
+            }
+          },
+          "/api/updates": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 1.8,
+              "median": 2.4,
+              "p95": 2.8,
+              "max": 2.8,
+              "mean": 2.4
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 1.5,
+              "median": 2,
+              "p95": 2.5,
+              "max": 2.5,
+              "mean": 2.02
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 441,
+              "median": 441,
+              "p95": 441,
+              "max": 441,
+              "mean": 441
+            }
+          },
+          "/api/runtime/requirements": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 111.9,
+              "median": 342.8,
+              "p95": 609.6,
+              "max": 609.6,
+              "mean": 312.5
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 111.5,
+              "median": 342.3,
+              "p95": 609.1,
+              "max": 609.1,
+              "mean": 311.96
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 768,
+              "median": 768,
+              "p95": 768,
+              "max": 768,
+              "mean": 768
+            }
+          },
+          "/api/projects/paper/manuscript": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 45.6,
+              "median": 52.6,
+              "p95": 105.5,
+              "max": 105.5,
+              "mean": 63.5
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 44.9,
+              "median": 52.1,
+              "p95": 105.1,
+              "max": 105.1,
+              "mean": 62.96
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 1801,
+              "median": 1802,
+              "p95": 1802,
+              "max": 1802,
+              "mean": 1801.6
+            }
+          },
+          "/api/projects/paper/skills": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 39.5,
+              "median": 44.6,
+              "p95": 95,
+              "max": 95,
+              "mean": 55.58
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 38.9,
+              "median": 44,
+              "p95": 94.5,
+              "max": 94.5,
+              "mean": 55
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 951,
+              "median": 951,
+              "p95": 951,
+              "max": 951,
+              "mean": 951
+            }
+          }
+        }
+      },
+      "html-comparison": {
+        "scenario": "warmOpen",
+        "mode": "html-comparison",
+        "n": 5,
+        "successful": 5,
+        "failures": 0,
+        "errorRate": 0,
+        "failureCauses": {},
+        "uiMs": {
+          "n": 5,
+          "min": 431.8,
+          "median": 666.7,
+          "p95": 784.4,
+          "max": 784.4,
+          "mean": 615.96
+        },
+        "contentMs": {
+          "n": 5,
+          "min": 1448.5,
+          "median": 2408,
+          "p95": 2601,
+          "max": 2601,
+          "mean": 2142.58
+        },
+        "interactiveMs": {
+          "n": 5,
+          "min": 1481.8,
+          "median": 2441.3,
+          "p95": 2651,
+          "max": 2651,
+          "mean": 2179.26
+        },
+        "frames": {
+          "placeholder": {
+            "n": 5,
+            "min": 28,
+            "median": 48,
+            "p95": 55,
+            "max": 55,
+            "mean": 42.6
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 6,
+            "median": 8,
+            "p95": 8,
+            "max": 8,
+            "mean": 7.4
+          },
+          "total": {
+            "n": 5,
+            "min": 35,
+            "median": 56,
+            "p95": 63,
+            "max": 63,
+            "mean": 50
+          }
+        },
+        "frameTotals": {
+          "placeholder": 213,
+          "stale": 0,
+          "real": 37,
+          "total": 250
+        },
+        "kindMs": {
+          "placeholder": {
+            "n": 5,
+            "min": 616.6,
+            "median": 1149.9,
+            "p95": 1266.7,
+            "max": 1266.7,
+            "mean": 983.3
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 816.6,
+            "median": 1233.3,
+            "p95": 1400,
+            "max": 1400,
+            "mean": 1143.28
+          }
+        },
+        "kindMsTotals": {
+          "placeholder": 4916.5,
+          "stale": 0,
+          "real": 5716.4
+        },
+        "elapsedMs": {
+          "n": 5,
+          "min": 1498.6,
+          "median": 2463.6,
+          "p95": 2720.4,
+          "max": 2720.4,
+          "mean": 2211.52
+        },
+        "stageSummary": {
+          "manuscripts.state": {
+            "n": 5,
+            "min": 1.1,
+            "median": 1.22,
+            "p95": 2,
+            "max": 2,
+            "mean": 1.34
+          },
+          "manuscripts.documentOf": {
+            "n": 5,
+            "min": 0.02,
+            "median": 0.03,
+            "p95": 0.04,
+            "max": 0.04,
+            "mean": 0.03
+          },
+          "manuscripts.document": {
+            "n": 5,
+            "min": 0.01,
+            "median": 0.01,
+            "p95": 0.01,
+            "max": 0.01,
+            "mean": 0.01
+          },
+          "htmlReading.prewarm": {
+            "n": 5,
+            "min": 0.04,
+            "median": 0.04,
+            "p95": 0.14,
+            "max": 0.14,
+            "mean": 0.06
+          },
+          "manuscripts.reanchor": {
+            "n": 5,
+            "min": 0.02,
+            "median": 0.03,
+            "p95": 0.03,
+            "max": 0.03,
+            "mean": 0.03
+          },
+          "spawn:git.exe": {
+            "n": 5,
+            "min": 208.94,
+            "median": 485.36,
+            "p95": 630.82,
+            "max": 630.82,
+            "mean": 426.56
+          },
+          "htmlReading.state": {
+            "n": 5,
+            "min": 156.39,
+            "median": 355.49,
+            "p95": 424.39,
+            "max": 424.39,
+            "mean": 308.9
+          },
+          "spawn:git.EXE": {
+            "n": 5,
+            "min": 124.28,
+            "median": 300.61,
+            "p95": 376.94,
+            "max": 376.94,
+            "mean": 263.95
+          },
+          "htmlReading.content": {
+            "n": 5,
+            "min": 9.78,
+            "median": 18.98,
+            "p95": 25.95,
+            "max": 25.95,
+            "mean": 18.26
+          },
+          "htmlReading.asset": {
+            "n": 5,
+            "min": 7.51,
+            "median": 9.65,
+            "p95": 19.87,
+            "max": 19.87,
+            "mean": 11.51
+          }
+        },
+        "resourceSummary": {
+          "/api/indirect-changes": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 2.1,
+              "median": 7,
+              "p95": 22.8,
+              "max": 22.8,
+              "mean": 9.58
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 1.8,
+              "median": 6.6,
+              "p95": 22.4,
+              "max": 22.4,
+              "mean": 9.14
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 325,
+              "median": 325,
+              "p95": 325,
+              "max": 325,
+              "mean": 325
+            }
+          },
+          "/api/note-alternatives": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 2.1,
+              "median": 6.2,
+              "p95": 22,
+              "max": 22,
+              "mean": 9.22
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 1.9,
+              "median": 5.6,
+              "p95": 21.3,
+              "max": 21.3,
+              "mean": 8.72
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 355,
+              "median": 355,
+              "p95": 355,
+              "max": 355,
+              "mean": 355
+            }
+          },
+          "/api/state": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 10.3,
+              "median": 14.1,
+              "p95": 19,
+              "max": 19,
+              "mean": 14.34
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 9.8,
+              "median": 13.7,
+              "p95": 18.4,
+              "max": 18.4,
+              "mean": 13.86
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 830,
+              "median": 832,
+              "p95": 834,
+              "max": 834,
+              "mean": 831.8
+            }
+          },
+          "/api/updates": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 1.8,
+              "median": 2.9,
+              "p95": 4.9,
+              "max": 4.9,
+              "mean": 2.96
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 1.5,
+              "median": 2.5,
+              "p95": 4.3,
+              "max": 4.3,
+              "mean": 2.52
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 441,
+              "median": 441,
+              "p95": 441,
+              "max": 441,
+              "mean": 441
+            }
+          },
+          "/api/runtime/requirements": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 132.1,
+              "median": 310.5,
+              "p95": 405.8,
+              "max": 405.8,
+              "mean": 272.96
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 131.6,
+              "median": 310.1,
+              "p95": 405.4,
+              "max": 405.4,
+              "mean": 272.5
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 768,
+              "median": 768,
+              "p95": 768,
+              "max": 768,
+              "mean": 768
+            }
+          },
+          "/api/projects/paper/manuscript": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 41.7,
+              "median": 47.1,
+              "p95": 80.6,
+              "max": 80.6,
+              "mean": 52.44
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 41.2,
+              "median": 46.4,
+              "p95": 80.1,
+              "max": 80.1,
+              "mean": 51.86
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 1801,
+              "median": 1801,
+              "p95": 1802,
+              "max": 1802,
+              "mean": 1801.4
+            }
+          },
+          "/api/projects/paper/skills": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 39.5,
+              "median": 43,
+              "p95": 73.7,
+              "max": 73.7,
+              "mean": 48.18
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 39,
+              "median": 42.4,
+              "p95": 73.2,
+              "max": 73.2,
+              "mean": 47.64
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 951,
+              "median": 951,
+              "p95": 951,
+              "max": 951,
+              "mean": 951
+            }
+          },
+          "/api/projects/paper/manuscript/html/changes": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 356.9,
+              "median": 744.3,
+              "p95": 948.2,
+              "max": 948.2,
+              "mean": 676.78
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 356.5,
+              "median": 743.9,
+              "p95": 947.8,
+              "max": 947.8,
+              "mean": 676.36
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 627,
+              "median": 627,
+              "p95": 627,
+              "max": 627,
+              "mean": 627
+            }
+          },
+          "/api/projects/paper/manuscript/html": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 197.8,
+              "median": 428.3,
+              "p95": 485.1,
+              "max": 485.1,
+              "mean": 364.68
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 197.4,
+              "median": 427.9,
+              "p95": 484.4,
+              "max": 484.4,
+              "mean": 364.16
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 405,
+              "median": 405,
+              "p95": 405,
+              "max": 405,
+              "mean": 405
+            }
+          },
+          "/api/projects/paper/manuscript/html/content": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 18.2,
+              "median": 33.9,
+              "p95": 39.5,
+              "max": 39.5,
+              "mean": 30.6
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 17,
+              "median": 28.3,
+              "p95": 35.6,
+              "max": 35.6,
+              "mean": 27.5
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 53592,
+              "median": 53592,
+              "p95": 53592,
+              "max": 53592,
+              "mean": 53592
+            }
+          }
+        }
+      }
+    },
+    "modeSwitch": {
+      "pdf-reading": {
+        "scenario": "modeSwitch",
+        "mode": "pdf-reading",
+        "n": 5,
+        "successful": 5,
+        "failures": 0,
+        "errorRate": 0,
+        "failureCauses": {},
+        "uiMs": {
+          "n": 5,
+          "min": 0,
+          "median": 14.8,
+          "p95": 91.13,
+          "max": 91.13,
+          "mean": 32.56
+        },
+        "contentMs": {
+          "n": 5,
+          "min": 0,
+          "median": 14.8,
+          "p95": 91.13,
+          "max": 91.13,
+          "mean": 32.56
+        },
+        "interactiveMs": {
+          "n": 5,
+          "min": 101.9,
+          "median": 181.5,
+          "p95": 221.5,
+          "max": 221.5,
+          "mean": 169.18
+        },
+        "frames": {
+          "placeholder": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 1,
+            "max": 1,
+            "mean": 0.4
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 2,
+            "median": 2,
+            "p95": 2,
+            "max": 2,
+            "mean": 2
+          },
+          "total": {
+            "n": 5,
+            "min": 2,
+            "median": 2,
+            "p95": 3,
+            "max": 3,
+            "mean": 2.4
+          }
+        },
+        "frameTotals": {
+          "placeholder": 2,
+          "stale": 0,
+          "real": 10,
+          "total": 12
+        },
+        "kindMs": {
+          "placeholder": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 49.94,
+            "median": 166.7,
+            "p95": 233.27,
+            "max": 233.27,
+            "mean": 139.97
+          }
+        },
+        "kindMsTotals": {
+          "placeholder": 0,
+          "stale": 0,
+          "real": 699.85
+        },
+        "elapsedMs": {
+          "n": 5,
+          "min": 123.5,
+          "median": 237.6,
+          "p95": 286.6,
+          "max": 286.6,
+          "mean": 224.58
+        },
+        "stageSummary": {
+          "spawn:git.EXE": {
+            "n": 1,
+            "min": 83.1,
+            "median": 83.1,
+            "p95": 83.1,
+            "max": 83.1,
+            "mean": 83.1
+          }
+        },
+        "resourceSummary": {
+          "/api/state": {
+            "requests": 1,
+            "duration": {
+              "n": 1,
+              "min": 13.5,
+              "median": 13.5,
+              "p95": 13.5,
+              "max": 13.5,
+              "mean": 13.5
+            },
+            "ttfb": {
+              "n": 1,
+              "min": 13.2,
+              "median": 13.2,
+              "p95": 13.2,
+              "max": 13.2,
+              "mean": 13.2
+            },
+            "transferBytes": {
+              "n": 1,
+              "min": 300,
+              "median": 300,
+              "p95": 300,
+              "max": 300,
+              "mean": 300
+            }
+          }
+        }
+      },
+      "html-reading": {
+        "scenario": "modeSwitch",
+        "mode": "html-reading",
+        "n": 5,
+        "successful": 5,
+        "failures": 0,
+        "errorRate": 0,
+        "failureCauses": {},
+        "uiMs": {
+          "n": 5,
+          "min": 73.69,
+          "median": 124.09,
+          "p95": 158.62,
+          "max": 158.62,
+          "mean": 114.99
+        },
+        "contentMs": {
+          "n": 5,
+          "min": 73.69,
+          "median": 124.09,
+          "p95": 158.62,
+          "max": 158.62,
+          "mean": 114.99
+        },
+        "interactiveMs": {
+          "n": 5,
+          "min": 90.4,
+          "median": 157.4,
+          "p95": 175.3,
+          "max": 175.3,
+          "mean": 138.34
+        },
+        "frames": {
+          "placeholder": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 2,
+            "median": 2,
+            "p95": 2,
+            "max": 2,
+            "mean": 2
+          },
+          "total": {
+            "n": 5,
+            "min": 2,
+            "median": 2,
+            "p95": 2,
+            "max": 2,
+            "mean": 2
+          }
+        },
+        "frameTotals": {
+          "placeholder": 0,
+          "stale": 0,
+          "real": 10,
+          "total": 10
+        },
+        "kindMs": {
+          "placeholder": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 16.68,
+            "median": 16.71,
+            "p95": 33.34,
+            "max": 33.34,
+            "mean": 23.35
+          }
+        },
+        "kindMsTotals": {
+          "placeholder": 0,
+          "stale": 0,
+          "real": 116.74
+        },
+        "elapsedMs": {
+          "n": 5,
+          "min": 152.8,
+          "median": 227.9,
+          "p95": 246.4,
+          "max": 246.4,
+          "mean": 206.3
+        },
+        "stageSummary": {},
+        "resourceSummary": {}
+      },
+      "pdf-comparison": {
+        "scenario": "modeSwitch",
+        "mode": "pdf-comparison",
+        "n": 5,
+        "successful": 5,
+        "failures": 0,
+        "errorRate": 0,
+        "failureCauses": {},
+        "uiMs": {
+          "n": 5,
+          "min": 6.5,
+          "median": 9.3,
+          "p95": 18.4,
+          "max": 18.4,
+          "mean": 11.2
+        },
+        "contentMs": {
+          "n": 5,
+          "min": 6.5,
+          "median": 9.3,
+          "p95": 18.4,
+          "max": 18.4,
+          "mean": 11.2
+        },
+        "interactiveMs": {
+          "n": 5,
+          "min": 23.2,
+          "median": 26,
+          "p95": 35,
+          "max": 35,
+          "mean": 27.84
+        },
+        "frames": {
+          "placeholder": {
+            "n": 5,
+            "min": 0,
+            "median": 1,
+            "p95": 1,
+            "max": 1,
+            "mean": 0.6
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 2,
+            "median": 2,
+            "p95": 2,
+            "max": 2,
+            "mean": 2
+          },
+          "total": {
+            "n": 5,
+            "min": 2,
+            "median": 3,
+            "p95": 3,
+            "max": 3,
+            "mean": 2.6
+          }
+        },
+        "frameTotals": {
+          "placeholder": 3,
+          "stale": 0,
+          "real": 10,
+          "total": 13
+        },
+        "kindMs": {
+          "placeholder": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 16.6,
+            "median": 33.27,
+            "p95": 33.34,
+            "max": 33.34,
+            "mean": 26.63
+          }
+        },
+        "kindMsTotals": {
+          "placeholder": 0,
+          "stale": 0,
+          "real": 133.15
+        },
+        "elapsedMs": {
+          "n": 5,
+          "min": 79.4,
+          "median": 93.9,
+          "p95": 103.5,
+          "max": 103.5,
+          "mean": 93.4
+        },
+        "stageSummary": {
+          "spawn:git.EXE": {
+            "n": 1,
+            "min": 82.76,
+            "median": 82.76,
+            "p95": 82.76,
+            "max": 82.76,
+            "mean": 82.76
+          }
+        },
+        "resourceSummary": {}
+      },
+      "html-comparison": {
+        "scenario": "modeSwitch",
+        "mode": "html-comparison",
+        "n": 5,
+        "successful": 5,
+        "failures": 0,
+        "errorRate": 0,
+        "failureCauses": {},
+        "uiMs": {
+          "n": 5,
+          "min": 6.6,
+          "median": 13.4,
+          "p95": 17.1,
+          "max": 17.1,
+          "mean": 12.44
+        },
+        "contentMs": {
+          "n": 5,
+          "min": 380.1,
+          "median": 561.5,
+          "p95": 800.4,
+          "max": 800.4,
+          "mean": 569.08
+        },
+        "interactiveMs": {
+          "n": 5,
+          "min": 396.8,
+          "median": 578.2,
+          "p95": 817.1,
+          "max": 817.1,
+          "mean": 585.74
+        },
+        "frames": {
+          "placeholder": {
+            "n": 5,
+            "min": 0,
+            "median": 1,
+            "p95": 1,
+            "max": 1,
+            "mean": 0.6
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 24,
+            "median": 35,
+            "p95": 49,
+            "max": 49,
+            "mean": 35
+          },
+          "total": {
+            "n": 5,
+            "min": 24,
+            "median": 36,
+            "p95": 50,
+            "max": 50,
+            "mean": 35.6
+          }
+        },
+        "frameTotals": {
+          "placeholder": 3,
+          "stale": 0,
+          "real": 175,
+          "total": 178
+        },
+        "kindMs": {
+          "placeholder": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 383.3,
+            "median": 583.27,
+            "p95": 816.6,
+            "max": 816.6,
+            "mean": 583.27
+          }
+        },
+        "kindMsTotals": {
+          "placeholder": 0,
+          "stale": 0,
+          "real": 2916.37
+        },
+        "elapsedMs": {
+          "n": 5,
+          "min": 407.4,
+          "median": 621.5,
+          "p95": 852,
+          "max": 852,
+          "mean": 618.62
+        },
+        "stageSummary": {
+          "spawn:git.exe": {
+            "n": 5,
+            "min": 206.19,
+            "median": 612.12,
+            "p95": 744.4,
+            "max": 744.4,
+            "mean": 498.16
+          },
+          "htmlReading.state": {
+            "n": 5,
+            "min": 155.2,
+            "median": 246.68,
+            "p95": 400.18,
+            "max": 400.18,
+            "mean": 254.11
+          },
+          "spawn:git.EXE": {
+            "n": 5,
+            "min": 129.23,
+            "median": 180.98,
+            "p95": 340.06,
+            "max": 340.06,
+            "mean": 207.8
+          },
+          "manuscripts.state": {
+            "n": 1,
+            "min": 1.48,
+            "median": 1.48,
+            "p95": 1.48,
+            "max": 1.48,
+            "mean": 1.48
+          },
+          "manuscripts.documentOf": {
+            "n": 1,
+            "min": 0.02,
+            "median": 0.02,
+            "p95": 0.02,
+            "max": 0.02,
+            "mean": 0.02
+          },
+          "manuscripts.document": {
+            "n": 1,
+            "min": 0.01,
+            "median": 0.01,
+            "p95": 0.01,
+            "max": 0.01,
+            "mean": 0.01
+          },
+          "htmlReading.prewarm": {
+            "n": 1,
+            "min": 13.23,
+            "median": 13.23,
+            "p95": 13.23,
+            "max": 13.23,
+            "mean": 13.23
+          },
+          "manuscripts.reanchor": {
+            "n": 1,
+            "min": 0.03,
+            "median": 0.03,
+            "p95": 0.03,
+            "max": 0.03,
+            "mean": 0.03
+          }
+        },
+        "resourceSummary": {
+          "/api/projects/paper/manuscript/html/changes": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 352.1,
+              "median": 524,
+              "p95": 766.7,
+              "max": 766.7,
+              "mean": 536.98
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 351.6,
+              "median": 523.6,
+              "p95": 766.1,
+              "max": 766.1,
+              "mean": 536.02
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 627,
+              "median": 627,
+              "p95": 627,
+              "max": 627,
+              "mean": 627
+            }
+          },
+          "/api/projects/paper/manuscript/html": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 193.7,
+              "median": 291.4,
+              "p95": 450.9,
+              "max": 450.9,
+              "mean": 298.38
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 193.3,
+              "median": 290.9,
+              "p95": 450.4,
+              "max": 450.4,
+              "mean": 297.94
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 405,
+              "median": 405,
+              "p95": 405,
+              "max": 405,
+              "mean": 405
+            }
+          },
+          "/api/state": {
+            "requests": 1,
+            "duration": {
+              "n": 1,
+              "min": 13.1,
+              "median": 13.1,
+              "p95": 13.1,
+              "max": 13.1,
+              "mean": 13.1
+            },
+            "ttfb": {
+              "n": 1,
+              "min": 12.6,
+              "median": 12.6,
+              "p95": 12.6,
+              "max": 12.6,
+              "mean": 12.6
+            },
+            "transferBytes": {
+              "n": 1,
+              "min": 300,
+              "median": 300,
+              "p95": 300,
+              "max": 300,
+              "mean": 300
+            }
+          }
+        }
+      }
+    },
+    "updateAfterEdit": {
+      "pdf-reading": {
+        "scenario": "updateAfterEdit",
+        "mode": "pdf-reading",
+        "n": 5,
+        "successful": 5,
+        "failures": 0,
+        "errorRate": 0,
+        "failureCauses": {},
+        "uiMs": {
+          "n": 5,
+          "min": 0,
+          "median": 0,
+          "p95": 0,
+          "max": 0,
+          "mean": 0
+        },
+        "contentMs": {
+          "n": 5,
+          "min": 4651,
+          "median": 5056.6,
+          "p95": 9980,
+          "max": 9980,
+          "mean": 6714.48
+        },
+        "interactiveMs": {
+          "n": 5,
+          "min": 5084.3,
+          "median": 5273.2,
+          "p95": 9996.6,
+          "max": 9996.6,
+          "mean": 6934.44
+        },
+        "frames": {
+          "placeholder": {
+            "n": 5,
+            "min": 0,
+            "median": 13,
+            "p95": 20,
+            "max": 20,
+            "mean": 11.4
+          },
+          "stale": {
+            "n": 5,
+            "min": 280,
+            "median": 289,
+            "p95": 598,
+            "max": 598,
+            "mean": 396
+          },
+          "real": {
+            "n": 5,
+            "min": 2,
+            "median": 2,
+            "p95": 3,
+            "max": 3,
+            "mean": 2.4
+          },
+          "total": {
+            "n": 5,
+            "min": 296,
+            "median": 304,
+            "p95": 600,
+            "max": 600,
+            "mean": 409.8
+          }
+        },
+        "frameTotals": {
+          "placeholder": 57,
+          "stale": 1980,
+          "real": 12,
+          "total": 2049
+        },
+        "kindMs": {
+          "placeholder": {
+            "n": 5,
+            "min": 0,
+            "median": 233.4,
+            "p95": 350,
+            "max": 350,
+            "mean": 206.66
+          },
+          "stale": {
+            "n": 5,
+            "min": 4649.8,
+            "median": 4799.8,
+            "p95": 9949.6,
+            "max": 9949.6,
+            "mean": 6583.04
+          },
+          "real": {
+            "n": 5,
+            "min": 33.3,
+            "median": 150,
+            "p95": 233.3,
+            "max": 233.3,
+            "mean": 146.66
+          }
+        },
+        "kindMsTotals": {
+          "placeholder": 1033.3,
+          "stale": 32915.2,
+          "real": 733.3
+        },
+        "elapsedMs": {
+          "n": 5,
+          "min": 5169.9,
+          "median": 5365.8,
+          "p95": 10012.7,
+          "max": 10012.7,
+          "mean": 7025.18
+        },
+        "stageSummary": {
+          "manuscripts.refresh": {
+            "n": 5,
+            "min": 188.47,
+            "median": 266.6,
+            "p95": 1734.49,
+            "max": 1734.49,
+            "mean": 752.58
+          },
+          "builder.build": {
+            "n": 5,
+            "min": 597.14,
+            "median": 937.84,
+            "p95": 3236.88,
+            "max": 3236.88,
+            "mean": 1581.94
+          },
+          "builder.resolve": {
+            "n": 5,
+            "min": 60.61,
+            "median": 96.5,
+            "p95": 264.99,
+            "max": 264.99,
+            "mean": 124.03
+          },
+          "spawn:git.exe": {
+            "n": 5,
+            "min": 365.69,
+            "median": 501.57,
+            "p95": 1611.78,
+            "max": 1611.78,
+            "mean": 809.33
+          },
+          "builder.compileOnce": {
+            "n": 5,
+            "min": 528.09,
+            "median": 822.24,
+            "p95": 3060.68,
+            "max": 3060.68,
+            "mean": 1438.24
+          },
+          "manuscripts.state": {
+            "n": 5,
+            "min": 282.62,
+            "median": 352.46,
+            "p95": 2251.45,
+            "max": 2251.45,
+            "mean": 945.2
+          },
+          "manuscripts.documentOf": {
+            "n": 5,
+            "min": 0.02,
+            "median": 0.02,
+            "p95": 0.11,
+            "max": 0.11,
+            "mean": 0.05
+          },
+          "manuscripts.document": {
+            "n": 5,
+            "min": 0.01,
+            "median": 0.01,
+            "p95": 0.04,
+            "max": 0.04,
+            "mean": 0.02
+          },
+          "manuscripts.reanchor": {
+            "n": 5,
+            "min": 0.01,
+            "median": 0.02,
+            "p95": 0.13,
+            "max": 0.13,
+            "mean": 0.05
+          },
+          "spawn:node.exe": {
+            "n": 5,
+            "min": 111.86,
+            "median": 163.11,
+            "p95": 783.15,
+            "max": 783.15,
+            "mean": 316.12
+          },
+          "spawn:git.EXE": {
+            "n": 2,
+            "min": 776.13,
+            "median": 776.13,
+            "p95": 776.6,
+            "max": 776.6,
+            "mean": 776.37
+          },
+          "htmlReading.prewarm": {
+            "n": 5,
+            "min": 0.03,
+            "median": 0.04,
+            "p95": 0.08,
+            "max": 0.08,
+            "mean": 0.05
+          }
+        },
+        "resourceSummary": {
+          "/api/state": {
+            "requests": 14,
+            "duration": {
+              "n": 14,
+              "min": 9,
+              "median": 15.1,
+              "p95": 64.8,
+              "max": 64.8,
+              "mean": 20.28
+            },
+            "ttfb": {
+              "n": 14,
+              "min": 8.7,
+              "median": 14.6,
+              "p95": 64.2,
+              "max": 64.2,
+              "mean": 19.87
+            },
+            "transferBytes": {
+              "n": 14,
+              "min": 300,
+              "median": 300,
+              "p95": 300,
+              "max": 300,
+              "mean": 300
+            }
+          },
+          "/api/projects/paper/manuscript": {
+            "requests": 9,
+            "duration": {
+              "n": 9,
+              "min": 15.7,
+              "median": 319,
+              "p95": 1831.9,
+              "max": 1831.9,
+              "mean": 555.23
+            },
+            "ttfb": {
+              "n": 9,
+              "min": 15.2,
+              "median": 318.5,
+              "p95": 1831.4,
+              "max": 1831.4,
+              "mean": 554.73
+            },
+            "transferBytes": {
+              "n": 9,
+              "min": 1231,
+              "median": 1232,
+              "p95": 1853,
+              "max": 1853,
+              "mean": 1499.67
+            }
+          },
+          "/api/projects/paper/manuscript.pdf": {
+            "requests": 11,
+            "duration": {
+              "n": 11,
+              "min": 1.4,
+              "median": 5.2,
+              "p95": 18.2,
+              "max": 18.2,
+              "mean": 6.88
+            },
+            "ttfb": {
+              "n": 11,
+              "min": 0.6,
+              "median": 1.7,
+              "p95": 4.2,
+              "max": 4.2,
+              "mean": 1.95
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 560579,
+              "median": 560579,
+              "p95": 560579,
+              "max": 560579,
+              "mean": 560579
+            }
+          },
+          "/api/projects/paper/manuscript/words": {
+            "requests": 8,
+            "duration": {
+              "n": 8,
+              "min": 77.3,
+              "median": 130.6,
+              "p95": 180.4,
+              "max": 180.4,
+              "mean": 120.7
+            },
+            "ttfb": {
+              "n": 8,
+              "min": 76.7,
+              "median": 129.6,
+              "p95": 179.6,
+              "max": 179.6,
+              "mean": 119.96
+            },
+            "transferBytes": {
+              "n": 8,
+              "min": 5355,
+              "median": 5355,
+              "p95": 5769,
+              "max": 5769,
+              "mean": 5562
+            }
+          }
+        }
+      },
+      "html-reading": {
+        "scenario": "updateAfterEdit",
+        "mode": "html-reading",
+        "n": 5,
+        "successful": 5,
+        "failures": 0,
+        "errorRate": 0,
+        "failureCauses": {},
+        "uiMs": {
+          "n": 5,
+          "min": 0,
+          "median": 0,
+          "p95": 0,
+          "max": 0,
+          "mean": 0
+        },
+        "contentMs": {
+          "n": 5,
+          "min": 6430.7,
+          "median": 7364.9,
+          "p95": 8803.7,
+          "max": 8803.7,
+          "mean": 7585.66
+        },
+        "interactiveMs": {
+          "n": 5,
+          "min": 6530.7,
+          "median": 7564.9,
+          "p95": 8887,
+          "max": 8887,
+          "mean": 7738.98
+        },
+        "frames": {
+          "placeholder": {
+            "n": 5,
+            "min": 1,
+            "median": 1,
+            "p95": 1,
+            "max": 1,
+            "mean": 1
+          },
+          "stale": {
+            "n": 5,
+            "min": 382,
+            "median": 433,
+            "p95": 505,
+            "max": 505,
+            "mean": 436.8
+          },
+          "real": {
+            "n": 5,
+            "min": 3,
+            "median": 10,
+            "p95": 50,
+            "max": 50,
+            "mean": 16.8
+          },
+          "total": {
+            "n": 5,
+            "min": 388,
+            "median": 444,
+            "p95": 523,
+            "max": 523,
+            "mean": 454.6
+          }
+        },
+        "frameTotals": {
+          "placeholder": 5,
+          "stale": 2184,
+          "real": 84,
+          "total": 2273
+        },
+        "kindMs": {
+          "placeholder": {
+            "n": 5,
+            "min": 16.6,
+            "median": 16.7,
+            "p95": 16.7,
+            "max": 16.7,
+            "mean": 16.68
+          },
+          "stale": {
+            "n": 5,
+            "min": 6349.8,
+            "median": 7199.7,
+            "p95": 8399.67,
+            "max": 8399.67,
+            "mean": 7263.07
+          },
+          "real": {
+            "n": 5,
+            "min": 116.6,
+            "median": 333.3,
+            "p95": 1083.2,
+            "max": 1083.2,
+            "mean": 449.94
+          }
+        },
+        "kindMsTotals": {
+          "placeholder": 83.4,
+          "stale": 36315.34,
+          "real": 2249.7
+        },
+        "elapsedMs": {
+          "n": 5,
+          "min": 6656.3,
+          "median": 7803.9,
+          "p95": 9166.9,
+          "max": 9166.9,
+          "mean": 7974.8
+        },
+        "stageSummary": {
+          "spawn:git.EXE": {
+            "n": 5,
+            "min": 345.41,
+            "median": 1129.58,
+            "p95": 2942.09,
+            "max": 2942.09,
+            "mean": 1459.07
+          },
+          "spawn:latexml_oxide.exe": {
+            "n": 5,
+            "min": 1818.22,
+            "median": 4578.45,
+            "p95": 4868.77,
+            "max": 4868.77,
+            "mean": 3738.98
+          },
+          "manuscripts.refresh": {
+            "n": 5,
+            "min": 401.28,
+            "median": 875.18,
+            "p95": 1370.36,
+            "max": 1370.36,
+            "mean": 870.5
+          },
+          "manuscripts.state": {
+            "n": 5,
+            "min": 311.39,
+            "median": 1653.88,
+            "p95": 1795.33,
+            "max": 1795.33,
+            "mean": 1195.18
+          },
+          "builder.build": {
+            "n": 5,
+            "min": 664.03,
+            "median": 2012.99,
+            "p95": 3313.21,
+            "max": 3313.21,
+            "mean": 1966.48
+          },
+          "builder.resolve": {
+            "n": 5,
+            "min": 67.59,
+            "median": 107.55,
+            "p95": 238.08,
+            "max": 238.08,
+            "mean": 143.56
+          },
+          "spawn:git.exe": {
+            "n": 5,
+            "min": 394.77,
+            "median": 1202.8,
+            "p95": 1486.8,
+            "max": 1486.8,
+            "mean": 1009.73
+          },
+          "builder.compileOnce": {
+            "n": 5,
+            "min": 587.79,
+            "median": 1890.49,
+            "p95": 3044.59,
+            "max": 3044.59,
+            "mean": 1799.04
+          },
+          "manuscripts.documentOf": {
+            "n": 5,
+            "min": 0.02,
+            "median": 0.07,
+            "p95": 0.09,
+            "max": 0.09,
+            "mean": 0.06
+          },
+          "manuscripts.document": {
+            "n": 5,
+            "min": 0.01,
+            "median": 0.02,
+            "p95": 0.03,
+            "max": 0.03,
+            "mean": 0.02
+          },
+          "manuscripts.reanchor": {
+            "n": 5,
+            "min": 0.02,
+            "median": 0.06,
+            "p95": 0.1,
+            "max": 0.1,
+            "mean": 0.07
+          },
+          "htmlReading.state": {
+            "n": 5,
+            "min": 286.06,
+            "median": 1389.66,
+            "p95": 1810.94,
+            "max": 1810.94,
+            "mean": 1161.16
+          },
+          "spawn:node.exe": {
+            "n": 5,
+            "min": 128.72,
+            "median": 429.55,
+            "p95": 686.89,
+            "max": 686.89,
+            "mean": 369.22
+          },
+          "htmlReading.content": {
+            "n": 5,
+            "min": 81.61,
+            "median": 150.62,
+            "p95": 792.28,
+            "max": 792.28,
+            "mean": 273.57
+          },
+          "htmlReading.asset": {
+            "n": 5,
+            "min": 8.84,
+            "median": 10.77,
+            "p95": 17.23,
+            "max": 17.23,
+            "mean": 11.54
+          },
+          "htmlReading.waitForBuild": {
+            "n": 4,
+            "min": 2014.62,
+            "median": 2225.57,
+            "p95": 2819.46,
+            "max": 2819.46,
+            "mean": 2334.1
+          },
+          "htmlReading.prewarm": {
+            "n": 4,
+            "min": 0.04,
+            "median": 0.04,
+            "p95": 14.43,
+            "max": 14.43,
+            "mean": 3.64
+          }
+        },
+        "resourceSummary": {
+          "/api/state": {
+            "requests": 16,
+            "duration": {
+              "n": 16,
+              "min": 9.4,
+              "median": 13.9,
+              "p95": 90.7,
+              "max": 90.7,
+              "mean": 19.39
+            },
+            "ttfb": {
+              "n": 16,
+              "min": 9,
+              "median": 13.5,
+              "p95": 90.3,
+              "max": 90.3,
+              "mean": 19.01
+            },
+            "transferBytes": {
+              "n": 16,
+              "min": 300,
+              "median": 300,
+              "p95": 300,
+              "max": 300,
+              "mean": 300
+            }
+          },
+          "/api/projects/paper/manuscript": {
+            "requests": 10,
+            "duration": {
+              "n": 10,
+              "min": 11.3,
+              "median": 324.9,
+              "p95": 1832.6,
+              "max": 1832.6,
+              "mean": 630.1
+            },
+            "ttfb": {
+              "n": 10,
+              "min": 10.5,
+              "median": 324.4,
+              "p95": 1832.1,
+              "max": 1832.1,
+              "mean": 629.56
+            },
+            "transferBytes": {
+              "n": 10,
+              "min": 1231,
+              "median": 1816,
+              "p95": 1855,
+              "max": 1855,
+              "mean": 1593.7
+            }
+          },
+          "/api/projects/paper/manuscript/html": {
+            "requests": 18,
+            "duration": {
+              "n": 18,
+              "min": 72,
+              "median": 480.5,
+              "p95": 2290.3,
+              "max": 2290.3,
+              "mean": 840.26
+            },
+            "ttfb": {
+              "n": 15,
+              "min": 145.7,
+              "median": 480,
+              "p95": 2289.8,
+              "max": 2289.8,
+              "mean": 762.53
+            },
+            "transferBytes": {
+              "n": 15,
+              "min": 316,
+              "median": 405,
+              "p95": 421,
+              "max": 421,
+              "mean": 387.67
+            }
+          },
+          "/api/projects/paper/manuscript/html/content": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 89,
+              "median": 161.5,
+              "p95": 814.4,
+              "max": 814.4,
+              "mean": 287.22
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 87.8,
+              "median": 159.8,
+              "p95": 812.3,
+              "max": 812.3,
+              "mean": 285.08
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 53618,
+              "median": 53619,
+              "p95": 53620,
+              "max": 53620,
+              "mean": 53619
+            }
+          }
+        }
+      },
+      "pdf-comparison": {
+        "scenario": "updateAfterEdit",
+        "mode": "pdf-comparison",
+        "n": 5,
+        "successful": 5,
+        "failures": 0,
+        "errorRate": 0,
+        "failureCauses": {},
+        "uiMs": {
+          "n": 5,
+          "min": 0,
+          "median": 0,
+          "p95": 0,
+          "max": 0,
+          "mean": 0
+        },
+        "contentMs": {
+          "n": 5,
+          "min": 9560.6,
+          "median": 17163,
+          "p95": 18456.5,
+          "max": 18456.5,
+          "mean": 14988.44
+        },
+        "interactiveMs": {
+          "n": 5,
+          "min": 9577.3,
+          "median": 17179.7,
+          "p95": 18473.2,
+          "max": 18473.2,
+          "mean": 15005.14
+        },
+        "frames": {
+          "placeholder": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "stale": {
+            "n": 5,
+            "min": 573,
+            "median": 1030,
+            "p95": 1105,
+            "max": 1105,
+            "mean": 898.8
+          },
+          "real": {
+            "n": 5,
+            "min": 2,
+            "median": 2,
+            "p95": 2,
+            "max": 2,
+            "mean": 2
+          },
+          "total": {
+            "n": 5,
+            "min": 575,
+            "median": 1032,
+            "p95": 1107,
+            "max": 1107,
+            "mean": 900.8
+          }
+        },
+        "frameTotals": {
+          "placeholder": 0,
+          "stale": 4494,
+          "real": 10,
+          "total": 4504
+        },
+        "kindMs": {
+          "placeholder": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "stale": {
+            "n": 5,
+            "min": 9532.87,
+            "median": 17149.3,
+            "p95": 18449.2,
+            "max": 18449.2,
+            "mean": 14972.7
+          },
+          "real": {
+            "n": 5,
+            "min": 33.3,
+            "median": 33.3,
+            "p95": 33.4,
+            "max": 33.4,
+            "mean": 33.34
+          }
+        },
+        "kindMsTotals": {
+          "placeholder": 0,
+          "stale": 74863.5,
+          "real": 166.7
+        },
+        "elapsedMs": {
+          "n": 5,
+          "min": 9583.5,
+          "median": 17233.4,
+          "p95": 18497,
+          "max": 18497,
+          "mean": 15033.58
+        },
+        "stageSummary": {
+          "changes.state": {
+            "n": 5,
+            "min": 2048.92,
+            "median": 6697.39,
+            "p95": 7831.04,
+            "max": 7831.04,
+            "mean": 5334.53
+          },
+          "spawn:git.exe": {
+            "n": 5,
+            "min": 3083.21,
+            "median": 9071.62,
+            "p95": 9874.24,
+            "max": 9874.24,
+            "mean": 7083.06
+          },
+          "manuscripts.refresh": {
+            "n": 5,
+            "min": 412.27,
+            "median": 1527.04,
+            "p95": 2029.42,
+            "max": 2029.42,
+            "mean": 1292.94
+          },
+          "builder.build": {
+            "n": 5,
+            "min": 1649.28,
+            "median": 4489.25,
+            "p95": 5743.78,
+            "max": 5743.78,
+            "mean": 3782.04
+          },
+          "builder.resolve": {
+            "n": 5,
+            "min": 277.84,
+            "median": 596.94,
+            "p95": 642.68,
+            "max": 642.68,
+            "mean": 487.89
+          },
+          "builder.compileOnce": {
+            "n": 5,
+            "min": 1326.6,
+            "median": 3796.59,
+            "p95": 5029.09,
+            "max": 5029.09,
+            "mean": 3231.61
+          },
+          "manuscripts.state": {
+            "n": 5,
+            "min": 643.12,
+            "median": 1279.09,
+            "p95": 1975.96,
+            "max": 1975.96,
+            "mean": 1302.48
+          },
+          "manuscripts.documentOf": {
+            "n": 5,
+            "min": 0.04,
+            "median": 0.11,
+            "p95": 0.15,
+            "max": 0.15,
+            "mean": 0.09
+          },
+          "manuscripts.document": {
+            "n": 5,
+            "min": 0.02,
+            "median": 0.05,
+            "p95": 0.06,
+            "max": 0.06,
+            "mean": 0.04
+          },
+          "manuscripts.reanchor": {
+            "n": 5,
+            "min": 0.04,
+            "median": 0.15,
+            "p95": 0.18,
+            "max": 0.18,
+            "mean": 0.12
+          },
+          "spawn:node.exe": {
+            "n": 5,
+            "min": 6124.26,
+            "median": 10792.64,
+            "p95": 12571.21,
+            "max": 12571.21,
+            "mean": 9690.85
+          },
+          "htmlReading.prewarm": {
+            "n": 5,
+            "min": 12.15,
+            "median": 17.54,
+            "p95": 29.68,
+            "max": 29.68,
+            "mean": 19.95
+          },
+          "spawn:git.EXE": {
+            "n": 5,
+            "min": 258.25,
+            "median": 1032.77,
+            "p95": 1590.18,
+            "max": 1590.18,
+            "mean": 970.41
+          },
+          "spawn:latexml_oxide.exe": {
+            "n": 5,
+            "min": 2068.81,
+            "median": 4426.41,
+            "p95": 4755.52,
+            "max": 4755.52,
+            "mean": 3806.76
+          },
+          "changes.detail": {
+            "n": 5,
+            "min": 0.27,
+            "median": 0.47,
+            "p95": 0.56,
+            "max": 0.56,
+            "mean": 0.45
+          }
+        },
+        "resourceSummary": {
+          "/api/state": {
+            "requests": 29,
+            "duration": {
+              "n": 29,
+              "min": 10.4,
+              "median": 13.7,
+              "p95": 79.7,
+              "max": 107.2,
+              "mean": 21.46
+            },
+            "ttfb": {
+              "n": 29,
+              "min": 9.9,
+              "median": 13.3,
+              "p95": 79.3,
+              "max": 106.8,
+              "mean": 21.02
+            },
+            "transferBytes": {
+              "n": 29,
+              "min": 300,
+              "median": 300,
+              "p95": 300,
+              "max": 300,
+              "mean": 300
+            }
+          },
+          "/api/projects/paper/manuscript": {
+            "requests": 17,
+            "duration": {
+              "n": 17,
+              "min": 11.2,
+              "median": 354.8,
+              "p95": 1086.6,
+              "max": 1086.6,
+              "mean": 414.33
+            },
+            "ttfb": {
+              "n": 17,
+              "min": 10.7,
+              "median": 354.2,
+              "p95": 1086.1,
+              "max": 1086.1,
+              "mean": 413.78
+            },
+            "transferBytes": {
+              "n": 17,
+              "min": 1231,
+              "median": 1817,
+              "p95": 1855,
+              "max": 1855,
+              "mean": 1649.71
+            }
+          }
+        }
+      },
+      "html-comparison": {
+        "scenario": "updateAfterEdit",
+        "mode": "html-comparison",
+        "n": 5,
+        "successful": 5,
+        "failures": 0,
+        "errorRate": 0,
+        "failureCauses": {},
+        "uiMs": {
+          "n": 5,
+          "min": 0,
+          "median": 0,
+          "p95": 0,
+          "max": 0,
+          "mean": 0
+        },
+        "contentMs": {
+          "n": 5,
+          "min": 6758.9,
+          "median": 7772.5,
+          "p95": 8698.3,
+          "max": 8698.3,
+          "mean": 7592.82
+        },
+        "interactiveMs": {
+          "n": 5,
+          "min": 6775.6,
+          "median": 7828.6,
+          "p95": 8981.6,
+          "max": 8981.6,
+          "mean": 7719.48
+        },
+        "frames": {
+          "placeholder": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 1,
+            "max": 1,
+            "mean": 0.4
+          },
+          "stale": {
+            "n": 5,
+            "min": 406,
+            "median": 433,
+            "p95": 482,
+            "max": 482,
+            "mean": 440.8
+          },
+          "real": {
+            "n": 5,
+            "min": 2,
+            "median": 2,
+            "p95": 28,
+            "max": 28,
+            "mean": 10.8
+          },
+          "total": {
+            "n": 5,
+            "min": 408,
+            "median": 454,
+            "p95": 511,
+            "max": 511,
+            "mean": 452
+          }
+        },
+        "frameTotals": {
+          "placeholder": 2,
+          "stale": 2204,
+          "real": 54,
+          "total": 2260
+        },
+        "kindMs": {
+          "placeholder": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 16.7,
+            "max": 16.7,
+            "mean": 6.66
+          },
+          "stale": {
+            "n": 5,
+            "min": 6749.7,
+            "median": 7199.67,
+            "p95": 8016.23,
+            "max": 8016.23,
+            "mean": 7329.68
+          },
+          "real": {
+            "n": 5,
+            "min": 33.3,
+            "median": 33.4,
+            "p95": 933.4,
+            "max": 933.4,
+            "mean": 376.68
+          }
+        },
+        "kindMsTotals": {
+          "placeholder": 33.3,
+          "stale": 36648.4,
+          "real": 1883.4
+        },
+        "elapsedMs": {
+          "n": 5,
+          "min": 6821.3,
+          "median": 7938.3,
+          "p95": 9016.4,
+          "max": 9016.4,
+          "mean": 7776.68
+        },
+        "stageSummary": {
+          "manuscripts.refresh": {
+            "n": 5,
+            "min": 402.64,
+            "median": 777.83,
+            "p95": 1537.96,
+            "max": 1537.96,
+            "mean": 926.68
+          },
+          "spawn:git.EXE": {
+            "n": 5,
+            "min": 359.36,
+            "median": 1427.11,
+            "p95": 2401.6,
+            "max": 2401.6,
+            "mean": 1340.79
+          },
+          "builder.build": {
+            "n": 5,
+            "min": 637.74,
+            "median": 1463.9,
+            "p95": 1985.22,
+            "max": 1985.22,
+            "mean": 1338.52
+          },
+          "builder.resolve": {
+            "n": 5,
+            "min": 67.09,
+            "median": 128.32,
+            "p95": 223.13,
+            "max": 223.13,
+            "mean": 139.81
+          },
+          "spawn:git.exe": {
+            "n": 5,
+            "min": 836.16,
+            "median": 1593.38,
+            "p95": 2672.23,
+            "max": 2672.23,
+            "mean": 1660.26
+          },
+          "builder.compileOnce": {
+            "n": 5,
+            "min": 562.8,
+            "median": 1302.9,
+            "p95": 1764.83,
+            "max": 1764.83,
+            "mean": 1182.77
+          },
+          "manuscripts.state": {
+            "n": 5,
+            "min": 279.44,
+            "median": 751.55,
+            "p95": 2147.86,
+            "max": 2147.86,
+            "mean": 1127.28
+          },
+          "manuscripts.documentOf": {
+            "n": 5,
+            "min": 0.02,
+            "median": 0.04,
+            "p95": 0.06,
+            "max": 0.06,
+            "mean": 0.04
+          },
+          "manuscripts.document": {
+            "n": 5,
+            "min": 0.01,
+            "median": 0.02,
+            "p95": 0.05,
+            "max": 0.05,
+            "mean": 0.02
+          },
+          "manuscripts.reanchor": {
+            "n": 5,
+            "min": 0.01,
+            "median": 0.05,
+            "p95": 0.06,
+            "max": 0.06,
+            "mean": 0.04
+          },
+          "spawn:latexml_oxide.exe": {
+            "n": 5,
+            "min": 1990.04,
+            "median": 3874.11,
+            "p95": 5201.78,
+            "max": 5201.78,
+            "mean": 3560.29
+          },
+          "htmlReading.state": {
+            "n": 5,
+            "min": 276.77,
+            "median": 876.65,
+            "p95": 1401.17,
+            "max": 1401.17,
+            "mean": 783.55
+          },
+          "htmlReading.waitForBuild": {
+            "n": 5,
+            "min": 1816.45,
+            "median": 2274.02,
+            "p95": 3351.49,
+            "max": 3351.49,
+            "mean": 2435.61
+          },
+          "spawn:node.exe": {
+            "n": 5,
+            "min": 115.81,
+            "median": 246.18,
+            "p95": 399.6,
+            "max": 399.6,
+            "mean": 248.96
+          },
+          "htmlReading.prewarm": {
+            "n": 5,
+            "min": 0.03,
+            "median": 0.04,
+            "p95": 0.05,
+            "max": 0.05,
+            "mean": 0.04
+          },
+          "htmlReading.content": {
+            "n": 2,
+            "min": 215.77,
+            "median": 215.77,
+            "p95": 352.57,
+            "max": 352.57,
+            "mean": 284.17
+          },
+          "htmlReading.asset": {
+            "n": 2,
+            "min": 9.99,
+            "median": 9.99,
+            "p95": 92.07,
+            "max": 92.07,
+            "mean": 51.03
+          }
+        },
+        "resourceSummary": {
+          "/api/state": {
+            "requests": 17,
+            "duration": {
+              "n": 17,
+              "min": 9.1,
+              "median": 13.8,
+              "p95": 19.2,
+              "max": 19.2,
+              "mean": 13.48
+            },
+            "ttfb": {
+              "n": 17,
+              "min": 8.8,
+              "median": 13.5,
+              "p95": 18.5,
+              "max": 18.5,
+              "mean": 13.07
+            },
+            "transferBytes": {
+              "n": 17,
+              "min": 300,
+              "median": 300,
+              "p95": 300,
+              "max": 300,
+              "mean": 300
+            }
+          },
+          "/api/projects/paper/manuscript": {
+            "requests": 8,
+            "duration": {
+              "n": 8,
+              "min": 233.9,
+              "median": 555.8,
+              "p95": 1314.5,
+              "max": 1314.5,
+              "mean": 726.88
+            },
+            "ttfb": {
+              "n": 8,
+              "min": 233.5,
+              "median": 555.4,
+              "p95": 1313.9,
+              "max": 1313.9,
+              "mean": 726.41
+            },
+            "transferBytes": {
+              "n": 8,
+              "min": 1232,
+              "median": 1232,
+              "p95": 1816,
+              "max": 1816,
+              "mean": 1450.88
+            }
+          },
+          "/api/projects/paper/manuscript/html": {
+            "requests": 19,
+            "duration": {
+              "n": 19,
+              "min": 140.3,
+              "median": 498.8,
+              "p95": 2550.1,
+              "max": 2550.1,
+              "mean": 868.28
+            },
+            "ttfb": {
+              "n": 16,
+              "min": 139.9,
+              "median": 405.5,
+              "p95": 2549.7,
+              "max": 2549.7,
+              "mean": 691.36
+            },
+            "transferBytes": {
+              "n": 16,
+              "min": 316,
+              "median": 405,
+              "p95": 421,
+              "max": 421,
+              "mean": 389.75
+            }
+          },
+          "/api/projects/paper/manuscript/html/changes": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 565.2,
+              "median": 885.9,
+              "p95": 1728.7,
+              "max": 1728.7,
+              "mean": 1018.02
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 564.9,
+              "median": 885.4,
+              "p95": 1728.2,
+              "max": 1728.2,
+              "mean": 1017.58
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 897,
+              "median": 897,
+              "p95": 897,
+              "max": 897,
+              "mean": 897
+            }
+          },
+          "/api/projects/paper/manuscript/html/content": {
+            "requests": 2,
+            "duration": {
+              "n": 2,
+              "min": 231.4,
+              "median": 231.4,
+              "p95": 370.8,
+              "max": 370.8,
+              "mean": 301.1
+            },
+            "ttfb": {
+              "n": 2,
+              "min": 228.3,
+              "median": 228.3,
+              "p95": 365.3,
+              "max": 365.3,
+              "mean": 296.8
+            },
+            "transferBytes": {
+              "n": 2,
+              "min": 53621,
+              "median": 53621,
+              "p95": 53622,
+              "max": 53622,
+              "mean": 53621.5
+            }
+          }
+        }
+      }
+    },
+    "concurrentOpen": {
+      "pdf-reading": {
+        "scenario": "concurrentOpen",
+        "mode": "pdf-reading",
+        "n": 5,
+        "successful": 5,
+        "failures": 0,
+        "errorRate": 0,
+        "failureCauses": {},
+        "uiMs": {
+          "n": 5,
+          "min": 568.5,
+          "median": 676.8,
+          "p95": 758.1,
+          "max": 758.1,
+          "mean": 662.32
+        },
+        "contentMs": {
+          "n": 5,
+          "min": 5405.4,
+          "median": 6426.6,
+          "p95": 11441,
+          "max": 11441,
+          "mean": 7355.38
+        },
+        "interactiveMs": {
+          "n": 5,
+          "min": 5505.4,
+          "median": 6576.5,
+          "p95": 11591,
+          "max": 11591,
+          "mean": 7488.7
+        },
+        "frames": {
+          "placeholder": {
+            "n": 5,
+            "min": 298,
+            "median": 357,
+            "p95": 657,
+            "max": 657,
+            "mean": 412.6
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 2,
+            "median": 2,
+            "p95": 2,
+            "max": 2,
+            "mean": 2
+          },
+          "total": {
+            "n": 5,
+            "min": 300,
+            "median": 359,
+            "p95": 659,
+            "max": 659,
+            "mean": 414.6
+          }
+        },
+        "frameTotals": {
+          "placeholder": 2063,
+          "stale": 0,
+          "real": 10,
+          "total": 2073
+        },
+        "kindMs": {
+          "placeholder": {
+            "n": 5,
+            "min": 5283.1,
+            "median": 6283.1,
+            "p95": 11316.2,
+            "max": 11316.2,
+            "mean": 7216.36
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 116.7,
+            "median": 150,
+            "p95": 166.6,
+            "max": 166.6,
+            "mean": 149.98
+          }
+        },
+        "kindMsTotals": {
+          "placeholder": 36081.8,
+          "stale": 0,
+          "real": 749.9
+        },
+        "elapsedMs": {
+          "n": 5,
+          "min": 5702.1,
+          "median": 6775.1,
+          "p95": 11747.1,
+          "max": 11747.1,
+          "mean": 7670.68
+        },
+        "stageSummary": {
+          "manuscripts.state": {
+            "n": 5,
+            "min": 2552.19,
+            "median": 3977.81,
+            "p95": 10811.56,
+            "max": 10811.56,
+            "mean": 4826.25
+          },
+          "changes.state": {
+            "n": 5,
+            "min": 927.63,
+            "median": 1387.85,
+            "p95": 4222.8,
+            "max": 4222.8,
+            "mean": 1926.12
+          },
+          "spawn:git.exe": {
+            "n": 5,
+            "min": 4128.41,
+            "median": 7151.19,
+            "p95": 12151.19,
+            "max": 12151.19,
+            "mean": 7634.16
+          },
+          "manuscripts.document": {
+            "n": 5,
+            "min": 14.23,
+            "median": 16.76,
+            "p95": 36.74,
+            "max": 36.74,
+            "mean": 19.94
+          },
+          "builder.build": {
+            "n": 5,
+            "min": 5204.47,
+            "median": 9343.78,
+            "p95": 15521.59,
+            "max": 15521.59,
+            "mean": 9415.94
+          },
+          "builder.resolve": {
+            "n": 5,
+            "min": 307.08,
+            "median": 402.07,
+            "p95": 1027.25,
+            "max": 1027.25,
+            "mean": 524.44
+          },
+          "manuscripts.reanchor": {
+            "n": 5,
+            "min": 0.36,
+            "median": 0.72,
+            "p95": 1.08,
+            "max": 1.08,
+            "mean": 0.69
+          },
+          "htmlReading.state": {
+            "n": 5,
+            "min": 1987.21,
+            "median": 3162.85,
+            "p95": 8819.02,
+            "max": 8819.02,
+            "mean": 3883.84
+          },
+          "spawn:git.EXE": {
+            "n": 5,
+            "min": 929.19,
+            "median": 1127.11,
+            "p95": 3957.97,
+            "max": 3957.97,
+            "mean": 1732.75
+          },
+          "builder.compileOnce": {
+            "n": 5,
+            "min": 4760.94,
+            "median": 8697.79,
+            "p95": 14358.46,
+            "max": 14358.46,
+            "mean": 8708.46
+          },
+          "htmlReading.waitForBuild": {
+            "n": 5,
+            "min": 4526.43,
+            "median": 5960.44,
+            "p95": 7377.27,
+            "max": 7377.27,
+            "mean": 5954.15
+          },
+          "spawn:node.exe": {
+            "n": 5,
+            "min": 482.2,
+            "median": 712.67,
+            "p95": 2486.22,
+            "max": 2486.22,
+            "mean": 1050.86
+          },
+          "manuscripts.documentOf": {
+            "n": 5,
+            "min": 0.1,
+            "median": 0.12,
+            "p95": 0.12,
+            "max": 0.12,
+            "mean": 0.11
+          },
+          "htmlReading.prewarm": {
+            "n": 5,
+            "min": 0.17,
+            "median": 0.2,
+            "p95": 0.32,
+            "max": 0.32,
+            "mean": 0.23
+          },
+          "spawn:latexml_oxide.exe": {
+            "n": 1,
+            "min": 2758.61,
+            "median": 2758.61,
+            "p95": 2758.61,
+            "max": 2758.61,
+            "mean": 2758.61
+          }
+        },
+        "resourceSummary": {
+          "/api/indirect-changes": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 3.1,
+              "median": 5.5,
+              "p95": 57.4,
+              "max": 57.4,
+              "mean": 22.24
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 2.8,
+              "median": 5.1,
+              "p95": 56.5,
+              "max": 56.5,
+              "mean": 21.72
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 325,
+              "median": 325,
+              "p95": 325,
+              "max": 325,
+              "mean": 325
+            }
+          },
+          "/api/note-alternatives": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 4,
+              "median": 4.6,
+              "p95": 56.8,
+              "max": 56.8,
+              "mean": 22.14
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 3.8,
+              "median": 4.3,
+              "p95": 55.7,
+              "max": 55.7,
+              "mean": 21.54
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 355,
+              "median": 355,
+              "p95": 355,
+              "max": 355,
+              "mean": 355
+            }
+          },
+          "/api/state": {
+            "requests": 18,
+            "duration": {
+              "n": 18,
+              "min": 13.2,
+              "median": 27.6,
+              "p95": 97.6,
+              "max": 97.6,
+              "mean": 38.25
+            },
+            "ttfb": {
+              "n": 18,
+              "min": 12.8,
+              "median": 27.2,
+              "p95": 97,
+              "max": 97,
+              "mean": 37.7
+            },
+            "transferBytes": {
+              "n": 18,
+              "min": 300,
+              "median": 300,
+              "p95": 833,
+              "max": 833,
+              "mean": 447.72
+            }
+          },
+          "/api/updates": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 16.3,
+              "median": 135.9,
+              "p95": 242.5,
+              "max": 242.5,
+              "mean": 131.44
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 15.9,
+              "median": 135.6,
+              "p95": 242,
+              "max": 242,
+              "mean": 131.02
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 441,
+              "median": 441,
+              "p95": 441,
+              "max": 441,
+              "mean": 441
+            }
+          },
+          "/api/runtime/requirements": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 228.1,
+              "median": 361.9,
+              "p95": 584.5,
+              "max": 584.5,
+              "mean": 380.26
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 227.4,
+              "median": 361.3,
+              "p95": 584,
+              "max": 584,
+              "mean": 379.74
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 768,
+              "median": 768,
+              "p95": 768,
+              "max": 768,
+              "mean": 768
+            }
+          },
+          "/api/projects/paper/manuscript": {
+            "requests": 17,
+            "duration": {
+              "n": 17,
+              "min": 10.5,
+              "median": 45.1,
+              "p95": 2742.8,
+              "max": 2742.8,
+              "mean": 533.52
+            },
+            "ttfb": {
+              "n": 17,
+              "min": 10.1,
+              "median": 44.8,
+              "p95": 2741.9,
+              "max": 2741.9,
+              "mean": 532.96
+            },
+            "transferBytes": {
+              "n": 17,
+              "min": 717,
+              "median": 717,
+              "p95": 1137,
+              "max": 1137,
+              "mean": 855.35
+            }
+          },
+          "/api/projects/paper/skills": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 177.7,
+              "median": 246.3,
+              "p95": 323.9,
+              "max": 323.9,
+              "mean": 246.28
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 177,
+              "median": 245.7,
+              "p95": 323.3,
+              "max": 323.3,
+              "mean": 245.66
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 951,
+              "median": 951,
+              "p95": 951,
+              "max": 951,
+              "mean": 951
+            }
+          },
+          "/api/projects/paper/manuscript.pdf": {
+            "requests": 11,
+            "duration": {
+              "n": 11,
+              "min": 1.3,
+              "median": 11.9,
+              "p95": 130.3,
+              "max": 130.3,
+              "mean": 32.49
+            },
+            "ttfb": {
+              "n": 11,
+              "min": 0.7,
+              "median": 3.6,
+              "p95": 10,
+              "max": 10,
+              "mean": 3.85
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 560579,
+              "median": 560579,
+              "p95": 560579,
+              "max": 560579,
+              "mean": 560579
+            }
+          },
+          "/api/projects/paper/manuscript/words": {
+            "requests": 10,
+            "duration": {
+              "n": 10,
+              "min": 106.6,
+              "median": 181.6,
+              "p95": 355.1,
+              "max": 355.1,
+              "mean": 218.59
+            },
+            "ttfb": {
+              "n": 10,
+              "min": 105.4,
+              "median": 180.8,
+              "p95": 354.6,
+              "max": 354.6,
+              "mean": 217.74
+            },
+            "transferBytes": {
+              "n": 10,
+              "min": 5355,
+              "median": 5355,
+              "p95": 5769,
+              "max": 5769,
+              "mean": 5562
+            }
+          }
+        }
+      },
+      "html-reading": {
+        "scenario": "concurrentOpen",
+        "mode": "html-reading",
+        "n": 5,
+        "successful": 5,
+        "failures": 0,
+        "errorRate": 0,
+        "failureCauses": {},
+        "uiMs": {
+          "n": 5,
+          "min": 1244.4,
+          "median": 1681.3,
+          "p95": 3088.4,
+          "max": 3088.4,
+          "mean": 1862.34
+        },
+        "contentMs": {
+          "n": 5,
+          "min": 6089.6,
+          "median": 9214.4,
+          "p95": 13804.6,
+          "max": 13804.6,
+          "mean": 9015.4
+        },
+        "interactiveMs": {
+          "n": 5,
+          "min": 6589.6,
+          "median": 9947.7,
+          "p95": 14337.9,
+          "max": 14337.9,
+          "mean": 9612.04
+        },
+        "frames": {
+          "placeholder": {
+            "n": 5,
+            "min": 342,
+            "median": 526,
+            "p95": 803,
+            "max": 803,
+            "mean": 515.6
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 2,
+            "median": 2,
+            "p95": 4,
+            "max": 4,
+            "mean": 2.6
+          },
+          "total": {
+            "n": 5,
+            "min": 344,
+            "median": 529,
+            "p95": 805,
+            "max": 805,
+            "mean": 518.2
+          }
+        },
+        "frameTotals": {
+          "placeholder": 2578,
+          "stale": 0,
+          "real": 13,
+          "total": 2591
+        },
+        "kindMs": {
+          "placeholder": {
+            "n": 5,
+            "min": 5966.4,
+            "median": 9116.2,
+            "p95": 13699.4,
+            "max": 13699.4,
+            "mean": 8892.96
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 516.5,
+            "median": 550,
+            "p95": 750.1,
+            "max": 750.1,
+            "mean": 613.34
+          }
+        },
+        "kindMsTotals": {
+          "placeholder": 44464.8,
+          "stale": 0,
+          "real": 3066.7
+        },
+        "elapsedMs": {
+          "n": 5,
+          "min": 7091.2,
+          "median": 10539,
+          "p95": 15146.5,
+          "max": 15146.5,
+          "mean": 10215.28
+        },
+        "stageSummary": {
+          "manuscripts.state": {
+            "n": 5,
+            "min": 2552.19,
+            "median": 3977.81,
+            "p95": 10816.73,
+            "max": 10816.73,
+            "mean": 4827.9
+          },
+          "changes.state": {
+            "n": 5,
+            "min": 1189.79,
+            "median": 2613.09,
+            "p95": 5734.7,
+            "max": 5734.7,
+            "mean": 2770.74
+          },
+          "spawn:git.exe": {
+            "n": 5,
+            "min": 4213.23,
+            "median": 7492.35,
+            "p95": 12392.67,
+            "max": 12392.67,
+            "mean": 7819.5
+          },
+          "manuscripts.document": {
+            "n": 5,
+            "min": 14.23,
+            "median": 16.76,
+            "p95": 36.78,
+            "max": 36.78,
+            "mean": 19.95
+          },
+          "builder.build": {
+            "n": 5,
+            "min": 5204.47,
+            "median": 9343.78,
+            "p95": 15521.59,
+            "max": 15521.59,
+            "mean": 9415.94
+          },
+          "builder.resolve": {
+            "n": 5,
+            "min": 307.08,
+            "median": 402.07,
+            "p95": 1027.25,
+            "max": 1027.25,
+            "mean": 524.44
+          },
+          "manuscripts.reanchor": {
+            "n": 5,
+            "min": 0.36,
+            "median": 0.76,
+            "p95": 1.19,
+            "max": 1.19,
+            "mean": 0.72
+          },
+          "htmlReading.state": {
+            "n": 5,
+            "min": 2441.64,
+            "median": 4119.3,
+            "p95": 11247.73,
+            "max": 11247.73,
+            "mean": 4943.04
+          },
+          "spawn:git.EXE": {
+            "n": 5,
+            "min": 1337.31,
+            "median": 1910.85,
+            "p95": 6274.4,
+            "max": 6274.4,
+            "mean": 2581.15
+          },
+          "builder.compileOnce": {
+            "n": 5,
+            "min": 4760.94,
+            "median": 8697.79,
+            "p95": 14358.46,
+            "max": 14358.46,
+            "mean": 8708.46
+          },
+          "htmlReading.waitForBuild": {
+            "n": 5,
+            "min": 5960.44,
+            "median": 9658.45,
+            "p95": 11097.4,
+            "max": 11097.4,
+            "mean": 8885.57
+          },
+          "spawn:latexml_oxide.exe": {
+            "n": 5,
+            "min": 2758.61,
+            "median": 4169.19,
+            "p95": 6078.5,
+            "max": 6078.5,
+            "mean": 4189.36
+          },
+          "spawn:node.exe": {
+            "n": 5,
+            "min": 482.2,
+            "median": 712.67,
+            "p95": 2486.22,
+            "max": 2486.22,
+            "mean": 1050.86
+          },
+          "manuscripts.documentOf": {
+            "n": 5,
+            "min": 0.1,
+            "median": 0.12,
+            "p95": 0.2,
+            "max": 0.2,
+            "mean": 0.14
+          },
+          "htmlReading.prewarm": {
+            "n": 5,
+            "min": 0.17,
+            "median": 0.29,
+            "p95": 0.45,
+            "max": 0.45,
+            "mean": 0.29
+          },
+          "htmlReading.content": {
+            "n": 5,
+            "min": 137.45,
+            "median": 273.71,
+            "p95": 502.81,
+            "max": 502.81,
+            "mean": 294.96
+          },
+          "htmlReading.asset": {
+            "n": 5,
+            "min": 17.57,
+            "median": 28.55,
+            "p95": 122.91,
+            "max": 122.91,
+            "mean": 45.15
+          }
+        },
+        "resourceSummary": {
+          "/api/indirect-changes": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 2.4,
+              "median": 6.4,
+              "p95": 36.4,
+              "max": 36.4,
+              "mean": 14.7
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 1.9,
+              "median": 6.1,
+              "p95": 35.5,
+              "max": 35.5,
+              "mean": 14.04
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 325,
+              "median": 325,
+              "p95": 325,
+              "max": 325,
+              "mean": 325
+            }
+          },
+          "/api/note-alternatives": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 2.2,
+              "median": 8.2,
+              "p95": 35.6,
+              "max": 35.6,
+              "mean": 14.82
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 1.9,
+              "median": 7.7,
+              "p95": 34.4,
+              "max": 34.4,
+              "mean": 14.04
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 355,
+              "median": 355,
+              "p95": 355,
+              "max": 355,
+              "mean": 355
+            }
+          },
+          "/api/state": {
+            "requests": 21,
+            "duration": {
+              "n": 21,
+              "min": 9.6,
+              "median": 18.8,
+              "p95": 129.9,
+              "max": 170.2,
+              "mean": 41.51
+            },
+            "ttfb": {
+              "n": 21,
+              "min": 9.2,
+              "median": 18.4,
+              "p95": 129.4,
+              "max": 169.6,
+              "mean": 40.99
+            },
+            "transferBytes": {
+              "n": 21,
+              "min": 300,
+              "median": 300,
+              "p95": 833,
+              "max": 833,
+              "mean": 426.62
+            }
+          },
+          "/api/updates": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 17.5,
+              "median": 37.3,
+              "p95": 261.9,
+              "max": 261.9,
+              "mean": 74.64
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 16.1,
+              "median": 36.8,
+              "p95": 261.3,
+              "max": 261.3,
+              "mean": 73.94
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 441,
+              "median": 441,
+              "p95": 441,
+              "max": 441,
+              "mean": 441
+            }
+          },
+          "/api/runtime/requirements": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 153,
+              "median": 273,
+              "p95": 648.7,
+              "max": 648.7,
+              "mean": 313.54
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 152.7,
+              "median": 272.5,
+              "p95": 648.2,
+              "max": 648.2,
+              "mean": 313
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 768,
+              "median": 768,
+              "p95": 768,
+              "max": 768,
+              "mean": 768
+            }
+          },
+          "/api/projects/paper/manuscript": {
+            "requests": 19,
+            "duration": {
+              "n": 19,
+              "min": 8.7,
+              "median": 39,
+              "p95": 2178.2,
+              "max": 2178.2,
+              "mean": 343.87
+            },
+            "ttfb": {
+              "n": 19,
+              "min": 8.2,
+              "median": 38.5,
+              "p95": 2177.4,
+              "max": 2177.4,
+              "mean": 343.29
+            },
+            "transferBytes": {
+              "n": 19,
+              "min": 717,
+              "median": 801,
+              "p95": 1802,
+              "max": 1802,
+              "mean": 902.32
+            }
+          },
+          "/api/projects/paper/skills": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 135.1,
+              "median": 231.7,
+              "p95": 315,
+              "max": 315,
+              "mean": 218.36
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 134.7,
+              "median": 231,
+              "p95": 314.5,
+              "max": 314.5,
+              "mean": 217.78
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 951,
+              "median": 951,
+              "p95": 951,
+              "max": 951,
+              "mean": 951
+            }
+          },
+          "/api/projects/paper/manuscript/html": {
+            "requests": 25,
+            "duration": {
+              "n": 25,
+              "min": 194,
+              "median": 963.3,
+              "p95": 3625.6,
+              "max": 3880,
+              "mean": 1380.6
+            },
+            "ttfb": {
+              "n": 20,
+              "min": 193.4,
+              "median": 741.5,
+              "p95": 2107.9,
+              "max": 2317.3,
+              "mean": 948.23
+            },
+            "transferBytes": {
+              "n": 20,
+              "min": 316,
+              "median": 343,
+              "p95": 405,
+              "max": 405,
+              "mean": 351.75
+            }
+          },
+          "/api/projects/paper/manuscript/html/content": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 28.5,
+              "median": 217.2,
+              "p95": 485.8,
+              "max": 485.8,
+              "mean": 228.24
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 27,
+              "median": 194.8,
+              "p95": 477.5,
+              "max": 477.5,
+              "mean": 188.08
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 53592,
+              "median": 53592,
+              "p95": 53592,
+              "max": 53592,
+              "mean": 53592
+            }
+          }
+        }
+      },
+      "pdf-comparison": {
+        "scenario": "concurrentOpen",
+        "mode": "pdf-comparison",
+        "n": 5,
+        "successful": 5,
+        "failures": 0,
+        "errorRate": 0,
+        "failureCauses": {},
+        "uiMs": {
+          "n": 5,
+          "min": 553.4,
+          "median": 603.2,
+          "p95": 773.9,
+          "max": 773.9,
+          "mean": 643.04
+        },
+        "contentMs": {
+          "n": 5,
+          "min": 10529.3,
+          "median": 16037.6,
+          "p95": 24218.9,
+          "max": 24218.9,
+          "mean": 15562.4
+        },
+        "interactiveMs": {
+          "n": 5,
+          "min": 10546,
+          "median": 16054.4,
+          "p95": 24235.6,
+          "max": 24235.6,
+          "mean": 15579.12
+        },
+        "frames": {
+          "placeholder": {
+            "n": 5,
+            "min": 607,
+            "median": 933,
+            "p95": 1428,
+            "max": 1428,
+            "mean": 907.8
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 2,
+            "median": 2,
+            "p95": 2,
+            "max": 2,
+            "mean": 2
+          },
+          "total": {
+            "n": 5,
+            "min": 609,
+            "median": 935,
+            "p95": 1430,
+            "max": 1430,
+            "mean": 909.8
+          }
+        },
+        "frameTotals": {
+          "placeholder": 4539,
+          "stale": 0,
+          "real": 10,
+          "total": 4549
+        },
+        "kindMs": {
+          "placeholder": {
+            "n": 5,
+            "min": 10399.6,
+            "median": 15882.7,
+            "p95": 24132.3,
+            "max": 24132.3,
+            "mean": 15432.7
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 33.3,
+            "median": 33.3,
+            "p95": 33.4,
+            "max": 33.4,
+            "mean": 33.34
+          }
+        },
+        "kindMsTotals": {
+          "placeholder": 77163.5,
+          "stale": 0,
+          "real": 166.7
+        },
+        "elapsedMs": {
+          "n": 5,
+          "min": 10567.6,
+          "median": 16077.7,
+          "p95": 24301.5,
+          "max": 24301.5,
+          "mean": 15607.52
+        },
+        "stageSummary": {
+          "manuscripts.state": {
+            "n": 5,
+            "min": 2555.45,
+            "median": 3982.6,
+            "p95": 10825.02,
+            "max": 10825.02,
+            "mean": 4832.74
+          },
+          "changes.state": {
+            "n": 5,
+            "min": 1817.06,
+            "median": 4044.99,
+            "p95": 10238.62,
+            "max": 10238.62,
+            "mean": 4469.49
+          },
+          "spawn:git.exe": {
+            "n": 5,
+            "min": 4624.15,
+            "median": 8147.41,
+            "p95": 14504.27,
+            "max": 14504.27,
+            "mean": 8669.27
+          },
+          "manuscripts.document": {
+            "n": 5,
+            "min": 14.23,
+            "median": 16.81,
+            "p95": 36.86,
+            "max": 36.86,
+            "mean": 19.99
+          },
+          "builder.build": {
+            "n": 5,
+            "min": 5204.47,
+            "median": 9343.78,
+            "p95": 15521.59,
+            "max": 15521.59,
+            "mean": 9415.94
+          },
+          "builder.resolve": {
+            "n": 5,
+            "min": 307.08,
+            "median": 402.07,
+            "p95": 1027.25,
+            "max": 1027.25,
+            "mean": 524.44
+          },
+          "manuscripts.reanchor": {
+            "n": 5,
+            "min": 0.4,
+            "median": 0.88,
+            "p95": 1.39,
+            "max": 1.39,
+            "mean": 0.83
+          },
+          "htmlReading.state": {
+            "n": 5,
+            "min": 2441.64,
+            "median": 4119.3,
+            "p95": 11247.73,
+            "max": 11247.73,
+            "mean": 4943.04
+          },
+          "spawn:git.EXE": {
+            "n": 5,
+            "min": 1337.31,
+            "median": 2208.72,
+            "p95": 8148.03,
+            "max": 8148.03,
+            "mean": 3050.77
+          },
+          "builder.compileOnce": {
+            "n": 5,
+            "min": 4760.94,
+            "median": 8697.79,
+            "p95": 14358.46,
+            "max": 14358.46,
+            "mean": 8708.46
+          },
+          "htmlReading.waitForBuild": {
+            "n": 5,
+            "min": 5960.44,
+            "median": 9658.45,
+            "p95": 11097.4,
+            "max": 11097.4,
+            "mean": 8885.57
+          },
+          "spawn:latexml_oxide.exe": {
+            "n": 5,
+            "min": 2758.61,
+            "median": 4169.19,
+            "p95": 6078.5,
+            "max": 6078.5,
+            "mean": 4189.36
+          },
+          "spawn:node.exe": {
+            "n": 5,
+            "min": 6381.16,
+            "median": 9862.17,
+            "p95": 15798.36,
+            "max": 15798.36,
+            "mean": 9707.34
+          },
+          "manuscripts.documentOf": {
+            "n": 5,
+            "min": 0.16,
+            "median": 0.23,
+            "p95": 0.37,
+            "max": 0.37,
+            "mean": 0.25
+          },
+          "htmlReading.prewarm": {
+            "n": 5,
+            "min": 0.26,
+            "median": 13.86,
+            "p95": 34.78,
+            "max": 34.78,
+            "mean": 12.92
+          },
+          "htmlReading.content": {
+            "n": 5,
+            "min": 137.45,
+            "median": 273.71,
+            "p95": 502.81,
+            "max": 502.81,
+            "mean": 294.96
+          },
+          "htmlReading.asset": {
+            "n": 5,
+            "min": 17.57,
+            "median": 28.55,
+            "p95": 122.91,
+            "max": 122.91,
+            "mean": 45.15
+          },
+          "changes.detail": {
+            "n": 5,
+            "min": 0.23,
+            "median": 0.34,
+            "p95": 0.51,
+            "max": 0.51,
+            "mean": 0.36
+          }
+        },
+        "resourceSummary": {
+          "/api/indirect-changes": {
+            "requests": 10,
+            "duration": {
+              "n": 10,
+              "min": 2.4,
+              "median": 78.6,
+              "p95": 359.9,
+              "max": 359.9,
+              "mean": 122.17
+            },
+            "ttfb": {
+              "n": 10,
+              "min": 2.1,
+              "median": 77.8,
+              "p95": 359.4,
+              "max": 359.4,
+              "mean": 121.69
+            },
+            "transferBytes": {
+              "n": 10,
+              "min": 325,
+              "median": 325,
+              "p95": 325,
+              "max": 325,
+              "mean": 325
+            }
+          },
+          "/api/note-alternatives": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 3.4,
+              "median": 4.8,
+              "p95": 77.7,
+              "max": 77.7,
+              "mean": 20.98
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 3.1,
+              "median": 4.4,
+              "p95": 76.8,
+              "max": 76.8,
+              "mean": 20.52
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 355,
+              "median": 355,
+              "p95": 355,
+              "max": 355,
+              "mean": 355
+            }
+          },
+          "/api/state": {
+            "requests": 32,
+            "duration": {
+              "n": 32,
+              "min": 9.4,
+              "median": 17,
+              "p95": 79.1,
+              "max": 166.5,
+              "mean": 29.78
+            },
+            "ttfb": {
+              "n": 32,
+              "min": 8.9,
+              "median": 16.5,
+              "p95": 78.4,
+              "max": 166,
+              "mean": 29.33
+            },
+            "transferBytes": {
+              "n": 32,
+              "min": 300,
+              "median": 300,
+              "p95": 833,
+              "max": 833,
+              "mean": 383.09
+            }
+          },
+          "/review/paper/": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 257.4,
+              "median": 302.4,
+              "p95": 513.8,
+              "max": 513.8,
+              "mean": 336.92
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 256.9,
+              "median": 301.5,
+              "p95": 513.3,
+              "max": 513.3,
+              "mean": 336.42
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 988,
+              "median": 988,
+              "p95": 988,
+              "max": 988,
+              "mean": 988
+            }
+          },
+          "/api/updates": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 54,
+              "median": 165.9,
+              "p95": 236.1,
+              "max": 236.1,
+              "mean": 158.42
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 53.5,
+              "median": 165.4,
+              "p95": 235.6,
+              "max": 235.6,
+              "mean": 157.84
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 441,
+              "median": 441,
+              "p95": 441,
+              "max": 441,
+              "mean": 441
+            }
+          },
+          "/api/runtime/requirements": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 313.4,
+              "median": 421.7,
+              "p95": 730,
+              "max": 730,
+              "mean": 454.22
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 312.8,
+              "median": 421.3,
+              "p95": 729.5,
+              "max": 729.5,
+              "mean": 453.72
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 768,
+              "median": 768,
+              "p95": 768,
+              "max": 768,
+              "mean": 768
+            }
+          },
+          "/api/projects/paper/manuscript": {
+            "requests": 25,
+            "duration": {
+              "n": 25,
+              "min": 7,
+              "median": 24.4,
+              "p95": 1298.5,
+              "max": 2276.8,
+              "mean": 301.66
+            },
+            "ttfb": {
+              "n": 25,
+              "min": 6.6,
+              "median": 24,
+              "p95": 1297.8,
+              "max": 2276.3,
+              "mean": 301.08
+            },
+            "transferBytes": {
+              "n": 25,
+              "min": 717,
+              "median": 1137,
+              "p95": 1802,
+              "max": 1802,
+              "mean": 1158.2
+            }
+          },
+          "/api/projects/paper/skills": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 230.2,
+              "median": 274.8,
+              "p95": 403.1,
+              "max": 403.1,
+              "mean": 287
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 229.6,
+              "median": 274.2,
+              "p95": 402.6,
+              "max": 402.6,
+              "mean": 286.4
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 951,
+              "median": 951,
+              "p95": 951,
+              "max": 951,
+              "mean": 951
+            }
+          }
+        }
+      },
+      "html-comparison": {
+        "scenario": "concurrentOpen",
+        "mode": "html-comparison",
+        "n": 5,
+        "successful": 5,
+        "failures": 0,
+        "errorRate": 0,
+        "failureCauses": {},
+        "uiMs": {
+          "n": 5,
+          "min": 1450.1,
+          "median": 1993.4,
+          "p95": 2895.6,
+          "max": 2895.6,
+          "mean": 1974.26
+        },
+        "contentMs": {
+          "n": 5,
+          "min": 6578.5,
+          "median": 9926.5,
+          "p95": 14495.1,
+          "max": 14495.1,
+          "mean": 9620.62
+        },
+        "interactiveMs": {
+          "n": 5,
+          "min": 7028.5,
+          "median": 10493.2,
+          "p95": 15061.8,
+          "max": 15061.8,
+          "mean": 10153.98
+        },
+        "frames": {
+          "placeholder": {
+            "n": 5,
+            "min": 335,
+            "median": 530,
+            "p95": 804,
+            "max": 804,
+            "mean": 515.2
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 4,
+            "median": 4,
+            "p95": 5,
+            "max": 5,
+            "mean": 4.4
+          },
+          "total": {
+            "n": 5,
+            "min": 339,
+            "median": 534,
+            "p95": 809,
+            "max": 809,
+            "mean": 519.6
+          }
+        },
+        "frameTotals": {
+          "placeholder": 2576,
+          "stale": 0,
+          "real": 22,
+          "total": 2598
+        },
+        "kindMs": {
+          "placeholder": {
+            "n": 5,
+            "min": 5849.8,
+            "median": 9149.5,
+            "p95": 13716.1,
+            "max": 13716.1,
+            "mean": 8886.3
+          },
+          "stale": {
+            "n": 5,
+            "min": 0,
+            "median": 0,
+            "p95": 0,
+            "max": 0,
+            "mean": 0
+          },
+          "real": {
+            "n": 5,
+            "min": 1016.6,
+            "median": 1233.3,
+            "p95": 1266.6,
+            "max": 1266.6,
+            "mean": 1166.64
+          }
+        },
+        "kindMsTotals": {
+          "placeholder": 44431.5,
+          "stale": 0,
+          "real": 5833.2
+        },
+        "elapsedMs": {
+          "n": 5,
+          "min": 7101.6,
+          "median": 10572.2,
+          "p95": 15147.9,
+          "max": 15147.9,
+          "mean": 10230.86
+        },
+        "stageSummary": {
+          "manuscripts.state": {
+            "n": 5,
+            "min": 2552.19,
+            "median": 3977.81,
+            "p95": 10816.73,
+            "max": 10816.73,
+            "mean": 4828.16
+          },
+          "changes.state": {
+            "n": 5,
+            "min": 1189.79,
+            "median": 2613.09,
+            "p95": 5734.7,
+            "max": 5734.7,
+            "mean": 2770.74
+          },
+          "spawn:git.exe": {
+            "n": 5,
+            "min": 4213.23,
+            "median": 7492.35,
+            "p95": 12392.67,
+            "max": 12392.67,
+            "mean": 7819.5
+          },
+          "manuscripts.document": {
+            "n": 5,
+            "min": 14.23,
+            "median": 16.76,
+            "p95": 36.78,
+            "max": 36.78,
+            "mean": 19.96
+          },
+          "builder.build": {
+            "n": 5,
+            "min": 5204.47,
+            "median": 9343.78,
+            "p95": 15521.59,
+            "max": 15521.59,
+            "mean": 9415.94
+          },
+          "builder.resolve": {
+            "n": 5,
+            "min": 307.08,
+            "median": 402.07,
+            "p95": 1027.25,
+            "max": 1027.25,
+            "mean": 524.44
+          },
+          "manuscripts.reanchor": {
+            "n": 5,
+            "min": 0.36,
+            "median": 0.77,
+            "p95": 1.19,
+            "max": 1.19,
+            "mean": 0.73
+          },
+          "htmlReading.state": {
+            "n": 5,
+            "min": 2441.64,
+            "median": 4119.3,
+            "p95": 11247.73,
+            "max": 11247.73,
+            "mean": 4943.04
+          },
+          "spawn:git.EXE": {
+            "n": 5,
+            "min": 1337.31,
+            "median": 1910.85,
+            "p95": 6274.4,
+            "max": 6274.4,
+            "mean": 2581.15
+          },
+          "builder.compileOnce": {
+            "n": 5,
+            "min": 4760.94,
+            "median": 8697.79,
+            "p95": 14358.46,
+            "max": 14358.46,
+            "mean": 8708.46
+          },
+          "htmlReading.waitForBuild": {
+            "n": 5,
+            "min": 5960.44,
+            "median": 9658.45,
+            "p95": 11097.4,
+            "max": 11097.4,
+            "mean": 8885.57
+          },
+          "spawn:latexml_oxide.exe": {
+            "n": 5,
+            "min": 2758.61,
+            "median": 4169.19,
+            "p95": 6078.5,
+            "max": 6078.5,
+            "mean": 4189.36
+          },
+          "spawn:node.exe": {
+            "n": 5,
+            "min": 482.2,
+            "median": 712.67,
+            "p95": 2486.22,
+            "max": 2486.22,
+            "mean": 1050.86
+          },
+          "manuscripts.documentOf": {
+            "n": 5,
+            "min": 0.1,
+            "median": 0.12,
+            "p95": 0.21,
+            "max": 0.21,
+            "mean": 0.15
+          },
+          "htmlReading.prewarm": {
+            "n": 5,
+            "min": 0.17,
+            "median": 0.32,
+            "p95": 0.45,
+            "max": 0.45,
+            "mean": 0.29
+          },
+          "htmlReading.content": {
+            "n": 5,
+            "min": 137.45,
+            "median": 273.71,
+            "p95": 502.81,
+            "max": 502.81,
+            "mean": 294.96
+          },
+          "htmlReading.asset": {
+            "n": 5,
+            "min": 17.57,
+            "median": 28.55,
+            "p95": 122.91,
+            "max": 122.91,
+            "mean": 45.15
+          }
+        },
+        "resourceSummary": {
+          "/api/indirect-changes": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 2.3,
+              "median": 24,
+              "p95": 36.5,
+              "max": 36.5,
+              "mean": 19.4
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 1.9,
+              "median": 23.7,
+              "p95": 36,
+              "max": 36,
+              "mean": 18.96
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 325,
+              "median": 325,
+              "p95": 325,
+              "max": 325,
+              "mean": 325
+            }
+          },
+          "/api/note-alternatives": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 3.1,
+              "median": 23.8,
+              "p95": 41.8,
+              "max": 41.8,
+              "mean": 20.6
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 2.7,
+              "median": 23.5,
+              "p95": 41.2,
+              "max": 41.2,
+              "mean": 20.18
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 355,
+              "median": 355,
+              "p95": 355,
+              "max": 355,
+              "mean": 355
+            }
+          },
+          "/api/state": {
+            "requests": 20,
+            "duration": {
+              "n": 20,
+              "min": 12.7,
+              "median": 25.5,
+              "p95": 196.4,
+              "max": 209.6,
+              "mean": 51.23
+            },
+            "ttfb": {
+              "n": 20,
+              "min": 12.3,
+              "median": 25,
+              "p95": 196,
+              "max": 209.2,
+              "mean": 50.79
+            },
+            "transferBytes": {
+              "n": 20,
+              "min": 300,
+              "median": 300,
+              "p95": 833,
+              "max": 833,
+              "mean": 432.95
+            }
+          },
+          "/api/updates": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 40.8,
+              "median": 89,
+              "p95": 253,
+              "max": 253,
+              "mean": 121.94
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 40.3,
+              "median": 88.6,
+              "p95": 252.7,
+              "max": 252.7,
+              "mean": 121.54
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 441,
+              "median": 441,
+              "p95": 441,
+              "max": 441,
+              "mean": 441
+            }
+          },
+          "/api/runtime/requirements": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 218.9,
+              "median": 255.8,
+              "p95": 833.1,
+              "max": 833.1,
+              "mean": 388.44
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 218.5,
+              "median": 255.3,
+              "p95": 832.7,
+              "max": 832.7,
+              "mean": 388.02
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 768,
+              "median": 768,
+              "p95": 768,
+              "max": 768,
+              "mean": 768
+            }
+          },
+          "/api/projects/paper/manuscript": {
+            "requests": 19,
+            "duration": {
+              "n": 19,
+              "min": 10.6,
+              "median": 49.4,
+              "p95": 2145.6,
+              "max": 2145.6,
+              "mean": 368.67
+            },
+            "ttfb": {
+              "n": 19,
+              "min": 10.1,
+              "median": 48.8,
+              "p95": 2145.1,
+              "max": 2145.1,
+              "mean": 368.13
+            },
+            "transferBytes": {
+              "n": 19,
+              "min": 717,
+              "median": 801,
+              "p95": 1802,
+              "max": 1802,
+              "mean": 954.95
+            }
+          },
+          "/api/projects/paper/skills": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 63.6,
+              "median": 178.5,
+              "p95": 329.3,
+              "max": 329.3,
+              "mean": 197.64
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 63.2,
+              "median": 178,
+              "p95": 328.8,
+              "max": 328.8,
+              "mean": 197.12
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 951,
+              "median": 951,
+              "p95": 951,
+              "max": 951,
+              "mean": 951
+            }
+          },
+          "/api/projects/paper/manuscript/html/changes": {
+            "requests": 10,
+            "duration": {
+              "n": 10,
+              "min": 530.1,
+              "median": 845.6,
+              "p95": 2801.3,
+              "max": 2801.3,
+              "mean": 1179.27
+            },
+            "ttfb": {
+              "n": 10,
+              "min": 529.5,
+              "median": 845.2,
+              "p95": 2800.9,
+              "max": 2800.9,
+              "mean": 1178.8
+            },
+            "transferBytes": {
+              "n": 10,
+              "min": 627,
+              "median": 627,
+              "p95": 627,
+              "max": 627,
+              "mean": 627
+            }
+          },
+          "/api/projects/paper/manuscript/html": {
+            "requests": 26,
+            "duration": {
+              "n": 26,
+              "min": 192.9,
+              "median": 1086.4,
+              "p95": 2898.8,
+              "max": 4025.4,
+              "mean": 1315.9
+            },
+            "ttfb": {
+              "n": 21,
+              "min": 192.5,
+              "median": 840.1,
+              "p95": 2867.4,
+              "max": 4024.9,
+              "mean": 1216.99
+            },
+            "transferBytes": {
+              "n": 21,
+              "min": 316,
+              "median": 343,
+              "p95": 405,
+              "max": 405,
+              "mean": 350.05
+            }
+          },
+          "/api/projects/paper/manuscript/html/content": {
+            "requests": 5,
+            "duration": {
+              "n": 5,
+              "min": 51.1,
+              "median": 134.3,
+              "p95": 291.2,
+              "max": 291.2,
+              "mean": 154.38
+            },
+            "ttfb": {
+              "n": 5,
+              "min": 49,
+              "median": 132.8,
+              "p95": 269.7,
+              "max": 269.7,
+              "mean": 147.3
+            },
+            "transferBytes": {
+              "n": 5,
+              "min": 53592,
+              "median": 53592,
+              "p95": 53592,
+              "max": 53592,
+              "mean": 53592
+            }
+          }
+        }
+      }
+    }
+  }
+}
