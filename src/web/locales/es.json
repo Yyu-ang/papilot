@@ -2723,5 +2723,6 @@
   "Undo revert": "Deshacer reversión",
   "Old version": "Versión anterior",
   "Old": "Anterior",
-  "Draft": "Borrador"
+  "Draft": "Borrador",
+  "{staged} of {total} staged": "{staged} de {total} preparados"
 }

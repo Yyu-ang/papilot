@@ -1025,4 +1025,5 @@ export const zhCN: Record<string, string> = {
   "TeX pass {pass}": "TeX 第 {pass} 遍",
   "Type": "类型",
   "{n} succeeded": "成功 {n}",
+  "{staged} of {total} staged": "共 {total} 项改动，已暂存 {staged} 项",
 };

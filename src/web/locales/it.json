@@ -2723,5 +2723,6 @@
   "Undo revert": "Annulla ripristino",
   "Old version": "Versione precedente",
   "Old": "Precedente",
-  "Draft": "Bozza"
+  "Draft": "Bozza",
+  "{staged} of {total} staged": "{staged} di {total} in stage"
 }

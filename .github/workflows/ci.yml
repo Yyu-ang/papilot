@@ -537,6 +537,9 @@ jobs:
       - name: html-reading-width
         if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
         run: node scripts/check-html-reading-width.mjs
+      - name: html-comparison-review
+        if: ${{ steps.build.outcome == 'success' && !cancelled() && matrix.shard == 3 }}
+        run: node scripts/check-html-comparison-review.mjs
       - name: academic-reader
         if: ${{ !cancelled() }}
         run: node --import tsx scripts/check-academic-reader.mjs
@@ -568,6 +571,7 @@ jobs:
             test-results/typeless-*.png
             test-results/in-flight-marks/*.png
             test-results/html-reading-width/*.png
+            test-results/html-comparison-review/*.png
           if-no-files-found: ignore
           retention-days: 7
       - name: Keep screenshots of a failed check

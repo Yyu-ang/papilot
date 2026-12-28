@@ -2723,5 +2723,6 @@
   "Undo revert": "Annuler le rétablissement",
   "Old version": "Ancienne version",
   "Old": "Ancienne",
-  "Draft": "Brouillon"
+  "Draft": "Brouillon",
+  "{staged} of {total} staged": "{staged} sur {total} indexés"
 }

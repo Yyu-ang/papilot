@@ -1282,5 +1282,6 @@
   "Source preview truncated. Review the full change in Changes.": "源码预览已截断，请在“改动”中查看完整修改。",
   "Raw source": "原始源码",
   "Not shown inline": "未在正文中显示",
-  "Undo revert": "撤销还原"
+  "Undo revert": "撤销还原",
+  "{staged} of {total} staged": "{total} 项改动中已暂存 {staged} 项"
 }
