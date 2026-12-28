@@ -399,13 +399,18 @@ function relativeInside(root: string, file: string): string | null {
   return relative && !relative.startsWith('..') && !path.isAbsolute(relative) ? relative : null;
 }
 
-/** Writes normalized copies only when a source file actually needs the
- *  xeCJK order rewrite, and returns the staged root document to convert. */
-async function stageConverterSource(root: string, document: string, stageRoot: string): Promise<string | undefined> {
+/** Mirrors the paper into a staged copy when a source file needs the xeCJK
+ *  order rewrite, and returns that copy's root plus the document's path
+ *  inside it. The converter resolves \input, \include and figures relative
+ *  to the document it is handed, so a copy holding only the rewritten files
+ *  would convert the paper with its chapters missing: every source file is
+ *  copied and the rewritten ones are replaced. */
+async function stageConverterSource(root: string, document: string, stageRoot: string): Promise<{ root: string; document: string } | undefined> {
   const documentRelative = relativeInside(root, document);
   if (!documentRelative) return undefined;
+  const files = await sourceFiles(root);
   const candidates = new Set<string>([documentRelative]);
-  for (const file of await sourceFiles(root)) {
+  for (const file of files) {
     const relative = relativeInside(root, file);
     if (relative && NORMALIZE_SOURCE_EXTENSIONS.has(path.extname(relative).toLowerCase())) candidates.add(relative);
   }
@@ -417,20 +422,28 @@ async function stageConverterSource(root: string, document: string, stageRoot: s
     if (normalized !== text) changed.set(relative, normalized);
   }
   if (!changed.size) return undefined;
-  if (!changed.has(documentRelative)) {
-    try { changed.set(documentRelative, await fs.promises.readFile(path.join(root, documentRelative), 'utf8')); }
-    catch { return undefined; }
-  }
   const absoluteStageRoot = path.resolve(stageRoot);
-  for (const [relative, text] of changed) {
+  const stagedPath = (relative: string): string | null => {
     const target = path.resolve(absoluteStageRoot, relative);
     const inside = path.relative(absoluteStageRoot, target);
-    if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) continue;
+    return !inside || inside.startsWith('..') || path.isAbsolute(inside) ? null : target;
+  };
+  for (const file of files) {
+    const relative = relativeInside(root, file);
+    if (!relative) continue;
+    const target = stagedPath(relative);
+    if (!target) continue;
+    await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    await fs.promises.copyFile(path.join(root, relative), target).catch(() => undefined);
+  }
+  for (const [relative, text] of changed) {
+    const target = stagedPath(relative);
+    if (!target) continue;
     await fs.promises.mkdir(path.dirname(target), { recursive: true });
     await fs.promises.writeFile(target, text);
   }
-  const stagedDocument = path.resolve(absoluteStageRoot, documentRelative);
-  return fs.existsSync(stagedDocument) ? stagedDocument : undefined;
+  const stagedDocument = stagedPath(documentRelative);
+  return stagedDocument && fs.existsSync(stagedDocument) ? { root: absoluteStageRoot, document: documentRelative } : undefined;
 }
 
 function convertedSectionCount(html: string, titles: ReturnType<typeof sourceSectionTitles>): number {
@@ -473,6 +486,48 @@ function convertedSectionCount(html: string, titles: ReturnType<typeof sourceSec
   visit(document);
   return structured ? sections : plain;
 }
+
+/** The heading texts the converted page shows, normalized the way section
+ *  titles are compared: whitespace collapsed and numbering dropped. */
+function visibleHeadings(html: string): string[] {
+  const document = sanitizedDocument(html, value => value);
+  const found: string[] = [];
+  const text = (node: DefaultTreeAdapterMap['node']): string => 'value' in node ? node.value
+    : 'childNodes' in node ? node.childNodes.map(text).join('') : '';
+  const visit = (node: DefaultTreeAdapterMap['node']) => {
+    if (!('childNodes' in node)) return;
+    if ('tagName' in node && /^h[1-6]$/.test(node.tagName)) {
+      const label = text(node).replace(/\s+/g, ' ').trim();
+      if (label) found.push(label.replace(/^\d+(?:\.\d+)*\s+/, ''));
+      return;
+    }
+    for (const child of node.childNodes) visit(child);
+  };
+  visit(document);
+  return found;
+}
+
+/** The incomplete-conversion error: how much is missing, which sections when
+ *  their titles are literal text, and what the reader can do about it. */
+function incompleteConversion(found: number, expected: number, html: string, titles: ReturnType<typeof sourceSectionTitles>): Error {
+  const headings = visibleHeadings(html);
+  const missing = titles
+    .map(item => item.title)
+    // A title built from macros or math cannot be matched against the
+    // converted heading, so it is never named as missing.
+    .filter(title => title && !/[\\{}$]/.test(title))
+    .filter(title => !headings.some(heading => heading.endsWith(title)));
+  const named = missing.length
+    ? ` Missing: ${missing.slice(0, 3).join(', ')}${missing.length > 3 ? ` and ${missing.length - 3} more` : ''}.`
+    : '';
+  return new Error(`HTML conversion is incomplete (${found} of ${expected} sections with visible content).${named}`
+    + ' The converted page cannot show the whole paper; try building again, and open the PDF meanwhile.');
+}
+
+/** Thrown when the sources moved on while converting. The output describes a
+ *  version nobody is looking at, so reporting it as this paper's failure
+ *  would be a false alarm: the reader is offered the current sources instead. */
+class StaleSources extends Error {}
 
 export function sanitizeHtml(html: string, assetUrl: (relpath: string) => string, anchors?: HtmlSourceIndex): string {
   const document = sanitizedDocument(html, assetUrl);
@@ -667,6 +722,14 @@ export class HtmlReading {
     return this.projectEpochs.get(projectId) ?? 0;
   }
 
+  /** True while the paper still holds the sources a conversion started from.
+   *  Checked before a conversion result is reported, so stale output is never
+   *  read as the current paper's state (#50). */
+  private async requireCurrentSources(root: string, document: string, key: string): Promise<void> {
+    const current = await sourceFingerprint(root, document).catch(() => key);
+    if (current !== key) throw new StaleSources();
+  }
+
 
   /** Starts converting the paper's current sources in the background, so
    *  HTML reading may be ready when the reader switches to it instead of
@@ -832,7 +895,14 @@ export class HtmlReading {
         if (this.projectEpoch(projectId) === epoch && this.failures.get(slot)?.key === key) this.failures.delete(slot);
       })
       .catch((error: Error) => {
-        if (this.projectEpoch(projectId) === epoch) this.failures.set(slot, { projectId, key, error: error.message, at: Date.now() });
+        if (this.projectEpoch(projectId) !== epoch) return;
+        // #50: output for sources that moved on is not this paper's failure.
+        // Convert what is current now rather than showing a stale verdict.
+        if (error instanceof StaleSources) {
+          void this.state(projectId, root, document).catch(() => undefined);
+          return;
+        }
+        this.failures.set(slot, { projectId, key, error: error.message, at: Date.now() });
       })
       .finally(() => {
         if (this.jobs.get(slot) === job) this.jobs.delete(slot);
@@ -865,9 +935,15 @@ export class HtmlReading {
     const stagedSource = path.join(dir, `.src-${key}-${randomUUID()}`);
     await fs.promises.mkdir(staging, { recursive: true });
     try {
-      let sourceArg = `./${document}`;
+      // The converter reads one snapshot of the paper: when a source needed
+      // the xeCJK rewrite that snapshot is the staged mirror, otherwise the
+      // paper itself. Relative \input, figures and the section count below
+      // all come from that same snapshot, so a paper edited mid-conversion
+      // cannot be measured against the version that was converted.
+      let sourceRoot = root, sourceArg = `./${document}`, snapshot = document;
       try {
-        sourceArg = await stageConverterSource(root, document, stagedSource) ?? sourceArg;
+        const staged = await stageConverterSource(root, document, stagedSource);
+        if (staged) { sourceRoot = staged.root; sourceArg = `./${staged.document}`; snapshot = staged.document; }
       } catch (error) {
         await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
         throw error;
@@ -875,7 +951,7 @@ export class HtmlReading {
       let converterStderr = '';
       try {
         await execCommand(converter.command, [...(converter.args ?? []), sourceArg, `--dest=${path.join(staging, 'index.html')}`, `--log=${devNull}`],
-          { cwd: root, env: this.env, timeout: this.timeoutMs, killSignal: 'SIGTERM',
+          { cwd: sourceRoot, env: this.env, timeout: this.timeoutMs, killSignal: 'SIGTERM',
             onStderr: (chunk: Buffer | string) => { converterStderr = (converterStderr + chunk.toString()).slice(-64 * 1024); } });
       } catch (error) {
         const failure = error as Error & { stdout?: string; stderr?: string; timedOut?: boolean };
@@ -898,15 +974,22 @@ export class HtmlReading {
         await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
         throw new Error(`Converting to HTML reported LaTeX errors.${diagnostic ? `\n${diagnostic}` : ''}`);
       }
-      const titles = sourceSectionTitles(root, document);
+      const titles = sourceSectionTitles(sourceRoot, snapshot);
       const expected = titles.length;
       const found = expected ? convertedSectionCount(rawHtml, titles) : 0;
       if (!rawHtml.trim() || found < expected) {
         await fs.promises.rm(staging, { recursive: true, force: true }).catch(() => undefined);
-        throw new Error(`HTML conversion is incomplete (${found} of ${expected} sections with visible content).`);
+        throw incompleteConversion(found, expected, rawHtml, titles);
       }
       const meta: BuildMeta = { key, projectId, document, builtAt: Date.now() };
       await fs.promises.writeFile(path.join(staging, 'meta.json'), JSON.stringify(meta));
+    } catch (error) {
+      // #50: before this result is reported as the paper's terminal state,
+      // re-read the fingerprint. A conversion whose sources moved on proves
+      // nothing about the paper the reader is looking at, so its verdict is
+      // discarded instead of shown as a failure.
+      if (!(error instanceof StaleSources)) await this.requireCurrentSources(root, document, key);
+      throw error;
     } finally {
       await fs.promises.rm(stagedSource, { recursive: true, force: true }).catch(() => undefined);
     }
