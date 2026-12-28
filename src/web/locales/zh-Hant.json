@@ -2723,5 +2723,6 @@
   "Undo revert": "復原還原",
   "Old version": "舊版",
   "Old": "舊版",
-  "Draft": "草稿"
+  "Draft": "草稿",
+  "{staged} of {total} staged": "已暫存 {staged} / {total}"
 }

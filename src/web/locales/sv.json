@@ -2723,5 +2723,6 @@
   "Undo revert": "Ångra återställning",
   "Old version": "Äldre version",
   "Old": "Äldre",
-  "Draft": "Utkast"
+  "Draft": "Utkast",
+  "{staged} of {total} staged": "{staged} av {total} stageade"
 }

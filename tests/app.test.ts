@@ -24,6 +24,7 @@ import type { AgentRuntime } from '../src/server/agents.ts';
 import type { ReviewClient } from '../src/server/review.ts';
 import { AGENT_IDS, type Annotation, type Task } from '../src/shared.ts';
 import { summarizeNotes } from '../src/notes.ts';
+import { diffSegments, needsSourceDiff, rawDiffSegments } from '../src/web/html-change-cards.ts';
 
 const PUBLIC = 'https://mini.example.ts.net:8443';
 const LOCAL = { host: '127.0.0.1:7274' };
@@ -3850,6 +3851,168 @@ test('HTML and PDF change decisions share real Git state, activity and undo', as
     assert.match(response.json().error, /changed since it was shown/);
     assert.match(git('diff', '--cached'), /efficient/);
     assert.doesNotMatch(git('diff', '--cached'), /gamma/);
+  } finally { await f.close(); fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('HTML change units keep exact LaTeX source for formulas, floats, labels and tables', async () => {
+  const f = await fixture(), base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-html-latex-')), root = path.join(base, 'paper');
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+  const main = path.join(root, 'main.tex');
+  try {
+    fs.mkdirSync(root);
+    git('init', '-q');
+    for (const [key, value] of [['user.name', 'Test'], ['user.email', 'test@localhost'], ['commit.gpgsign', 'false']]) git('config', key, value);
+    fs.mkdirSync(path.join(root, '.git', 'papilot'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.git', 'papilot', 'settings.json'), JSON.stringify({ main: 'main.tex' }));
+    const baseline = String.raw`\documentclass{article}
+\begin{document}
+\section{Introduction}
+Paragraph one states that the tunnel lining method is reliable and efficient.
+
+Paragraph two reports the error rate is 12 percent.
+
+Paragraph three reviews the survey \cite{smith2020}.
+
+Paragraph four introduces $E = mc^2$ for the analysis.
+
+\begin{figure}[h]
+\centering
+\caption{Overview of the proposed pipeline}
+\label{fig:pipeline}
+\end{figure}
+
+Paragraph five explains how the boundary conditions were applied.
+
+Paragraph six summarises the specimen geometry.
+
+Paragraph seven is removed entirely by the edit.
+
+Paragraph eight closes the introduction.
+
+\begin{table}[h]
+\centering
+\caption{Performance results for the baseline model}
+\label{tab:results}
+\begin{tabular}{ll}
+Method & Score \\
+Baseline & 0.71 \\
+Proposed & 0.93 \\
+\end{tabular}
+\end{table}
+\end{document}
+`;
+    const working = baseline
+      .replace('\\section{Introduction}', '\\section{Introduction and Background}')
+      .replace('method is reliable and efficient', 'approach is dependable and fast')
+      .replace('\\cite{smith2020}', '\\cite{jones2021}')
+      .replace('$E = mc^2$', '$E = m c^{3}$')
+      .replace('Paragraph five explains how the boundary conditions were applied.\n', 'Paragraph five explains how the boundary conditions were applied.\n\nA newly added paragraph describes the loading protocol.\n')
+      .replace('Overview of the proposed pipeline', 'Overview of the complete workflow')
+      .replace('\\label{fig:pipeline}', '\\label{fig:workflow}')
+      .replace('Paragraph seven is removed entirely by the edit.\n\n', '')
+      .replace('Performance results for the baseline model', 'Performance results for the revised model')
+      .replace('Baseline & 0.71 \\\\', 'Baseline & 0.88 \\\\');
+    fs.writeFileSync(main, baseline);
+    git('add', '.'); git('commit', '-qm', 'Initial');
+    fs.writeFileSync(main, working);
+    f.store.saveProject({ ...f.store.project('thesis'), path: root });
+    f.manuscripts.refresh = async () => {};
+    const htmlState = async () => {
+      const response = await f.local.inject({ url: '/api/projects/thesis/manuscript/html/changes', headers: f.as });
+      assert.equal(response.statusCode, 200, response.body);
+      return response.json();
+    };
+    const decideHtml = async (action: string, cards: any[]) => f.local.inject({ method: 'POST', url: '/api/projects/thesis/manuscript/html/changes/decide', headers: f.as,
+      payload: { action, changes: cards.map(card => `${card.id}:${card.signature}`) } });
+    let state = await htmlState();
+    const unitFor = (oldPart: string, newPart: string) => {
+      const found = state.units.find((unit: any) => unit.before.includes(oldPart) && unit.after.includes(newPart));
+      assert.ok(found, `missing unit ${oldPart} -> ${newPart} in ${JSON.stringify(state.units.map((unit: any) => [unit.oldLines, unit.lines, unit.before, unit.after]))}`);
+      return found;
+    };
+    const formula = unitFor('$E = mc^2$', '$E = m c^{3}$');
+    const label = unitFor('\\label{fig:pipeline}', '\\label{fig:workflow}');
+    const caption = unitFor('\\caption{Overview of the proposed pipeline}', '\\caption{Overview of the complete workflow}');
+    const cite = unitFor('\\cite{smith2020}', '\\cite{jones2021}');
+    const heading = unitFor('\\section{Introduction}', '\\section{Introduction and Background}');
+    const tableCaption = unitFor('Performance results for the baseline model', 'Performance results for the revised model');
+    const cell = unitFor('Baseline & 0.71 \\\\', 'Baseline & 0.88 \\\\');
+    const prose = unitFor('method is reliable and efficient', 'approach is dependable and fast');
+    const added = state.units.find((unit: any) => unit.before === '' && unit.after.includes('A newly added paragraph'));
+    const removed = state.units.find((unit: any) => unit.after === '' && unit.before.includes('Paragraph seven is removed entirely'));
+    assert.ok(added && removed, JSON.stringify(state.units));
+    // Before/after are the source strings themselves: no command names dropped,
+    // no brace or argument artifacts, no prose rewrite.
+    assert.equal(label.before, '\\label{fig:pipeline}');
+    assert.equal(label.after, '\\label{fig:workflow}');
+    assert.equal(formula.before, '$E = mc^2$');
+    assert.equal(formula.after, '$E = m c^{3}$');
+    assert.equal(caption.before, '\\caption{Overview of the proposed pipeline}');
+    assert.equal(caption.after, '\\caption{Overview of the complete workflow}');
+    assert.equal(cite.before, '\\cite{smith2020}');
+    assert.equal(cite.after, '\\cite{jones2021}');
+    assert.equal(heading.before, '\\section{Introduction}');
+    assert.equal(heading.after, '\\section{Introduction and Background}');
+    assert.match(tableCaption.before, /^\\caption\{Performance results for the baseline model\}$/);
+    assert.match(tableCaption.after, /^\\caption\{Performance results for the revised model\}$/);
+    assert.match(cell.before, /\\begin\{tabular\}\{ll\}\nMethod & Score \\\\\nBaseline & 0\.71 \\\\\nProposed & 0\.93 \\\\\n\\end\{tabular\}/);
+    assert.match(cell.after, /\\begin\{tabular\}\{ll\}\nMethod & Score \\\\\nBaseline & 0\.88 \\\\\nProposed & 0\.93 \\\\\n\\end\{tabular\}/);
+    assert.ok(added.after.startsWith('A newly added paragraph describes the loading protocol.'));
+    assert.ok(removed.before.startsWith('Paragraph seven is removed entirely by the edit.'));
+
+    // What the HTML comparison shows for each unit: exact raw lines for markup,
+    // exact prose words for text. Markup can never be masked behind readable prose.
+    for (const unit of [formula, label, caption, cite, heading, tableCaption, cell]) {
+      assert.equal(needsSourceDiff(unit.before, unit.after, unit), true, `${unit.id} needs the source diff`);
+      const segments = rawDiffSegments(unit.before, unit.after);
+      const removedText = segments.filter(segment => segment.removed).map(segment => segment.text).join('');
+      const addedText = segments.filter(segment => segment.added).map(segment => segment.text).join('');
+      const oldLines = unit.before.split('\n').filter((line: string) => line && !unit.after.split('\n').includes(line));
+      const newLines = unit.after.split('\n').filter((line: string) => line && !unit.before.split('\n').includes(line));
+      assert.ok(oldLines.length && newLines.length, `${unit.id} has changed source lines`);
+      for (const line of oldLines) assert.ok(removedText.includes(line), `removed source line is shown verbatim: ${line}`);
+      for (const line of newLines) assert.ok(addedText.includes(line), `added source line is shown verbatim: ${line}`);
+      if (!unit.before.includes('\n') && !unit.after.includes('\n')) {
+        assert.ok(removedText.endsWith('\n') && !addedText.startsWith('\n'), 'single-line old and new sources never merge onto one line');
+      }
+    }
+    assert.equal(needsSourceDiff(prose.before, prose.after, prose), false);
+    const proseSegments = diffSegments(prose.before, prose.after);
+    assert.ok(proseSegments.some(segment => segment.removed && segment.text.includes('method')));
+    assert.ok(proseSegments.some(segment => segment.added && segment.text.includes('approach')));
+    assert.equal(needsSourceDiff(removed.before, removed.after, removed), false);
+    assert.deepEqual(diffSegments(removed.before, removed.after), [{ text: 'Paragraph seven is removed entirely by the edit.', removed: true }]);
+    assert.equal(needsSourceDiff(added.before, added.after, added), false);
+    assert.ok(diffSegments(added.before, added.after).some(segment => segment.added && segment.text.includes('A newly added paragraph')));
+
+    // The same units decide the same Git state as the PDF comparison: stage one
+    // unit, revert another while the first stays staged, then undo the revert.
+    let response = await decideHtml('accept', [label]);
+    assert.equal(response.statusCode, 200, response.body);
+    assert.match(git('diff', '--cached'), /\+\\label\{fig:workflow\}/);
+    assert.doesNotMatch(git('diff', '--cached'), /0\.88|dependable/);
+    assert.ok(f.store.activityEvents('thesis').some(event => event.kind === 'review_decision' && event.data.action === 'accept' && event.data.source === 'changes'), 'HTML staging records an accept in the review activity ledger');
+    response = await decideHtml('reject', [cell]);
+    assert.equal(response.statusCode, 200, response.body);
+    state = response.json();
+    assert.match(fs.readFileSync(main, 'utf8'), /Baseline & 0\.71 \\\\/);
+    assert.doesNotMatch(fs.readFileSync(main, 'utf8'), /Baseline & 0\.88/);
+    assert.doesNotMatch(git('diff', '--cached'), /0\.88/);
+    assert.match(git('diff', '--cached'), /\+\\label\{fig:workflow\}/, 'reverting one unit keeps another staged unit');
+    assert.ok(!state.units.some((unit: any) => unit.id === cell.id));
+    assert.deepEqual(state.undo?.changes, [cell.id]);
+    assert.ok(f.store.activityEvents('thesis').some(event => event.kind === 'review_decision' && event.data.action === 'reject' && event.data.source === 'changes'), 'HTML revert records a reject in the review activity ledger');
+    response = await f.local.inject({ method: 'POST', url: '/api/projects/thesis/manuscript/html/changes/undo', headers: f.as, payload: { id: state.undo.id } });
+    assert.equal(response.statusCode, 200, response.body);
+    state = response.json();
+    assert.match(fs.readFileSync(main, 'utf8'), /Baseline & 0\.88 \\\\/);
+    assert.ok(state.units.some((unit: any) => unit.id === cell.id));
+    assert.match(git('diff', '--cached'), /\+\\label\{fig:workflow\}/);
+    const labelNow = state.units.find((unit: any) => unit.id === label.id);
+    assert.equal(labelNow.decision, 'accepted');
+    response = await decideHtml('unstage', [labelNow]);
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(git('diff', '--cached'), '');
   } finally { await f.close(); fs.rmSync(base, { recursive: true, force: true }); }
 });
 

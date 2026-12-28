@@ -2723,5 +2723,6 @@
   "Undo revert": "復元を元に戻す",
   "Old version": "旧バージョン",
   "Old": "旧版",
-  "Draft": "ドラフト"
+  "Draft": "ドラフト",
+  "{staged} of {total} staged": "{total} 件中 {staged} 件をステージ済み"
 }

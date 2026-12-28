@@ -2723,5 +2723,6 @@
   "Undo revert": "되돌리기 취소",
   "Old version": "이전 버전",
   "Old": "이전",
-  "Draft": "초안"
+  "Draft": "초안",
+  "{staged} of {total} staged": "{total}개 중 {staged}개 스테이징됨"
 }

@@ -2723,5 +2723,6 @@
   "Undo revert": "Zurücksetzen rückgängig",
   "Old version": "Alte Version",
   "Old": "Alt",
-  "Draft": "Entwurf"
+  "Draft": "Entwurf",
+  "{staged} of {total} staged": "{staged} von {total} bereitgestellt"
 }
