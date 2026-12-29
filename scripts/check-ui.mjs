@@ -132,6 +132,7 @@ await page.route('**/api/**', async route => {
     if (route.request().method() === 'POST') ({ noteAlternatives, noteAlternativeRange } = route.request().postDataJSON());
     return route.fulfill({ json: { noteAlternatives, noteAlternativeRange } });
   }
+  if (url.pathname === '/api/task-center') return json({ tasks: [], active: 0 });
   if (url.pathname === '/api/state') {
     if (stateFailure) return route.fulfill({ status: 503, json: { error: 'Host unavailable.' } });
     const captured = structuredClone(snapshot);

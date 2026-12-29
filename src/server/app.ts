@@ -318,7 +318,7 @@ export async function buildApp(options: AppOptions) {
   // A task's document as the store has it now: a running turn may have
   // started before the paper first switched documents and stamped it.
   const taskDocument = (task: Task) => store.findTask(task.id)?.document ?? task.document;
-  workspace.prepareReview = (task, worktree) => manuscripts.captureReview(store.project(task.projectId).path, worktree, task.id, task.document);
+  workspace.prepareReview = (task, worktree) => manuscripts.captureReview(store.project(task.projectId).path, worktree, task.id, task.document, task.projectId);
   workspace.resolveReviewPdf = (task, snapshot) => resolveReviewPdf(store, manuscripts, task, snapshot);
   workspace.sourcePages = (task, file, lines) => manuscripts.sourcePages(task.projectId, file, lines, taskDocument(task));
   workspace.paperBuild = task => manuscripts.paperBuild(task.projectId, taskDocument(task));
@@ -1158,6 +1158,8 @@ export async function buildApp(options: AppOptions) {
     manuscripts.reconcileTasks();
     return taskCenter.snapshot();
   });
+  app.post<{ Params: { id: string } }>('/api/task-center/:id/dismiss', request => ({ dismissed: taskCenter.dismiss(request.params.id), ...taskCenter.snapshot() }));
+  app.post('/api/task-center/clear-failed', () => ({ cleared: taskCenter.clearFailed(), ...taskCenter.snapshot() }));
   app.get('/api/state', async (request, reply) => {
     await options.prepareDemo?.();
     // Check the backend environment (Linux when using WSL), again on each poll
@@ -1718,7 +1720,7 @@ export async function buildApp(options: AppOptions) {
     }
     const document = b.document === undefined ? undefined : await checkDocument(store.project(projectId).path, b.document);
     const instructions = skill || annotations?.length || attachments.length || browserResources.length ? optional(b.instructions, 'Instructions') : string(b.instructions, 'Instructions');
-    const created = await workspace.createTask({ id, projectId, document, noteContexts, ...(reviewing ? { prepareReview: (worktree: string, document?: string) => manuscripts.captureReview(store.project(projectId).path, worktree, id, document) } : {}), title: string(b.title, 'Task title', 120), permissions: b.permissions, instructions, skill, annotations, groupInstructions, attachments, browserResources, agent: agent(b.agent), model: typeof b.model === 'string' ? b.model : undefined, effort: effort(b.effort), serviceTier: b.serviceTier === undefined ? undefined : string(b.serviceTier, 'Service tier', 64) });
+    const created = await workspace.createTask({ id, projectId, document, noteContexts, ...(reviewing ? { prepareReview: (worktree: string, document?: string) => manuscripts.captureReview(store.project(projectId).path, worktree, id, document, projectId) } : {}), title: string(b.title, 'Task title', 120), permissions: b.permissions, instructions, skill, annotations, groupInstructions, attachments, browserResources, agent: agent(b.agent), model: typeof b.model === 'string' ? b.model : undefined, effort: effort(b.effort), serviceTier: b.serviceTier === undefined ? undefined : string(b.serviceTier, 'Service tier', 64) });
     if (instructions.trim()) inputHistory.record(instructions);
     return created;
   });

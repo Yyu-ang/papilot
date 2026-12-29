@@ -49,6 +49,7 @@ await page.route('**/api/**', async route => {
   if (url.pathname === '/api/runtime/requirements') return json(readyRequirements);
   if (url.pathname === '/api/note-alternatives') return route.fulfill({ json: { noteAlternatives: true, noteAlternativeRange: 'few' } });
   if (url.pathname.endsWith('/indirect-changes')) return json({ indirectChanges: false });
+  if (url.pathname === '/api/task-center') return json({ tasks: [], active: 0 });
   if (url.pathname === '/api/state') {
     stateReads++;
     const captured = structuredClone(snapshot);
