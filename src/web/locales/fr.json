@@ -2723,6 +2723,7 @@
   "Old": "Ancienne",
   "Draft": "Brouillon",
   "{staged} of {total} staged": "{staged} sur {total} indexés",
+  "Wrap long lines": "Retour à la ligne automatique",
   "All Markup": "Toutes les modifications",
   "Simple Markup": "Marquage simple",
   "No Markup": "Aucune marque",

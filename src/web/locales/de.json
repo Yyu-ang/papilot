@@ -2723,6 +2723,7 @@
   "Old": "Alt",
   "Draft": "Entwurf",
   "{staged} of {total} staged": "{staged} von {total} bereitgestellt",
+  "Wrap long lines": "Lange Zeilen umbrechen",
   "All Markup": "Alle Änderungen",
   "Simple Markup": "Einfach markiert",
   "No Markup": "Keine Markierungen",

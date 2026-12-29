@@ -976,6 +976,27 @@ export class Repo {
       await fs.promises.rm(folder, { recursive: true, force: true });
     }
   }
+  /** HEAD's tree plus the untracked, non-ignored files within `include` from
+   *  the working tree, with tracked files at their committed versions. A
+   *  comparison can compile it when its sources are not committed yet; the
+   *  checkout's index is never changed and `keep` drops generated files. */
+  async headWithUntrackedAsync(include: string[] = [], keep: (file: string) => boolean = () => true) {
+    const head = await this.textAsync(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+    const folder = await fs.promises.mkdtemp(path.join(os.tmpdir(), "papilot-index-"));
+    try {
+      const index = path.join(folder, "index"), env = { ...process.env, GIT_INDEX_FILE: index };
+      await this.runAsync(["read-tree", head], { env });
+      const chosen = (await this.runAsync(["ls-files", "--others", "--exclude-standard", "-z"], { env }))
+        .toString().split("\0").filter((p) => p && within(p, include) && keep(p)).sort();
+      if (chosen.length) {
+        this.assertLfsReady();
+        await this.runAsync(["add", "--pathspec-from-file=-", "--pathspec-file-nul"], { env, input: chosen.join("\0") + "\0" });
+      }
+      return await this.textAsync(["write-tree"], { env });
+    } finally {
+      await fs.promises.rm(folder, { recursive: true, force: true });
+    }
+  }
   // The untracked files a snapshot adds: those within `include` that no
   // excluded suffix names, and files staged as new.
   private chosen(untracked: Buffer, staged: string[], include: string[], exclude: readonly string[]) {

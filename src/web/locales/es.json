@@ -2723,6 +2723,7 @@
   "Old": "Anterior",
   "Draft": "Borrador",
   "{staged} of {total} staged": "{staged} de {total} preparados",
+  "Wrap long lines": "Ajustar líneas largas",
   "All Markup": "Todas las marcas",
   "Simple Markup": "Marcado simple",
   "No Markup": "Sin marcas",

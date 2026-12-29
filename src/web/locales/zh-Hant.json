@@ -2723,6 +2723,7 @@
   "Old": "舊版",
   "Draft": "草稿",
   "{staged} of {total} staged": "已暫存 {staged} / {total}",
+  "Wrap long lines": "自動換行",
   "All Markup": "所有標記",
   "Simple Markup": "簡易標記",
   "No Markup": "無標記",

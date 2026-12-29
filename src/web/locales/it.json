@@ -2723,6 +2723,7 @@
   "Old": "Precedente",
   "Draft": "Bozza",
   "{staged} of {total} staged": "{staged} di {total} in stage",
+  "Wrap long lines": "A capo le righe lunghe",
   "All Markup": "Tutto il markup",
   "Simple Markup": "Markup semplice",
   "No Markup": "Nessun markup",

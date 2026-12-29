@@ -1282,6 +1282,7 @@
   "Source preview truncated. Review the full change in Changes.": "源码预览已截断，请在“改动”中查看完整修改。",
   "Undo revert": "撤销还原",
   "{staged} of {total} staged": "{total} 项改动中已暂存 {staged} 项",
+  "Wrap long lines": "自动换行",
   "All Markup": "所有标记",
   "Simple Markup": "简单标记",
   "No Markup": "无标记",

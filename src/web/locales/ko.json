@@ -2723,6 +2723,7 @@
   "Old": "이전",
   "Draft": "초안",
   "{staged} of {total} staged": "{total}개 중 {staged}개 스테이징됨",
+  "Wrap long lines": "긴 줄 바꿈",
   "All Markup": "모든 변경 내용 표시",
   "Simple Markup": "간단한 변경 내용 표시",
   "No Markup": "변경 내용 표시 안 함",
