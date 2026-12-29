@@ -7,7 +7,7 @@ import { browserStorage } from './storage.ts';
 import './git-diff.css';
 
 const ROW_HEIGHT = 24;
-const OVERSCAN = 480;
+const OVERSCAN = ROW_HEIGHT * 40;
 const WRAP_STORAGE_KEY = 'papilot:git-diff-wrap';
 const readWrap = () => browserStorage.getItem(WRAP_STORAGE_KEY) === 'on';
 // Tab stops and wide characters need room even when their row is off screen.

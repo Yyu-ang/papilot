@@ -187,6 +187,7 @@ try {
   await sourceDiff.getByText('Updated result.', { exact: true }).waitFor();
   assert.ok(await sourceDiff.locator('.git-source-line').count() < 150, 'Long files only render the visible rows');
   const wrapToggle = sourceDiff.getByRole('button', { name: 'Wrap long lines', exact: true });
+  await wrapToggle.evaluate(el => { el.style.transition = 'none'; });
   const sourceScroll = sourceDiff.locator('.git-source-scroll');
   const longRow = sourceDiff.locator('.git-source-line').filter({ hasText: 'should soft-wrap' });
   await expect(wrapToggle).toBeVisible();
