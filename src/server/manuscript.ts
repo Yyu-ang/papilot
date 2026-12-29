@@ -2501,11 +2501,11 @@ export class Manuscripts extends EventEmitter {
 
   // Compile the task's frozen source tree, then retain its PDF outside the build cache.
   // A preview build of the same tree is shared, not repeated.
-  async captureReview(root: string, worktree: string, taskId: string, document?: string): Promise<ReviewSnapshot> {
+  async captureReview(root: string, worktree: string, taskId: string, document?: string, projectId?: string): Promise<ReviewSnapshot> {
     const { Builder, BuildError, Repo, config } = await engine();
     // The task's root document, as the engine compiles it.
     const tree = await workingTree(worktree), project = config.projectFor(root, document);
-    const task = this.taskCenter.begin({ document: project.main, type: 'compile', status: 'running', stage: 'preparing' });
+    const task = this.taskCenter.begin({ projectId, document: project.main, type: 'compile', status: 'running', stage: 'preparing' });
     const lastProgress: { step?: BuildProgress['step']; pass?: number } = {};
     let result;
     try {

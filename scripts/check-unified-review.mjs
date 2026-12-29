@@ -86,6 +86,7 @@ await page.route('**/api/**', async route => {
     if (url.searchParams.get('metadata') === '1') return route.fulfill({ json: { url: `${url.pathname}?round=${url.searchParams.get('round')}&build=fixture` } });
     return route.fulfill({ contentType: 'application/pdf', body: fs.readFileSync('tests/fixtures/outline.pdf') });
   }
+  if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
   if (url.pathname === '/api/state') return route.fulfill({ json: snapshot });
   if (url.pathname.endsWith('/predict')) return route.fulfill({ json: { ok: true } });
   if (url.pathname.endsWith('/files')) return route.fulfill({ json: { document: null, files: [] } });

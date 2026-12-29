@@ -24,6 +24,7 @@ function holdNextBuild() { heldBuild = new Promise(resolve => { releaseBuild = r
 await page.route('**/api/**', async route => {
   const url = new URL(route.request().url()), json = value => route.fulfill({ json: value });
   if (url.pathname === '/api/runtime/requirements') return route.fulfill({ json: readyRequirements });
+  if (url.pathname === '/api/task-center') return json({ tasks: [], active: 0 });
   if (url.pathname === '/api/state') return json(snapshot);
   if (url.pathname === '/api/runtime/preview-mode') {
     snapshot.previewMode = route.request().postDataJSON().mode;

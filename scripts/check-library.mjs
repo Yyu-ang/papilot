@@ -144,6 +144,7 @@ try {
     }
     if (url.pathname === '/api/library/openalex/key/remove' && request.method() === 'POST') { openalex = { configured: false, savedAt: null, budget: null, problem: null }; return route.fulfill({ json: openalex }); }
     if (url.pathname === '/api/runtime/requirements') return route.fulfill({ json: readyRequirements });
+    if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
     if (url.pathname === '/api/state') return route.fulfill({ json: state });
     if (url.pathname === '/api/updates') return route.fulfill({ json: { currentVersion: state.version, latestVersion: state.version, phase: 'idle' } });
     if (url.pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });

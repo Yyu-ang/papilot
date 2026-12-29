@@ -33,6 +33,7 @@ try {
   await page.route('**/api/**', route => {
     const pathname = new URL(route.request().url()).pathname;
     if (pathname === '/api/runtime/requirements') return route.fulfill({ json: readyRequirements });
+    if (pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
     if (pathname === '/api/state') return route.fulfill({ json: snapshot });
     if (pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
     if (pathname === '/api/updates') return route.fulfill({ json: { currentVersion: 'test', phase: 'idle', error: null } });

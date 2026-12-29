@@ -97,6 +97,7 @@ try {
   });
   await context.route('**/api/**', route => {
     const url = new URL(route.request().url());
+    if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
     if (url.pathname === '/api/state') return route.fulfill({ json: statePayload() });
     if (url.pathname === '/api/runtime/requirements') return route.fulfill({ json: readyRequirements });
     if (url.pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });

@@ -56,6 +56,7 @@ async function fixture(language = 'en', options = {}) {
       }
       return route.fulfill({ json: auth });
     }
+    if (pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
     if (pathname === '/api/state') return route.fulfill({ json: { version: 'test', csrf: 'fixture', projects: [], tasks: [], requests: [], runtime, runtimes: { papilot: runtime, codex: runtime } } });
     if (pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
     if (pathname === '/api/runtime/requirements') return route.fulfill({ json: { platform: 'darwin', checks: ['git', 'latexmk', 'synctex', 'tex-engine'].map(id => ({ id, ok: true })) } });
@@ -283,6 +284,7 @@ try {
     await context.route('**/api/**', async route => {
       const pathname = new URL(route.request().url()).pathname;
       if (pathname.startsWith('/api/writer/')) return route.fulfill({ json: scenario.auth });
+      if (pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
       if (pathname === '/api/state') return route.fulfill({ json: { version: 'test', csrf: 'fixture', projects: [], tasks: [], requests: [], runtime: scenario.rt, runtimes: { papilot: scenario.rt, codex: runtime } } });
       if (pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
       if (pathname === '/api/runtime/requirements') return route.fulfill({ json: { platform: 'darwin', checks: ['git', 'latexmk', 'synctex', 'tex-engine'].map(id => ({ id, ok: true })) } });

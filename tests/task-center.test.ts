@@ -107,6 +107,40 @@ test('task center bounds history and keeps only active tasks when pruning', () =
   assert.equal(center.snapshot().active, 2);
 });
 
+test('task center dismisses and clears failed tasks without touching running work', () => {
+  const center = new TaskCenter();
+  const changes: string[] = [];
+  center.on('change', (id: string) => changes.push(id));
+  const running = center.begin({ projectId: 'paper', document: 'draft.tex', type: 'compile', status: 'running' });
+  const failed = center.begin({ projectId: 'paper', document: 'other.tex', type: 'compile', status: 'running' });
+  center.fail(failed.id, 'Compilation failed.');
+  const succeeded = center.begin({ projectId: 'paper', document: 'done.tex', type: 'convert', status: 'running' });
+  center.succeed(succeeded.id);
+  const secondFailed = center.begin({ projectId: 'paper', document: 'more.tex', type: 'convert', status: 'running' });
+  center.fail(secondFailed.id, 'Conversion failed.');
+
+  assert.equal(center.dismiss(running.id), false, 'a running task cannot be dismissed');
+  assert.equal(center.clearFailed(), 2);
+  assert.deepEqual(center.snapshot().tasks.map(task => task.id), [succeeded.id, running.id]);
+  assert.equal(center.snapshot().active, 1);
+
+  const thirdFailed = center.begin({ projectId: 'paper', document: 'retry.tex', type: 'compile', status: 'running' });
+  center.fail(thirdFailed.id, 'Compilation failed.');
+  assert.equal(center.dismiss(thirdFailed.id), true);
+  assert.equal(center.dismiss(thirdFailed.id), false, 'a dismissed task is already gone');
+  assert.equal(center.get(thirdFailed.id), undefined);
+  assert.ok(changes.includes(thirdFailed.id));
+});
+
+test('task center dismiss and clear persist in a fresh snapshot', () => {
+  const center = new TaskCenter();
+  const failed = center.begin({ projectId: 'paper', document: 'draft.tex', type: 'compile', status: 'running' });
+  center.fail(failed.id, 'Compilation failed.');
+  center.dismiss(failed.id);
+  assert.equal(center.snapshot().tasks.length, 0);
+  assert.equal(center.snapshot().active, 0);
+});
+
 test('redactDiagnosticLog removes local paths, credentials and document body text', () => {
   const source = [
     'We propose a novel tunnel lining inspection framework.',

@@ -131,6 +131,7 @@ Starting a task every ten minutes, each taking six, gives $A = 0.6$ and $C(2, A)
     await page.route('**/api/**', async route => {
       const p = new URL(route.request().url()).pathname;
       const json = value => route.fulfill({ json: value });
+      if (p === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
       if (p === '/api/state') return json(snapshot);
       if (p === '/api/runtime/requirements') return json(readyRequirements);
       if (p === '/api/quick-notes') return json({ quickNotes: null });

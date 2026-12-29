@@ -29,6 +29,7 @@ async function fixture(options = {}) {
   await page.route('**/api/**', async route => {
     const pathname = new URL(route.request().url()).pathname, json = data => route.fulfill({ json: data });
     if (pathname === '/api/runtime/requirements') return json(readyRequirements);
+    if (pathname === '/api/task-center') return json({ tasks: [], active: 0 });
     if (pathname === '/api/state') return json(snapshot);
     if (pathname === '/api/updates') return json({ currentVersion: 'test', phase: 'idle', canUpdate: false });
     if (pathname === '/api/note-alternatives') return json({ noteAlternatives: true, noteAlternativeRange: 'few' });

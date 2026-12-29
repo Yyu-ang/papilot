@@ -43,6 +43,7 @@ try {
     const git = { branch: 'main', files: [] };
     await page.route('**/api/**', async route => {
       const url = new URL(route.request().url()), json = value => route.fulfill({ json: value });
+      if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
       if (url.pathname === '/api/state') return json(state);
       if (url.pathname === '/api/runtime/requirements') return json(readyRequirements);
       if (url.pathname === '/api/updates') return json({ currentVersion: 'test', latestVersion: null, phase: 'idle', checkedAt: 1, error: null, canUpdate: false });

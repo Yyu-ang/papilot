@@ -157,6 +157,7 @@ const state = {
 
 const fixtureRoute = activeStore => async route => {
   const url = new URL(route.request().url());
+  if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
   if (url.pathname === '/api/state') return route.fulfill({ json: state });
   if (url.pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': ok\n\n' });
   if (url.pathname === '/api/runtime/requirements') return route.fulfill({ json: readyRequirements });

@@ -40,6 +40,7 @@ The second page must only open when its link is deliberately clicked.
     const git = { branch: 'main', files: [] }, notes = [], sourceRequests = [];
     await page.route('**/api/**', route => {
       const url = new URL(route.request().url()), json = value => route.fulfill({ json: value });
+      if (url.pathname === '/api/task-center') return json({ tasks: [], active: 0 });
       if (url.pathname === '/api/state') return json(state);
       if (url.pathname.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
       if (url.pathname === '/api/runtime/requirements') return json(readyRequirements);

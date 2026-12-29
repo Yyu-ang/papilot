@@ -63,6 +63,7 @@ async function open(viewport, colorScheme = 'light') {
     const url = new URL(route.request().url()), json = data => route.fulfill({ json: data });
     if (url.pathname.startsWith('/api/memory') || /^\/api\/tasks\/[^/]+\/memory\//.test(url.pathname)) return route.continue();
     if (url.pathname === '/api/runtime/requirements') return json(readyRequirements);
+    if (url.pathname === '/api/task-center') return json({ tasks: [], active: 0 });
     if (url.pathname === '/api/state') return json(snapshot());
     if (url.pathname.endsWith('/commit-message')) return json({ message: 'Tighten the abstract', agent: 'codex' });
     if (url.pathname.endsWith('/predict')) return json({});

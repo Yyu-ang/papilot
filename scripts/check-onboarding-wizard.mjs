@@ -120,6 +120,7 @@ try {
 
   await context.route('**/api/**', route => {
     const url = new URL(route.request().url());
+    if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
     if (url.pathname === '/api/state') return route.fulfill({ json: statePayload() });
     if (url.pathname === '/api/runtime/requirements') {
       if (failRequirementsCount > 0) {
@@ -383,6 +384,7 @@ try {
   let statusPolls = 0;
   await recoveryContext.route('**/api/**', route => {
     const url = new URL(route.request().url());
+    if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
     if (url.pathname === '/api/state') return route.fulfill({ json: statePayload() });
     if (url.pathname === '/api/runtime/requirements') {
       if (failRequirementsCount > 0) {
@@ -426,6 +428,7 @@ try {
   await demoContext.addInitScript(() => { localStorage.setItem('papilot:language', 'en'); });
   await demoContext.route('**/api/**', route => {
     const url = new URL(route.request().url());
+    if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
     if (url.pathname === '/api/state') {
       return route.fulfill({
         json: {
@@ -492,6 +495,7 @@ try {
   });
   await themeContext.route('**/api/**', route => {
     const url = new URL(route.request().url());
+    if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
     if (url.pathname === '/api/state') return route.fulfill({ json: statePayload() });
     if (url.pathname === '/api/runtime/requirements') return route.fulfill({ json: requirementsPayload() });
     if (url.pathname === '/api/runtime/latex') return route.fulfill({ json: { distribution: 'TeX Live', version: '2026', path: '/Library/TeX/texbin' } });
@@ -533,6 +537,7 @@ try {
     await narrowContext.addInitScript(value => { localStorage.setItem('papilot:language', value); }, lang);
     await narrowContext.route('**/api/**', route => {
       const url = new URL(route.request().url());
+      if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
       if (url.pathname === '/api/state') return route.fulfill({ json: statePayload() });
       if (url.pathname === '/api/runtime/requirements') {
         return route.fulfill({
@@ -605,6 +610,7 @@ try {
   });
   await guardContext.route('**/api/**', route => {
     const url = new URL(route.request().url());
+    if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
     if (url.pathname === '/api/state') {
       return route.fulfill({
         json: {
@@ -691,6 +697,7 @@ try {
   await agentDefaultContext.addInitScript(() => { localStorage.setItem('papilot:language', 'en'); });
   await agentDefaultContext.route('**/api/**', route => {
     const url = new URL(route.request().url());
+    if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
     if (url.pathname === '/api/state') {
       const codexRuntime = deferredCodexAuth
         ? { connected: true, authenticated: true, account: 'codex@example.com', error: null, models: [{ id: 'gpt-5.3-codex', name: 'GPT-5.3 Codex', isDefault: true, efforts: ['medium', 'high'], defaultEffort: 'high' }], installed: true }

@@ -49,6 +49,18 @@
     "textHash": "a6e05b39a9b7a87d7b0fb236352a06779d56cbab5f01ab2a15d46c80e584107c",
     "model": "gemini-4-argon-medium"
   },
+  "A relative path is resolved from the repository folder and must stay outside it.": {
+    "model": "",
+    "prompt": "",
+    "textHash": "1059625ca127089f2d92dee09fb2fbe0850ca8ba1b0795660d427f874b94c033",
+    "revision": "713e721f19fb1920c60105bec203e967cc7a9cc789e314593cf1c037f447b1c6"
+  },
+  "A relative path such as ../papilot-worktrees resolves beside each project repository.": {
+    "model": "",
+    "prompt": "",
+    "textHash": "4e4c4d7c58fc4e1b4733f6c4e95840d8af57828a14008a914d06cf7d773ca2e9",
+    "revision": "fdda42d71017e4eb4cae0adb5edfb70895f0ee0dba1267d921113efc9e8d6f8d"
+  },
   "A skill with the same ID takes priority here: this document, then global, then built-in.": {
     "revision": "821cb54cfa247e847afdfb5ba205ace3868d8ab0eb98490a4964c7e9b4f6d2c7",
     "textHash": "3904736074b90c3f74c16af5afab77c410190f34acd171d8b24b51a8f2fef582",
@@ -434,7 +446,7 @@
     "model": "manual"
   },
   "All": {
-    "revision": "b8e267627a57d0ae1c5aab93ae7b9c6afda9ee327fe11efbddecaa9a4df4d26f",
+    "revision": "dba3ac7b3ea07f9e5fc9fbd464df315de40f4c45c7b424db1ac333cb8ddf5a21",
     "textHash": "bcda4a955df7a539b685f62ae6d8b704870209b6f7586add66e1f0734db963e9",
     "model": "gemini-4-argon-medium"
   },
@@ -886,6 +898,11 @@
     "revision": "265ebf467061b048dbae478af2c0bb8ea711ab1127065113f552ba889713d18c",
     "textHash": "de35d90254dd771c5d1a0d948b7430617b0fcbacde683fee2db9097a269a375e",
     "model": "gemini-4-argon-medium"
+  },
+  "Cancel": {
+    "revision": "6be29e425a073525fcef65ea6d98aa9ce21f242fd8c60536a5c672fd4891c786",
+    "textHash": "46ad3916f6a0979841df9c4ba6f5310d34434d95024912df97b2eba644d0a60d",
+    "model": "Gemini 4 Carbon (Medium)"
   },
   "Cancel editing queued message": {
     "revision": "414b544649a80b459cc5e261b046d8ecbad922301b0dbbb62d2b917182caf27f",
@@ -2415,7 +2432,7 @@
     "translation": "fed5678392bcf2b30f2d95df8bf0e6f53efa3b55108fb7ba7289f0552e4e319c"
   },
   "Dismiss": {
-    "revision": "eed0a0cd20ea9e4378543b07a9146d0052a9428dff605c4a0a31febbedaac899",
+    "revision": "f44de168049c1c306734f4a6d57d2132b7974fac5836e65717c3654e173b2593",
     "textHash": "2dfb040a4d6d04ca8f35ba23d21314431124a5b85d4d9874bd9bcbfd1c242e35",
     "model": "Gemini 4 Carbon (Medium)"
   },
@@ -4545,7 +4562,7 @@
     "model": "gemini-4-argon-medium"
   },
   "Open": {
-    "revision": "a00f5c29e759d917d394fb1fade5f44257e065ca5e03e446a2a72f4cea0f8e31",
+    "revision": "8f289745a6ea4e4ae510c06277f5f9e12976cd365078fe792254e41ba6dfcfc3",
     "textHash": "9fb440435a0466471535fbd53edeba3bfb5abf47f12a7890ef30b67606558a7e",
     "model": "gemini-4-argon-medium"
   },
@@ -5839,7 +5856,7 @@
     "model": "gemini-4-argon-medium"
   },
   "Retry": {
-    "revision": "9a0bda4fd4ec6a1b4c26add3f6ce82c246f7e5ad4d89086b24467c9aead6e1c5",
+    "revision": "c3b32caef0f0a54548fb9d79cb12fbc97dbb95b1daada5c5d2bdc2795a7005a5",
     "textHash": "af273d956b5bec8dce62f9ad74dd744ded027486ea69dbb724e246fa9aabe692",
     "model": "gemini-4-argon-medium"
   },
@@ -8094,7 +8111,7 @@
     "model": "gemini-4-argon-high"
   },
   "View details": {
-    "revision": "a28e8b40d9ac8dee1388179c1ee1468559649c0e52471fd032b6a06e158e0313",
+    "revision": "d2fb947807395dd98e9fce066197c58476bc038012cd629e6ab744fe29df6242",
     "textHash": "40ff3d974680f454d3734ced8d2d3715452f8faf8466dd0357b7d07ab6299846",
     "model": "gemini-4-argon-medium"
   },
@@ -8149,7 +8166,7 @@
     "model": "gemini-4-argon-medium"
   },
   "Warning": {
-    "revision": "3de0a70f328d7a47b7067dd9d5d92e7b90c79cee5f4987c1b50fea21f19d9466",
+    "revision": "6b04dc441121c981322ce73c5357463ff38ee836847b6efc10c21dccaa410690",
     "textHash": "f3bf7f3e9c66489fee0a9ed63b9ea560fdd61c1a08947480aed4d1b74d9595b6",
     "model": "gemini-4-argon-medium"
   },
@@ -8282,6 +8299,11 @@
     "revision": "57515452fba8cec6a6ea97a6abcc36c025cc0f442762c0d5c765d795f9762683",
     "textHash": "2142004517c13177080f14eead4aa7bc53e65f9a775acdafedf6b09e1a3f336c",
     "model": "gemini-4-argon-medium"
+  },
+  "Wrap long lines": {
+    "revision": "96978d98da778b95247a3763973f40a9c818c105728ff12cb5038a45df77c066",
+    "textHash": "0c42f7a893f26ebb667f4a8495ec400f22ccca784090cd3a61b68a678c24484d",
+    "model": "manual"
   },
   "Write a comment or message to send.": {
     "revision": "a834962c00dc65f09f2d493c82bfdd9b21ea433d60e843d5bb924e2e60107edd",
@@ -9467,27 +9489,5 @@
     "revision": "63885e8f20c2497ed7906aac433247bde9d92528cce57e3e701e54743664a3d5",
     "textHash": "495111f6a3c1dc9685330de6eee9c084b373ec1e5e41f8231c736b1a5e311f4d",
     "model": "gemini-4-argon-medium"
-  },
-  "A relative path is resolved from the repository folder and must stay outside it.": {
-    "model": "",
-    "prompt": "",
-    "textHash": "1059625ca127089f2d92dee09fb2fbe0850ca8ba1b0795660d427f874b94c033",
-    "revision": "713e721f19fb1920c60105bec203e967cc7a9cc789e314593cf1c037f447b1c6"
-  },
-  "A relative path such as ../papilot-worktrees resolves beside each project repository.": {
-    "model": "",
-    "prompt": "",
-    "textHash": "4e4c4d7c58fc4e1b4733f6c4e95840d8af57828a14008a914d06cf7d773ca2e9",
-    "revision": "fdda42d71017e4eb4cae0adb5edfb70895f0ee0dba1267d921113efc9e8d6f8d"
-  },
-  "Cancel": {
-    "revision": "6be29e425a073525fcef65ea6d98aa9ce21f242fd8c60536a5c672fd4891c786",
-    "textHash": "46ad3916f6a0979841df9c4ba6f5310d34434d95024912df97b2eba644d0a60d",
-    "model": "Gemini 4 Carbon (Medium)"
-  },
-  "Wrap long lines": {
-    "revision": "96978d98da778b95247a3763973f40a9c818c105728ff12cb5038a45df77c066",
-    "textHash": "0c42f7a893f26ebb667f4a8495ec400f22ccca784090cd3a61b68a678c24484d",
-    "model": "manual"
   }
 }

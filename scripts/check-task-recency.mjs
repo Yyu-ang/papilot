@@ -25,6 +25,7 @@ let timelineWait, releaseTimeline, timelineHeld = 0;
 const routeApi = async route => {
   const url = new URL(route.request().url()), json = data => route.fulfill({ json: data });
   if (url.pathname === '/api/runtime/requirements') return json(readyRequirements);
+  if (url.pathname === '/api/task-center') return json({ tasks: [], active: 0 });
   if (url.pathname === '/api/state') return json(snapshot);
   const mutation = url.pathname.match(/^\/api\/tasks\/([^/]+)\/(pin|archive|delete)$/);
   if (mutation) {

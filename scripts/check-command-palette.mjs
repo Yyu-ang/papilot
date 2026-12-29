@@ -114,6 +114,7 @@ await context.route('**/api/**', route => {
   const url = new URL(route.request().url());
   const json = data => route.fulfill({ json: data });
   if (url.pathname === '/api/runtime/requirements') return json(readyRequirements);
+  if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
   if (url.pathname === '/api/state') return json(snapshot);
   if (url.pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
   if (url.pathname === '/api/updates') return json({ currentVersion: '0.17.2', latestVersion: '0.17.2', phase: 'idle', checkedAt: now, error: null, canUpdate: false });

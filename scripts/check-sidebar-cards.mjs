@@ -130,6 +130,7 @@ const snapshot = {
 const routeApi = async route => {
   const url = new URL(route.request().url()), json = data => route.fulfill({ json: data });
   if (url.pathname === '/api/runtime/requirements') return json(readyRequirements);
+  if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
   if (url.pathname === '/api/state') return json(snapshot);
   if (url.pathname === '/api/diagnostics') return json({ checks: [], ok: true });
   if (url.pathname.startsWith('/api/writer/')) return json({ providers: [], logins: [] });

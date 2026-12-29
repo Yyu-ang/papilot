@@ -23,6 +23,7 @@ try {
   await context.route('**/api/**', route => {
     const pathname = new URL(route.request().url()).pathname;
     if (pathname === '/api/runtime/requirements') return route.fulfill({ json: readyRequirements });
+    if (pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
     if (pathname === '/api/state') return route.fulfill({ json: state });
     if (pathname === '/api/updates') return offline ? route.abort() : route.fulfill({ json: update });
     if (pathname === '/api/updates/install') { installs.push(route.request().postDataJSON()); update.phase = 'installing'; return route.fulfill({ json: update }); }

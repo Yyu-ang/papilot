@@ -227,6 +227,27 @@ export class TaskCenter extends EventEmitter {
     return this.finish(id, 'cancelled', { message: reason, options });
   }
 
+  /** Removes a failed task after it is dismissed or retried; running tasks are kept. */
+  dismiss(id: string): boolean {
+    const task = this.tasks.get(id);
+    if (!task || task.status !== 'failed') return false;
+    this.tasks.delete(id);
+    this.emit('change', id);
+    return true;
+  }
+
+  /** Removes every failed task; running and queued tasks stay in the list. */
+  clearFailed(): number {
+    let cleared = 0;
+    for (const [id, task] of [...this.tasks]) {
+      if (task.status !== 'failed') continue;
+      this.tasks.delete(id);
+      cleared++;
+      this.emit('change', id);
+    }
+    return cleared;
+  }
+
   private finish(id: string | undefined, status: 'succeeded' | 'failed' | 'cancelled', extra: { error?: string; message?: string; details?: string[]; options?: RedactOptions & { report?: ErrorReport } }): TaskCenterTask | undefined {
     const task = id ? this.tasks.get(id) : undefined;
     if (!task) return undefined;

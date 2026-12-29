@@ -93,6 +93,7 @@ const handleApi = async route => {
   const pathname = url.pathname;
   const json = data => route.fulfill({ json: data });
   if (pathname === '/api/runtime/requirements') return json(readyRequirements);
+  if (pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
   if (pathname === '/api/state') return json(state);
   if (pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
   if (pathname === '/api/updates') return json({ currentVersion: 'test', latestVersion: 'test', phase: 'idle', checkedAt: 1, error: null, canUpdate: false });

@@ -23,6 +23,7 @@ async function fixture(width, dark, language = 'en') {
   await context.addInitScript(language => { localStorage.setItem('papilot:language', language); localStorage.setItem('papilot:setup-seen', '1'); }, language);
   await context.route('**/api/**', route => {
     const pathname = new URL(route.request().url()).pathname;
+    if (pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
     if (pathname === '/api/state') return route.fulfill({ json: state });
     if (pathname === '/api/reconnect') {
       reconnects++;
