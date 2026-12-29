@@ -549,18 +549,15 @@ function measureInit(config) {
         } catch { /* cross-document access can fail during navigation */ }
         const banner = root.querySelector(".html-reading-banner");
         const bannerVisible = isVisible(banner);
-        const cards = root.querySelector(".html-reading-cards");
-        const cardsVisible = isVisible(cards);
-        let cardsTokenFound = !cfg.expectText;
-        if (cards) {
-          try { if (cfg.expectText) cardsTokenFound = (cards.innerText || "").includes(cfg.expectText); } catch { cardsTokenFound = false; }
-        }
+        const revisionBar = root.querySelector(".html-revision-bar");
+        const revisionBarVisible = isVisible(revisionBar);
+        const revisionsButton = revisionBar?.querySelector(".html-revision-actions button[aria-expanded]");
         const placeholderVisible = isVisible(root.querySelector(".review-placeholder"));
         const iframeVisible = isVisible(iframe);
         const hasContent = Boolean(iframe && src && bodyTextLen > 50 && iframeVisible);
         html = {
           hasContent, bodyTextLen, changedMarks, key, bannerVisible, placeholderVisible, iframeVisible, docReady, tokenFound,
-          cards: cards ? { visible: cardsVisible, buttons: cards.querySelectorAll("button:not([disabled])").length, tokenFound: cardsTokenFound } : null,
+          revisionBar: revisionBar ? { visible: revisionBarVisible, buttons: revisionBar.querySelectorAll("button:not([disabled])").length, revisionsButton: Boolean(revisionsButton) } : null,
         };
       }
       const hasContent = Boolean(html && html.hasContent);
@@ -575,8 +572,7 @@ function measureInit(config) {
       readable = hasContent && html.bodyTextLen > 100 && kind === "real" && updated && tokenOk &&
         (!compare || (html.changedMarks > 0));
       if (compare) {
-        interactive = readable && html.cards !== null && html.cards.visible && html.cards.buttons > 0 &&
-          (!cfg.expectText || html.cards.tokenFound);
+        interactive = readable && html.revisionBar !== null && html.revisionBar.visible && html.revisionBar.buttons > 0 && html.revisionBar.revisionsButton;
       } else {
         interactive = readable && html.docReady && root.querySelector("button:not([disabled])") !== null;
       }
@@ -584,7 +580,7 @@ function measureInit(config) {
         hasContent: html.hasContent, bodyTextLen: html.bodyTextLen, changedMarks: html.changedMarks,
         keyPrefix: html.key ? html.key.slice(0, 12) : null, bannerVisible: html.bannerVisible,
         placeholderVisible: html.placeholderVisible, iframeVisible: html.iframeVisible, docReady: html.docReady,
-        tokenFound: html.tokenFound, cards: html.cards,
+        tokenFound: html.tokenFound, revisionBar: html.revisionBar,
       } : null;
     } else {
       const root = view?.querySelector(".review-viewport");

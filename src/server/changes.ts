@@ -239,12 +239,14 @@ export class Changes {
       } else if (units.length) {
         // Pin one date across both sides and indirect builds so \today cannot create a change.
         const builder = new Builder(project, repo), date = buildDate();
+        // Untracked sources the baseline needs to compile are not in HEAD yet.
+        const baseline = await repo.headWithUntrackedAsync([project.source_dir], (file: string) => !ignorePattern(file));
         const build = async (tree: string, what: string) => {
           try { return await builder.build(tree, ['full'], null, { date }); }
           catch (error) { throw error instanceof BuildError ? Object.assign(new Error(what), { details: (error as any).details, log: (error as any).log }) : error; }
         };
         // The two versions compile at once; a failure is reported once both settle.
-        const builds = [build(snapshot.before!, 'The last commit could not be compiled.'), build(snapshot.after, 'The working tree could not be compiled.')];
+        const builds = [build(baseline, 'The last commit could not be compiled.'), build(snapshot.after, 'The working tree could not be compiled.')];
         await Promise.allSettled(builds);
         const old = await builds[0], next = await builds[1];
         job.phase = 'render';
@@ -252,7 +254,7 @@ export class Changes {
         // some of the changes when it must tell which of them changes the PDF
         // elsewhere, such as a macro's uses.
         await render(folder, { main: project.main, source_dir: project.source_dir, figures: project.figures, old, new: next, units, indirect },
-          indirect ? (subset: Unit[]) => builder.build(withUnits(repo, snapshot.before!, snapshot.after, subset), ['full'], null, { date }) : undefined);
+          indirect ? (subset: Unit[]) => builder.build(withUnits(repo, baseline, snapshot.after, subset), ['full'], null, { date }) : undefined);
         warnings = next.warnings.filter((warning: string) => !old.warnings.includes(warning));
         baselineErrors = old.errors;
         revisedErrors = next.errors;

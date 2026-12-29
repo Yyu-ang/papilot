@@ -2506,7 +2506,7 @@
     "model": "codex"
   },
   "Uncommitted changes": {
-    "revision": "6445879a705ff1113c35051f88cc47de1954762cd8043b593f005aa0683a3554",
+    "revision": "ddabf1965184ee7fb54f08669a40c0783c1ff5fa790eaacbc5d159d231bf166b",
     "textHash": "8d36692d78509325708ca58d3854663a24913ec204d302b17f201c8f2bf41bc7",
     "model": "Gemini 4 Carbon (Medium)"
   },
@@ -3064,5 +3064,10 @@
     "revision": "8f225cd7fb5321a8fdcd091a43c6ffb24172a3479cbbaab13e2f11bbdda51862",
     "textHash": "84fc6fd53738322f2acc40079fd6bae5d6f4d5f5c683ca6958e7cfdf9a05ffa8",
     "model": "codex"
+  },
+  "Wrap long lines": {
+    "revision": "7e1d6be4605737f43ce63f660e66e04c52eb30302ad946efe90051e2270c3099",
+    "textHash": "b096842c67b23056d0acc869be53ce85d554991c10b12cdfa71d74f235929cfc",
+    "model": "manual"
   }
 }

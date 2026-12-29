@@ -933,7 +933,7 @@
     "model": "gemini-4-argon-medium"
   },
   "Changes": {
-    "revision": "e5274ffceb1d8024f8e6ed27faddca4c20862a309f7f92c11909972e13524752",
+    "revision": "851ccd949d7bf33e0404981d6d7561711e3d327fa1a153476e1c94bb825a965b",
     "textHash": "856252cfcbd314e0b86e47283f2d72c102e401a8528e940697e9611cf72f28d2",
     "model": "gemini-4-argon-medium"
   },
@@ -7679,7 +7679,7 @@
     "model": "codex-reviewed"
   },
   "Uncommitted changes": {
-    "revision": "87eff6d266f3169e14012fef875f429e9badda5a785d9a872a0d0e6ede98d989",
+    "revision": "0fd320c85caa140db779c5f60072a0f1477050eba9fa6dea967a8b18cfcf944b",
     "textHash": "36600e2f628963e47eb81a0926436b7295d8c0ec54dae8189dab971e832eaa6b",
     "model": "Gemini 4 Carbon (Medium)"
   },
@@ -9484,5 +9484,10 @@
     "revision": "40e6ecd087ededef3e3efc0f26e465e5f08df0a5bcedc989f3628849303ab0b5",
     "textHash": "bca84ea5c65fee0eccd1f23a972b95cce908f83977c65b4e8b32ca72a772a9a5",
     "model": "Gemini 4 Carbon (Medium)"
+  },
+  "Wrap long lines": {
+    "revision": "7c464d249c9d797f9abf3ccaa710592c1d5ca751c8e8d8d727fb1087ec0130b6",
+    "textHash": "cac40542f6c99d71af71dc7221f5c5c2dd8906cac0aba1050de0c20d92c64285",
+    "model": "manual"
   }
 }
