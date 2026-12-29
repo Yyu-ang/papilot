@@ -2724,5 +2724,6 @@
   "Old version": "Alte Version",
   "Old": "Alt",
   "Draft": "Entwurf",
-  "{staged} of {total} staged": "{staged} von {total} bereitgestellt"
+  "{staged} of {total} staged": "{staged} von {total} bereitgestellt",
+  "Wrap long lines": "Lange Zeilen umbrechen"
 }

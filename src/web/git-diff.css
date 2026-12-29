@@ -11,11 +11,17 @@
 .git-diff-navigation{display:flex;align-items:center;gap:2px;flex:none}
 .git-diff-navigation .icon-button{width:28px;height:28px}
 .git-diff-position{padding:0 4px;font-size:11px;color:var(--text-3);font-variant-numeric:tabular-nums;white-space:nowrap}
-/* Rows stay 24px tall: git-diff-view.tsx places each one at ROW_HEIGHT. */
+/* Unwrapped rows stay 24px tall; wrapped rows are measured and positioned by git-diff-view.tsx. */
 .git-source-scroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;font:12px/24px var(--mono);tab-size:4;outline-offset:-2px}
 .git-source-lines{position:relative;min-width:100%}
 .git-source-line{position:absolute;left:0;right:0;height:24px;display:grid;grid-template-columns:48px 48px 22px minmax(0,1fr);white-space:pre;color:var(--text)}
 .git-source-line code{font:inherit;white-space:pre}
+.git-diff-toolbar .icon-button[aria-pressed="true"]{background:var(--bg-active);color:var(--text)}
+@media (forced-colors: active){.git-diff-toolbar .icon-button[aria-pressed="true"]{background:Highlight;color:HighlightText}}
+.git-source-scroll.wrap-lines{overflow-x:hidden}
+.git-source-lines.wrapped{width:100%}
+.git-source-lines.wrapped .git-source-line{height:auto;min-height:24px;align-items:start;white-space:pre-wrap}
+.git-source-lines.wrapped .git-source-line code{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;min-width:0}
 .git-source-number{padding-right:10px;font-size:11px;color:var(--text-3);text-align:right;user-select:none;font-variant-numeric:tabular-nums}
 .git-source-sign{text-align:center;user-select:none;color:var(--text-3)}
 .git-source-line.add{background:var(--green-soft)}

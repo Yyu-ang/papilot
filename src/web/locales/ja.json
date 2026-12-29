@@ -2724,5 +2724,6 @@
   "Old version": "旧バージョン",
   "Old": "旧版",
   "Draft": "ドラフト",
-  "{staged} of {total} staged": "{total} 件中 {staged} 件をステージ済み"
+  "{staged} of {total} staged": "{total} 件中 {staged} 件をステージ済み",
+  "Wrap long lines": "行を折り返す"
 }

@@ -9484,5 +9484,10 @@
     "revision": "04ba191e8ca7956e34ab12d4ae2e09890565c3b1c5d5a9214d34417de3c8cce2",
     "textHash": "fc965dadc98c1da59e4891362680ab2bec960b79ef4004a5c2ab84b6fef4af59",
     "model": "Gemini 4 Carbon (Medium)"
+  },
+  "Wrap long lines": {
+    "revision": "edfed89162fc3fe442a7c1a21393ccab24aafbf28c0e31b5d4acb18f5a5b8db2",
+    "textHash": "3f654e342f87baa9a3d2d9ca3098fc13919a70cf51fe5037add086d1fc92f90f",
+    "model": "manual"
   }
 }

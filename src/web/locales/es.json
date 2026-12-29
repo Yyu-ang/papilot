@@ -2724,5 +2724,6 @@
   "Old version": "Versión anterior",
   "Old": "Anterior",
   "Draft": "Borrador",
-  "{staged} of {total} staged": "{staged} de {total} preparados"
+  "{staged} of {total} staged": "{staged} de {total} preparados",
+  "Wrap long lines": "Ajustar líneas largas"
 }

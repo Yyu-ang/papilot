@@ -2724,5 +2724,6 @@
   "Old version": "Ancienne version",
   "Old": "Ancienne",
   "Draft": "Brouillon",
-  "{staged} of {total} staged": "{staged} sur {total} indexés"
+  "{staged} of {total} staged": "{staged} sur {total} indexés",
+  "Wrap long lines": "Retour à la ligne automatique"
 }
