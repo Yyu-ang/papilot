@@ -394,6 +394,8 @@ try {
   const phoneDiff = page.locator('.git-diff-view');
   await expect(phoneDiff).toBeVisible();
   await expect(chinesePanel).toBeVisible();
+  const phoneLongRow = phoneDiff.locator('.git-source-line').filter({ hasText: 'should soft-wrap' });
+  await expect(phoneLongRow).toBeVisible();
   const phoneWrap = phoneDiff.getByRole('button', { name: '自动换行', exact: true });
   const phoneScroll = phoneDiff.locator('.git-source-scroll');
   await expect(phoneWrap).toHaveAttribute('aria-pressed', 'false');
@@ -403,7 +405,6 @@ try {
   await expect(phoneWrap).toHaveAttribute('aria-pressed', 'true');
   await expect(phoneDiff.locator('.git-source-lines')).toHaveClass(/wrapped/);
   await expect.poll(async () => phoneScroll.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-  const phoneLongRow = phoneDiff.locator('.git-source-line').filter({ hasText: 'should soft-wrap' });
   await expect(phoneLongRow).toBeVisible();
   await expect.poll(async () => Math.round((await phoneLongRow.boundingBox())?.height ?? 0)).toBeGreaterThan(24);
   await page.screenshot({ path: 'test-results/git-diff-wrap-phone.png' });
