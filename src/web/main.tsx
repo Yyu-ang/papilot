@@ -3256,7 +3256,7 @@ function App() {
         </div>
     {manuscriptView === 'pdf' && <div className="workspace-nav-end">{manuscriptTools}{manuscriptShare}</div>}
   </>;
-  const taskCenterIndicator = <TaskCenterIndicator api={api} projects={state?.projects || []} onOpen={task => {
+  const taskCenterIndicator = isPlayground ? null : <TaskCenterIndicator api={api} projects={state?.projects || []} onOpen={task => {
     if (!task.projectId) return;
     setProjectId(task.projectId);
     setSelected('');
