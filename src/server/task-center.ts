@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import type {
+  ErrorReport,
   TaskCenterLogEntry,
   TaskCenterProgress,
   TaskCenterSnapshot,
@@ -218,7 +219,7 @@ export class TaskCenter extends EventEmitter {
     return this.finish(id, 'succeeded', { message, options });
   }
 
-  fail(id: string | undefined, error: string, details?: string[], options?: RedactOptions): TaskCenterTask | undefined {
+  fail(id: string | undefined, error: string, details?: string[], options?: RedactOptions & { report?: ErrorReport }): TaskCenterTask | undefined {
     return this.finish(id, 'failed', { error, details, options });
   }
 
@@ -226,7 +227,7 @@ export class TaskCenter extends EventEmitter {
     return this.finish(id, 'cancelled', { message: reason, options });
   }
 
-  private finish(id: string | undefined, status: 'succeeded' | 'failed' | 'cancelled', extra: { error?: string; message?: string; details?: string[]; options?: RedactOptions }): TaskCenterTask | undefined {
+  private finish(id: string | undefined, status: 'succeeded' | 'failed' | 'cancelled', extra: { error?: string; message?: string; details?: string[]; options?: RedactOptions & { report?: ErrorReport } }): TaskCenterTask | undefined {
     const task = id ? this.tasks.get(id) : undefined;
     if (!task) return undefined;
     if (TERMINAL.has(task.status)) return this.snapshotOf(task);
@@ -238,10 +239,21 @@ export class TaskCenter extends EventEmitter {
     delete task.progress;
     const redact = extra.options ?? {};
     if (status === 'failed') {
-      const message = redactDiagnosticLog(extra.error || 'The task failed.', redact) || 'The task failed.';
-      task.error = message.slice(0, MAX_ERROR);
+      const report = extra.options?.report;
+      const detailLines = extra.details?.length ? extra.details : report?.details ? [report.details] : [];
+      const message = redactDiagnosticLog(report?.message || extra.error || 'The task failed.', redact) || 'The task failed.';
+      task.error = message.replace(/\{file\}/g, report?.file || 'the source file').slice(0, MAX_ERROR);
+      if (report) task.errorReport = {
+        ...report,
+        message,
+        operation: report.operation,
+        next: report.next,
+        ...(report.file ? { file: redactDiagnosticLog(report.file, redact) } : {}),
+        ...(report.step ? { step: report.step } : {}),
+        ...(report.details ? { details: redactDiagnosticLog(report.details, redact).slice(0, MAX_ERROR * 4) } : {}),
+      };
       task.logs.push({ at, level: 'error', message: `Failed: ${task.error}`.slice(0, MAX_LINE) });
-      for (const detail of extra.details ?? []) {
+      for (const detail of detailLines) {
         const line = redactDiagnosticLog(detail, redact);
         if (!line) continue;
         for (const part of line.split('\n')) if (part.trim()) task.logs.push({ at, level: 'error', message: part.slice(0, MAX_LINE) });
@@ -284,6 +296,7 @@ export class TaskCenter extends EventEmitter {
     return {
       ...task,
       ...(task.progress ? { progress: { ...task.progress } } : {}),
+      ...(task.errorReport ? { errorReport: { ...task.errorReport } } : {}),
       logs: task.logs.map(entry => ({ ...entry })),
     };
   }

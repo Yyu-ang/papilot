@@ -10,6 +10,7 @@ import { REFS } from "./git.ts";
 import { now, readJson, writeJson } from "./files.ts";
 import { Cancelled, runAsync } from "./process.ts";
 import { Lease } from "./pool.ts";
+import { buildErrorReport } from "./error-report.ts";
 import type { App } from "../server.ts";
 import type {
   BuildInfo,
@@ -763,15 +764,44 @@ export class Publisher {
       // A build the server stopped stays unfinished: the next server marks it
       // as interrupted by a restart, and the app builds it again.
       if (this.stopping) return;
-      const result: JobResult =
-        error instanceof PublishError
-          ? {
-              error: error.message,
-              details: error.details,
-              next: error.next,
-              ...(error.log ? { log: error.log } : {}),
-            }
-          : { error: (error as Error).message, next: "Publish again." };
+      let root: string | undefined, file: string | undefined;
+      try {
+        const project = this.app.projectOf(job.task);
+        root = project.root;
+        file = project.main;
+      } catch {
+        /* the task may already be gone; the report still works without a root */
+      }
+      const publishError = error instanceof PublishError ? error : undefined;
+      let logExcerpt: string | undefined;
+      if (publishError?.log) {
+        try {
+          logExcerpt = fs.readFileSync(publishError.log, "utf8").slice(-4000);
+        } catch {
+          /* the kept log may have been removed meanwhile */
+        }
+      }
+      const message = publishError?.message || (error as Error).message || "The PDF comparison failed.";
+      const details = publishError?.details;
+      const next = publishError?.next || "Publish again.";
+      const report = buildErrorReport({
+        operation: "PDF comparison failed",
+        error,
+        message,
+        details,
+        next,
+        logExcerpt,
+        root,
+        file,
+        step: "PDF comparison",
+      });
+      const result: JobResult = {
+        error: message,
+        ...(details ? { details } : {}),
+        next,
+        ...(publishError?.log ? { log: publishError.log } : {}),
+        report,
+      };
       this.update(job.id, { status: "failed", result, finished: now() });
     } finally {
       this.revisions.delete(job.id);

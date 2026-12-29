@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import { devNull } from 'node:os';
 import path from 'node:path';
 import { execCommand, findExecutable } from '../../bin/agent-paths.mjs';
-import type { HtmlReadingState } from '../shared.ts';
+import type { ErrorReport, HtmlReadingState } from '../shared.ts';
+import { buildErrorReport } from '../../engine/src/core/error-report.ts';
 import { DATA } from './paths.ts';
 import { documentFormat } from './paper-format.ts';
 import { parse, serialize, type DefaultTreeAdapterMap } from 'parse5';
@@ -682,7 +683,7 @@ export function assetFile(buildDir: string, relpath: string): string | null {
 
 interface BuildMeta { key: string; projectId: string; document: string; builtAt: number }
 interface Job { key: string; wanted?: string; taskId?: string; done: Promise<void>; waiters: Set<() => void> }
-interface Failure { projectId: string; key: string; error: string; at: number }
+interface Failure { projectId: string; key: string; error: string; report: ErrorReport; at: number }
 interface FileStamp { size: number; mtimeMs: number; ino: number }
 interface CachedContent {
   projectId: string;
@@ -910,8 +911,11 @@ export class HtmlReading {
     if (!document) return { state: { status: 'unsupported', error: 'This paper has no root document to convert to HTML.' } };
     if (documentFormat(root, document) !== 'latex')
       return { state: { status: 'unsupported', document, error: 'HTML reading is only available for LaTeX papers.' } };
-    if (!fs.existsSync(path.join(root, document)))
-      return { state: { status: 'failed', document, error: `The root document ${document} was not found in the paper.` } };
+    if (!fs.existsSync(path.join(root, document))) {
+      const error = `The root document ${document} was not found in the paper.`;
+      const errorReport = buildErrorReport({ operation: 'HTML conversion failed', message: error, root, file: document, step: 'HTML conversion' });
+      return { state: { status: 'failed', document, error, errorReport } };
+    }
 
     const key = await sourceFingerprint(root, document);
     const builds = this.builds(projectId, document);
@@ -921,7 +925,10 @@ export class HtmlReading {
     const staleState = stale ? { key: stale.key, builtAt: stale.builtAt, stale: true, version: 'old' as const } : {};
 
     const resolved = this.converterOverride ? { converter: this.converterOverride } : resolveConverter(this.env);
-    if ('error' in resolved) return { state: { status: 'unavailable', document, error: resolved.error, ...staleState } };
+    if ('error' in resolved) {
+      const errorReport = buildErrorReport({ operation: 'HTML conversion failed', message: resolved.error, root, file: document, step: 'HTML conversion' });
+      return { state: { status: 'unavailable', document, error: resolved.error, errorReport, ...staleState } };
+    }
 
     const slot = JSON.stringify([projectId, document]);
     const running = this.jobs.get(slot);
@@ -934,7 +941,7 @@ export class HtmlReading {
     }
     const failure = this.failures.get(slot);
     if (!retry && failure?.key === key && Date.now() - failure.at < FAILURE_RETRY_MS)
-      return { state: { status: 'failed', document, error: failure.error, ...staleState } };
+      return { state: { status: 'failed', document, error: failure.error, errorReport: failure.report, ...staleState } };
 
     const job = this.start(slot, projectId, root, document, key, resolved.converter);
     return { state: { status: 'building', document, ...staleState }, job };
@@ -960,8 +967,9 @@ export class HtmlReading {
           void this.state(projectId, root, document).catch(() => undefined);
           return;
         }
-        this.taskCenter?.fail(job.taskId, error.message || 'HTML conversion failed.');
-        this.failures.set(slot, { projectId, key, error: error.message, at: Date.now() });
+        const report = buildErrorReport({ operation: 'HTML conversion failed', error, message: error.message || 'HTML conversion failed.', root, file: document, step: 'HTML conversion' });
+        this.taskCenter?.fail(job.taskId, report.message, undefined, { paths: [root], report });
+        this.failures.set(slot, { projectId, key, error: error.message, report, at: Date.now() });
       })
       .finally(() => {
         if (this.jobs.get(slot) === job) this.jobs.delete(slot);

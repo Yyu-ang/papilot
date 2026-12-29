@@ -1,4 +1,5 @@
 import type { PreviewMode } from "./core/preview-mode.ts";
+import type { ErrorReport } from "./core/error-report.ts";
 export type Span = [number, number];
 export type Rect = [number, number, number, number];
 export type SourceBox = [
@@ -197,6 +198,7 @@ export interface JobResult {
   details?: string[];
   next?: string;
   log?: string;
+  report?: ErrorReport;
   /** Whether the baseline compiled ahead while the agent wrote was the one
    *  this round needed. */
   prefetch?: "hit" | "miss";

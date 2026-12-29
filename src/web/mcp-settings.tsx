@@ -2,6 +2,8 @@ import { useCallback, useEffect, useId, useState } from 'react';
 import type { ConnectApi } from './connect/session-cleanup.ts';
 import { errorText, locale, t } from './i18n.ts';
 import { copyText } from './owner-window.ts';
+import { ErrorReportView } from '../../engine/src/web/ErrorReport.tsx';
+import { buildErrorReport } from '../../engine/src/core/error-report.ts';
 import './settings.css';
 
 interface McpSettingsState {
@@ -159,7 +161,7 @@ export function McpSettings({ api }: { api: ConnectApi }) {
           <div className="settings-text">
             <label htmlFor={localSwitchId}><strong>{t('Local MCP tools')}</strong></label>
             <p>{t('Give agents running on this computer Papilot tools for the paper, its notes and its cited works during a task. Turning this off removes the tools from new tasks.')}</p>
-            {error && <p className="settings-warning" role="alert">{error}</p>}
+            {error && <ErrorReportView report={buildErrorReport({ operation: 'MCP request failed', message: error, step: 'MCP' })} />}
           </div>
           <input id={localSwitchId} type="checkbox" className="switch" role="switch" checked={state.localEnabled} disabled={busy}
             onChange={event => void act(() => api<McpSettingsState>('/mcp-settings', { localEnabled: event.target.checked }))}/>
@@ -192,7 +194,7 @@ export function McpSettings({ api }: { api: ConnectApi }) {
         <div className="settings-row">
           <div className="settings-text">
             <p>{t('The papers a remote session may reach. All papers are reachable by default; turn that off and check a subset to restrict the session.')}</p>
-            {state.workspaceRootsError && <p className="settings-warning" role="alert">{state.workspaceRootsError}</p>}
+            {state.workspaceRootsError && <ErrorReportView report={buildErrorReport({ operation: 'MCP workspace roots failed', message: state.workspaceRootsError, step: 'MCP' })} />}
           </div>
         </div>
         <div className="settings-row settings-choice">

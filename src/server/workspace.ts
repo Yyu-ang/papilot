@@ -39,6 +39,7 @@ import { fileEdit } from './writer/edits.ts';
 import { paperOutline } from './writer/paper-map.ts';
 import { AGENT_TURN, reviewClient, reviewConnectionError, taskRoute, confirmedReviewResponse, type ReviewClient } from './review.ts';
 import { clearExecutableCache } from '../../bin/agent-paths.mjs';
+import { buildErrorReport } from '../../engine/src/core/error-report.ts';
 import { pageViewDir, ROOT, VERSION } from './paths.ts';
 import { prepareRepository } from './imports.ts';
 import { moveLegacyStates } from './state.ts';
@@ -59,7 +60,7 @@ import { commitChanges, gitCommit, gitRemote, gitStatus, mergeConflicts, mergeIn
 import { Memory, memoryDigest, memoryUpdate } from './memory.ts';
 import { MEMORY_EVIDENCE, MEMORY_LANGUAGE, MEMORY_LEARNING, MEMORY_SINCE, acceptedSuggestions, dismissedKey, evidenceHash, hasEvidence, learningPrompt, memoryLearningInstructions, taskEvidence, type EvidenceRecord, type MemoryEvidence } from './memory-learning.ts';
 import { AGENT_IDS, COLLABORATION_WORKERS, DEFAULT_COLLABORATION_CONFIG, MAX_FAVORITE_MODELS, defaultTaskPermissions, isAgentId, isCollaborationStrategy, isManualAgent, normalizeFavoriteModels, usesCodex, effectiveServiceTier, modelServiceTier, isTaskReviewNote, collaborationConfig, collaborationRoutes, type ChatgptProSettings, type CollaborationConfig, type CollaborationRole, type CollaborationRoute, type CollaborationRoutes, type CollaborationSettings, type CollaborationWorkerAgent, type FavoriteModel, type PreparedNoteOptions } from '../shared.ts';
-import type { Project, HelperChoice, Task, TaskPermissions, Run, TimelineItem, PendingRequest, RuntimeStatus, Snapshot, PendingReview, PendingBuild, AgentModel, Usage, AgentId, MessageMeta, FeedbackSummary, BuildFailure, Annotation, NoteSummary, TaskReconciliation, TaskCommitReview, PageView, ToolPlace, Attachment, BrowserResource, BrowserResourceInput, FollowUpBehavior, QueuedRunSummary } from '../shared.ts';
+import type { Project, HelperChoice, Task, TaskPermissions, Run, TimelineItem, PendingRequest, RuntimeStatus, Snapshot, PendingReview, PendingBuild, AgentModel, Usage, AgentId, MessageMeta, FeedbackSummary, BuildFailure, Annotation, NoteSummary, TaskReconciliation, TaskCommitReview, PageView, ToolPlace, Attachment, BrowserResource, BrowserResourceInput, FollowUpBehavior, QueuedRunSummary, ErrorReport } from '../shared.ts';
 
 const execute = promisify(execFile);
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -3450,7 +3451,7 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
     if (this.publishing.has(taskId) || (!automatic && (BUSY.has(task.status) || task.status === 'queued'))) throw new Error('This task is busy. Wait for it to finish or pause it first.');
     this.publishing.add(taskId);
     const runs = this.store.runs().filter(run => run.taskId === taskId && run.status === 'completed' && (run.reviewRound === 0 || (run.reviewRound === undefined && run.id === after?.id))).map(run => run.id);
-    this.store.updateTask(taskId, { status: 'building', error: null, failedRunId: null, pendingBuild: { requestId: randomUUID(), runs, sendBack: Boolean(after && !after.requestKey.startsWith(BUILD_FIX)), restarts: 0 } });
+    this.store.updateTask(taskId, { status: 'building', error: null, errorReport: undefined, failedRunId: null, pendingBuild: { requestId: randomUUID(), runs, sendBack: Boolean(after && !after.requestKey.startsWith(BUILD_FIX)), restarts: 0 } });
     return (async () => {
       await this.reviewIdle(taskId);
       if (!this.holdForReview(taskId, { status: 'building' })) await this.buildReview(task);
@@ -3548,7 +3549,7 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
           if (this.closing) return;
           const latest = this.store.task(taskId).pendingBuild;
           if (latest && latest.job !== pending.job) { pending = follow(latest); continue; }
-          this.holdForReview(taskId, { status: this.store.runs().some(r => r.taskId === taskId && r.status === 'queued') ? 'queued' : 'reviewing', error: null, pendingBuild: null,
+          this.holdForReview(taskId, { status: this.store.runs().some(r => r.taskId === taskId && r.status === 'queued') ? 'queued' : 'reviewing', error: null, errorReport: undefined, pendingBuild: null,
             review: { ...this.store.task(taskId).review!, job: { ...current, id: pending.job } } });
           break;
         }
@@ -3564,7 +3565,25 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
             this.holdForReview(taskId, { status: 'queued', error: null, pendingBuild: null });
             return;
           }
-          throw new Error([failure.error, ...failure.details].join('\n'));
+          let report = current.report;
+          if (!report) {
+            const project = this.store.project(task.projectId);
+            let logExcerpt: string | undefined;
+            if (current.log) try { logExcerpt = fs.readFileSync(current.log, 'utf8').slice(-4000); } catch { /* the kept log may be gone */ }
+            report = buildErrorReport({
+              operation: 'PDF comparison failed',
+              error: current.error || 'PDF build failed.',
+              message: current.error || 'PDF build failed.',
+              details: current.details,
+              next: current.next,
+              logExcerpt,
+              root: project.path,
+              file: task.document,
+              step: 'PDF comparison',
+            });
+            this.store.updateTask(taskId, { review: { ...this.store.task(taskId).review!, job: { ...current, id: pending.job, report } } });
+          }
+          throw Object.assign(new Error([failure.error, ...failure.details].join('\n')), { report });
         }
         await delay(1500);
       }
@@ -3579,12 +3598,17 @@ ${['antigravity', 'zcode'].includes(runAgent) ? 'Use file tools for manuscript e
       this.prepareOptions(this.store.task(taskId), client!);
     } catch (e) {
       if (this.closing) return;
+      const root = this.store.project(task.projectId).path;
       if (reviewConnectionError(e)) {
         console.warn('PDF comparison recovery pending:', task.name, pending.job || pending.requestId, e);
-        this.holdForReview(taskId, { status: 'uncertain', pendingBuild: pending,
+        const report = buildErrorReport({ operation: 'PDF comparison failed', error: e, root, file: task.document, step: 'PDF comparison' });
+        this.holdForReview(taskId, { status: 'uncertain', pendingBuild: pending, errorReport: report,
           error: 'The PDF comparison service could not be reached. Your edits are saved. Select Check status to recover the existing build.' });
       }
-      else this.holdForReview(taskId, { status: 'failed', failedRunId: null, pendingBuild: null, error: errorText(e) });
+      else {
+        const report = (e as { report?: ErrorReport }).report ?? buildErrorReport({ operation: 'PDF comparison failed', error: e, root, file: task.document, step: 'PDF comparison' });
+        this.holdForReview(taskId, { status: 'failed', failedRunId: null, pendingBuild: null, error: errorText(e), errorReport: report });
+      }
     }
   }
   private prepareOptions(task: Task, client: ReviewClient) {

@@ -127,6 +127,7 @@ import { markOnboardingSeen, readOnboardingSeen, resolveFirstRunOnboarding } fro
 import { setPresence } from './overleaf-presence.ts';
 import type { OutlineItem, PdfHandle, PdfHistoryActions, Rect } from './pdf-view.tsx';
 import './style.css';
+import '../../engine/src/web/error-report.css';
 import './note-controls.css';
 import './document-view.css';
 import './connect/connect.css';
@@ -138,6 +139,9 @@ import { DocumentView, type DocumentViewHandle } from './document-view.tsx';
 import { useTypstLivePreview } from './typst-live.ts';
 import { annotationPrompt, exportableNotes, isMarkdownAnnotation } from '../notes.ts';
 import { copyText } from './owner-window.ts';
+import { ErrorReportView } from '../../engine/src/web/ErrorReport.tsx';
+import { buildErrorReport } from '../../engine/src/core/error-report.ts';
+import type { ErrorReport } from '../shared.ts';
 const isMarkdown = (file: string) => /\.(?:md|markdown)$/i.test(file);
 const isTypst = (file: string) => /\.typ$/i.test(file);
 
@@ -946,7 +950,7 @@ function PreparingTask({ task }: { task: Task }) {
   return <div className="review-placeholder">
     <div className="placeholder-icon">{failed ? <Icon name="alert" size={22}/> : <span className="spinner large"/>}</div>
     <h2>{failed ? t('Could not prepare this task') : preparingLabel(task)}</h2>
-    {failed && task.error && <p>{errorText(task.error)}</p>}
+    {failed && task.error && (task.errorReport ? <ErrorReportView report={task.errorReport} /> : <p>{errorText(task.error)}</p>)}
   </div>;
 }
 
@@ -962,6 +966,14 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
   /** Brings New task or the source editor forward, wherever it is. */
   showPanel: (panel: 'task' | 'source', focus?: boolean) => void }) {
   const build = data?.build, notes = data?.annotations || [], git = data?.git;
+  const buildReport = build?.errorReport ?? (build?.error ? buildErrorReport({
+    operation: 'Compilation failed',
+    error: build.error,
+    message: build.error,
+    root: project.path,
+    file: build.document,
+    step: 'Compile',
+  }) : undefined);
   const draftPreview = previewState(build).draft;
   // Marks are read only while a citation check of this paper is shown in it.
   const evidence = useEvidenceMarks(project.id, build?.key, api, !isPlayground && showsChecks);
@@ -1181,11 +1193,11 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
               {pdfActive && !build?.key && <div className="pdf-toolbar manuscript-lead" role="toolbar" aria-label={markdownDoc ? t('Document controls') : t('PDF controls')}>{switcher}<div className="pdf-toolbar-spacer"/>{pdfTools}</div>}
               {error && <div className="manuscript-note error" role="alert">{error}</div>}
               {build?.status === 'failed' && (markdownDoc
-                ? <div className="manuscript-note error" role="alert"><pre>{build.error}</pre></div>
+                ? <div className="manuscript-note error" role="alert">{buildReport ? <ErrorReportView report={buildReport} /> : <pre>{build.error}</pre>}</div>
                 : build.key
-                  // The previous PDF stays readable; the details wait in the problem list.
-                  ? <div className="manuscript-note error brief" role="alert"><span>{t('The latest changes did not compile. This is the last PDF that did.')}</span><button type="button" className="note-link" onClick={() => problems.current?.open()}>{t('Show problems')}</button></div>
-                  : <div className="manuscript-note error" role="alert"><strong>{t('The document did not compile.')}</strong><pre>{build.error}</pre></div>)}
+                  // The previous PDF stays readable; the error details are also available in the problem list.
+                  ? <div className="manuscript-note error brief" role="alert"><span>{t('The latest changes did not compile. This is the last PDF that did.')}</span>{buildReport ? <ErrorReportView report={buildReport} compact /> : null}<button type="button" className="note-link" onClick={() => problems.current?.open()}>{t('Show problems')}</button></div>
+                  : <div className="manuscript-note error" role="alert">{buildReport ? <ErrorReportView report={buildReport} /> : <><strong>{t('The document did not compile.')}</strong><pre>{build.error}</pre></>}</div>)}
               {build?.key && build.document && isMarkdown(build.document) ? <DocumentView key={place} ref={docView} projectId={project.id} buildKey={build.key} liveText={source.draft?.file === build.document ? source.draft.text : null} sourceOpen={source.editing} parked={!pdfActive} lead={pdfActive ? navigation : null} tools={pdfActive ? <>{tools}{notesButton}{share}{panelControls}</> : null}
                   load={key => api<{ text: string }>(`/projects/${project.id}/manuscript/markdown?key=${encodeURIComponent(key)}`)}
                   notes={numbered} inFlightMarks={data?.inFlightMarks} active={active} group={actions.group} onGroupChange={actions.setGroup} revealNote={returnedPlace} onNoteShown={onPlaceShown}
@@ -1266,6 +1278,7 @@ function App() {
   const [snapshotRequest] = useState(() => new ReadRequest<{ value: (Snapshot & { csrf: string }) | null; tag: string }>());
   const [timelineRequest] = useState(() => new ReadRequest<{ items: TimelineItem[]; revision?: string; partial?: boolean }>());
   const [online, setOnline] = useState(true), [error, setError] = useState('');
+  const [failureReport, setFailureReport] = useState<ErrorReport | null>(null);
   const [connectionError, setConnectionError] = useState('');
   const [connectGate, setConnectGate] = useState<ConnectSessionBootstrap | null>(null);
   const connectGateRef = useRef<ConnectSessionBootstrap | null>(null);
@@ -1525,7 +1538,10 @@ function App() {
   const importNotesInput = useRef<HTMLInputElement>(null);
   const [importingNotes, setImportingNotes] = useState(false);
   const [importNotice, setImportNotice] = useState('');
-  const reportError = useCallback((e: unknown) => setError(e instanceof Error ? e.message : String(e)), []);
+  const reportError = useCallback((e: unknown) => {
+    setError(e instanceof Error ? e.message : String(e));
+    setFailureReport((e as { report?: ErrorReport } | null)?.report ?? null);
+  }, []);
   const acceptSavedTask = useCallback((saved: Task) => {
     // A snapshot requested before the save must not restore the old permissions.
     snapshotRequest.cancel();
@@ -3176,13 +3192,44 @@ function App() {
   // is on screen.
   const draftPreview = previewState(manuscriptData.data?.build).draft;
   const draftExportTitle = draftPreview ? t('A Fast Preview draft cannot be exported. Wait for the full-quality PDF.') : undefined;
+  const exportPdf = async (withNotes: boolean) => {
+    if (!project || !pdfKey) return;
+    if (draftPreview) {
+      const report = buildErrorReport({ operation: 'Export PDF failed', message: t('A Fast Preview draft cannot be exported. Wait for the full-quality PDF.'), root: project.path, file: pdfKey, step: 'Export' });
+      reportError(Object.assign(new Error(report.message), { report }));
+      return;
+    }
+    const url = withNotes
+      ? `/api/projects/${project.id}/manuscript/annotated.pdf?key=${pdfKey}`
+      : pdfAsset(`/api/projects/${project.id}/manuscript.pdf?key=${pdfKey}&download=1`);
+    try {
+      const response = await fetch(url, { headers: { 'X-Papilot-Token': token }, credentials: 'same-origin' });
+      if (!response.ok) {
+        let detail = '';
+        try { const body = await response.json(); detail = typeof body?.error === 'string' ? body.error : ''; } catch { /* no JSON body */ }
+        throw Object.assign(new Error(detail || t('Request failed. Please try again.')), { status: response.status });
+      }
+      const blob = await response.blob();
+      const href = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = href;
+      link.download = `${(project.name || 'manuscript').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') || 'manuscript'}${withNotes ? '-annotated' : ''}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(href), 1000);
+    } catch (error) {
+      const report = buildErrorReport({ operation: 'Export PDF failed', error, root: project.path, file: pdfKey, step: 'Export' });
+      reportError(Object.assign(new Error(report.message), { report }));
+    }
+  };
   // i18n: menu button, shown as a share icon, for opening or exporting the compiled PDF
   const manuscriptShare = project && pdfKey && (isMarkdownDoc
     ? <button type="button" className="icon-button" aria-label={t('Print or save as PDF')} title={t('Print or save as PDF')} onClick={() => window.print()}><Icon name="print" size={16}/></button>
     : <ActionMenu label={t('Share')} className="icon-button" actions={[
       { label: t('Open PDF'), icon: 'external', href: pdfAsset(`/api/projects/${project.id}/manuscript.pdf?key=${pdfKey}`), ...(draftPreview ? { title: t('Open the draft preview (not final)') } : {}) },
-      { label: t('Export PDF'), icon: 'download', ...(draftPreview ? { disabled: true, title: draftExportTitle } : { href: pdfAsset(`/api/projects/${project.id}/manuscript.pdf?key=${pdfKey}&download=1`), download: true }) },
-      { label: t('Export PDF with notes'), icon: 'notes', ...(isPlayground ? { select: requestPlaygroundDownload } : draftPreview ? { disabled: true, title: draftExportTitle } : { href: `/api/projects/${project.id}/manuscript/annotated.pdf?key=${pdfKey}`, download: true }), disabled: !hasNotes || draftPreview, title: draftPreview ? draftExportTitle : hasNotes ? undefined : t('No notes on this PDF yet') },
+      { label: t('Export PDF'), icon: 'download', disabled: draftPreview, title: draftExportTitle, select: () => void exportPdf(false) },
+      { label: t('Export PDF with notes'), icon: 'notes', ...(isPlayground ? { select: requestPlaygroundDownload } : { select: () => void exportPdf(true) }), disabled: !hasNotes || draftPreview, title: draftPreview ? draftExportTitle : hasNotes ? undefined : t('No notes on this PDF yet') },
     ]}><Icon name="share" size={16}/></ActionMenu>);
   const manuscriptImportNotes: NotesImportAction | undefined = !isPlayground && !isMarkdownDoc && project && pdfKey
     ? { busy: importingNotes, notice: importNotice, onImport: () => importNotesInput.current?.click(), onDismissNotice: () => setImportNotice('') }
@@ -3945,7 +3992,19 @@ function App() {
       : panelsShown && project ? <PanelGroups panels={panels} tabs={panelTabs} enabled={!narrow} title="Papilot" label={t('Side panels')} lead={task ? <>{sidebarToggle}{manuscriptShortcut}{taskStateActions}</> : sidebarToggle}
           middle={task ? <section id="review-panel" className="review-panel" aria-label={t('PDF review')}>
           {!mobile && !chatOnly && task.status === 'deleting' && <div className="review-placeholder-toolbar">{sidebarToggle}{manuscriptShortcut}<div className="panel-tools">{taskStateActions}{panelControls}</div></div>}
-          {(task.review?.state === 'build_failed' || task.status === 'failed' && task.review?.job?.status === 'failed') && <div className="review-build-error" role="status"><Icon name="alert" size={15}/><span>{t('Could not generate the PDF comparison.')}</span><button className="button secondary compact" disabled={taskActionBusy} onClick={() => void action('/tasks/' + task.id + '/publish')}>{t('Retry build')}</button></div>}
+          {(task.review?.state === 'build_failed' || task.status === 'failed' && task.review?.job?.status === 'failed') && <div className="review-build-error" role="status">
+            <ErrorReportView report={task.review?.job?.report ?? task.errorReport ?? buildErrorReport({
+              operation: t('Could not generate the PDF comparison.'),
+              error: task.review?.job?.error || task.error || 'The PDF comparison could not be built.',
+              message: task.review?.job?.error || task.error || undefined,
+              details: task.review?.job?.details,
+              next: task.review?.job?.next,
+              root: state?.projects.find(item => item.id === task.projectId)?.path,
+              file: task.document,
+              step: 'PDF comparison',
+            })} compact />
+            <button className="button secondary compact" disabled={taskActionBusy} onClick={() => void action('/tasks/' + task.id + '/publish')}>{t('Retry build')}</button>
+          </div>}
           {task.status === 'deleting' ? <div className="review-placeholder"><div className="placeholder-icon"><Icon name="trash" size={22}/></div><h2>{t('Deletion is in progress')}</h2><p>{t('This task is reserved until cleanup is confirmed. Use Retry deletion if the connection was interrupted.')}</p></div> : !task.preparation && task.mode === 'review' ? <AiReviewView key={task.id} task={task} api={api} onCopied={() => void loadManuscript(task.projectId)} lead={!mobile && !chatOnly && (sidebarToggle || manuscriptShortcut) ? <>{sidebarToggle}{manuscriptShortcut}</> : null} tools={!mobile ? <>{taskStateActions}{panelControls}</> : null}/> : <TaskDocument key={task.id} projectId={task.projectId} manuscript={manuscriptData.data} placeholder={task.preparation ? <PreparingTask task={task}/> : <PendingComparison task={task} busy={taskActionBusy} markdown={isMarkdownDoc} onBuild={() => void action('/tasks/' + task.id + '/publish')}/>} task={task} sources={taskReview} onOpenSource={openTaskSource} onRetryComparison={isPlayground ? undefined : () => void action('/tasks/' + task.id + '/publish')} retryBusy={comparisonRetryBusy} onChanges={next => setTaskChanges(current => JSON.stringify(current) === JSON.stringify(next) ? current : next)} onCurrentChange={change => { if (taskSource.editing && inFront(TASK_SOURCE)) void taskSource.follow(change, () => undefined); }} onDecided={() => void refresh(true)} lead={!mobile && !chatOnly && (sidebarToggle || manuscriptShortcut) ? <>{sidebarToggle}{manuscriptShortcut}</> : null} tools={<>{reviewTools}{!mobile && taskStateActions}{panelControls}</>} completion={chatOnly ? null : completion} onComment={() => { showChat(); }}/>}
         </section> : <ManuscriptView evidenceActions={evidenceActions} evidenceFocus={evidenceFocus} onEvidenceShown={() => setEvidenceFocus(null)} showsChecks={Boolean(state?.tasks.some(item => item.projectId === project.id && item.mode === 'citations' && item.citationCheck?.show))} onOpenTask={id => void switchWorkspace(id, true)} returnedPlace={returnedPlace} onPlaceShown={id => setReturnedPlace(current => id === current ? '' : current)} notesRequest={libraryRequest} key={project.id + project.path} onVersionStateChange={setVersionState} navigationGuard={manuscriptNavigationGuard} navigation={!mobile ? sidebarToggle : null} project={project} data={shownManuscript} error={manuscriptData.error} setView={setManuscriptView} region={region} setRegion={setRegion} active={activeNote} setActive={setActiveNote} actions={noteActions} importNotes={manuscriptImportNotes} tools={!mobile ? manuscriptTools : null} share={!mobile ? manuscriptShare : null} panelControls={panelControls} onFixProblems={fixProblems} diagnoseBuild={isPlayground || !diagnosisAgent ? undefined : failureId => api<BuildRepairResult>(`/projects/${project.id}/manuscript/repair`, { failureId, agent: diagnosisAgent.agent, model: diagnosisAgent.model })} onGit={status => updateGit(project.id, status)} writer={commitWriter} reportError={reportError} pdf={manuscriptPdf} docView={manuscriptDoc} source={manuscriptSource} problems={manuscriptProblems} review={manuscriptReview} modeRef={manuscriptMode} showPanel={showManuscriptPanel}/>}
           show={mobile ? task ? (taskTab === 'source' ? TASK_SOURCE : taskChat) : manuscriptView === 'source' ? SOURCE : NEW_TASK : undefined}
@@ -3964,7 +4023,7 @@ function App() {
       : !state ? <div className="home"><div className="home-inner"><div className="home-mark"><span className="spinner"/></div><h1>{t('Opening your workspace')}</h1><p className="home-copy" role="status">{remoteOffline ? (remoteOffline.label ? t('Could not reach {label}.', { label: remoteOffline.label }) : t('Could not reach this computer.')) : (connectionError || t('Connecting to your documents and tasks…'))}</p>{(connectionError || remoteOffline) && <div className="home-paper-actions">{remoteOffline && <button className="button primary" onClick={() => void switchToLocalComputer()}>{t('Back to this computer')}</button>}<button className="button secondary" onClick={() => void refresh(true)}>{t('Retry connection')}</button></div>}</div></div>
       : <WelcomeHome hosted={Boolean(state.host)} isPlayground={isPlayground} gitAvailable={gitAvailable} overleafSync={Boolean(overleafSync)} connect={state.connect} onCreatePaper={createProject} onBrowseTemplates={browseTemplates} onImportPaper={importProject} onTryExample={tryExample} onOpenConnect={openConnect} onSyncOverleaf={syncOverleaf}/>}
     </main>
-    {error && !modal && <div role="alert" className="toast"><Icon name="alert" size={16}/><span>{error}</span><button className="icon-button" aria-label={t('Dismiss error')} onClick={() => setError('')}><Icon name="close" size={14}/></button></div>}
+    {error && !modal && <div role="alert" className={`toast${failureReport ? ' with-error-report' : ''}`}>{failureReport ? <ErrorReportView report={failureReport} compact /> : <><Icon name="alert" size={16}/><span>{error}</span></>}<button className="icon-button" aria-label={t('Dismiss error')} onClick={() => { setError(''); setFailureReport(null); }}><Icon name="close" size={14}/></button></div>}
     {!isPlayground && <input ref={importNotesInput} type="file" accept="application/pdf,.pdf" hidden onChange={event => {
       const file = event.target.files?.[0];
       event.target.value = '';

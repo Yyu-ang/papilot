@@ -3,6 +3,8 @@ import type { ConnectSettingsSyncScopes, ConnectSettingsSyncState, ConnectState 
 import { setSwitchingMutationsBlocked } from '../api.ts';
 import { initialsFor } from '../host-account-menu.tsx';
 import { errorText, locale, t, tn } from '../i18n.ts';
+import { ErrorReportView } from '../../../engine/src/web/ErrorReport.tsx';
+import { buildErrorReport } from '../../../engine/src/core/error-report.ts';
 import { Icon } from '../icons.tsx';
 import { PapilotMark } from '../papilot-mark.tsx';
 import { setActiveRemoteScope } from '../storage.ts';
@@ -749,7 +751,7 @@ export function ConnectSettings({
       ) : (error || (!auth.signedIn && auth.loadError)) && (
         <div className="connect-banner is-error" role="alert">
           <Icon name="alert" size={15} />
-          <span>{error || auth.loadError}</span>
+          {(error || auth.loadError) && <ErrorReportView report={buildErrorReport({ operation: 'Connect failed', message: error || auth.loadError || '', step: 'Remote connection' })} compact />}
         </div>
       )}
 
@@ -902,7 +904,7 @@ export function ConnectSettings({
                   <p className="connect-inline-error">{t('Removed from Papilot Connect. Turn on to link again.')}</p>
                 )}
                 {hasTunnelFailure && (
-                  <p className="connect-inline-error">{connect.tunnel.error ? errorText(connect.tunnel.error) : t('Could not connect this computer.')}</p>
+                  <ErrorReportView report={buildErrorReport({ operation: 'Connect failed', message: connect.tunnel.error ? errorText(connect.tunnel.error) : t('Could not connect this computer.'), step: 'Remote connection' })} compact />
                 )}
               </div>
               <div className="connect-row-actions">
@@ -998,7 +1000,7 @@ export function ConnectSettings({
                   </div>
                   <p id={syncDetailId} className="connect-row-desc">{t('Sync preferences, shortcuts, quick notes, memory, skills, and statistics across your devices.')}</p>
                   {syncState.enabled && syncState.lastError && (
-                    <p className="connect-inline-error">{errorText(syncState.lastError)}</p>
+                    <ErrorReportView report={buildErrorReport({ operation: 'Connect failed', message: errorText(syncState.lastError), step: 'Remote connection' })} compact />
                   )}
                 </div>
                 <input

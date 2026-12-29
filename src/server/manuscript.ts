@@ -16,7 +16,7 @@ import { pathToFileURL } from 'node:url';
 import { ENGINE, ROOT } from './paths.ts';
 import { stateDir } from './state.ts';
 import { isPreviewMode, readPreviewMode, writePreviewMode, type PreviewMode } from '../../engine/src/core/preview-mode.ts';
-import type { Annotation, BuildProblem, BuildProgress, BuildRepairResult, GitDiffScope, GitFile, GitPdfComparison, GitStatus, ManuscriptBuild, ManuscriptProblems, PreviewModeState, PreviewQuality, SourcePlace, VersionState } from '../shared.ts';
+import type { Annotation, BuildProblem, BuildProgress, BuildRepairResult, ErrorReport, GitDiffScope, GitFile, GitPdfComparison, GitStatus, ManuscriptBuild, ManuscriptProblems, PreviewModeState, PreviewQuality, SourcePlace, VersionState } from '../shared.ts';
 import { ignorePattern } from '../commit.ts';
 import { PdfReader } from './pdf-reader.ts';
 import { buildHistoryPair } from './history-build.ts';
@@ -29,6 +29,7 @@ import { MARKDOWN_FILE, readOrigin } from './documents.ts';
 import { followLines, sourceExcerpt, type LineOp, type Located } from './note-location.ts';
 import { WATCH_MAX_WAIT_MS, watchManuscript, type ManuscriptWatch } from './manuscript-watch.ts';
 import { TaskCenter } from './task-center.ts';
+import { buildErrorReport } from '../../engine/src/core/error-report.ts';
 // Where a note comes from in the source, worked out in the PDF reader's worker.
 export { anchor, followLines, parseSynctex, settleLines, sourceExcerpt, type Anchor } from './note-location.ts';
 
@@ -1004,7 +1005,7 @@ function unexplainedErrors(details: string[], problems: StoredProblem[]) {
 // `problems` come from the last finished build. They are placed on the PDF
 // named `problemsKey`; a failed build has no PDF of its own to place them on.
 interface Build {
-  tree: string; treeOrder?: number; slotKey?: string; forced?: boolean; status: ManuscriptBuild['status']; key?: string; pdf?: string; root?: string; cwd?: string; sourceDir?: string; pages?: [number, number][]; builtAt?: number; error?: string; progress?: BuildProgress;
+  tree: string; treeOrder?: number; slotKey?: string; forced?: boolean; status: ManuscriptBuild['status']; key?: string; pdf?: string; root?: string; cwd?: string; sourceDir?: string; pages?: [number, number][]; builtAt?: number; error?: string; errorReport?: ErrorReport; progress?: BuildProgress;
   problems?: StoredProblem[]; problemsKey?: string; log?: string; logFolder?: string; previewOnly?: () => boolean;
   failureId?: string; failedAt?: number; failedProject?: BuildProject;
   /** The preview mode this build was compiled with. */
@@ -1018,6 +1019,7 @@ interface Build {
   finalFailureId?: string;
   /** The adaptive full-quality build's failure message, when it failed. */
   finalError?: string;
+  finalErrorReport?: ErrorReport;
   /** An intermediate pass shown before the first complete PDF exists. */
   provisional?: boolean;
   requestedMode?: PreviewMode;
@@ -1653,7 +1655,7 @@ export class Manuscripts extends EventEmitter {
     const version: VersionState | undefined = key && !build.provisional
       ? (draft ? 'draft' : isCurrent ? 'current' : 'old')
       : undefined;
-    return { git: status, build: { status: pending ? 'building' : state, key, ...(document ? { document } : {}), pages, builtAt, failedAt, error, failureId, tree: pending ? tree : build.tree, current: isCurrent, version, problems: build.problems && countProblems(build.problems), mode: build.mode, quality: build.quality, finalStatus: build.finalStatus, finalFailureId: build.finalFailureId, finalError: build.finalError,
+    return { git: status, build: { status: pending ? 'building' : state, key, ...(document ? { document } : {}), pages, builtAt, failedAt, error, errorReport: build.errorReport, failureId, tree: pending ? tree : build.tree, current: isCurrent, version, problems: build.problems && countProblems(build.problems), mode: build.mode, quality: build.quality, finalStatus: build.finalStatus, finalFailureId: build.finalFailureId, finalError: build.finalError, finalErrorReport: build.finalErrorReport,
       ...(!pending && (state === 'building' || build.finalStatus === 'building') && build.progress ? { progress: build.progress } : {}) } };
   }
   /** Compiles the working tree if it changed, without waiting for anyone to
@@ -2048,7 +2050,7 @@ export class Manuscripts extends EventEmitter {
           else try { problems = collectProblems(await fs.promises.readFile(log), { cwd: result.cwd, root: result.root, sourceDir: project!.source_dir || '', outDir: path.dirname(result.pdf) }); } catch { /* A build without a readable log reports no problems. */ }
           problems.push(...unexplainedErrors(result.errors || [], problems).map((message): StoredProblem => ({ kind: 'error', severity: 'error', message: scrubLog(message, path.dirname(result.root)) })));
           if (!this.slotActive(slot, build)) return;
-          Object.assign(build, { status: 'ready', key, mode, quality, provisional: undefined, progress: undefined, finalStatus: adapting ? 'building' : undefined, pdf: result.pdf, root: result.root, cwd: result.cwd, sourceDir: project!.source_dir || '', pages, builtAt: Date.now(), error: undefined, problems, problemsKey: key, log: log && fs.existsSync(log) ? log : undefined, logFolder: path.dirname(result.root) });
+          Object.assign(build, { status: 'ready', key, mode, quality, provisional: undefined, progress: undefined, finalStatus: adapting ? 'building' : undefined, pdf: result.pdf, root: result.root, cwd: result.cwd, sourceDir: project!.source_dir || '', pages, builtAt: Date.now(), error: undefined, errorReport: undefined, finalErrorReport: undefined, problems, problemsKey: key, log: log && fs.existsSync(log) ? log : undefined, logFolder: path.dirname(result.root) });
           // Place the problems now, so the list is ready when someone opens it.
           if (problems.length) {
             const target = liveSessions()[0];
@@ -2072,10 +2074,22 @@ export class Manuscripts extends EventEmitter {
           await publish(final, 'standard');
         } catch (error) {
           if (!this.slotActive(slot, build)) return;
-          const detail = error as { message?: string; details?: string[] };
+          const detail = error as { message?: string; details?: string[]; log?: string };
           const message = [detail.message, ...(detail.details || [])].filter(Boolean).join('\n') || 'The full-quality build could not be compiled.';
-          Object.assign(build, { finalStatus: 'failed', finalFailureId: randomUUID(), finalError: message, progress: undefined });
-          this.taskCenter.fail(build.taskId, detail.message || 'The full-quality build could not be compiled.', detail.details);
+          let logExcerpt: string | undefined;
+          if (detail.log) try { logExcerpt = fs.readFileSync(detail.log, 'utf8').slice(-4000); } catch { /* the kept log may be gone */ }
+          const report = buildErrorReport({
+            operation: 'Compilation failed',
+            error,
+            message: detail.message || 'The full-quality build could not be compiled.',
+            details: detail.details,
+            logExcerpt,
+            root,
+            file: project?.main || requestedDocument || this.documents.get(projectId),
+            step: 'Compile',
+          });
+          Object.assign(build, { finalStatus: 'failed', finalFailureId: randomUUID(), finalError: message, finalErrorReport: report, progress: undefined });
+          this.taskCenter.fail(build.taskId, report.message, undefined, { paths: [root], report });
           this.publishSlot(slot);
         }
       } catch (error) {
@@ -2107,7 +2121,20 @@ export class Manuscripts extends EventEmitter {
         Object.assign(build, { status: 'failed', failureId: randomUUID(), failedAt: Date.now(), failedProject: project, error: message, problems: [...problems, ...shown], problemsKey: shown.length ? build.problemsKey : undefined, log: detail.log && fs.existsSync(detail.log) ? detail.log : undefined, logFolder });
         const taskDetails = [...(detail.details ?? [])];
         if (!taskDetails.length) taskDetails.push(...problems.filter(problem => problem.severity === 'error').map(problem => problem.message));
-        this.taskCenter.fail(build.taskId, detail.message || 'The manuscript could not be compiled.', taskDetails);
+        let logExcerpt: string | undefined;
+        if (detail.log) try { logExcerpt = fs.readFileSync(detail.log, 'utf8').slice(-4000); } catch { /* the kept log may be gone */ }
+        const report = buildErrorReport({
+          operation: 'Compilation failed',
+          error,
+          message: detail.message || 'The manuscript could not be compiled.',
+          details: taskDetails,
+          logExcerpt,
+          root,
+          file: project?.main || requestedDocument || this.documents.get(projectId),
+          step: 'Compile',
+        });
+        build.errorReport = report;
+        this.taskCenter.fail(build.taskId, report.message, undefined, { paths: [root], report });
         if (!this.slotActive(slot, build)) return;
         this.publishSlot(slot);
       }
@@ -2331,8 +2358,20 @@ export class Manuscripts extends EventEmitter {
         progress: progress => this.applyBuildProgress(task.id, { ...progress, startedAt: Date.now() }, lastProgress),
       });
     } catch (error) {
-      const detail = error as { message?: string; details?: string[] };
-      this.taskCenter.fail(task.id, detail.message || 'The manuscript could not be compiled for AI review.', detail.details);
+      const detail = error as { message?: string; details?: string[]; log?: string };
+      let logExcerpt: string | undefined;
+      if (detail.log) try { logExcerpt = fs.readFileSync(detail.log, 'utf8').slice(-4000); } catch { /* the kept log may be gone */ }
+      const report = buildErrorReport({
+        operation: 'Compilation failed',
+        error,
+        message: detail.message || 'The manuscript could not be compiled for AI review.',
+        details: detail.details,
+        logExcerpt,
+        root,
+        file: project.main,
+        step: 'Compile',
+      });
+      this.taskCenter.fail(task.id, report.message, undefined, { paths: [root], report });
       throw error instanceof BuildError ? new Error('The manuscript could not be compiled for AI review. Fix the errors shown in the manuscript preview, then try again.') : error;
     }
     this.taskCenter.succeed(task.id, 'Review PDF compiled.');

@@ -4,6 +4,9 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DATA, ENGINE } from './paths.ts';
 import { mergeInProgress, workingTree } from './manuscript.ts';
+import { buildErrorReport } from '../../engine/src/core/error-report.ts';
+import type { ErrorReport } from '../shared.ts';
+import type { TaskCenter } from './task-center.ts';
 import { ignorePattern } from '../commit.ts';
 import { checker, confirmations, engine as referenceEngine } from './references.ts';
 
@@ -18,7 +21,7 @@ export interface Unit { id: string; file: string; status: 'added' | 'deleted' | 
 type Decision = 'pending' | 'accepted' | 'rejected' | 'commented';
 export type ChangeAction = 'stage' | 'unstage' | 'revert';
 interface Round { number: number; before: string; after: string; key: string; units: Unit[]; folder: string; warnings: string[]; decisions: Record<string, Decision>; pdf?: string; markdown?: { file: string; before: string; after: string }; baselineErrors?: string[]; revisedErrors?: string[] }
-interface Job { key: string; phase: 'build' | 'render'; status: 'running' | 'failed'; created: number; error?: string; details?: string[]; log?: string }
+interface Job { key: string; phase: 'build' | 'render'; status: 'running' | 'failed'; created: number; error?: string; details?: string[]; log?: string; report?: ErrorReport }
 interface Recovery { key: string; attempts: number; next: number }
 interface Snapshot { before: string | null; after: string }
 interface Entry { mode: string; sha: string }
@@ -115,6 +118,7 @@ export class Changes {
     if (!context) {
       const changes = new Changes(path.join(this.dir, 'documents', key), document);
       changes.indirectChanges = () => this.indirectChanges();
+      changes.taskCenter = this.taskCenter;
       this.contexts.set(key, context = { projectId, changes });
     }
     return context.changes;
@@ -126,6 +130,7 @@ export class Changes {
   buildSettingsChanged(id: string) { for (const context of this.contexts.values()) if (context.projectId === id) context.changes.buildSettingsChanged(id); const comparison = this.comparisons.get(id); if (comparison) comparison.settingsVersion++; }
   // Whether the comparison lists each change's effects elsewhere (Settings).
   indirectChanges: () => boolean = () => false;
+  taskCenter?: TaskCenter;
   constructor(private dir = path.join(DATA, 'changes'), private document?: string) { fs.rmSync(dir, { recursive: true, force: true }); }
 
   private comparison(projectId: string) {
@@ -216,9 +221,11 @@ export class Changes {
     if (pdfMissing) comparison.recovery = { key, attempts: (recovery?.attempts ?? 0) + 1, next: Date.now() + 10_000 };
     const job: Job = { key, phase: 'build', status: 'running', created: Date.now() };
     comparison.job = job;
+    let project: any;
     void (async () => {
       const { Builder, BuildError, buildDate, Repo, loadProject, withUnits, render, sourceComparison } = await engine();
-      const project = loadProject(root, undefined, this.document), repo = new Repo(root), number = comparison.next++;
+      project = loadProject(root, undefined, this.document);
+      const repo = new Repo(root), number = comparison.next++;
       const units = await this.units(projectId, root, snapshot), folder = path.join(this.dir, projectId, String(number));
       let warnings: string[] = [], pdf: string | undefined, markdown: Round['markdown'], baselineErrors: string[] | undefined, revisedErrors: string[] | undefined;
       fs.rmSync(folder, { recursive: true, force: true }); fs.mkdirSync(folder, { recursive: true });
@@ -258,7 +265,30 @@ export class Changes {
       if (comparison.job === job) comparison.job = null;
     })().catch(error => {
       const detail = error as { message?: string; details?: string[]; log?: string };
-      Object.assign(job, { status: 'failed', error: detail.message || 'The comparison could not be built.', details: detail.details || [], ...(detail.log ? { log: detail.log } : {}) });
+      let logExcerpt: string | undefined;
+      if (detail.log) try { logExcerpt = fs.readFileSync(detail.log, 'utf8').slice(-4000); } catch { /* the log may be gone */ }
+      const report = buildErrorReport({
+        operation: 'PDF comparison failed',
+        error,
+        message: detail.message || 'The comparison could not be built.',
+        details: detail.details,
+        logExcerpt,
+        root,
+        file: project?.main || this.document,
+        step: 'PDF comparison',
+      });
+      Object.assign(job, { status: 'failed', error: report.message, details: detail.details || [], ...(detail.log ? { log: detail.log } : {}), report });
+      if (this.taskCenter) {
+        const task = this.taskCenter.begin({
+          projectId,
+          document: project?.main || this.document || 'comparison',
+          type: 'compare',
+          status: 'running',
+          stage: job.phase === 'render' ? 'converting' : 'compiling',
+          startedAt: job.created,
+        });
+        this.taskCenter.fail(task.id, report.message, report.details ? [report.details] : detail.details, { paths: [root], report });
+      }
     });
   }
 
@@ -280,6 +310,8 @@ export class Changes {
     } else if (round) decisionLock ??= 'The last commit changed. The comparison is being updated.';
     const job = comparison.job, decisions = round?.decisions ?? {}, values = Object.values(decisions);
     const building = job?.status === 'running' && job.key !== latest?.key;
+    const noCommitsMessage = 'This repository has no commits yet. Commit once to compare later changes in the PDF.';
+    const noCommitsReport = !snapshot.before ? buildErrorReport({ operation: 'PDF comparison failed', message: noCommitsMessage, next: 'Commit your changes once, then open Changes again.', root }) : undefined;
     const undo = comparison.undo && round ? round.units.filter(unit => comparison.undo!.signatures.includes(signature(unit))).map(unit => unit.id) : [];
     return {
       csrf, task: 'changes', title: 'Uncommitted changes', closed: false, decisionLock, commentLock: null,
@@ -287,8 +319,8 @@ export class Changes {
       latest: latest?.number ?? null, round: round?.number ?? null, revision: round?.after ?? null,
       decisions, comments: {},
       undo: comparison.undo ? { id: comparison.undo.id, kind: 'reject', changes: undo } : null,
-      job: !snapshot.before ? { id: 'changes', status: 'failed', phase: 'build', created: 0, ahead: 0, error: 'This repository has no commits yet. Commit once to compare later changes in the PDF.' }
-        : job ? { id: job.key, status: job.status === 'running' ? 'running' : 'failed', phase: job.phase, created: job.created, ahead: 0, ...(job.error ? { error: job.error, details: job.details, log: job.log } : {}) } : null,
+      job: !snapshot.before ? { id: 'changes', status: 'failed', phase: 'build', created: 0, ahead: 0, error: 'This repository has no commits yet. Commit once to compare later changes in the PDF.', report: noCommitsReport }
+        : job ? { id: job.key, status: job.status === 'running' ? 'running' : 'failed', phase: job.phase, created: job.created, ahead: 0, ...(job.error ? { error: job.error, details: job.details, log: job.log, report: job.report } : {}) } : null,
     };
   }
 
