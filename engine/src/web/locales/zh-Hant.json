@@ -266,5 +266,14 @@
   "↵ send · Esc cancel": "↵ 傳送 · Esc 取消",
   "Changes in other files ({n})": "其他檔案中的變更（{n}）",
   "Retry now": "立即重試",
-  "The PDF is temporarily unavailable while it is being compiled or rewritten. Retrying automatically; your decisions are kept.": "PDF 正在編譯或被重寫，暫時無法使用。正在自動重試；你的決定會保留。"
+  "The PDF is temporarily unavailable while it is being compiled or rewritten. Retrying automatically; your decisions are kept.": "PDF 正在編譯或被重寫，暫時無法使用。正在自動重試；你的決定會保留。",
+  "the source file": "原始檔",
+  "the file": "該檔案",
+  "File": "檔案",
+  "Step": "步驟",
+  "Next step": "下一步",
+  "Technical details": "技術細節",
+  "Copied": "已複製",
+  "Could not copy": "無法複製",
+  "Copy details": "複製詳情"
 }

@@ -266,5 +266,14 @@
   "↵ send · Esc cancel": "↵ 送信 · Esc キャンセル",
   "Changes in other files ({n})": "他のファイルの変更 ({n})",
   "Retry now": "今すぐ再試行",
-  "The PDF is temporarily unavailable while it is being compiled or rewritten. Retrying automatically; your decisions are kept.": "PDF はコンパイル中または書き換え中のため、一時的に利用できません。自動的に再試行しています。決定は保持されます。"
+  "The PDF is temporarily unavailable while it is being compiled or rewritten. Retrying automatically; your decisions are kept.": "PDF はコンパイル中または書き換え中のため、一時的に利用できません。自動的に再試行しています。決定は保持されます。",
+  "the source file": "ソースファイル",
+  "the file": "このファイル",
+  "File": "ファイル",
+  "Step": "手順",
+  "Next step": "次の手順",
+  "Technical details": "技術的な詳細",
+  "Copied": "コピーしました",
+  "Could not copy": "コピーできませんでした",
+  "Copy details": "詳細をコピー"
 }

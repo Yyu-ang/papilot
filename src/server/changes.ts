@@ -279,7 +279,7 @@ export class Changes {
         file: project?.main || this.document,
         step: 'PDF comparison',
       });
-      Object.assign(job, { status: 'failed', error: report.message, details: detail.details || [], ...(detail.log ? { log: detail.log } : {}), report });
+      Object.assign(job, { status: 'failed', error: report.message.replace(/\{file\}/g, report.file || 'the source file'), details: detail.details || [], ...(detail.log ? { log: detail.log } : {}), report });
       if (this.taskCenter) {
         const task = this.taskCenter.begin({
           projectId,

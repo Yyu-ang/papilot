@@ -266,5 +266,14 @@
   "↵ send · Esc cancel": "↵ skicka · Esc avbryt",
   "Changes in other files ({n})": "Ändringar i andra filer ({n})",
   "Retry now": "Försök igen nu",
-  "The PDF is temporarily unavailable while it is being compiled or rewritten. Retrying automatically; your decisions are kept.": "PDF:en är tillfälligt otillgänglig medan den kompileras eller skrivs om. Försöker igen automatiskt; dina beslut sparas."
+  "The PDF is temporarily unavailable while it is being compiled or rewritten. Retrying automatically; your decisions are kept.": "PDF:en är tillfälligt otillgänglig medan den kompileras eller skrivs om. Försöker igen automatiskt; dina beslut sparas.",
+  "the source file": "källfilen",
+  "the file": "filen",
+  "File": "Fil",
+  "Step": "Steg",
+  "Next step": "Nästa steg",
+  "Technical details": "Tekniska detaljer",
+  "Copied": "Kopierat",
+  "Could not copy": "Kunde inte kopiera",
+  "Copy details": "Kopiera detaljer"
 }
