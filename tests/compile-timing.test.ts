@@ -840,6 +840,34 @@ test('a compile stuck at the PDF output stage times out, stops the compiler and 
   }
 });
 
+test('a compile that stops reporting progress without a PDF stage line times out while running', { timeout: 30000 }, async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-watchdog-quiet-')), root = path.join(base, 'paper');
+  const hold = path.join(base, 'never-released');
+  const stub = compilerStub(base, { behaviors: { first: { holdFile: hold } } }), restorePath = stub.install();
+  const manuscripts = new Manuscripts({ watch: false, compileWatchdogMs: 500, postStepTimeoutMs: 500 });
+  try {
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, 'main.tex'), paperText('First wording.'));
+    const paper = gitPaper(root); paper.git('add', '.'); paper.commit();
+    await manuscripts.state('paper', root);
+    await waitUntil(() => stubCounts(stub).started === 1, 'compile did not start');
+    const failed = await untilReady(manuscripts, 'paper', root);
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.errorReport?.kind, 'timeout');
+    assert.equal(failed.errorReport?.step, 'Compile');
+    assert.match(failed.errorReport?.message ?? '', /without progress/);
+    const task = manuscripts.taskCenter.list().find(item => item.status === 'failed');
+    assert.ok(task, 'quiet compile did not reach a terminal state');
+    assert.equal(task.errorReport?.kind, 'timeout');
+    await waitUntil(() => stubCounts(stub).cancelled === 1, 'quiet compiler was not stopped');
+  } finally {
+    manuscripts.forgetProject('paper');
+    await sleep(100);
+    restorePath();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test('a post-step failure after the PDF exists reports PDF ready, fails the task and releases the slot', { timeout: 30000 }, async () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-poststep-')), root = path.join(base, 'paper');
   const stub = compilerStub(base, { behaviors: { first: { badPdf: true } } }), restorePath = stub.install();

@@ -1391,9 +1391,10 @@ export class Manuscripts extends EventEmitter {
         continue;
       }
       if (!this.buildTasks.has(task.id) || live.has(task.id)) continue;
+      const cause = 'The compilation task stopped reporting progress before finishing (timeout).';
       const report = buildErrorReport({
         operation: 'Compilation interrupted',
-        error: new Error('The compilation task stopped reporting progress before finishing (timeout).'),
+        error: new Error(cause),
         file: task.document,
         step: 'Compile',
       });
@@ -1993,7 +1994,7 @@ export class Manuscripts extends EventEmitter {
       let project: BuildProject | undefined;
       let watchdogTimer: NodeJS.Timeout | undefined;
       let timedOut = false;
-      let timeoutPhase: 'pdf' | 'post' | undefined;
+      let watchdogStep: BuildProgress['step'] | undefined;
       let timeoutMs = 0;
       let watchdogReject: ((error: Error) => void) | undefined;
       const watchdogTimeout = new Promise<never>((_, reject) => { watchdogReject = reject; });
@@ -2003,27 +2004,28 @@ export class Manuscripts extends EventEmitter {
         promise.catch(() => undefined);
         return Promise.race([promise, watchdogTimeout]);
       };
-      const armWatchdog = (phase: 'pdf' | 'post') => {
-        const ms = phase === 'post' ? this.postStepTimeoutMs : this.compileWatchdogMs;
+      let phase: 'compile' | 'post' | 'final' = 'compile';
+      const armWatchdog = (type: 'compile' | 'post', step?: BuildProgress['step']) => {
+        const ms = type === 'post' ? this.postStepTimeoutMs : this.compileWatchdogMs;
         if (!(ms > 0)) return;
         clearWatchdog();
-        timeoutPhase = phase;
+        watchdogStep = step;
         timeoutMs = ms;
         watchdogTimer = setTimeout(() => {
           watchdogTimer = undefined;
           if (!this.slotActive(slot, build)) return;
           timedOut = true;
-          timeoutPhase = phase;
-          timeoutMs = ms;
-          const message = phase === 'post'
-            ? `Compilation finished and the PDF was produced, but finalizing the preview timed out after ${Math.max(1, Math.round(ms / 1000))} seconds.`
-            : `Compilation timed out after the PDF output stage (${Math.max(1, Math.round(ms / 1000))} seconds) without finishing.`;
+          const seconds = Math.max(1, Math.round(ms / 1000));
+          const message = type === 'post'
+            ? `Compilation finished and the PDF was produced, but finalizing the preview timed out after ${seconds} seconds.`
+            : step === 'pdf'
+              ? `Compilation timed out after the PDF output stage (${seconds} seconds) without finishing.`
+              : `Compilation timed out without progress for ${seconds} seconds without finishing.`;
           build.stop?.abort();
           watchdogReject?.(Object.assign(new Error(message), { name: 'BuildTimeoutError' }));
         }, ms);
         watchdogTimer.unref?.();
       };
-      let phase: 'compile' | 'post' | 'final' = 'compile';
       let readyResult: BuildInfo | undefined;
       let readyPages: [number, number][] | undefined;
       let readyKey: string | undefined;
@@ -2078,6 +2080,7 @@ export class Manuscripts extends EventEmitter {
             } else {
               this.taskCenter.update(build.taskId, { status: 'running', stage: 'compiling' });
               if (lastState !== 'running') this.taskCenter.log(build.taskId, 'info', 'Compiler slot acquired.');
+              if (phase !== 'post') armWatchdog('compile');
             }
             lastState = state;
           },
@@ -2101,7 +2104,7 @@ export class Manuscripts extends EventEmitter {
             if (!this.slotActive(slot, build) || (build.status !== 'building' && build.finalStatus !== 'building')) return;
             build.progress = { ...progress, startedAt };
             this.applyBuildProgress(build.taskId, build.progress, lastProgress);
-            if (progress.step === 'pdf') armWatchdog('pdf');
+            if (phase !== 'post') armWatchdog('compile', progress.step);
             this.publishSlot(slot);
           },
         }));
@@ -2156,7 +2159,7 @@ export class Manuscripts extends EventEmitter {
         if (!finalBuild || !this.slotActive(slot, build)) { phase = 'compile'; return; }
         try {
           phase = 'final';
-          armWatchdog('pdf');
+          armWatchdog('compile');
           const final = await watchTimeout(finalBuild);
           if (final.mode && final.mode !== 'standard') throw new Error('Expected a full-quality PDF.');
           phase = 'post';
@@ -2192,11 +2195,15 @@ export class Manuscripts extends EventEmitter {
         build.stop?.abort();
         const detail = error as { message?: string; details?: string[]; log?: string };
         const timeoutSeconds = Math.max(1, Math.round(timeoutMs / 1000));
-        const message = timedOut
+        const compileTimeoutMessage = watchdogStep === 'pdf'
           ? `Compilation timed out after the PDF output stage (${timeoutSeconds} seconds). The compiler was stopped.`
+          : `Compilation timed out without progress for ${timeoutSeconds} seconds. The compiler was stopped.`;
+        const message = timedOut
+          ? compileTimeoutMessage
           : [detail.message, ...(detail.details || [])].filter(Boolean).join('\n') || 'The manuscript could not be compiled.';
         if (phase === 'post') {
-          const result = readyResult, seconds = Math.max(1, Math.round(timeoutMs / 1000));
+          const result = readyResult, seconds = Math.max(1, Math.round(timeoutSeconds));
+          const showResult = Boolean(result && readyPages && readyKey);
           const timeoutError = Object.assign(new Error(`Finalizing the preview timed out after ${seconds} seconds.`), { name: 'BuildTimeoutError' });
           const report = buildErrorReport({
             operation: 'Compilation finished, but preview finalization failed',
@@ -2209,23 +2216,24 @@ export class Manuscripts extends EventEmitter {
           });
           if (timedOut) {
             report.kind = 'timeout';
-            report.message = `The PDF was produced, but finalizing the preview timed out after ${seconds} seconds. The compiled PDF was kept and the compiler slot was released.`;
-            report.next = 'The compiled PDF is available. Compile again to refresh its preview.';
+            report.message = showResult
+              ? `The PDF was produced, but finalizing the preview timed out after ${seconds} seconds. The compiled PDF was kept and the compiler slot was released.`
+              : `The PDF was produced, but finalizing the preview timed out after ${seconds} seconds. The compiler slot was released.`;
+            report.next = showResult ? 'The compiled PDF is available. Compile again to refresh its preview.' : 'Compile again to finish the preview.';
           } else {
             report.message = `The PDF was produced, but finalizing the preview failed. ${report.message}`;
+            report.next = showResult ? 'The compiled PDF is available. Compile again to refresh its preview.' : 'Compile again to finish the preview.';
           }
-          if (result) {
-            const key = readyKey ?? previewKey(result.key, result.pdf, result.root);
-            const pages = readyPages ?? previous?.pages ?? [];
-            const sessions = this.liveSlotSessions(slot);
+          if (showResult) {
+            const key = readyKey!, pages = readyPages!, sessions = this.liveSlotSessions(slot);
             if (!sessions.length) { this.retireSlot(slot); return; }
-            for (const sessionId of sessions) this.remember(sessionId, key, result.pdf, result.root, project?.source_dir || '', project?.main, result.cwd, readyMode ?? 'standard', readyQuality ?? 'final');
-            Object.assign(build, { key, pdf: result.pdf, root: result.root, cwd: result.cwd, sourceDir: project?.source_dir || '', pages, builtAt: Date.now(), mode: readyMode ?? 'standard', quality: readyQuality ?? 'final', provisional: undefined, finalStatus: undefined, finalFailureId: undefined, finalError: undefined, finalErrorReport: undefined, progress: undefined, problems: [], problemsKey: undefined, log: undefined, logFolder: undefined });
+            for (const sessionId of sessions) this.remember(sessionId, key, result!.pdf, result!.root, project?.source_dir || '', project?.main, result!.cwd, readyMode ?? 'standard', readyQuality ?? 'final');
+            Object.assign(build, { key, pdf: result!.pdf, root: result!.root, cwd: result!.cwd, sourceDir: project?.source_dir || '', pages, builtAt: Date.now(), mode: readyMode ?? 'standard', quality: readyQuality ?? 'final', provisional: undefined, finalStatus: undefined, finalFailureId: undefined, finalError: undefined, finalErrorReport: undefined, progress: undefined, problems: [], problemsKey: undefined, log: undefined, logFolder: undefined });
           } else {
             Object.assign(build, { key: previous?.key, pdf: previous?.pdf, root: previous?.root, cwd: previous?.cwd, sourceDir: previous?.sourceDir, pages: previous?.pages, builtAt: previous?.builtAt, mode: previous?.mode, quality: previous?.quality, provisional: previous?.provisional, finalStatus: undefined, finalFailureId: undefined });
           }
           const shown = build.problemsKey && build.problemsKey === build.key ? (build.problems || []).filter(problem => problem.severity !== 'error') : [];
-          Object.assign(build, { status: 'failed', failureId: randomUUID(), failedAt: Date.now(), failedProject: project, error: report.message, errorReport: report, problems: result ? [] : shown, problemsKey: !result && shown.length ? build.problemsKey : undefined });
+          Object.assign(build, { status: 'failed', failureId: randomUUID(), failedAt: Date.now(), failedProject: project, error: report.message, errorReport: report, problems: showResult ? [] : shown, problemsKey: !showResult && shown.length ? build.problemsKey : undefined });
           this.taskCenter.fail(build.taskId, report.message, undefined, { paths: [root], report });
           this.publishSlot(slot);
           return;
@@ -2258,20 +2266,21 @@ export class Manuscripts extends EventEmitter {
         if (detail.log) try { logExcerpt = fs.readFileSync(detail.log, 'utf8').slice(-4000); } catch { /* the kept log may be gone */ }
         const report = timedOut
           ? (() => {
-              const seconds = Math.max(1, Math.round(timeoutMs / 1000));
-              const timeoutError = Object.assign(new Error(`Compilation timed out after the PDF output stage (${seconds} seconds). The compiler was stopped.`), { name: 'BuildTimeoutError' });
+              const seconds = Math.max(1, Math.round(timeoutMs / 1000), 1);
+              const afterPdf = watchdogStep === 'pdf';
+              const timeoutError = Object.assign(new Error(compileTimeoutMessage), { name: 'BuildTimeoutError' });
               const report = buildErrorReport({
-                operation: 'Compilation timed out after PDF output',
+                operation: afterPdf ? 'Compilation timed out after PDF output' : 'Compilation timed out',
                 error: timeoutError,
                 message: timeoutError.message,
                 root,
                 file: project?.main || requestedDocument || this.documents.get(projectId),
-                step: 'PDF output',
+                step: afterPdf ? 'PDF output' : 'Compile',
               });
               report.kind = 'timeout';
               report.message = readyResult
-                ? `A draft PDF was produced, but the full-quality build timed out after the PDF output stage (${seconds} seconds). The compiler was stopped.`
-                : `Compilation timed out after the PDF output stage (${seconds} seconds). The compiler was stopped.`;
+                ? `A draft PDF was produced, but the full-quality build timed out${afterPdf ? ' after the PDF output stage' : ''} (${seconds} seconds). The compiler was stopped.`
+                : compileTimeoutMessage;
               report.next = 'Compile again to finish building.';
               return report;
             })()
@@ -2291,6 +2300,7 @@ export class Manuscripts extends EventEmitter {
         this.publishSlot(slot);
       } finally {
         clearWatchdog();
+        if (build.taskId) this.buildTasks.delete(build.taskId);
       }
     })();
     return build;
