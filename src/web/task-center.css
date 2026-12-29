@@ -55,6 +55,14 @@
 .task-center-entry-actions .task-center-dismiss{margin-left:auto;width:27px;height:27px}
 .task-center-entry-actions .spinner{width:11px;height:11px;border-width:1.5px}
 
+/* Keep the desktop PDF header on one row in narrow split panes. */
+@media(min-width:681px){
+  @container (max-width:500px){
+    .pdf-toolbar:not(.review-host-bar){gap:1px}
+    .pdf-toolbar:not(.review-host-bar) .icon-button{width:24px;height:24px}
+    .pdf-toolbar:not(.review-host-bar) .pdf-history{display:none}
+  }
+}
 @media(max-width:760px){
   .task-center-popover{padding:8px}
   .task-center-entry{padding:10px 9px}
