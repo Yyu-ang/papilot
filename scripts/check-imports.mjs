@@ -62,6 +62,7 @@ try {
       return route.fulfill({ json: { path: current, parent: current === '/' ? null : current.slice(0, current.lastIndexOf('/')) || '/', folders: tree[current].map(name => ({ name, path: (current === '/' ? '' : current) + '/' + name })) } }).catch(() => undefined);
     }
     if (url.pathname === '/api/runtime/requirements') return route.fulfill({ json: readyRequirements });
+    if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
     if (url.pathname === '/api/state') return route.fulfill({ json: state });
     if (url.pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
     if (url.pathname === '/api/updates') return route.fulfill({ json: { phase: 'idle', currentVersion: '0.6.0' } });

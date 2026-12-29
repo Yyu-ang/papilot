@@ -55,6 +55,7 @@ try {
     await context.addInitScript(language => { localStorage.setItem('papilot:language', language); localStorage.setItem('papilot:setup-seen', '1'); localStorage.setItem('papilot:project', 'paper'); }, language);
     await context.route('**/api/**', async route => {
       const url = new URL(route.request().url());
+      if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
       if (url.pathname === '/api/state') return route.fulfill({ json: state });
       if (url.pathname === '/api/collaboration') {
         if (route.request().method() === 'GET') return route.fulfill({ json: settingsReply() });

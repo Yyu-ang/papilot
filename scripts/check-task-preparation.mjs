@@ -23,6 +23,7 @@ try {
     await page.addInitScript(() => localStorage.setItem('papilot:task', 'preparing-task-id'));
     await page.route('**/api/**', async route => {
       const url = new URL(route.request().url()), json = data => route.fulfill({ json: data });
+      if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
       if (url.pathname === '/api/state') return json(snapshot);
       if (url.pathname.endsWith('/prepare')) { retries.push(url.pathname); task.status = 'preparing'; task.error = null; return json(task); }
       if (url.pathname.endsWith('/delete')) { snapshot.tasks = []; return json({ deleted: true }); }

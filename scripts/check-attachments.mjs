@@ -27,6 +27,7 @@ let failUpload = false, failCreate = false, failMessage = false;
 await page.route('**/api/**', async route => {
   const request = route.request(), url = new URL(request.url()), json = data => route.fulfill({ json: data });
   if (url.pathname === '/api/runtime/requirements') return route.fulfill({ json: readyRequirements });
+  if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
   if (url.pathname === '/api/state') return json(snapshot);
   if (url.pathname === '/api/note-alternatives') return route.fulfill({ json: { noteAlternatives: true, noteAlternativeRange: 'few' } });
   if (url.pathname === '/api/indirect-changes') return json({ indirectChanges: false });

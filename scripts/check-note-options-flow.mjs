@@ -69,6 +69,7 @@ try {
         if (url.searchParams.get('metadata') === '1') return route.fulfill({ json: { url: `${url.pathname}?round=${url.searchParams.get('round')}&build=fixture` } });
         return route.fulfill({ contentType: 'application/pdf', body: fs.readFileSync('tests/fixtures/outline.pdf') });
       }
+      if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
       if (url.pathname === '/api/state') return json({ version: 'test', csrf: 'fixture', projects: [{ id: 'paper', name: 'Paper', path: '/fixture/paper' }], tasks: [task], requests: [], runtime: { connected: true, authenticated: true, models: [] } });
       if (url.pathname === '/api/runtime/requirements') return json(readyRequirements);
       if (url.pathname === '/api/updates') return json({ currentVersion: 'test', phase: 'idle' });

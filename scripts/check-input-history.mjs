@@ -52,6 +52,7 @@ await page.route('**/api/**', async route => {
   const url = new URL(route.request().url()), json = data => route.fulfill({ json: data });
   if (url.pathname === '/api/updates') return json({ currentVersion: snapshot.version, latestVersion: null, phase: 'idle', checkedAt: 1, error: null, canUpdate: true });
   if (url.pathname === '/api/runtime/requirements') return json(readyRequirements);
+  if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
   if (url.pathname === '/api/state') return json(snapshot);
   if (url.pathname === '/api/note-alternatives') return json({ noteAlternatives: true, noteAlternativeRange: 'few' });
   if (url.pathname === '/api/indirect-changes') return json({ indirectChanges: false });

@@ -44,6 +44,7 @@ try {
         staticBearer: { configured: false, createdAt: null, expiresAt: null, source: null }, endpoints: [],
       } });
       if (pathname === '/api/lan') return route.fulfill({ json: disabledLan });
+      if (pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
       if (pathname === '/api/state') return route.fulfill({ json: state });
       if (pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
       if (pathname === '/api/runtime/requirements') return route.fulfill({ json: { platform: 'win32', checks: ['git', 'latexmk', 'synctex', 'tex-engine'].map(id => ({ id, ok: false })) } });

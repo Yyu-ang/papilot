@@ -67,6 +67,7 @@ try {
         return route.fulfill({ json: { path: current, parent: current === '/' ? null : current.slice(0, current.lastIndexOf('/')) || '/', folders: current === '/home/author' ? [{ name: 'papers', path: '/home/author/papers' }] : [] } });
       }
       if (url.pathname === '/api/runtime/requirements') return route.fulfill({ json: readyRequirements });
+      if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
       if (url.pathname === '/api/state') return route.fulfill({ json: state });
       if (url.pathname === '/api/updates') return route.fulfill({ json: { currentVersion: state.version, latestVersion: state.version, phase: 'idle' } });
       if (url.pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
@@ -186,6 +187,7 @@ try {
       if (url.pathname.endsWith('/manuscript')) return route.fulfill({ json: { git: { files: [] }, build: { status: 'failed', error: 'Fixture preview' }, annotations: [] } });
       if (url.pathname.endsWith('/git')) return route.fulfill({ json: { files: [] } });
       if (url.pathname === '/api/runtime/requirements') return route.fulfill({ json: readyRequirements });
+      if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
       if (url.pathname === '/api/state') return route.fulfill({ json: state });
       if (url.pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
       return route.fulfill({ json: {} });
@@ -323,6 +325,7 @@ try {
       if (url.pathname === '/api/projects/create-defaults') return route.fulfill({ json: { parent: '/home/author' } });
       if (url.pathname === '/api/projects/create') { requests.push(route.request().postDataJSON()); return route.fulfill({ status: 400, json: { error: 'Stop here.' } }); }
       if (url.pathname === '/api/runtime/requirements') return route.fulfill({ json: readyRequirements });
+      if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
       if (url.pathname === '/api/state') return route.fulfill({ json: { version: '0.10.4', csrf: 'fixture', projects: [], tasks: [], requests: [], runtime: { connected: true, authenticated: false, account: null, error: null, models: [] } } });
       if (url.pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
       return route.fulfill({ json: {} });

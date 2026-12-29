@@ -70,6 +70,7 @@ try {
       const body = method === 'POST' ? route.request().postDataJSON() : null;
       const json = value => route.fulfill({ json: value });
 
+      if (pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
       if (pathname === '/api/state') return json(state);
       if (pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
       if (pathname === '/api/runtime/requirements') return json(readyRequirements);

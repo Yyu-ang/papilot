@@ -55,6 +55,7 @@ Second page fixture with a different passage for search and links.
     await page.route('**/api/**', route => {
       const url = new URL(route.request().url()), json = value => route.fulfill({ json: value });
       if (route.request().method() !== 'GET') mutations.push(url.pathname);
+      if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
       if (url.pathname === '/api/state') return json(state);
       if (url.pathname.endsWith('/events')) return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
       if (url.pathname === '/api/runtime/requirements') return json(readyRequirements);

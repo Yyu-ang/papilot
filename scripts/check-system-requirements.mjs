@@ -78,6 +78,7 @@ async function fixture({ platform = 'darwin', missing = all, existing = false, r
       return route.fulfill({ json: { ok: true, source: scenario.systemGitAvailable ? 'system' : 'none', requirements: scenario.report } });
     }
     if (target === '/api/runtime/latex') return route.fulfill({ json: { distribution: 'TeX Live', version: '2026', path: '/fixture/texlive' } });
+    if (target === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
     if (target === '/api/state') return route.fulfill({ json: state });
     if (target === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
     if (target === '/api/updates') return route.fulfill({ json: { phase: 'idle', currentVersion: '0.9.0' } });

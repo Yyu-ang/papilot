@@ -268,6 +268,7 @@ try {
     const request = route.request();
     const url = new URL(request.url());
     if (url.pathname === '/api/runtime/requirements') return route.fulfill({ json: readyRequirements });
+    if (url.pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
     if (url.pathname === '/api/state') return route.fulfill({ json: state() });
     if (url.pathname === '/api/projects/paper/library') return route.fulfill({ json: report });
     if (url.pathname === '/api/projects/paper/attachments' && request.method() === 'POST') {

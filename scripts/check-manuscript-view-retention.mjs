@@ -153,6 +153,7 @@ const handleRoute = async route => {
   const json = data => route.fulfill({ json: data });
 
   if (p === '/api/runtime/requirements') return json(readyRequirements);
+  if (p === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
   if (p === '/api/state') return json(statePayload);
   if (p === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
   if (p === '/api/updates') return json({ currentVersion: 'test', latestVersion: 'test', phase: 'idle', checkedAt: 1, error: null, canUpdate: false });
