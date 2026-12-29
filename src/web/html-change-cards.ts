@@ -116,7 +116,7 @@ const sameFile = (a: string, b: string) => a === b || a.endsWith('/' + b) || b.e
 // (a whole paragraph, heading or row) belongs at the boundary where the
 // removed passage sat and must not mark the following passage as changed;
 // a deletion within one line still belongs to that line's passage.
-const blockDeletion = (card: Pick<HtmlChangeCard, 'before' | 'after' | 'lines'>) =>
+export const isBlockDeletion = (card: Pick<HtmlChangeCard, 'before' | 'after' | 'lines'>) =>
   !card.after && card.lines[0] === card.lines[1] && /\r?\n/.test(card.before);
 
 export function cardMarksAnchor(
@@ -128,7 +128,7 @@ export function cardMarksAnchor(
     const pos = card.lines[0];
     // An inline deletion marks the passage it sits on; a block deletion only
     // marks a passage that spans across its position (e.g. a table row).
-    return blockDeletion(card) ? anchor.lines[0] < pos || anchor.lines[1] > pos : true;
+    return isBlockDeletion(card) ? anchor.lines[0] < pos || anchor.lines[1] > pos : true;
   }
   return true;
 }
@@ -144,7 +144,7 @@ export function changePlacement(
   if (!card.after && card.lines[0] === card.lines[1]) {
     const pos = card.lines[0];
     const overlapping = same.filter(({ anchor }) => anchor.lines[0] <= pos && pos <= anchor.lines[1]);
-    if (!blockDeletion(card)) {
+    if (!isBlockDeletion(card)) {
       if (overlapping.length) return { host: overlapping[0].index, position: 'after', mark: true };
     } else {
       const container = overlapping

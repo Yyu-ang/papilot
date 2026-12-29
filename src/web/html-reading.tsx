@@ -19,7 +19,8 @@ import { readPlace, savePlace } from './places.ts';
 import { pdfHistoryShortcutDirection } from './pdf-history.ts';
 import { isFindShortcut } from './find-scope.ts';
 import { StampWheel } from './stamp-wheel.tsx';
-import { cardMarksAnchor, changePlacement, diffSegments, needsSourceDiff, rawDiffSegments, type HtmlChangeCard, type HtmlChangesState, type HtmlChangesUndo } from './html-change-cards.ts';
+import { cardMarksAnchor, rawDiffSegments, type HtmlChangeCard, type HtmlChangesState, type HtmlChangesUndo } from './html-change-cards.ts';
+import { clearRevisions, paintRevisions, parseRevisionView, REVISION_VIEW_STORAGE_KEY, type RevisionView } from './html-revisions.ts';
 import { groupName, GroupPicker } from './note-groups.tsx';
 import { markText } from './note-content.tsx';
 import { flightStatus } from './note-marks.ts';
@@ -162,13 +163,43 @@ mark.papilot-note-active{background:color-mix(in srgb,${accent} 48%,transparent)
 .papilot-note-math.papilot-note-approx{outline:1px dashed #d97706;outline-offset:1px}
 [data-papilot-notes]::after{content:attr(data-papilot-notes);display:inline-block;margin-left:.5em;padding:.05em .45em;
   border-radius:999px;background:${accent};color:#fff;font-size:.72em;font-weight:600;vertical-align:super;white-space:nowrap}
-.papilot-changed{box-shadow:inset 3px 0 #d97706;padding-left:.45em}
-.papilot-diff-block{margin:.5em 0 1em;padding:.6em .8em;border:1px solid #d97706;border-left:3px solid #d97706;border-radius:6px;font-size:.92em;line-height:1.6;cursor:pointer}
-.papilot-diff-block ins{background:color-mix(in srgb,#16a34a 22%,transparent);text-decoration:none;border-radius:2px}
-.papilot-diff-block del{background:color-mix(in srgb,#dc2626 18%,transparent);text-decoration:line-through;border-radius:2px}
-.papilot-diff-label{display:block;font-size:.78em;font-weight:700;color:#b45309;margin-bottom:.25em}
-.papilot-diff-source{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.85em;line-height:1.5}
-.papilot-annotated.papilot-changed{box-shadow:inset 3px 0 ${accent},inset 6px 0 #d97706;padding-left:.7em}
+.papilot-rev-host{position:relative}
+.papilot-rev-ins{background:color-mix(in srgb,#16a34a 20%,transparent);color:inherit;text-decoration:underline;text-decoration-color:#16a34a;text-decoration-thickness:2px;text-underline-offset:2px;border-radius:2px;cursor:pointer}
+.papilot-rev-del{background:color-mix(in srgb,#dc2626 16%,transparent);color:inherit;text-decoration:line-through;text-decoration-color:#dc2626;text-decoration-thickness:2px;border-radius:2px;cursor:pointer}
+.papilot-rev-selected{outline:2px solid #d97706;outline-offset:2px;border-radius:2px}
+.papilot-rev-gutter{position:absolute;left:calc(100% + 12px);top:0;display:flex;flex-direction:column;align-items:flex-start;gap:4px;z-index:4;width:max-content;max-width:11rem;font-family:system-ui,-apple-system,sans-serif;line-height:1.3;text-align:left;color:${text};font-size:.78rem}
+.papilot-rev-item{display:flex;align-items:center;gap:2px}
+.papilot-rev-marker{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 4px;border:1px solid #d97706;border-radius:999px;background:${page};color:#b45309;font:700 11px/1 system-ui,-apple-system,sans-serif;cursor:pointer}
+.papilot-rev-item.accepted .papilot-rev-marker{border-color:#16a34a;color:#15803d}
+.papilot-rev-marker.papilot-rev-selected{background:#d97706;color:#fff}
+.papilot-rev-simple-marker{width:auto;padding:0 8px}
+.papilot-rev-btn{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:1px solid ${line};border-radius:6px;background:${page};color:${text};font:700 12px/1 system-ui,-apple-system,sans-serif;cursor:pointer}
+.papilot-rev-btn.accept{color:#15803d;border-color:#16a34a}
+.papilot-rev-btn.reject{color:#b91c1c;border-color:#dc2626}
+.papilot-rev-btn:disabled,.papilot-rev-marker:disabled{opacity:.45}
+.papilot-rev-balloons{display:flex;flex-direction:column;gap:4px;width:100%}
+.papilot-rev-balloon{display:block;width:100%;box-sizing:border-box;padding:4px 6px;border-left:3px solid #dc2626;background:color-mix(in srgb,#dc2626 7%,${page});font-size:.88em;line-height:1.35;color:${text};overflow-wrap:anywhere;max-height:9em;overflow:auto;cursor:pointer}
+.papilot-rev-balloon-label{display:block;font-size:.82em;font-weight:700;color:#b91c1c;text-transform:uppercase;letter-spacing:.03em;margin-bottom:2px}
+.papilot-rev-block-balloon{position:relative;margin:.6em 0;padding:.45em .65em;border-left:3px solid #dc2626;background:color-mix(in srgb,#dc2626 7%,${page});font-size:.92em;line-height:1.5;overflow-wrap:anywhere}
+.papilot-rev-deleted-block{position:relative;margin:.6em 0;padding:.35em .5em;border-left:3px solid #dc2626;background:color-mix(in srgb,#dc2626 6%,${page});line-height:1.65}
+.papilot-rev-deleted-block .papilot-rev-del{background:transparent}
+.papilot-rev-deleted-block>.papilot-rev-gutter,.papilot-rev-block-balloon>.papilot-rev-gutter{position:absolute;left:calc(100% + 12px);top:0}
+.papilot-rev-original-block{margin:1em 0;padding:0;font:inherit;line-height:inherit;color:inherit}
+.papilot-rev-hidden{display:none!important}
+.papilot-rev-standalone{position:relative;display:inline-flex;align-items:center;margin:.25em 0}
+.papilot-rev-standalone .papilot-rev-gutter{position:static;max-width:none}
+.papilot-source-diff-group{display:grid;gap:6px;margin:.55em 0 .9em}
+.papilot-source-diff{padding:.45em .6em;border:1px solid #d97706;border-left:3px solid #d97706;border-radius:6px;background:color-mix(in srgb,#d97706 4%,${page});font-size:.88em;line-height:1.5;cursor:pointer}
+.papilot-source-diff-label{display:block;font-size:.82em;font-weight:700;color:#b45309;margin-bottom:.25em;overflow-wrap:anywhere}
+.papilot-source-diff pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9em;line-height:1.5}
+.papilot-source-diff ins{background:color-mix(in srgb,#16a34a 20%,transparent);text-decoration:none;border-radius:2px}
+.papilot-source-diff del{background:color-mix(in srgb,#dc2626 16%,transparent);text-decoration:line-through;border-radius:2px}
+.papilot-source-diff-truncated{margin:.35em 0 0;font-size:.85em;color:#b45309}
+@media (max-width:1080px){
+  .papilot-rev-gutter,.papilot-rev-deleted-block>.papilot-rev-gutter,.papilot-rev-block-balloon>.papilot-rev-gutter{position:static;left:auto;display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px;width:auto;max-width:none;margin:.35em 0 0}
+  .papilot-rev-gutter .papilot-rev-balloons{flex-basis:100%;width:auto}
+  .papilot-rev-standalone .papilot-rev-gutter{margin:0}
+}
 .papilot-active{background:color-mix(in srgb,${accent} 22%,transparent)!important;outline:2px solid ${accent};outline-offset:2px}
 mark.papilot-find{background:color-mix(in srgb,#eab308 45%,transparent);color:inherit;padding:0;border-radius:2px}
 mark.papilot-find-current{background:color-mix(in srgb,#f97316 60%,transparent);outline:2px solid #f97316}
@@ -223,7 +254,9 @@ interface FrameHandlers {
   onPeekLeave: () => void;
   peekEnabled: () => boolean;
   onEvidence: (ids: string[]) => void;
-  onChangeBlock: (change?: string) => void;
+  onRevisionSelect: (change: string) => void;
+  onRevisionExpand: (group: string, change?: string) => void;
+  onRevisionAction: (action: 'accept' | 'unstage' | 'reject', change: string) => void;
   /** The in-flight pill itself: open its task, as the PDF tag does. */
   onInFlight: (taskId: string) => void;
 }
@@ -724,10 +757,24 @@ function prepareDocument(doc: Document, size: number, handlers: () => FrameHandl
         if (flightTag.dataset.task) handlers().onInFlight(flightTag.dataset.task);
         return;
       }
-      const diffBlock = target.closest?.('.papilot-diff-block') as HTMLElement | null;
-      if (diffBlock) {
+      const revisionAction = target.closest?.('[data-papilot-rev-action]') as HTMLElement | null;
+      if (revisionAction) {
         event.preventDefault(); event.stopPropagation();
-        handlers().onChangeBlock(diffBlock.dataset.change);
+        const action = revisionAction.dataset.papilotRevAction;
+        const change = revisionAction.dataset.change;
+        if (change && (action === 'accept' || action === 'unstage' || action === 'reject')) handlers().onRevisionAction(action, change);
+        return;
+      }
+      const revisionExpand = target.closest?.('[data-papilot-rev-expand]') as HTMLElement | null;
+      if (revisionExpand) {
+        event.preventDefault(); event.stopPropagation();
+        handlers().onRevisionExpand(revisionExpand.dataset.papilotRevExpand!, revisionExpand.dataset.change);
+        return;
+      }
+      const revisionSelect = target.closest?.('[data-papilot-rev-select]') as HTMLElement | null;
+      if (revisionSelect) {
+        event.preventDefault(); event.stopPropagation();
+        if (revisionSelect.dataset.papilotRevSelect) handlers().onRevisionSelect(revisionSelect.dataset.papilotRevSelect);
         return;
       }
       const evidenceTag = target.closest?.('.papilot-evidence-tag') as HTMLElement | null;
@@ -956,8 +1003,11 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const [decisionLock, setDecisionLock] = useState<string | null>(null);
   const [undo, setUndo] = useState<HtmlChangesUndo | null>(null);
   const [deciding, setDeciding] = useState(false);
-  const [showCards, setShowCards] = useState(false);
-  const [focusChange, setFocusChange] = useState('');
+  const [showRevisions, setShowRevisions] = useState(false);
+  const [selectedRevision, setSelectedRevision] = useState('');
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
+  const [revisionView, setRevisionView] = useState<RevisionView>(() => parseRevisionView(browserStorage.getItem(REVISION_VIEW_STORAGE_KEY)));
+  const revisionActionRef = useRef<(action: 'accept' | 'unstage' | 'reject', change: string) => void>(() => {});
   const compareRef = useRef(compare); compareRef.current = compare;
   const loadChangesRef = useRef(loadChanges); loadChangesRef.current = loadChanges;
   const decideChangesRef = useRef(decideChanges); decideChangesRef.current = decideChanges;
@@ -1234,11 +1284,20 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     onPeekLeave: () => { clearTimeout(peekLeave.current); peekLeave.current = setTimeout(() => setPeek(null), 300); },
     peekEnabled: () => toolRef.current === 'select' && !draft && !wheel,
     onEvidence: ids => { if (ids.length) setEvidenceOpen(ids); },
-    onChangeBlock: change => { void refreshCards(); setShowCards(true); setFocusChange(change || ''); },
+    onRevisionSelect: change => setSelectedRevision(change),
+    onRevisionExpand: (group, change) => {
+      setExpandedGroups(current => {
+        const next = new Set(current);
+        if (next.has(group)) next.delete(group); else next.add(group);
+        return next;
+      });
+      if (change) setSelectedRevision(change);
+    },
+    onRevisionAction: (action, change) => revisionActionRef.current(action, change),
     onInFlight: taskId => onOpenTask?.(taskId),
   };
-  const marksRef = useRef({ notes, savedHere, cards, active, inFlightMarks, evidence, compare });
-  marksRef.current = { notes, savedHere, cards, active, inFlightMarks, evidence, compare };
+  const marksRef = useRef({ notes, savedHere, cards, active, inFlightMarks, evidence, compare, revisionView, selectedRevision, expandedGroups, revisionDisabled: deciding || Boolean(decisionLock) });
+  marksRef.current = { notes, savedHere, cards, active, inFlightMarks, evidence, compare, revisionView, selectedRevision, expandedGroups, revisionDisabled: deciding || Boolean(decisionLock) };
 
   // Note counts and changed passages are stamped back onto the framed
   // document. Where each note sits is the unified matcher's call
@@ -1249,7 +1308,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const syncMarks = useCallback(() => {
     const doc = frame.current?.contentDocument;
     if (!doc?.body) return;
-    const { notes: current, savedHere: local, cards: allCards, active: activeId, inFlightMarks: flying, evidence: checked, compare } = marksRef.current;
+    const { notes: current, savedHere: local, cards: allCards, active: activeId, inFlightMarks: flying, evidence: checked, compare, revisionView, selectedRevision, expandedGroups, revisionDisabled } = marksRef.current;
     const changed = compare ? allCards : [];
     // Repainting unwraps and recreates every word mark, so a sync whose
     // inputs are unchanged (width drags, scroll progress, delayed timers)
@@ -1258,6 +1317,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     // is not part of the signature.
     const signature = local.some(entry => entry.element) ? '' : JSON.stringify({
       current, local, changed, activeId, flying, checked,
+      revisionView, selectedRevision, expanded: [...expandedGroups], revisionDisabled,
       lang: document.documentElement.lang,
     });
     if (signature && lastMarkSync.current?.doc === doc && lastMarkSync.current.signature === signature) return;
@@ -1265,6 +1325,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     // Word marks are repainted from scratch each sync: unwrap first so
     // removed notes leave nothing behind and marks never nest deeper
     // with every render.
+    clearRevisions(doc);
     let wordMarksChanged = clearWordMarks(doc);
     const candidates = candidatesFor(doc);
     const placements = assignNotePlacements(current, candidates);
@@ -1387,52 +1448,28 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       applyBadge(target, byElement.get(target) || [], null);
       applyFlight(target);
     }
-    // Inline before/after for each change, under its passage: removed
-    // words struck through, added words highlighted. Tapping a block
-    // opens the change list to decide it.
-    for (const old of doc.querySelectorAll('.papilot-diff-block')) old.remove();
+    // Word track-changes display: inline marks and margin controls inside the
+    // framed document, grouped to one edited paragraph. Decisions still come
+    // from the shared source change units.
     const anchors = stamped.map(item => item.anchor);
-    const placedBlocks = new Map<number, Element>();
-    for (const card of changed) {
-      const placement = changePlacement(card, anchors);
-      const target = placement.host === null ? null : stamped[placement.host];
-      if (!target) continue;
-      const source = needsSourceDiff(card.before, card.after, card);
-      const segments = source ? rawDiffSegments(card.before, card.after) : diffSegments(card.before, card.after);
-      const block = doc.createElement('div');
-      block.className = 'papilot-diff-block' + (source ? ' source' : '');
-      block.dataset.change = card.id;
-      if (source) {
-        const label = doc.createElement('span');
-        label.className = 'papilot-diff-label';
-        label.textContent = card.truncated ? t('Source change (truncated)') : t('Source change');
-        block.append(label);
-      }
-      const content = doc.createElement(source ? 'pre' : 'span');
-      if (source) content.className = 'papilot-diff-source';
-      if (!segments.length) {
-        const empty = doc.createElement('span');
-        empty.textContent = t('No text preview for this change.');
-        content.append(empty);
-      }
-      for (const segment of segments) {
-        const node = doc.createElement(segment.added ? 'ins' : segment.removed ? 'del' : 'span');
-        node.textContent = segment.text;
-        content.append(node);
-      }
-      block.append(content);
-      if (placement.position === 'before') target.element.before(block);
-      else {
-        const previous = placedBlocks.get(placement.host!);
-        if (previous) previous.after(block);
-        else target.element.after(block);
-      }
-      placedBlocks.set(placement.host!, block);
+    if (compare) {
+      paintRevisions(doc, {
+        cards: changed, anchors, hosts: stamped.map(item => item.element), mode: revisionView.mode, layout: revisionView.layout,
+        selected: selectedRevision, expanded: new Set(expandedGroups), disabled: revisionDisabled,
+        labels: {
+          stage: t('Stage'), unstage: t('Unstage'), revert: t('Revert'),
+          selectRevision: t('Select revision'), showChanges: t('Show changes'), hideChanges: t('Hide changes'),
+          revisionControls: t('Revision controls'), deletedText: t('Deleted text'),
+          sourceChange: t('Source change'), sourceChangeTruncated: t('Source change (truncated)'),
+          noPreview: t('No text preview for this change.'),
+          previewTruncated: t('Source preview truncated. Review the full change in Changes.'),
+        },
+      });
     }
-    // Wrapping and unwrapping rebuilt text nodes the find cache points at.
     if (wordMarksChanged) findSegments.current = null;
   }, []);
-  useEffect(() => { syncMarks(); }, [notes, savedHere, cards, shownKey, active, inFlightMarks, evidence, compare, syncMarks]);
+  useEffect(() => { syncMarks(); }, [notes, savedHere, cards, shownKey, active, inFlightMarks, evidence, compare, revisionView, selectedRevision, expandedGroups, deciding, decisionLock, syncMarks]);
+  useEffect(() => { browserStorage.setItem(REVISION_VIEW_STORAGE_KEY, JSON.stringify(revisionView)); }, [revisionView]);
   // Local save badges retire once the note list carries the note, and a
   // deleted note's badge goes with it instead of haunting the passage.
   useEffect(() => {
@@ -1492,19 +1529,26 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       if (stale && compareRef.current) void refreshCards();
     }
   };
+  revisionActionRef.current = (action, change) => {
+    if (decisionLock || decidingRef.current) return;
+    const card = cards.find(item => item.id === change);
+    if (card) void decide(action, [card]);
+  };
+  const stepRevision = (direction: -1 | 1) => {
+    if (!cards.length) return;
+    const index = cards.findIndex(card => card.id === selectedRevision);
+    const next = index < 0 ? (direction > 0 ? 0 : cards.length - 1) : Math.max(0, Math.min(cards.length - 1, index + direction));
+    setSelectedRevision(cards[next]!.id);
+  };
   useEffect(() => {
-    if (!compare) { cardsSeq.current++; setCards([]); setDecisionLock(null); setUndo(null); setShowCards(false); }
+    if (!compare) { cardsSeq.current++; setCards([]); setDecisionLock(null); setUndo(null); setSelectedRevision(''); setExpandedGroups(new Set()); }
     if (!parked) void refreshCards();
   }, [compare, buildKey, parked, refreshCards]);
   useEffect(() => () => { cardsSeq.current++; }, []);
-  // Entering HTML comparison opens the change list once its cards arrive,
-  // so deciding never starts with hunting for the entry; closing it leaves
-  // the inline diff blocks in the column. Leaving the mode closes it.
-  const compareOpened = useRef(false);
   useEffect(() => {
-    if (!compare) { compareOpened.current = false; setShowCards(false); return; }
-    if (cards.length && !compareOpened.current) { compareOpened.current = true; setShowCards(true); }
-  }, [compare, cards.length]);
+    if (!compare) return;
+    if (selectedRevision && !cards.some(card => card.id === selectedRevision)) setSelectedRevision('');
+  }, [compare, cards, selectedRevision]);
 
   const closeDraft = useCallback(() => {
     setDraft(null); setComment(''); setSaveError(''); setEditingNote(null);
@@ -2165,22 +2209,16 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     }
     return best;
   }, []);
-  // The inline diff block's host, the same placement syncMarks uses, so
-  // the card list's jump button and inline note never point elsewhere.
-  const changeHost = useCallback((card: HtmlChangeCard) => {
-    const doc = frame.current?.contentDocument;
-    if (!doc) return null;
-    const stamped = stampedAnchors(doc);
-    const placement = changePlacement(card, stamped.map(item => item.anchor));
-    return placement.host === null ? null : stamped[placement.host].element;
-  }, []);
   useEffect(() => {
-    if (!showCards || !focusChange) return;
-    const card = rootRef.current?.querySelector(`.html-reading-card[data-change="${focusChange}"]`);
-    if (!card) return;
-    card.scrollIntoView({ block: 'nearest' });
-    setFocusChange('');
-  }, [showCards, focusChange, cards]);
+    if (!compare || !selectedRevision) return;
+    const card = cards.find(item => item.id === selectedRevision);
+    const doc = frame.current?.contentDocument;
+    if (!card || !doc) return;
+    const marks = [...doc.querySelectorAll<HTMLElement>('[data-change]')].filter(element => element.dataset.change === selectedRevision);
+    const target = marks.find(element => element.getClientRects().length > 0)
+      ?? (elementForSource(card.file, card.lines, true) as HTMLElement | null);
+    target?.scrollIntoView({ block: 'center' });
+  }, [compare, selectedRevision, cards, elementForSource, shownKey]);
   const refreshRelocated = useCallback(() => {
     if (!frame.current?.contentDocument?.body) return;
     setRelocated(new Set(bookmarks
@@ -2397,7 +2435,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     const target = event.target instanceof Element ? event.target : null;
     const typing = Boolean(target?.closest(
       'input,textarea,select,[contenteditable]:not([contenteditable="false"])'));
-    const modal = Boolean(zoom || wheel || draft || showCards || evidenceOpen);
+    const modal = Boolean(zoom || wheel || draft || showRevisions || evidenceOpen);
     if (source === 'parent') {
       const inside = Boolean(target && rootRef.current?.contains(target));
       const neutral = !target || target === document.body || target === document.documentElement;
@@ -2435,7 +2473,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       // Escape saves the open draft (empty text discards), as on the PDF,
       // even when focus has left the sheet for the frame or another field.
       else if (draft) { void saveDraft('close'); focusFrame(); }
-      else if (showCards) { setShowCards(false); focusFrame(); }
+      else if (showRevisions) { setShowRevisions(false); focusFrame(); }
+      else if (selectedRevision) setSelectedRevision('');
       else if (findOpen) closeFind();
       else if (offer) setOffer(null);
       // The suggestion card closes before Escape unlocks the magic pen or
@@ -2448,6 +2487,11 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       return true;
     }
     if (typing) return false;
+    if (compareRef.current && cards.length && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+      && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      stepRevision(event.key === 'ArrowDown' ? 1 : -1);
+      return true;
+    }
     const key = event.key.toLowerCase();
     const ours = event.key === ' ' || event.key === 'ArrowLeft' || event.key === 'ArrowRight'
       || key === 'b' || key === '[' || key === ']'
@@ -2492,7 +2536,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     setSpaceHand(false);
     spaceEndedRef.current = Date.now();
     // A tap pages 0.9 of a screen; a drag with the borrowed hand does not.
-    if (!spaceUsedRef.current && !zoom && !wheel && !draft && !showCards)
+    if (!spaceUsedRef.current && !zoom && !wheel && !draft && !showRevisions)
       pageScroll(event.shiftKey ? -1 : 1);
     return true;
   };
@@ -2701,6 +2745,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     </button>
   </div>;
   const evidenceShown = evidenceOpen ? evidence.filter(mark => evidenceOpen.includes(mark.id)) : [];
+  const stagedCount = cards.filter(card => card.decision === 'accepted').length;
+  const selectedIndex = cards.findIndex(card => card.id === selectedRevision);
 
   return <div ref={rootRef} className="html-reading"
     onMouseDown={event => { if (event.button === 3 || event.button === 4) event.preventDefault(); }}
@@ -2724,10 +2770,6 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         <button type="button" aria-label={t('Smaller text')} title={t('Smaller text')} disabled={size === SIZES[0]} onClick={() => stepSize(-1)}>A−</button>
         <button type="button" aria-label={t('Larger text')} title={t('Larger text')} disabled={size === SIZES[SIZES.length - 1]} onClick={() => stepSize(1)}>A+</button>
       </div>
-      {compare && onOpenChanges && (cards.length > 0 || undo) && <button type="button" className="button ghost compact html-reading-changes"
-        onClick={() => { void refreshCards(); setShowCards(true); }}>
-        {t('Changes')}{cards.length > 0 && <span className="notes-count" aria-hidden="true">{cards.length}</span>}
-      </button>}
       {suggestions.length > 0 && <button type="button" className="pdf-suggestion-trigger" aria-label={t('AI suggestions')} title={t('AI suggestions')}
         aria-pressed={Boolean(suggestion)} disabled={sheetLocked}
         onClick={() => {
@@ -2748,6 +2790,39 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     {dismissed && <div className="pdf-suggestion-undo html-reading-toast" role="status">{dismissed.aiReview ? t('Suggestion ignored.') : t('Note deleted.')}<button type="button" disabled={sheetLocked} onClick={() => { const note = dismissed; void noteActions?.restore(note).then(() => setDismissed(null)).catch(error => setMarkError(error instanceof Error ? error.message : String(error))); }}>{t('Undo')}</button><button type="button" onClick={() => setDismissed(null)}>{t('Close')}</button></div>}
     {banner && <div className="manuscript-note html-reading-banner" role="status" data-version-state={htmlVersion}>
       <span>{banner}</span>
+    </div>}
+    {compare && <div className="html-revision-bar" role="group" aria-label={t('Revision display')}>
+      <div className="html-revision-modes" role="group" aria-label={t('Revision display mode')}>
+        {(['all', 'simple', 'final', 'original'] as const).map(mode => <button key={mode} type="button"
+          className={'html-revision-mode' + (revisionView.mode === mode ? ' active' : '')} aria-pressed={revisionView.mode === mode}
+          onClick={() => setRevisionView(current => ({ ...current, mode }))}>
+          {t(mode === 'all' ? 'All Markup' : mode === 'simple' ? 'Simple Markup' : mode === 'final' ? 'No Markup' : 'Original')}
+        </button>)}
+      </div>
+      {(revisionView.mode === 'all' || revisionView.mode === 'simple') && <div className="html-revision-layout" role="group" aria-label={t('Revision layout')}>
+        {(['inline', 'balloons'] as const).map(layout => <button key={layout} type="button"
+          className={'html-revision-layout-button' + (revisionView.layout === layout ? ' active' : '')} aria-pressed={revisionView.layout === layout}
+          onClick={() => setRevisionView(current => ({ ...current, layout }))}>
+          {t(layout === 'inline' ? 'Inline' : 'Balloons')}
+        </button>)}
+      </div>}
+      <div className="html-revision-nav" role="group" aria-label={t('Revision navigation')}>
+        <button type="button" className="button ghost compact" disabled={!cards.length} onClick={() => stepRevision(-1)}>{t('Previous revision')}</button>
+        <button type="button" className="button ghost compact" disabled={!cards.length} onClick={() => stepRevision(1)}>{t('Next revision')}</button>
+        <span className="html-revision-count" aria-live="polite">{selectedIndex >= 0 ? t('Revision {current} of {total}', { current: selectedIndex + 1, total: cards.length }) : t('{total} revisions', { total: cards.length })}</span>
+        {decisionLock && <span className="html-revision-lock">{decisionLock}</span>}
+      </div>
+      <div className="html-revision-actions" role="group" aria-label={t('Revision decisions')}>
+        <span className="html-revision-staged" aria-live="polite">{t('{staged} of {total} staged', { staged: stagedCount, total: cards.length })}</span>
+        <button type="button" className="button ghost compact" disabled={deciding || Boolean(decisionLock) || !cards.some(card => card.decision === 'pending')}
+          onClick={() => void decide('accept', cards.filter(card => card.decision === 'pending'))}>{t('Stage all')}</button>
+        <button type="button" className="button ghost compact" disabled={deciding || Boolean(decisionLock) || !cards.length}
+          onClick={() => void decide('reject', cards)}>{t('Revert all')}</button>
+        {undo && <button type="button" className="button ghost compact" disabled={deciding} onClick={() => void undoLast()}>{t('Undo revert')}</button>}
+        <button type="button" className="button ghost compact" aria-expanded={showRevisions} onClick={() => setShowRevisions(current => !current)}>
+          {t('Revisions')}{cards.length > 0 && <span className="notes-count" aria-hidden="true">{cards.length}</span>}
+        </button>
+      </div>
     </div>}
     {shownKey && !blocked ? <div className="pdf-body html-reading-body">
         {!parked && onAnnotate && <PdfToolRail controller={railRef} tool={spaceHand ? 'hand' : tool} onTool={pickToolKey} group={group} onGroup={onGroupChange}
@@ -2781,8 +2856,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         ...(offer.textSpan ? { textSpan: offer.textSpan } : {}),
         ...(tool === 'point' ? { kind: 'point' as const } : {}) })}>
       {t('Add note')}</button>}
-    {(draft || (compare && showCards)) && <div className="html-reading-scrim" aria-hidden="true"
-      onClick={() => { if (draft) void saveDraft('close'); else setShowCards(false); }}/>}
+    {draft && <div className="html-reading-scrim" aria-hidden="true"
+      onClick={() => void saveDraft('close')}/>}
     {draft && <section className="html-reading-sheet" role="dialog" aria-label={t('Annotate')}>
       <blockquote className="html-reading-quote">{draft.quote}</blockquote>
       {draftNotes.length > 0 && <div className="html-reading-existing">
@@ -2832,77 +2907,57 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         </div>}
       </div>
     </section>}
-    {compare && showCards && <section className="html-reading-sheet html-reading-cards" role="dialog" aria-label={t('Uncommitted changes')}>
-      <div className="html-reading-cards-head">
-        <div className="html-reading-cards-title">
-          <strong>{t('Uncommitted changes')}</strong>
-          <span className="html-reading-card-count">{t('{staged} of {total} staged', { staged: cards.filter(card => card.decision === 'accepted').length, total: cards.length })}</span>
+    {compare && showRevisions && <>
+      <div className="html-reading-scrim" aria-hidden="true" onClick={() => setShowRevisions(false)}/>
+      <section className="html-reading-sheet html-reading-revisions" role="dialog" aria-label={t('Revisions')}>
+        <div className="html-reading-cards-head">
+          <div className="html-reading-cards-title">
+            <strong>{t('Revisions')}</strong>
+            <span className="html-reading-card-count">{t('{staged} of {total} staged', { staged: stagedCount, total: cards.length })}</span>
+          </div>
+          <button type="button" className="icon-button" aria-label={t('Close')} onClick={() => setShowRevisions(false)}><Icon name="close" size={16}/></button>
         </div>
-        <button type="button" className="icon-button" aria-label={t('Close')} onClick={() => setShowCards(false)}><Icon name="close" size={16}/></button>
-      </div>
-      {decisionLock && <p className="html-reading-card-lock">{decisionLock}</p>}
-      <div className="html-reading-card-list">
-        {cards.map(card => {
-          const source = needsSourceDiff(card.before, card.after, card);
-          const segments = source ? rawDiffSegments(card.before, card.after) : diffSegments(card.before, card.after);
-          const host = shownKey ? changeHost(card) : null;
-          const anchored = !shownKey || Boolean(host);
-          return <article key={card.id + card.signature} className="html-reading-card" data-change={card.id}>
-            <header>
-              <button type="button" className="html-reading-card-jump"
-                onClick={() => { const element = host ?? elementForSource(card.file, card.lines, true); if (element) { setShowCards(false); goElement(element); flash(element); } else setJumpNotice(`${t('Source unavailable')}: ${card.file}:${card.lines[0]}`); }}>
-                {card.file}:{card.lines[0]}{card.lines[1] > card.lines[0] ? `-${card.lines[1]}` : ''}
-              </button>
-              <span className="html-reading-card-tags">
-                {!anchored && <span className="html-reading-card-inline-note">{t('Not shown inline')}</span>}
-                <span className={'html-reading-card-decision ' + card.decision}>{card.decision === 'accepted' ? t('Staged') : t('Unstaged')}</span>
-              </span>
-            </header>
-            {source
-              ? <><p className="html-reading-card-source-note">{card.truncated ? t('Source change (truncated)') : t('Source change')}</p>
-                <pre className="html-reading-card-source">
-                  {segments.length ? segments.map((segment, index) => segment.added
-                    ? <ins key={index}>{segment.text}</ins>
-                    : segment.removed ? <del key={index}>{segment.text}</del> : <span key={index}>{segment.text}</span>)
-                    : <span>{t('No text preview for this change.')}</span>}
-                </pre>
-                {card.truncated && <p className="html-reading-card-lock">{t('Source preview truncated. Review the full change in Changes.')}</p>}</>
-              : <><p className="html-reading-card-diff">
-                  {segments.map((segment, index) => segment.added
-                    ? <ins key={index}>{segment.text}</ins>
-                    : segment.removed ? <del key={index}>{segment.text}</del> : <span key={index}>{segment.text}</span>)}
-                  {card.truncated && <span aria-hidden="true">…</span>}
-                </p>
-                <details className="html-reading-card-raw">
-                  <summary>{t('Raw source')}</summary>
-                  <pre className="html-reading-card-source">
-                    {rawDiffSegments(card.before, card.after).map((segment, index) => segment.added
-                      ? <ins key={index}>{segment.text}</ins>
-                      : segment.removed ? <del key={index}>{segment.text}</del> : <span key={index}>{segment.text}</span>)}
-                  </pre>
-                </details></>}
-            <div className="html-reading-card-actions">
-              {card.decision === 'accepted'
-                ? <button type="button" className="button ghost compact" disabled={deciding || Boolean(decisionLock)} onClick={() => void decide('unstage', [card])}>{t('Unstage')}</button>
-                : <button type="button" className="button compact html-reading-save" disabled={deciding || Boolean(decisionLock)} onClick={() => void decide('accept', [card])}>{t('Stage')}</button>}
-              <button type="button" className="button ghost compact" disabled={deciding || Boolean(decisionLock)} onClick={() => void decide('reject', [card])}>{t('Revert')}</button>
-            </div>
-          </article>;
-        })}
-        {!cards.length && <p className="html-reading-card-lock">{t('No uncommitted changes.')}</p>}
-      </div>
-      <div className="html-reading-sheet-actions">
-        <button type="button" className="button ghost compact" disabled={deciding || Boolean(decisionLock) || !cards.some(card => card.decision === 'pending')}
-          onClick={() => void decide('accept', cards.filter(card => card.decision === 'pending'))}>{t('Stage all')}</button>
-        <button type="button" className="button ghost compact" disabled={deciding || Boolean(decisionLock) || !cards.length}
-          onClick={() => void decide('reject', cards)}>{t('Revert all')}</button>
-        {undo && <button type="button" className="button ghost compact" disabled={deciding}
-          onClick={() => void undoLast()}>{t('Undo revert')}</button>}
-        <span className="pdf-toolbar-spacer"/>
-        <button type="button" className="button compact html-reading-save"
-          onClick={() => { setShowCards(false); onOpenChanges?.(); }}>{t('Review in Changes')}</button>
-      </div>
-    </section>}
+        {decisionLock && <p className="html-reading-card-lock">{decisionLock}</p>}
+        <div className="html-reading-card-list">
+          {cards.map(card => {
+            const segments = rawDiffSegments(card.before, card.after);
+            return <article key={card.id + card.signature} className={'html-reading-card' + (card.id === selectedRevision ? ' selected' : '')} data-change={card.id} data-decision={card.decision}
+              onClick={() => setSelectedRevision(card.id)}>
+              <header>
+                <span className="html-reading-card-jump">{card.file}:{card.lines[0]}{card.lines[1] > card.lines[0] ? `-${card.lines[1]}` : ''}</span>
+                <span className="html-reading-card-tags">
+                  <span className={'html-reading-card-decision ' + card.decision}>{card.decision === 'accepted' ? t('Staged') : t('Unstaged')}</span>
+                </span>
+              </header>
+              <pre className="html-reading-card-source">
+                {segments.length ? segments.map((segment, index) => segment.added
+                  ? <ins key={index}>{segment.text}</ins>
+                  : segment.removed ? <del key={index}>{segment.text}</del> : <span key={index}>{segment.text}</span>)
+                  : <span>{t('No text preview for this change.')}</span>}
+              </pre>
+              <div className="html-reading-card-actions">
+                {card.decision === 'accepted'
+                  ? <button type="button" className="button ghost compact" disabled={deciding || Boolean(decisionLock)} onClick={event => { event.stopPropagation(); void decide('unstage', [card]); }}>{t('Unstage')}</button>
+                  : <button type="button" className="button compact html-reading-save" disabled={deciding || Boolean(decisionLock)} onClick={event => { event.stopPropagation(); void decide('accept', [card]); }}>{t('Stage')}</button>}
+                <button type="button" className="button ghost compact" disabled={deciding || Boolean(decisionLock)} onClick={event => { event.stopPropagation(); void decide('reject', [card]); }}>{t('Revert')}</button>
+              </div>
+            </article>;
+          })}
+          {!cards.length && <p className="html-reading-card-lock">{t('No uncommitted changes.')}</p>}
+        </div>
+        <div className="html-reading-sheet-actions">
+          <button type="button" className="button ghost compact" disabled={deciding || Boolean(decisionLock) || !cards.some(card => card.decision === 'pending')}
+            onClick={() => void decide('accept', cards.filter(card => card.decision === 'pending'))}>{t('Stage all')}</button>
+          <button type="button" className="button ghost compact" disabled={deciding || Boolean(decisionLock) || !cards.length}
+            onClick={() => void decide('reject', cards)}>{t('Revert all')}</button>
+          {undo && <button type="button" className="button ghost compact" disabled={deciding}
+            onClick={() => void undoLast()}>{t('Undo revert')}</button>}
+          <span className="pdf-toolbar-spacer"/>
+          <button type="button" className="button compact html-reading-save"
+            onClick={() => { setShowRevisions(false); onOpenChanges?.(); }}>{t('Review in Changes')}</button>
+        </div>
+      </section>
+    </>}
     {peek && <div className="html-reading-peek" role="tooltip"
       style={{ left: Math.min(Math.max(peek.x, 8), Math.max(8, window.innerWidth - 428)),
         ...(peek.above ? { bottom: Math.max(8, window.innerHeight - peek.y + 28) } : { top: peek.y + 6 }) }}

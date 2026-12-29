@@ -266,7 +266,7 @@ const frameMetrics = async page => {
         return Boolean(box && box.scrollWidth > box.clientWidth); })(),
     };
     const mark = document.querySelector('mark.papilot-note');
-    const diff = document.querySelector('.papilot-diff-block');
+    const diff = document.querySelector('.papilot-rev-item');
     return {
       ready: true,
       bodyWidth: rect.width,
@@ -277,7 +277,7 @@ const frameMetrics = async page => {
       column: root.style.getPropertyValue('--papilot-column'),
       rootFontSize: parseFloat(getComputedStyle(root).fontSize),
       markCount: document.querySelectorAll('mark.papilot-note').length,
-      diffCount: document.querySelectorAll('.papilot-diff-block').length,
+      revCount: document.querySelectorAll('.papilot-rev-item').length,
       tableScrolls: Boolean(tableBox && tableBox.scrollWidth > tableBox.clientWidth && getComputedStyle(tableBox).overflowX === 'auto'),
       resized,
       equationOverflowX: equation ? getComputedStyle(equation).overflowX : '',
@@ -663,21 +663,25 @@ async function desktopFlow() {
 
     // HTML comparison shares the width and keeps its change workflow.
     await switchMode(page, 'HTML comparison');
-    const cards = page.locator('.html-reading-cards');
-    await expect(cards).toBeVisible();
+    const bar = page.locator('.html-revision-bar');
+    const cards = page.locator('.html-reading-revisions');
+    await expect(bar).toBeVisible();
     await expectBodyWidth(page, 64, 'comparison mode shares width');
+    await expect.poll(async () => (await frameMetrics(page)).revCount).toBe(2);
     let compareMetrics = await frameMetrics(page);
-    assert.equal(compareMetrics.diffCount, 2, 'comparison renders both inline change blocks');
+    assert.equal(compareMetrics.revCount, 2, 'comparison renders both inline revision groups');
     assert.equal(compareMetrics.markCount, 1, 'comparison keeps the word mark');
     await assertHtmlLayout(page, 'desktop comparison');
+    await bar.locator('.html-revision-actions button[aria-expanded]').click();
+    await expect(cards).toBeVisible();
     await screenshot(page, 'desktop-html-compare-light');
-    await htmlFrame(page).evaluate(() => {
-      window.__papilotMark = document.querySelector('mark.papilot-note');
-      window.__papilotDiff = document.querySelector('.papilot-diff-block');
-    });
     await cards.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(cards).toHaveCount(0);
-    await expect(page.locator('.html-reading-changes')).toBeVisible();
+    await expect(bar).toBeVisible();
+    await htmlFrame(page).evaluate(() => {
+      window.__papilotMark = document.querySelector('mark.papilot-note');
+      window.__papilotDiff = document.querySelector('.papilot-rev-item');
+    });
 
     const compareRequests = contentRequests;
     const compareDecisions = decideRequests.length;
@@ -692,21 +696,21 @@ async function desktopFlow() {
       return Math.abs(metrics.bodyWidth - 54 * 16) <= 1.5;
     }, { message: 'comparison drag preview reaches 54rem' }).toBe(true);
     compareMetrics = await frameMetrics(page);
-    assert.ok(compareMetrics.markSame && compareMetrics.diffSame, 'comparison marks and diff blocks survive drag preview');
+    assert.ok(compareMetrics.markSame && compareMetrics.diffSame, 'comparison marks and revision marks survive drag preview');
     assert.equal(contentRequests, compareRequests, 'comparison drag preview does not reload HTML');
     assert.equal(decideRequests.length, compareDecisions, 'comparison drag preview does not decide changes');
     await page.mouse.up();
     await expect.poll(() => widthFromStorage(page)).toBe('54');
     await expectBodyWidth(page, 54, 'comparison drag commit');
     compareMetrics = await frameMetrics(page);
-    assert.ok(compareMetrics.markSame && compareMetrics.diffSame, 'comparison marks and diff blocks survive drag commit');
+    assert.ok(compareMetrics.markSame && compareMetrics.diffSame, 'comparison marks and revision marks survive drag commit');
     assert.equal(contentRequests, compareRequests, 'comparison drag commit does not reload HTML');
     assert.equal(decideRequests.length, compareDecisions, 'comparison drag commit does not decide changes');
     await assertHtmlLayout(page, 'desktop comparison after drag');
     await screenshot(page, 'desktop-html-compare-resized');
     check('desktop HTML comparison drag', 'shared width 64rem -> 54rem, DOM preserved');
 
-    await page.locator('.html-reading-changes').click();
+    await bar.locator('.html-revision-actions button[aria-expanded]').click();
     await expect(cards).toBeVisible();
     await cards.locator('.html-reading-card').nth(0).getByRole('button', { name: 'Stage', exact: true }).click();
     await expect.poll(() => decideRequests.length).toBe(1);
@@ -717,6 +721,8 @@ async function desktopFlow() {
     assert.deepEqual(decideRequests[1], { action: 'reject', changes: ['change-2:sig-2'] });
     await expect(cards.locator('.html-reading-card')).toHaveCount(1);
     await expectBodyWidth(page, 54, 'width unchanged by decisions');
+    await cards.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(cards).toHaveCount(0);
     await screenshot(page, 'desktop-html-compare-decided');
     check('desktop comparison accept/reject path', 'accept change-1, reject change-2');
 
@@ -727,9 +733,10 @@ async function desktopFlow() {
     await expect(modeButton(page, 'HTML comparison')).toHaveAttribute('aria-pressed', 'true');
     await waitForHtml(page);
     await expectBodyWidth(page, 54, 'comparison empty state keeps width');
+    await expect(bar).toBeVisible();
     compareMetrics = await frameMetrics(page);
-    assert.equal(compareMetrics.diffCount, 0, 'empty comparison has no inline change blocks');
-    await expect(page.locator('.html-reading-cards')).toHaveCount(0);
+    assert.equal(compareMetrics.revCount, 0, 'empty comparison has no inline revision controls');
+    await expect(cards).toHaveCount(0);
     await assertHtmlLayout(page, 'desktop comparison empty');
     await screenshot(page, 'desktop-html-compare-empty');
     check('desktop comparison empty state');
@@ -984,19 +991,23 @@ async function mobileFlow() {
 
     // The same preference reaches HTML comparison on a phone.
     await switchMode(page, 'HTML comparison');
-    const cards = page.locator('.html-reading-cards');
-    await expect(cards).toBeVisible();
+    const bar = page.locator('.html-revision-bar');
+    const cards = page.locator('.html-reading-revisions');
+    await expect(bar).toBeVisible();
     await expectBodyWidth(page, 44, 'mobile comparison shares width');
     await assertHtmlLayout(page, 'mobile comparison');
     await assertNoPageOverflow(page, 'mobile comparison');
+    await expect.poll(async () => (await frameMetrics(page)).revCount).toBe(2);
+    await bar.locator('.html-revision-actions button[aria-expanded]').click();
+    await expect(cards).toBeVisible();
     await screenshot(page, 'mobile-html-compare-light');
     await cards.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(cards).toHaveCount(0);
     const compareMetrics = await frameMetrics(page);
-    assert.equal(compareMetrics.diffCount, 2);
+    assert.equal(compareMetrics.revCount, 2);
     await assertHtmlLayout(page, 'mobile comparison inline');
     await screenshot(page, 'mobile-html-compare-inline');
-    check('mobile HTML comparison', 'shared width, inline diff, no page overflow');
+    check('mobile HTML comparison', 'shared width, inline revision marks, no page overflow');
   } finally {
     await context.close();
   }
