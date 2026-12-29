@@ -26,6 +26,8 @@ import { PdfStrip } from "./PdfStrip.tsx";
 import { MarkdownChange } from "./MarkdownChange.tsx";
 import { ChangeMap } from "./ChangeMap.tsx";
 import { CompilationErrors } from "./CompilationErrors.tsx";
+import { ErrorReportView } from "./ErrorReport.tsx";
+import { buildErrorReport } from "../core/error-report.ts";
 import { sourceActionLabel, unavailableComparisonMessage, type UnavailableComparisonReason } from "./comparison-notice.ts";
 import { placeable, type PlacedChange } from "./paper.ts";
 // pdf.js loads only when the full paper is shown.
@@ -3474,19 +3476,21 @@ export function ReviewApp({
               )}
             </div>
           )}
-          {state?.state === "build_failed" && (
-            <div className="banner">
-              <strong>
-                {changes
-                  ? t("The comparison could not be built: ")
-                  : t("The latest publish failed: ")}
-              </strong>
-              {state.job?.error}
-              {state.job?.details && (
-                <pre className="details">{state.job.details.join("\n")}</pre>
-              )}
-            </div>
-          )}
+          {state?.state === "build_failed" && (() => {
+            const report = state.job?.report ?? buildErrorReport({
+              operation: "PDF comparison failed",
+              error: state.job?.error || "The PDF comparison could not be built.",
+              message: state.job?.error,
+              details: state.job?.details,
+              next: state.job?.next,
+              step: "PDF comparison",
+            });
+            return (
+              <div className="banner">
+                <ErrorReportView report={report} compact />
+              </div>
+            );
+          })()}
           {state?.state === "building" && detail && !state.decisionLock && (changes || !showWaitingBanner) && (
             <div className="banner">
               {changes

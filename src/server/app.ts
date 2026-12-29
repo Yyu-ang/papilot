@@ -281,6 +281,7 @@ export async function buildApp(options: AppOptions) {
   const htmlReading = options.htmlReading ?? new HtmlReading({ taskCenter });
   if (!htmlReading.taskCenter) htmlReading.taskCenter = taskCenter;
   const changes = options.changes || new Changes(fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-changes-')));
+  changes.taskCenter = taskCenter;
   let inputHistory = inputHistoryByStore.get(store);
   if (!inputHistory) { inputHistory = new ServerInputHistory(store.file); inputHistoryByStore.set(store, inputHistory); }
   const diagnostics = options.diagnostics || new Diagnostics();

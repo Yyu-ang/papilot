@@ -2,6 +2,8 @@ import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayo
 import { createPortal } from 'react-dom';
 import { Icon } from './icons.tsx';
 import { errorText, t } from './i18n.ts';
+import { ErrorReportView } from '../../engine/src/web/ErrorReport.tsx';
+import { buildErrorReport } from '../../engine/src/core/error-report.ts';
 import { browserStorage, onBrowserStorageWrite } from './storage.ts';
 import { applyHtmlReadingWidth, toggleHtmlReadingWidth, useHtmlReadingWidth } from './reading-width.ts';
 import { ReadingWidthHandles } from './reading-width.tsx';
@@ -2645,6 +2647,12 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     : status === 'unavailable'
       ? t('HTML reading is not available for this document.')
       : t('The HTML reading view could not be built.');
+  const failureReport = state?.errorReport ?? (state?.error || loadError ? buildErrorReport({
+    operation: 'HTML conversion failed',
+    message: state?.error || loadError,
+    file: state?.document,
+    step: 'HTML conversion',
+  }) : undefined);
 
   const bookmarkStale = (bookmark: PdfAnchor) =>
     Boolean(bookmark.source && relocated && !relocated.has(bookmark.id));
@@ -2840,7 +2848,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       : blocked ? <div className="review-placeholder">
           <div className="placeholder-icon"><Icon name="alert" size={22}/></div>
           <h2>{blockedTitle}</h2>
-          {(state?.error || loadError) && <p role="alert">{state?.error ? errorText(state.error) : loadError}</p>}
+          {(state?.error || loadError) && (failureReport ? <ErrorReportView report={failureReport} /> : <p role="alert">{state?.error ? errorText(state.error) : loadError}</p>)}
           <div className="html-reading-actions">
             {status !== 'unsupported' && <button type="button" className="button" onClick={() => { setLoadError(''); setState(null); setRetry(value => value + 1); }}>{t('Try building again')}</button>}
             <button type="button" className="button" onClick={onBackToPdf}>{t('Back to PDF')}</button>

@@ -3,6 +3,8 @@ import type { TaskCenterSnapshot, TaskCenterTask } from '../shared.ts';
 import type { ApiMethod } from './api.ts';
 import { Icon } from './icons.tsx';
 import { t, tn } from './i18n.ts';
+import { ErrorReportView } from '../../engine/src/web/ErrorReport.tsx';
+import { buildErrorReport } from '../../engine/src/core/error-report.ts';
 import './task-center.css';
 
 type Api = <T = any>(route: string, body?: unknown, signal?: AbortSignal, wait?: number, priority?: RequestPriority, method?: ApiMethod) => Promise<T>;
@@ -44,7 +46,7 @@ function stageLabel(task: TaskCenterTask) {
 }
 
 function typeLabel(type: TaskCenterTask['type']) {
-  return type === 'compile' ? t('Compile') : type === 'preview' ? t('Preview') : t('Convert');
+  return type === 'compile' ? t('Compile') : type === 'preview' ? t('Preview') : type === 'compare' ? t('PDF comparison') : t('Convert');
 }
 
 function statusLabel(status: TaskCenterTask['status']) {
@@ -156,6 +158,11 @@ export function TaskCenter({ api }: { api: Api }) {
               const open = expanded.has(task.id);
               const duration = task.durationMs ?? Math.max(0, (task.finishedAt ?? (active ? now : task.startedAt)) - task.startedAt);
               const logId = 'task-center-log-' + task.id;
+              const failure = task.errorReport ?? (task.error ? buildErrorReport({
+                operation: task.type === 'compare' ? 'PDF comparison failed' : task.type === 'compile' || task.type === 'preview' ? 'Compilation failed' : 'HTML conversion failed',
+                message: task.error,
+                step: task.type === 'convert' ? 'HTML conversion' : task.type === 'compile' || task.type === 'preview' ? 'Compile' : 'PDF comparison',
+              }) : undefined);
               return <article key={task.id} className={'task-center-card' + (open ? ' open' : '')} data-status={task.status} data-type={task.type}>
                 <button type="button" className="task-center-card-head" aria-expanded={open} aria-controls={logId} onClick={() => toggle(task.id)}>
                   <span className={'task-center-status is-' + task.status} aria-hidden="true">{active ? <span className="spinner"/> : <i/>}</span>
@@ -179,7 +186,7 @@ export function TaskCenter({ api }: { api: Api }) {
                     <div><dt>{t('Finished')}</dt><dd>{task.finishedAt ? formatClock(task.finishedAt) : '—'}</dd></div>
                     <div><dt>{t('Duration')}</dt><dd>{formatDuration(duration)}</dd></div>
                   </dl>
-                  {task.error && <div className="task-center-task-error" role="alert"><strong>{t('Error')}</strong><span>{task.error}</span></div>}
+                  {failure && <div className="task-center-task-error"><ErrorReportView report={failure} compact /></div>}
                   <div className="task-center-log-head">
                     <span>{t('Diagnostic log')}</span>
                     <span className="task-center-log-note">{t('Local paths, credentials, and document text are removed.')}</span>

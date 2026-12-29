@@ -318,4 +318,13 @@ export const zhCN: Record<string, string> = {
   "Retry now": "立即重试",
   "The PDF is temporarily unavailable while it is being compiled or rewritten. Retrying automatically; your decisions are kept.": "PDF 正在编译或被重写，暂时无法使用。正在自动重试；你的决定会保留。",
 
+  "the source file": "源文件",
+  "the file": "该文件",
+  "File": "文件",
+  "Step": "步骤",
+  "Next step": "下一步",
+  "Technical details": "技术细节",
+  "Copied": "已复制",
+  "Could not copy": "无法复制",
+  "Copy details": "复制详情",
 };

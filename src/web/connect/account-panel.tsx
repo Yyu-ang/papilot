@@ -10,6 +10,8 @@ import { readClientSyncOwner, readLastServerSyncOwner } from './settings-sync.ts
 import { ActionMenu, type MenuAction } from '../action-menu.tsx';
 import { initialsFor } from '../host-account-menu.tsx';
 import { t, tn } from '../i18n.ts';
+import { ErrorReportView } from '../../../engine/src/web/ErrorReport.tsx';
+import { buildErrorReport } from '../../../engine/src/core/error-report.ts';
 import { Icon } from '../icons.tsx';
 import { setActiveRemoteScope } from '../storage.ts';
 import { useConnectAuth } from './provider.tsx';
@@ -571,7 +573,7 @@ export function AccountSettingsPage({
     return (
       <div className="settings-page">
         <section className="settings-card settings-card-body">
-          <p className="connect-inline-error" role="alert">{error || t('Could not load account details.')}</p>
+          <ErrorReportView report={buildErrorReport({ operation: 'Connect failed', message: error || t('Could not load account details.'), step: 'Remote connection' })} compact />
           <button type="button" className="button secondary compact" onClick={() => void load()}>
             {t('Try again')}
           </button>
@@ -594,7 +596,7 @@ export function AccountSettingsPage({
 
   return (
     <div className="settings-page connect-account-page" role="region" aria-label={t('Account settings')}>
-      {error && <div className="connect-banner is-error" role="alert"><Icon name="alert" size={15} /><span>{error}</span></div>}
+      {error && <div className="connect-banner is-error" role="alert"><Icon name="alert" size={15} /><ErrorReportView alert={false} report={buildErrorReport({ operation: 'Connect failed', message: error, step: 'Remote connection' })} compact /></div>}
       {notice && !error && <div className="connect-banner is-info" role="status"><span>{notice}</span></div>}
 
       <div

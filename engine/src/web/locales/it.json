@@ -266,5 +266,14 @@
   "↵ send · Esc cancel": "↵ invia · Esc annulla",
   "Changes in other files ({n})": "Modifiche in altri file ({n})",
   "Retry now": "Riprova ora",
-  "The PDF is temporarily unavailable while it is being compiled or rewritten. Retrying automatically; your decisions are kept.": "Il PDF è temporaneamente non disponibile mentre viene compilato o riscritto. Nuovo tentativo automatico; le tue decisioni vengono conservate."
+  "The PDF is temporarily unavailable while it is being compiled or rewritten. Retrying automatically; your decisions are kept.": "Il PDF è temporaneamente non disponibile mentre viene compilato o riscritto. Nuovo tentativo automatico; le tue decisioni vengono conservate.",
+  "the source file": "il file di origine",
+  "the file": "il file",
+  "File": "File",
+  "Step": "Passaggio",
+  "Next step": "Passo successivo",
+  "Technical details": "Dettagli tecnici",
+  "Copied": "Copiato",
+  "Could not copy": "Impossibile copiare",
+  "Copy details": "Copia dettagli"
 }

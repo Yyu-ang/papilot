@@ -72,7 +72,9 @@ export interface UpdateStatus {
 // unsent counts review updates the agent has not received; comments are the
 // ones that ask for a revision. files are the manuscript files this task's
 // accepted changes touched since its last commit, relative to the repository root.
-export interface ReviewJob { id?: string; phase: string; status: string; error?: string; details?: string[]; createdAt?: number; options?: { completed: number; total: number }; progress?: Partial<Record<'baseline' | 'revised', Omit<BuildProgress, 'startedAt'>>> }
+export type ErrorKind = 'missing_file' | 'untracked_source' | 'compile_failed' | 'converter_failed' | 'permission_denied' | 'network' | 'timeout' | 'unknown';
+export interface ErrorReport { kind: ErrorKind; operation: string; message: string; file?: string; step?: string; next: string; details?: string }
+export interface ReviewJob { id?: string; phase: string; status: string; error?: string; details?: string[]; next?: string; log?: string; report?: ErrorReport; createdAt?: number; options?: { completed: number; total: number }; progress?: Partial<Record<'baseline' | 'revised', Omit<BuildProgress, 'startedAt'>>> }
 export interface ReviewSummary { ready?: number; state: string; round: number | null; counts: Record<string, number>; unsent?: number; comments?: number; files?: string[]; next?: string; job?: ReviewJob | null }
 export interface PendingBuild { requestId: string; job?: string; runs: string[]; sendBack: boolean; restarts: number }
 // previousStatus and previousError are where Check status returns the task
@@ -162,7 +164,7 @@ export interface Task {
   memory?: MemorySuggestion[];
   status: TaskStatus; createdAt: number; updatedAt: number; feedbackCursor: number;
   archivedAt?: number | null;
-  error: string | null; review: ReviewSummary | null;
+  error: string | null; errorReport?: ErrorReport; review: ReviewSummary | null;
   pauseVersion?: number; holdVersion?: number; pendingRunId?: string | null;
   pendingSteer?: { targetAttempt: string; steerRunId: string } | null;
   pendingReview?: PendingReview | null;
@@ -749,7 +751,7 @@ export interface BuildProgress { step: 'tex' | 'bibliography' | 'pdf'; pass: num
 /** A task in the global task center (issue #54, part F): a real compile,
  *  live preview or conversion job, with its actual stages and redacted
  *  diagnostic log. No synthetic percentage is ever reported. */
-export type TaskCenterTaskType = 'compile' | 'preview' | 'convert';
+export type TaskCenterTaskType = 'compile' | 'preview' | 'convert' | 'compare';
 export type TaskCenterTaskStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 export type TaskCenterStage = 'preparing' | 'queued' | 'compiling' | 'tex' | 'bibliography' | 'pdf' | 'converting' | 'finalizing' | 'done' | 'failed' | 'cancelled';
 export interface TaskCenterLogEntry { at: number; level: 'info' | 'warning' | 'error'; message: string }
@@ -767,6 +769,7 @@ export interface TaskCenterTask {
   durationMs?: number;
   progress?: TaskCenterProgress;
   error?: string;
+  errorReport?: ErrorReport;
   logs: TaskCenterLogEntry[];
 }
 export interface TaskCenterSnapshot { tasks: TaskCenterTask[]; active: number }
@@ -782,7 +785,7 @@ export interface PreviewModeState { mode: PreviewMode }
 /** What the version on screen is: the latest complete build, the last
  *  complete version while an update runs or failed, or a Fast Preview draft. */
 export type VersionState = 'current' | 'old' | 'draft';
-export interface ManuscriptBuild { status: 'building' | 'ready' | 'failed'; key?: string; pages?: [number, number][]; builtAt?: number; failedAt?: number; error?: string; failureId?: string; current: boolean; version?: VersionState;
+export interface ManuscriptBuild { status: 'building' | 'ready' | 'failed'; key?: string; pages?: [number, number][]; builtAt?: number; failedAt?: number; error?: string; errorReport?: ErrorReport; failureId?: string; current: boolean; version?: VersionState;
   /** In the demo, Git can change the working tree without starting a build. */
   workingTree?: string;
   /** The working tree this build compiles or compiled, failed or not. */
@@ -800,7 +803,9 @@ export interface ManuscriptBuild { status: 'building' | 'ready' | 'failed'; key?
   /** The failure of the adaptive mode's full-quality build, when it failed. */
   finalFailureId?: string;
   /** That failure's message. */
-  finalError?: string }
+  finalError?: string;
+  /** That failure's structured explanation. */
+  finalErrorReport?: ErrorReport }
 // What the last finished build reported. Errors can accompany a usable PDF; warnings are
 // mistakes in the PDF (?? and missing citations); minor problems are
 // typesetting (overfull lines) and package remarks, listed but never counted.
@@ -911,7 +916,7 @@ export interface Manuscript { git: GitStatus; build: ManuscriptBuild; document?:
 // converted output of one source fingerprint, served by the html/content and
 // html/asset routes. While a newer conversion runs, the previous key is
 // served with `stale` set so the reader keeps its place.
-export interface HtmlReadingState { status: 'ready' | 'building' | 'failed' | 'unsupported' | 'unavailable'; key?: string; error?: string; builtAt?: number; stale?: boolean; document?: string; version?: VersionState }
+export interface HtmlReadingState { status: 'ready' | 'building' | 'failed' | 'unsupported' | 'unavailable'; key?: string; error?: string; errorReport?: ErrorReport; builtAt?: number; stale?: boolean; document?: string; version?: VersionState }
 // A source file for manual editing, as it is on disk: `revision` names its
 // bytes, so a save refuses when the file changed meanwhile, and `base` is the
 // file at the last commit (null when it has none), to show what changed.

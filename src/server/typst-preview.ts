@@ -8,6 +8,7 @@ import { typstProblems } from './build-problems.ts';
 import { relativeInside } from './note-location.ts';
 import { ENGINE } from './paths.ts';
 import type { TaskCenter } from './task-center.ts';
+import { buildErrorReport } from '../../engine/src/core/error-report.ts';
 
 const MAX_TEXT_BYTES = 2_000_000;
 const MAX_PDF_BYTES = 64 * 1024 * 1024;
@@ -226,7 +227,18 @@ export async function compileTypstPreview(options: {
         if (task) {
           if (result.ok) options.taskCenter?.succeed(task.id, 'Live preview compiled.');
           else if (result.aborted) options.taskCenter?.cancel(task.id, 'Live preview cancelled.');
-          else options.taskCenter?.fail(task.id, result.error || 'Typst live preview failed.', result.problems?.map(problem => problem.message));
+          else {
+            const report = buildErrorReport({
+              operation: 'Compilation failed',
+              error: result.error,
+              message: result.error || 'Typst live preview failed.',
+              details: result.problems?.map(problem => problem.message),
+              root: options.root,
+              file: main,
+              step: 'Compile',
+            });
+            options.taskCenter?.fail(task.id, report.message, undefined, { paths: [options.root], report });
+          }
         }
         resolve(result);
       };
@@ -308,7 +320,11 @@ export async function compileTypstPreview(options: {
     }
   }
   } catch (error) {
-    if (task) options.taskCenter?.fail(task.id, error instanceof Error ? error.message : String(error));
+    if (task) {
+      const message = error instanceof Error ? error.message : String(error);
+      const report = buildErrorReport({ operation: 'Compilation failed', error, message, root: options.root, file: main, step: 'Compile' });
+      options.taskCenter?.fail(task.id, report.message, undefined, { paths: [options.root], report });
+    }
     throw error;
   }
 }

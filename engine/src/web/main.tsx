@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { ReviewApp } from "./review.tsx";
 import { language } from "./i18n.ts";
 import "./style.css";
+import "./error-report.css";
 // Shared viewer components can be mounted in another application's document.
 // Only this entrypoint owns the standalone viewer's document language.
 document.documentElement.lang = language();

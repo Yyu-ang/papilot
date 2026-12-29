@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useId, useState } from 'react';
 import type { ConnectApi } from './connect/session-cleanup.ts';
 import { errorText, locale, t } from './i18n.ts';
+import { ErrorReportView } from '../../engine/src/web/ErrorReport.tsx';
+import { buildErrorReport } from '../../engine/src/core/error-report.ts';
 import './settings.css';
 
 interface LanStatus {
@@ -94,8 +96,8 @@ export function LanSettings({ api }: { api: ConnectApi }) {
           <label htmlFor={switchId}><strong>{t('Allow devices on this network')}</strong></label>
           <p>{t('Open Papilot from a phone or another computer on the same network. Each device pairs once with a code; no account is needed.')}</p>
           <p className="settings-warning" role="note">{t('Traffic is plain HTTP, not encrypted. Only turn this on on a network you trust. A paired device has full access to all your workspaces, like this computer.')}</p>
-          {status.error && <p className="settings-warning" role="alert">{errorText(status.error)}</p>}
-          {error && <p className="settings-warning" role="alert">{error}</p>}
+          {status.error && <ErrorReportView report={buildErrorReport({ operation: 'LAN access failed', message: errorText(status.error), step: 'Local network' })} />}
+          {error && <ErrorReportView report={buildErrorReport({ operation: 'LAN access failed', message: error, step: 'Local network' })} />}
         </div>
         <input id={switchId} type="checkbox" className="switch" role="switch" checked={status.enabled} disabled={busy}
           onChange={event => void act(() => api<LanStatus>('/lan', { enabled: event.target.checked }))}/>
