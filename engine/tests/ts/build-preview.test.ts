@@ -95,6 +95,97 @@ it("sends the outline trace and chapter preamble through a build-local latexmkrc
   }
 });
 
+it("cancels pass preview conversions when latexmk starts its final PDF conversion", async () => {
+  const f = new Fixture();
+  try {
+    const builder = new Builder(loadProject(f.root), f.repo);
+    vi.spyOn(processTools, "commandVersion").mockResolvedValue("fixture pdfTeX");
+    let previewStarted!: () => void;
+    const started = new Promise<void>(resolve => { previewStarted = resolve; });
+    let captureSignal: AbortSignal | undefined;
+    let captureArgs: string[] | undefined;
+    vi.spyOn(processTools, "runAsync").mockImplementation(async (command, _args, options) => {
+      expect(command).toBe("latexmk");
+      const cwd = options!.cwd!;
+      fs.mkdirSync(path.join(cwd, "build"), { recursive: true });
+      fs.writeFileSync(path.join(cwd, "build", "main.pdf"), "%PDF-");
+      fs.writeFileSync(path.join(cwd, "build", "main.aux"), "");
+      fs.writeFileSync(path.join(cwd, "build", "main.log"), "");
+      const passDir = options?.env?.PAPILOT_PASS_DIR;
+      expect(passDir).toBeTruthy();
+      fs.mkdirSync(path.join(passDir!, "1"), { recursive: true });
+      fs.writeFileSync(path.join(passDir!, "1", "main.xdv"), "xdv");
+      options!.output?.(Buffer.from("Run number 1 of rule 'pdflatex'\n[1]\nPapilot: pass 1 output saved\nRun number 2 of rule 'pdflatex'\n"));
+      await started;
+      options!.output?.(Buffer.from("Run number 1 of rule 'xdvipdfmx'\n"));
+      return Buffer.alloc(0);
+    });
+    const originalCapture = processTools.capture;
+    vi.spyOn(processTools, "capture").mockImplementation((command, _args, options = {}) => {
+      if (command !== "xdvipdfmx") return originalCapture(command, _args, options);
+      captureSignal = options.signal;
+      captureArgs = _args;
+      previewStarted();
+      return new Promise<never>((_, reject) => {
+        const abort = () => reject(new processTools.Cancelled());
+        if (options.signal?.aborted) abort();
+        else options.signal?.addEventListener("abort", abort, { once: true });
+      });
+    });
+    const previews: PassPreview[] = [];
+    const build = await builder.build("HEAD", ["full"], null, { priority: "foreground", pass: preview => previews.push(preview) });
+    expect(previews).toEqual([]);
+    expect(captureSignal?.aborted).toBe(true);
+    expect(captureArgs?.at(-1)).toMatch(/[\\/]1[\\/]main\.xdv$/);
+    expect(fs.readFileSync(build.pdf).subarray(0, 5).toString()).toBe("%PDF-");
+  } finally {
+    await f.close();
+  }
+});
+
+it("keeps pass previews when xelatex runs xdvipdfmx between TeX passes", async () => {
+  const f = new Fixture();
+  try {
+    const builder = new Builder(loadProject(f.root), f.repo);
+    vi.spyOn(processTools, "commandVersion").mockResolvedValue("fixture XeTeX");
+    let previewSeen!: () => void;
+    const previewed = new Promise<void>(resolve => { previewSeen = resolve; });
+    const originalCapture = processTools.capture;
+    vi.spyOn(processTools, "runAsync").mockImplementation(async (command, _args, options) => {
+      expect(command).toBe("latexmk");
+      const cwd = options!.cwd!;
+      fs.mkdirSync(path.join(cwd, "build"), { recursive: true });
+      fs.writeFileSync(path.join(cwd, "build", "main.pdf"), "%PDF-");
+      fs.writeFileSync(path.join(cwd, "build", "main.aux"), "");
+      fs.writeFileSync(path.join(cwd, "build", "main.log"), "");
+      const passDir = options?.env?.PAPILOT_PASS_DIR;
+      expect(passDir).toBeTruthy();
+      fs.mkdirSync(path.join(passDir!, "1"), { recursive: true });
+      fs.writeFileSync(path.join(passDir!, "1", "main.xdv"), "xdv");
+      options!.output?.(Buffer.from("Run number 1 of rule 'xelatex'\n[1]\nPapilot: pass 1 output saved\nRun number 1 of rule 'xdvipdfmx'\nRun number 2 of rule 'xelatex'\n"));
+      await previewed;
+      options!.output?.(Buffer.from("Run number 1 of rule 'xdvipdfmx'\n"));
+      return Buffer.alloc(0);
+    });
+    vi.spyOn(processTools, "capture").mockImplementation(async (command, args, options = {}) => {
+      if (command !== "xdvipdfmx") return originalCapture(command, args, options);
+      const out = args[args.indexOf("-o") + 1];
+      fs.writeFileSync(out, "%PDF-");
+      return { stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), status: 0 };
+    });
+    const previews: PassPreview[] = [];
+    const build = await builder.build("HEAD", ["full"], null, {
+      priority: "foreground",
+      pass: preview => { previews.push(preview); previewSeen(); },
+    });
+    expect(previews.map(preview => preview.pass)).toContain(1);
+    expect(fs.readFileSync(previews[0].pdf).subarray(0, 5).toString()).toBe("%PDF-");
+    expect(fs.readFileSync(build.pdf).subarray(0, 5).toString()).toBe("%PDF-");
+  } finally {
+    await f.close();
+  }
+});
+
 it.skipIf(!hooks).each(["foreground", "background"] as const)(
   "keeps %s pass previews and project hooks without sending Perl code through the command line",
   async priority => {

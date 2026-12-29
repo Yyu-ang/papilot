@@ -1290,18 +1290,36 @@ export class Builder {
       keeping = Boolean(scheduled && (scheduled.watchers.size || scheduled.priority === "background"));
     let saved = 0, followed = 0, shown = 0, previewing = Promise.resolve();
     const kept = new Set<number>();
+    // Pass previews are only useful while the build still has work left. A
+    // PDF conversion rule pauses them so queued conversions do not run beside
+    // the final PDF; a later TeX rule (XeLaTeX emits xdvipdfmx between passes)
+    // resumes them. The build ending closes previews for good.
+    let previewsPaused = false, previewsClosed = false, activePreview: AbortController | undefined;
+    const holdPreviews = () => { previewsPaused = true; activePreview?.abort(); };
+    const closePreviews = () => { previewsPaused = true; previewsClosed = true; activePreview?.abort(); };
+    const abortPreviews = () => closePreviews();
     const preview = () => {
       if (!scheduled?.watchers.size || followed <= shown) return;
       const number = (shown = followed);
-      kept.add(number);
       previewing = previewing.then(async () => {
-        const dir = path.join(passes, String(number)), xdv = path.join(dir, job + ".xdv"), file = path.join(dir, job + ".pdf");
-        if (fs.existsSync(xdv)) {
-          await capture("xdvipdfmx", ["-q", "-E", "-o", file, xdv], { cwd, env: { ...process.env, ...date }, timeout: 300000, signal });
-          await fs.promises.rm(xdv, { force: true });
+        if (previewsClosed || previewsPaused) return;
+        const controller = new AbortController();
+        activePreview = controller;
+        try {
+          const dir = path.join(passes, String(number)), xdv = path.join(dir, job + ".xdv"), file = path.join(dir, job + ".pdf");
+          if (fs.existsSync(xdv)) {
+            await capture("xdvipdfmx", ["-q", "-E", "-o", file, xdv], { cwd, env: { ...process.env, ...date }, timeout: 300000, signal: controller.signal });
+            if (controller.signal.aborted) return;
+            await fs.promises.rm(xdv, { force: true });
+          }
+          if (controller.signal.aborted) return;
+          await fs.promises.access(file);
+          if (controller.signal.aborted) return;
+          kept.add(number);
+          for (const watcher of scheduled.watchers) watcher({ pass: number, pdf: file, root: source, cwd });
+        } finally {
+          if (activePreview === controller) activePreview = undefined;
         }
-        await fs.promises.access(file);
-        for (const watcher of scheduled.watchers) watcher({ pass: number, pdf: file, root: source, cwd });
       }).catch(() => undefined);
     };
     if (scheduled) scheduled.followed = preview;
@@ -1312,7 +1330,14 @@ export class Builder {
       for (const line of lines) {
         const done = SAVED.exec(line), next = NEXT.exec(line);
         if (done) saved = Number(done[1]);
-        else if (next && saved > followed && !/^(?:xdvipdfmx|dvipdfmx?|dvips|ps2pdf)$/.test(next[1])) { followed = saved; preview(); }
+        else if (next) {
+          const pdfRule = /^(?:xdvipdfmx|dvipdfmx?|dvips|ps2pdf)$/.test(next[1]);
+          if (pdfRule) holdPreviews();
+          else {
+            if (/^(?:pdf|xe|lua)?latex$/.test(next[1])) previewsPaused = false;
+            if (!previewsPaused && saved > followed) { followed = saved; preview(); }
+          }
+        }
       }
     };
     if (keeping) {
@@ -1363,6 +1388,8 @@ export class Builder {
     }
     signal?.removeEventListener("abort", release);
     const ran = now();
+    if (signal?.aborted) closePreviews();
+    else signal?.addEventListener("abort", abortPreviews, { once: true });
     try {
       await runAsync("latexmk", args, {
         cwd,
@@ -1394,7 +1421,12 @@ export class Builder {
       await lease.release();
       await writing;
       await log.close();
-      await previewing;
+      closePreviews();
+      // A preview whose cancellation is slow must not hold the finished build.
+      let previewTimer: NodeJS.Timeout | undefined;
+      await Promise.race([previewing, new Promise<void>(resolve => { previewTimer = setTimeout(resolve, 1000); previewTimer.unref?.(); })]);
+      if (previewTimer) clearTimeout(previewTimer);
+      signal?.removeEventListener("abort", abortPreviews);
     }
     if (failure instanceof Cancelled) return abandon();
     // Passes that were not shown are not needed.

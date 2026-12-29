@@ -21,6 +21,8 @@ interface StubBehavior {
   fail?: boolean;
   progress?: boolean;
   pass?: boolean;
+  pdfStage?: boolean;
+  badPdf?: boolean;
 }
 
 /** A compiler stand-in that runs on POSIX shells and Windows alike, so the
@@ -46,7 +48,8 @@ logEvent("start");
 fs.appendFileSync(${JSON.stringify(calls)}, label + "\\t" + (process.env.SOURCE_DATE_EPOCH || "") + "\\n");
 if (!behavior.fail) {
   fs.mkdirSync("build", { recursive: true });
-  fs.copyFileSync(${JSON.stringify(fixturePdf())}, "build/main.pdf");
+  if (behavior.badPdf) fs.writeFileSync("build/main.pdf", "not a pdf");
+  else fs.copyFileSync(${JSON.stringify(fixturePdf())}, "build/main.pdf");
   fs.writeFileSync("build/main.log", "");
   fs.writeFileSync("build/main.aux", "");
 }
@@ -67,12 +70,13 @@ const emit = () => {
       fs.copyFileSync(${JSON.stringify(fixturePdf())}, path.join(dir, "1", "main.pdf"));
     }
   }
-  if (!behavior.fail && (behavior.progress || behavior.pass)) {
+  if (!behavior.fail && (behavior.progress || behavior.pass || behavior.pdfStage)) {
     process.stdout.write("Run number 1 of rule 'pdflatex'\\n[1]\\n");
     if (behavior.pass) {
       process.stdout.write("Papilot: pass 1 output saved\\n");
       process.stdout.write("Run number 2 of rule 'pdflatex'\\n");
     }
+    if (behavior.pdfStage) process.stdout.write("Run number 1 of rule 'xdvipdfmx'\\n");
   }
   if (behavior.holdFile) {
     const hold = behavior.holdFile;
@@ -788,6 +792,148 @@ test('progress, partial pass and completion publish to current slot subscribers 
   } finally {
     manuscripts.forgetProject('first');
     manuscripts.forgetProject('second');
+    await sleep(100);
+    restorePath();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('a compile stuck at the PDF output stage times out, stops the compiler and releases the slot', { timeout: 30000 }, async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-watchdog-')), root = path.join(base, 'paper');
+  const hold = path.join(base, 'never-released');
+  const stub = compilerStub(base, { behaviors: { first: { holdFile: hold, progress: true, pdfStage: true } } }), restorePath = stub.install();
+  const manuscripts = new Manuscripts({ watch: false, compileWatchdogMs: 500, postStepTimeoutMs: 500 });
+  try {
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, 'main.tex'), paperText('First wording.'));
+    const paper = gitPaper(root); paper.git('add', '.'); paper.commit();
+    const initial = await manuscripts.state('paper', root);
+    assert.equal(initial.build.status, 'building');
+    await waitUntil(() => stubCounts(stub).started === 1, 'compile did not start');
+    await waitUntil(() => manuscripts.taskCenter.list().some(task => task.logs.some(line => line.message === 'Stage: PDF output.')), 'PDF stage was not reported');
+    const failed = await untilReady(manuscripts, 'paper', root);
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.errorReport?.kind, 'timeout');
+    assert.equal(failed.errorReport?.step, 'PDF output');
+    assert.match(failed.errorReport?.message ?? '', /timed out after the PDF output stage/);
+    assert.match(failed.errorReport?.next ?? '', /Compile again/);
+    const task = manuscripts.taskCenter.list().find(item => item.status === 'failed');
+    assert.ok(task, 'stuck task did not reach a terminal state');
+    assert.equal(task.errorReport?.kind, 'timeout');
+    assert.equal(task.stage, 'failed');
+    assert.ok(task.logs.some(line => line.message === 'Stage: PDF output.'));
+    assert.ok(task.logs.some(line => /Failed: .*timed out/.test(line.message)));
+    await waitUntil(() => stubCounts(stub).cancelled === 1, 'stuck compiler was not stopped');
+    // The next compile runs instead of waiting forever for the killed one's slot.
+    fs.writeFileSync(path.join(root, 'main.tex'), paperText('Second wording.'));
+    await manuscripts.state('paper', root, true);
+    const retry = await untilReady(manuscripts, 'paper', root);
+    assert.equal(retry.status, 'ready', retry.error);
+    assert.equal(stubCounts(stub).started, 2);
+    assert.equal(stubCounts(stub).done, 1);
+    assert.equal(stubCounts(stub).cancelled, 1);
+  } finally {
+    manuscripts.forgetProject('paper');
+    await sleep(100);
+    restorePath();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('a compile that stops reporting progress without a PDF stage line times out while running', { timeout: 30000 }, async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-watchdog-quiet-')), root = path.join(base, 'paper');
+  const hold = path.join(base, 'never-released');
+  const stub = compilerStub(base, { behaviors: { first: { holdFile: hold } } }), restorePath = stub.install();
+  const manuscripts = new Manuscripts({ watch: false, compileWatchdogMs: 500, postStepTimeoutMs: 500 });
+  try {
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, 'main.tex'), paperText('First wording.'));
+    const paper = gitPaper(root); paper.git('add', '.'); paper.commit();
+    await manuscripts.state('paper', root);
+    await waitUntil(() => stubCounts(stub).started === 1, 'compile did not start');
+    const failed = await untilReady(manuscripts, 'paper', root);
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.errorReport?.kind, 'timeout');
+    assert.equal(failed.errorReport?.step, 'Compile');
+    assert.match(failed.errorReport?.message ?? '', /without progress/);
+    const task = manuscripts.taskCenter.list().find(item => item.status === 'failed');
+    assert.ok(task, 'quiet compile did not reach a terminal state');
+    assert.equal(task.errorReport?.kind, 'timeout');
+    await waitUntil(() => stubCounts(stub).cancelled === 1, 'quiet compiler was not stopped');
+  } finally {
+    manuscripts.forgetProject('paper');
+    await sleep(100);
+    restorePath();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('a post-step failure after the PDF exists reports PDF ready, fails the task and releases the slot', { timeout: 30000 }, async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-poststep-')), root = path.join(base, 'paper');
+  const stub = compilerStub(base, { behaviors: { first: { badPdf: true } } }), restorePath = stub.install();
+  const manuscripts = new Manuscripts({ watch: false, compileWatchdogMs: 5000, postStepTimeoutMs: 5000 });
+  try {
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, 'main.tex'), paperText('First wording.'));
+    const paper = gitPaper(root); paper.git('add', '.'); paper.commit();
+    await manuscripts.state('paper', root);
+    await waitUntil(() => stubCounts(stub).started === 1, 'compile did not start');
+    const failed = await untilReady(manuscripts, 'paper', root);
+    assert.equal(failed.status, 'failed');
+    assert.equal(failed.errorReport?.step, 'Preview finalization');
+    assert.match(failed.errorReport?.message ?? '', /PDF was produced/);
+    assert.match(failed.errorReport?.message ?? '', /finalizing the preview failed/);
+    const task = manuscripts.taskCenter.list().find(item => item.status === 'failed');
+    assert.ok(task, 'post-step failure did not fail the task');
+    assert.equal(task.errorReport?.step, 'Preview finalization');
+    assert.ok(task.logs.some(line => line.message === 'PDF ready; preparing preview.'));
+    assert.equal(manuscripts.taskCenter.snapshot().active, 0);
+    fs.writeFileSync(path.join(root, 'main.tex'), paperText('Second wording.'));
+    await manuscripts.state('paper', root, true);
+    const retry = await untilReady(manuscripts, 'paper', root);
+    assert.equal(retry.status, 'ready', retry.error);
+    assert.equal(stubCounts(stub).started, 2);
+    assert.equal(stubCounts(stub).done, 2);
+    assert.equal(stubCounts(stub).cancelled, 0);
+  } finally {
+    manuscripts.forgetProject('paper');
+    await sleep(100);
+    restorePath();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('reconcileTasks clears zombie running compile tasks and leaves active builds alone', { timeout: 30000 }, async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-reconcile-')), root = path.join(base, 'paper');
+  const hold = path.join(base, 'release');
+  const stub = compilerStub(base, { behaviors: { first: { holdFile: hold, progress: true } } }), restorePath = stub.install();
+  const manuscripts = new Manuscripts({ watch: false, compileWatchdogMs: 0, postStepTimeoutMs: 0 });
+  try {
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, 'main.tex'), paperText('First wording.'));
+    const paper = gitPaper(root); paper.git('add', '.'); paper.commit();
+    await manuscripts.state('paper', root);
+    await waitUntil(() => stubCounts(stub).started === 1, 'compile did not start');
+    await waitUntil(() => manuscripts.taskCenter.list().some(task => task.status === 'running'), 'compile task did not start');
+    const live = manuscripts.taskCenter.list().find(task => task.status === 'running')!;
+    const internal = manuscripts as unknown as { buildTasks: Set<string> };
+    const zombie = manuscripts.taskCenter.begin({ document: 'forgotten.tex', type: 'compile', status: 'running', stage: 'compiling' });
+    internal.buildTasks.add(zombie.id);
+    manuscripts.reconcileTasks();
+    const cleared = manuscripts.taskCenter.get(zombie.id);
+    assert.equal(cleared?.status, 'failed');
+    assert.equal(cleared?.errorReport?.kind, 'timeout');
+    assert.match(cleared?.errorReport?.message ?? '', /stale running task was cleared/);
+    assert.match(cleared?.errorReport?.next ?? '', /Compile/);
+    assert.equal(manuscripts.taskCenter.get(live.id)?.status, 'running', 'active build task was cleared');
+    assert.equal(manuscripts.taskCenter.snapshot().active, 1);
+    fs.writeFileSync(hold, 'go');
+    const final = await untilReady(manuscripts, 'paper', root);
+    assert.equal(final.status, 'ready', final.error);
+    assert.equal(manuscripts.taskCenter.get(live.id)?.status, 'succeeded');
+    assert.equal(manuscripts.taskCenter.snapshot().active, 0);
+  } finally {
+    manuscripts.forgetProject('paper');
     await sleep(100);
     restorePath();
     fs.rmSync(base, { recursive: true, force: true });
