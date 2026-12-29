@@ -1154,7 +1154,10 @@ export async function buildApp(options: AppOptions) {
     app.post('/api/updates/install', request => updates.install((request.body as any)?.version, local(request)));
     app.post('/api/updates/cancel', request => updates.cancel(local(request)));
   }
-  app.get('/api/task-center', () => taskCenter.snapshot());
+  app.get('/api/task-center', () => {
+    manuscripts.reconcileTasks();
+    return taskCenter.snapshot();
+  });
   app.get('/api/state', async (request, reply) => {
     await options.prepareDemo?.();
     // Check the backend environment (Linux when using WSL), again on each poll

@@ -1290,17 +1290,29 @@ export class Builder {
       keeping = Boolean(scheduled && (scheduled.watchers.size || scheduled.priority === "background"));
     let saved = 0, followed = 0, shown = 0, previewing = Promise.resolve();
     const kept = new Set<number>();
+    // Pass previews are only useful while the build still has work left. Once
+    // latexmk converts the final PDF, or the build ends, queued preview
+    // conversions are obsolete: stop them so they cannot compete with or
+    // delay the build's own PDF on figure-heavy papers.
+    const previewStop = new AbortController();
+    const stopPreviews = () => { if (!previewStop.signal.aborted) previewStop.abort(); };
+    const abortPreviews = () => stopPreviews();
+    if (signal?.aborted) stopPreviews();
+    else signal?.addEventListener("abort", abortPreviews, { once: true });
     const preview = () => {
       if (!scheduled?.watchers.size || followed <= shown) return;
       const number = (shown = followed);
       kept.add(number);
       previewing = previewing.then(async () => {
+        if (previewStop.signal.aborted) return;
         const dir = path.join(passes, String(number)), xdv = path.join(dir, job + ".xdv"), file = path.join(dir, job + ".pdf");
         if (fs.existsSync(xdv)) {
-          await capture("xdvipdfmx", ["-q", "-E", "-o", file, xdv], { cwd, env: { ...process.env, ...date }, timeout: 300000, signal });
+          await capture("xdvipdfmx", ["-q", "-E", "-o", file, xdv], { cwd, env: { ...process.env, ...date }, timeout: 300000, signal: previewStop.signal });
           await fs.promises.rm(xdv, { force: true });
         }
+        if (previewStop.signal.aborted) return;
         await fs.promises.access(file);
+        if (previewStop.signal.aborted) return;
         for (const watcher of scheduled.watchers) watcher({ pass: number, pdf: file, root: source, cwd });
       }).catch(() => undefined);
     };
@@ -1312,7 +1324,10 @@ export class Builder {
       for (const line of lines) {
         const done = SAVED.exec(line), next = NEXT.exec(line);
         if (done) saved = Number(done[1]);
-        else if (next && saved > followed && !/^(?:xdvipdfmx|dvipdfmx?|dvips|ps2pdf)$/.test(next[1])) { followed = saved; preview(); }
+        else if (next) {
+          if (/^(?:xdvipdfmx|dvipdfmx?|dvips|ps2pdf)$/.test(next[1])) stopPreviews();
+          else if (saved > followed) { followed = saved; preview(); }
+        }
       }
     };
     if (keeping) {
@@ -1394,7 +1409,12 @@ export class Builder {
       await lease.release();
       await writing;
       await log.close();
-      await previewing;
+      stopPreviews();
+      // A preview whose cancellation is slow must not hold the finished build.
+      let previewTimer: NodeJS.Timeout | undefined;
+      await Promise.race([previewing, new Promise<void>(resolve => { previewTimer = setTimeout(resolve, 1000); previewTimer.unref?.(); })]);
+      if (previewTimer) clearTimeout(previewTimer);
+      signal?.removeEventListener("abort", abortPreviews);
     }
     if (failure instanceof Cancelled) return abandon();
     // Passes that were not shown are not needed.
