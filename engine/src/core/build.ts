@@ -1335,7 +1335,7 @@ export class Builder {
           if (pdfRule) holdPreviews();
           else {
             if (/^(?:pdf|xe|lua)?latex$/.test(next[1])) previewsPaused = false;
-            if (saved > followed) { followed = saved; preview(); }
+            if (!previewsPaused && saved > followed) { followed = saved; preview(); }
           }
         }
       }
