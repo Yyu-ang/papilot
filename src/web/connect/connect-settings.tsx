@@ -749,10 +749,13 @@ export function ConnectSettings({
           </button>
         </div>
       ) : (error || (!auth.signedIn && auth.loadError)) && (
-        <div className="connect-banner is-error" role="alert">
-          <Icon name="alert" size={15} />
-          {(error || auth.loadError) && <ErrorReportView report={buildErrorReport({ operation: 'Connect failed', message: error || auth.loadError || '', step: 'Remote connection' })} compact />}
-        </div>
+        <>
+          <div className="connect-banner is-error" role="alert">
+            <Icon name="alert" size={15} />
+            <span>{error || auth.loadError}</span>
+          </div>
+          <ErrorReportView alert={false} report={buildErrorReport({ operation: 'Connect failed', message: error || auth.loadError || '', step: 'Remote connection' })} compact />
+        </>
       )}
 
       <section className="connect-section connect-account-section" aria-label={t('Account')}>

@@ -1193,11 +1193,11 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
               {pdfActive && !build?.key && <div className="pdf-toolbar manuscript-lead" role="toolbar" aria-label={markdownDoc ? t('Document controls') : t('PDF controls')}>{switcher}<div className="pdf-toolbar-spacer"/>{pdfTools}</div>}
               {error && <div className="manuscript-note error" role="alert">{error}</div>}
               {build?.status === 'failed' && (markdownDoc
-                ? <div className="manuscript-note error" role="alert">{buildReport ? <ErrorReportView report={buildReport} /> : <pre>{build.error}</pre>}</div>
+                ? <div className="manuscript-note error" role="alert">{buildReport ? <ErrorReportView alert={false} report={buildReport} /> : <pre>{build.error}</pre>}</div>
                 : build.key
                   // The previous PDF stays readable; the error details are also available in the problem list.
-                  ? <div className="manuscript-note error brief" role="alert"><span>{t('The latest changes did not compile. This is the last PDF that did.')}</span>{buildReport ? <ErrorReportView report={buildReport} compact /> : null}<button type="button" className="note-link" onClick={() => problems.current?.open()}>{t('Show problems')}</button></div>
-                  : <div className="manuscript-note error" role="alert">{buildReport ? <ErrorReportView report={buildReport} /> : <><strong>{t('The document did not compile.')}</strong><pre>{build.error}</pre></>}</div>)}
+                  ? <div className="manuscript-note error brief" role="alert"><span>{t('The latest changes did not compile. This is the last PDF that did.')}</span><button type="button" className="note-link" onClick={() => problems.current?.open()}>{t('Show problems')}</button></div>
+                  : <div className="manuscript-note error" role="alert"><strong>{t('The document did not compile.')}</strong>{buildReport ? <ErrorReportView alert={false} report={buildReport} /> : <pre>{build.error}</pre>}</div>)}
               {build?.key && build.document && isMarkdown(build.document) ? <DocumentView key={place} ref={docView} projectId={project.id} buildKey={build.key} liveText={source.draft?.file === build.document ? source.draft.text : null} sourceOpen={source.editing} parked={!pdfActive} lead={pdfActive ? navigation : null} tools={pdfActive ? <>{tools}{notesButton}{share}{panelControls}</> : null}
                   load={key => api<{ text: string }>(`/projects/${project.id}/manuscript/markdown?key=${encodeURIComponent(key)}`)}
                   notes={numbered} inFlightMarks={data?.inFlightMarks} active={active} group={actions.group} onGroupChange={actions.setGroup} revealNote={returnedPlace} onNoteShown={onPlaceShown}

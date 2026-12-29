@@ -30,10 +30,12 @@ async function copyDetails(text: string): Promise<boolean> {
 export function ErrorReportView({
   report,
   compact = false,
+  alert = true,
   className = "",
 }: {
   report: ErrorReport;
   compact?: boolean;
+  alert?: boolean;
   className?: string;
 }) {
   const [copied, setCopied] = useState(false);
@@ -51,7 +53,7 @@ export function ErrorReportView({
     if (ok) setTimeout(() => setCopied(false), 2500);
   };
   return (
-    <div className={`error-report${compact ? " is-compact" : ""}${className ? ` ${className}` : ""}`} data-error-kind={report.kind} role="alert">
+    <div className={`error-report${compact ? " is-compact" : ""}${className ? ` ${className}` : ""}`} data-error-kind={report.kind} role={alert ? "alert" : "group"}>
       <div className="error-report-head">
         <strong className="error-report-title">{operation}</strong>
         {report.kind !== "unknown" && <span className="error-report-kind">{t(report.kind.replace(/_/g, " "))}</span>}

@@ -342,6 +342,11 @@ export function buildErrorReport(input: ErrorReportInput): ErrorReport {
         : "Add the source file to Git (stage and commit it), then try again.";
       break;
     case "missing_file":
+      if (/^(?:latexmk|pdflatex|xelatex|lualatex|typst|phitex|bibtex|biber)\b[^\n]*\bnot found\b/i.test(rawMessage.trim())) {
+        message = rawFirst;
+        next = "Install the missing TeX or compiler tools, then compile again.";
+        break;
+      }
       message = file ? "The required file {file} could not be found." : "A required file could not be found.";
       if (/\.(?:sty|cls|bst)$/i.test(filter)) next = "Install the missing LaTeX package or add the file to the project, then try again.";
       else if (/\.bib$/i.test(filter)) next = "Add the missing bibliography file to the project, then try again.";
