@@ -99,3 +99,17 @@
 .html-reading-card-source del{background:color-mix(in srgb,#dc2626 18%,transparent);text-decoration:line-through;border-radius:2px}
 .html-reading-card-raw summary{cursor:pointer;font-size:12px;color:var(--text-2)}
 .html-reading-card-raw pre{margin-top:4px}
+.html-revision-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:6px 12px;border-bottom:1px solid var(--line);background:var(--surface,#f8f7f4);font-size:12px;color:var(--text)}
+.html-revision-modes,.html-revision-layout,.html-revision-nav,.html-revision-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.html-revision-modes{background:var(--raised,#fff);border:1px solid var(--line);border-radius:8px;padding:2px}
+.html-revision-mode,.html-revision-layout-button{border:0;background:transparent;color:var(--text-2);font:inherit;font-weight:600;padding:5px 9px;border-radius:6px;cursor:pointer;white-space:nowrap}
+.html-revision-mode.active,.html-revision-layout-button.active{background:var(--accent,#2563eb);color:#fff}
+.html-revision-count,.html-revision-staged{color:var(--text-2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.html-revision-lock{color:#b45309;font-weight:600}
+.html-revision-actions{margin-left:auto}
+.html-reading-card.selected{border-color:var(--accent,#2563eb)}
+@media (max-width:760px){
+  .html-revision-bar{padding:6px 8px;gap:6px}
+  .html-revision-actions{margin-left:0}
+  .html-revision-mode,.html-revision-layout-button{padding:5px 7px}
+}
