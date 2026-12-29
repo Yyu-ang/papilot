@@ -3228,8 +3228,8 @@ function App() {
     ? <button type="button" className="icon-button" aria-label={t('Print or save as PDF')} title={t('Print or save as PDF')} onClick={() => window.print()}><Icon name="print" size={16}/></button>
     : <ActionMenu label={t('Share')} className="icon-button" actions={[
       { label: t('Open PDF'), icon: 'external', href: pdfAsset(`/api/projects/${project.id}/manuscript.pdf?key=${pdfKey}`), ...(draftPreview ? { title: t('Open the draft preview (not final)') } : {}) },
-      { label: t('Export PDF'), icon: 'download', disabled: draftPreview, title: draftExportTitle, select: () => void exportPdf(false) },
-      { label: t('Export PDF with notes'), icon: 'notes', ...(isPlayground ? { select: requestPlaygroundDownload } : { select: () => void exportPdf(true) }), disabled: !hasNotes || draftPreview, title: draftPreview ? draftExportTitle : hasNotes ? undefined : t('No notes on this PDF yet') },
+      { label: t('Export PDF'), icon: 'download', ...(draftPreview ? { disabled: true, title: draftExportTitle } : { href: pdfAsset(`/api/projects/${project.id}/manuscript.pdf?key=${pdfKey}&download=1`), download: true, onClick: (event: { preventDefault(): void }) => { event.preventDefault(); void exportPdf(false); } }) },
+      { label: t('Export PDF with notes'), icon: 'notes', ...(isPlayground ? { select: requestPlaygroundDownload } : draftPreview ? { disabled: true, title: draftExportTitle } : { href: `/api/projects/${project.id}/manuscript/annotated.pdf?key=${pdfKey}`, download: true, onClick: (event: { preventDefault(): void }) => { event.preventDefault(); void exportPdf(true); } }), disabled: !hasNotes || draftPreview, title: draftPreview ? draftExportTitle : hasNotes ? undefined : t('No notes on this PDF yet') },
     ]}><Icon name="share" size={16}/></ActionMenu>);
   const manuscriptImportNotes: NotesImportAction | undefined = !isPlayground && !isMarkdownDoc && project && pdfKey
     ? { busy: importingNotes, notice: importNotice, onImport: () => importNotesInput.current?.click(), onDismissNotice: () => setImportNotice('') }

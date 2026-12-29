@@ -3,7 +3,7 @@ import { Icon } from './icons.tsx';
 import { viewOf, isNode } from './owner-window.ts';
 
 // An href opens in a new tab; with download, it saves the file instead.
-export interface MenuAction { id?: string; label: string; title?: string; detail?: string; hint?: string; indent?: number; select?: () => void; href?: string; download?: boolean; disabled?: boolean; danger?: boolean; checked?: boolean; toggled?: boolean; icon?: ReactNode; divider?: boolean; edit?: { label: string; select: () => void } }
+export interface MenuAction { id?: string; label: string; title?: string; detail?: string; hint?: string; indent?: number; select?: () => void; href?: string; download?: boolean; onClick?: (event: { preventDefault(): void }) => void; disabled?: boolean; danger?: boolean; checked?: boolean; toggled?: boolean; icon?: ReactNode; divider?: boolean; edit?: { label: string; select: () => void } }
 
 // Native popovers escape scrolling containers and handle outside clicks without
 // making the rest of the workspace modal. Each menu keeps its own task identity.
@@ -80,7 +80,7 @@ export function ActionMenu({ label, title, actions, children, className = 'icon-
         const icon = action.toggled !== undefined ? <span className="menu-check">{action.toggled && <Icon name="check" size={16}/>}</span> : typeof action.icon === 'string' ? <Icon name={action.icon} size={16}/> : action.icon;
         const content = <>{icon || radio && <span className="menu-check">{action.checked && <Icon name="check" size={16}/>}</span>}<span className="menu-label">{action.label}{action.detail && <small className="menu-detail" aria-hidden="true">{action.detail}</small>}</span>{action.hint && <span className="menu-hint" aria-hidden="true">{action.hint}</span>}{icon && action.checked && <span className="menu-check"><Icon name="check" size={16}/></span>}</>;
         const item = action.href && !action.disabled
-          ? <a key={action.id || action.label} role="menuitem" title={action.title} href={action.href} {...action.download ? { download: '' } : { target: '_blank', rel: 'noreferrer' }} onClick={close}>{content}</a>
+          ? <a key={action.id || action.label} role="menuitem" title={action.title} href={action.href} {...action.download ? { download: '' } : { target: '_blank', rel: 'noreferrer' }} onClick={event => { close(); action.onClick?.(event); }}>{content}</a>
           : <button key={action.id || action.label} type="button" title={action.title} role={action.toggled !== undefined ? 'menuitemcheckbox' : action.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={action.toggled ?? action.checked} disabled={action.disabled} className={action.danger ? 'danger-text' : undefined} data-indent={action.indent || undefined} style={action.indent ? { paddingLeft: 10 + action.indent * 14 } : undefined} onClick={() => { close(); trigger.current?.focus(); action.select?.(); }}>{content}</button>;
         const row = action.edit ? <div className="menu-item-row" key={action.id || action.label}>{item}<button type="button" role="menuitem" className="icon-button paper-actions" aria-label={action.edit.label} title={action.edit.label} aria-haspopup="dialog" onClick={() => { close(); trigger.current?.focus(); action.edit?.select(); }}><Icon name="pencil" size={15}/></button></div> : item;
         return action.divider ? [<div key={action.label + '-divider'} role="separator" className="menu-separator"/>, row] : row;
