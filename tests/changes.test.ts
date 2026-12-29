@@ -55,6 +55,55 @@ test('uncommitted comparisons retain both compiler diagnostics and clear repaire
   }
 });
 
+test('uncommitted comparison compiles when manuscript sources and bibliography are untracked', { skip: !hasTeX && 'needs latexmk', timeout: 120000 }, async () => {
+  const { root, git, commit } = repository();
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-changes-state-')), changes = new Changes(state);
+  const main = 'src/manuscript/zh/Manuscript_ZH.tex';
+  const write = (file: string, text: string) => {
+    const full = path.join(root, file);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, text);
+  };
+  try {
+    write('.gitignore', 'src/manuscript/zh/build/\nsrc/manuscript/zh/ignored-artifact.tex\n*.aux\n');
+    write('README.md', '# Paper\n');
+    write('src/figures/fig.png', 'tracked figure placeholder\n');
+    git('add', '.gitignore', 'README.md', 'src/figures/fig.png');
+    commit('Tracked figures only');
+    write('.git/papilot/settings.json', JSON.stringify({ main, source_dir: 'src' }));
+    write(main, '\\documentclass{article}\n\\begin{document}\n\\input{sections/intro}\nSee \\cite{one}.\n\\bibliographystyle{plain}\n\\bibliography{refs}\n\\end{document}\n');
+    write('src/manuscript/zh/sections/intro.tex', 'Intro paragraph.\n');
+    write('src/manuscript/zh/refs.bib', '@article{one, title={First reference}, author={A}, year={2024}}\n');
+    write('src/manuscript/zh/ignored-artifact.tex', 'ignored\n');
+    write('src/manuscript/zh/build/aux.tex', 'ignored artifact\n');
+    let page: any;
+    for (let tries = 0; tries < 240; tries++) {
+      page = await changes.state('p', root, 'token');
+      if (page.state !== 'building') break;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    assert.equal(page.state, 'reviewing', JSON.stringify(page.job));
+    const detail = changes.detail('p', page.latest);
+    assert.deepEqual(
+      [...new Set(detail.units.map((unit: any) => unit.file))].sort(),
+      [main, 'src/manuscript/zh/refs.bib', 'src/manuscript/zh/sections/intro.tex'],
+    );
+    assert.ok(fs.existsSync(changes.pdf('p', page.latest)));
+    const cache = path.join(root, '.git/papilot/cache/builds');
+    const snapshots = fs.readdirSync(cache, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => path.join(cache, entry.name, 'src'));
+    assert.ok(snapshots.length, 'the comparison compiled a snapshot');
+    for (const source of snapshots) {
+      assert.ok(fs.existsSync(path.join(source, 'manuscript/zh/Manuscript_ZH.tex')), 'untracked sources are in the snapshot');
+      assert.ok(fs.existsSync(path.join(source, 'figures/fig.png')), 'tracked figures stay in the snapshot');
+      assert.equal(fs.existsSync(path.join(source, 'manuscript/zh/ignored-artifact.tex')), false, 'ignored files are not copied');
+      assert.equal(fs.existsSync(path.join(source, 'manuscript/zh/build/aux.tex')), false, 'ignored build artifacts are not copied');
+    }
+  } finally {
+    for (let tries = 0; changes.busyForUpdate && tries < 240; tries++) await new Promise(resolve => setTimeout(resolve, 500));
+    fs.rmSync(root, { recursive: true, force: true }); fs.rmSync(state, { recursive: true, force: true });
+  }
+});
+
 function cachedPdfRecoveryTest(name: string, compiler: 'latexmk' | 'phitex', available: boolean) {
   test(name, { skip: !available && `needs ${compiler}` }, async () => {
     const previousData = process.env.PAPILOT_DATA, data = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-changes-data-'));
