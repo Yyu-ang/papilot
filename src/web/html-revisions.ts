@@ -19,6 +19,7 @@ export type RevisionLayout = 'inline' | 'balloons';
 export interface RevisionView {
   mode: RevisionMode;
   layout: RevisionLayout;
+  sourcesExpanded: boolean;
 }
 
 export const REVISION_VIEW_STORAGE_KEY = 'papilot:html-comparison-view';
@@ -26,13 +27,14 @@ export const LONG_DELETION_CHARS = 90;
 
 export function parseRevisionView(raw: string | null): RevisionView {
   try {
-    const parsed = raw ? JSON.parse(raw) as { mode?: unknown; layout?: unknown } : null;
+    const parsed = raw ? JSON.parse(raw) as { mode?: unknown; layout?: unknown; sourcesExpanded?: unknown } : null;
     const mode = parsed?.mode === 'simple' || parsed?.mode === 'final' || parsed?.mode === 'original' || parsed?.mode === 'all'
       ? parsed.mode : 'all';
     const layout = parsed?.layout === 'balloons' ? 'balloons' : 'inline';
-    return { mode, layout };
+    const sourcesExpanded = parsed?.sourcesExpanded === true;
+    return { mode, layout, sourcesExpanded };
   } catch {
-    return { mode: 'all', layout: 'inline' };
+    return { mode: 'all', layout: 'inline', sourcesExpanded: false };
   }
 }
 
@@ -95,6 +97,9 @@ export interface RevisionLabels {
   deletedText: string;
   sourceChange: string;
   sourceChangeTruncated: string;
+  sourceChangesSummary: (count: number) => string;
+  showSourceChanges: string;
+  hideSourceChanges: string;
   noPreview: string;
   previewTruncated: string;
 }
@@ -107,6 +112,7 @@ export interface PaintRevisionsOptions {
   layout: RevisionLayout;
   selected: string;
   expanded: ReadonlySet<string>;
+  sourcesExpanded: boolean;
   disabled?: boolean;
   labels: RevisionLabels;
 }
@@ -166,6 +172,22 @@ function sourcePanel(doc: Document, cards: HtmlChangeCard[], options: PaintRevis
   const panel = doc.createElement('div');
   panel.className = 'papilot-source-diff-group';
   panel.dataset.papilotUi = '1';
+  const bodyId = 'papilot-source-diff-body-' + cards[0]!.id.replace(/[^A-Za-z0-9_-]/g, '_');
+  const head = doc.createElement('div');
+  head.className = 'papilot-source-diff-head';
+  const summary = doc.createElement('span');
+  summary.className = 'papilot-source-diff-summary';
+  summary.textContent = options.labels.sourceChangesSummary(cards.length);
+  const toggleText = options.sourcesExpanded ? options.labels.hideSourceChanges : options.labels.showSourceChanges;
+  const toggle = button(doc, 'papilot-source-diff-toggle', toggleText, toggleText, { papilotSourceToggle: '1' }, options.disabled);
+  toggle.setAttribute('aria-expanded', String(options.sourcesExpanded));
+  toggle.setAttribute('aria-controls', bodyId);
+  head.append(summary, toggle);
+  panel.append(head);
+  if (!options.sourcesExpanded) return panel;
+  const body = doc.createElement('div');
+  body.className = 'papilot-source-diff-body';
+  body.id = bodyId;
   for (const card of cards) {
     const section = doc.createElement('div');
     section.className = 'papilot-source-diff' + (card.id === options.selected ? ' papilot-rev-selected' : '');
@@ -194,8 +216,9 @@ function sourcePanel(doc: Document, cards: HtmlChangeCard[], options: PaintRevis
       note.textContent = options.labels.previewTruncated;
       section.append(note);
     }
-    panel.append(section);
+    body.append(section);
   }
+  panel.append(body);
   return panel;
 }
 
