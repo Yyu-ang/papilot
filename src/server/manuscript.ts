@@ -1027,6 +1027,8 @@ interface Build {
   stop?: AbortController;
   /** The task center entry for this build, when one was registered. */
   taskId?: string;
+  /** Started by background precompilation; yields to viewed builds. */
+  background?: boolean;
 }
 
 interface WatchEntry {
@@ -1043,6 +1045,8 @@ interface BuildSlot {
   key: string;
   root: string;
   document?: string;
+  /** Opened without an explicit document, so later default sessions may join. */
+  implicit?: boolean;
   build: Build;
   sessions: Set<string>;
   closed?: boolean;
@@ -1701,7 +1705,7 @@ export class Manuscripts extends EventEmitter {
   /** Compiles the working tree if it changed, without waiting for anyone to
    *  look: after a commit, an applied task or a Git action, the PDF is on its
    *  way before the manuscript is opened. */
-  async refresh(projectId: string, root: string) {
+  async refresh(projectId: string, root: string, options: { background?: boolean } = {}) {
     this.statuses.delete(root);
     const watch = this.ensureWatch(projectId, root);
     const { tree, order } = await this.snapshotTree(projectId, root), build = this.builds.get(projectId);
@@ -1714,7 +1718,7 @@ export class Manuscripts extends EventEmitter {
     // through previous, and its cancellation leaves no cache folder.
     if (!build || build.tree !== tree) {
       if (build && (build.treeOrder ?? 0) > order) return;
-      this.start(projectId, root, tree, build, false, undefined, order);
+      this.start(projectId, root, tree, build, false, undefined, order, Boolean(options.background));
     }
   }
 
@@ -1883,6 +1887,7 @@ export class Manuscripts extends EventEmitter {
     // A non-forced request for the same tree joins the shared build.
     if (!incomingWins) {
       if (!target.document) target.document = project.main;
+      target.implicit = target.implicit || slot.implicit;
       for (const sessionId of incomingSessions) this.assignSession(target, sessionId, root, target.document);
       if (!existing.pdf && build.pdf) Object.assign(existing, this.previewFallback(build));
       this.retireSlot(slot);
@@ -1903,6 +1908,7 @@ export class Manuscripts extends EventEmitter {
       this.assignSession(slot, sessionId, root, project.main);
     }
     for (const sessionId of incomingSessions) this.assignSession(slot, sessionId, root, project.main);
+    slot.implicit = slot.implicit || target.implicit;
     this.retireSlot(target);
     if (slot.key !== slotKey && this.buildSlots.get(slot.key) === slot) this.buildSlots.delete(slot.key);
     slot.key = slotKey; slot.root = root; slot.document = project.main;
@@ -1914,7 +1920,7 @@ export class Manuscripts extends EventEmitter {
   }
 
   // Keep the previous pages visible while a newer working tree compiles.
-  private start(projectId: string, root: string, tree: string, previous?: Build, force = false, tested?: { project: BuildProject; result: BuildInfo; pages: [number, number][] }, order = previous?.treeOrder ?? 0) {
+  private start(projectId: string, root: string, tree: string, previous?: Build, force = false, tested?: { project: BuildProject; result: BuildInfo; pages: [number, number][] }, order = previous?.treeOrder ?? 0, background = false) {
     const requestedDocument = this.sessions.get(projectId)?.document;
     let slot: BuildSlot | undefined;
     const previousSlot = previous?.slotKey ? this.buildSlots.get(previous.slotKey) : undefined;
@@ -1922,6 +1928,12 @@ export class Manuscripts extends EventEmitter {
     if (!slot) {
       const candidate = this.buildSlots.get(this.buildSlotKey(root, requestedDocument ?? ''));
       if (candidate && !candidate.closed) slot = candidate;
+    }
+    if (!slot && requestedDocument === undefined) {
+      const rootKey = canonicalRoot(root), knownDocument = this.documents.get(projectId);
+      for (const candidate of this.buildSlots.values()) {
+        if (!candidate.closed && candidate.implicit && canonicalRoot(candidate.root) === rootKey && (knownDocument === undefined || candidate.document === knownDocument)) { slot = candidate; break; }
+      }
     }
     const current = slot?.build;
     const join = (target: BuildSlot, build: Build) => {
@@ -1944,7 +1956,7 @@ export class Manuscripts extends EventEmitter {
     }
     if (!slot) {
       const key = this.buildSlotKey(root, requestedDocument ?? '');
-      slot = { key, root, document: requestedDocument, build: undefined as unknown as Build, sessions: new Set(), closed: false };
+      slot = { key, root, document: requestedDocument, implicit: requestedDocument === undefined, build: undefined as unknown as Build, sessions: new Set(), closed: false };
       this.buildSlots.set(key, slot);
     }
     const oldBuild = slot.build;
@@ -1967,7 +1979,7 @@ export class Manuscripts extends EventEmitter {
       key: base?.key, pdf: base?.pdf, root: base?.root, cwd: base?.cwd, sourceDir: base?.sourceDir,
       pages: base?.pages, builtAt: base?.builtAt, provisional: base?.provisional,
       problems: base?.problems, problemsKey: base?.problemsKey,
-      log: base?.log, logFolder: base?.logFolder,
+      log: base?.log, logFolder: base?.logFolder, ...(background ? { background: true } : {}),
     };
     build.taskId = this.taskCenter.begin({
       projectId: this.sessions.get(projectId)?.projectId || projectId,
@@ -1975,6 +1987,7 @@ export class Manuscripts extends EventEmitter {
       type: 'compile',
       status: 'queued',
       stage: 'preparing',
+      ...(background ? { background: true } : {}),
     }).id;
     this.buildTasks.add(build.taskId);
     slot.build = build;
@@ -2092,7 +2105,7 @@ export class Manuscripts extends EventEmitter {
           signal: build.stop!.signal,
           priority: () => {
             const viewed = liveSessions().reduce((latest, sessionId) => Math.max(latest, this.viewed.get(sessionId) ?? 0), 0);
-            return viewed && Date.now() - viewed < 15000 ? 'foreground' : 'normal';
+            return viewed && Date.now() - viewed < 15000 ? 'foreground' : background ? 'background' : 'normal';
           },
           // Keep the last complete PDF on screen while a newer tree compiles;
           // only a first build without a complete version shows its passes.

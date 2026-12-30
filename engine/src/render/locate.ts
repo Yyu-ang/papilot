@@ -137,6 +137,8 @@ export class Build {
   margins: Margins;
   figures: FigureLocator;
   outline: Heading[];
+  private readonly reads = new Map<string, string | null>();
+  private realRoot?: string;
   /** Reachable prose files for non-LaTeX builds (Typst/Markdown), which rely
    *  on heuristic text-map alignment rather than compiler SyncTeX. Null for
    *  LaTeX so SyncTeX itself is the sole authority. */
@@ -175,17 +177,23 @@ export class Build {
     );
   }
   read(name: string) {
+    const cached = this.reads.get(name);
+    if (cached !== undefined) return cached;
+    let value: string | null = null;
     try {
       const lexicalRoot = path.resolve(this.info.root);
       const file = path.resolve(this.path(name));
-      if (file !== lexicalRoot && !file.startsWith(lexicalRoot + path.sep)) return null;
-      const realRoot = fs.realpathSync(lexicalRoot);
-      const real = fs.realpathSync(file);
-      if (real !== realRoot && !real.startsWith(realRoot + path.sep)) return null;
-      return fs.statSync(real).isFile() ? fs.readFileSync(real, "utf8") : null;
+      if (file === lexicalRoot || file.startsWith(lexicalRoot + path.sep)) {
+        const realRoot = (this.realRoot ??= fs.realpathSync(lexicalRoot));
+        const real = fs.realpathSync(file);
+        if (real === realRoot || real.startsWith(realRoot + path.sep))
+          value = fs.statSync(real).isFile() ? fs.readFileSync(real, "utf8") : null;
+      }
     } catch {
-      return null;
+      value = null;
     }
+    this.reads.set(name, value);
+    return value;
   }
   close() {
     this.document.close();

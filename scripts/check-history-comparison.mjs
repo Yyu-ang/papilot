@@ -36,7 +36,7 @@ const workspace = new Workspace(store, new InertAgent(), async () => { throw new
   Object.fromEntries(AGENT_IDS.filter(id => id !== 'codex').map(id => [id, new InertAgent()])));
 store.saveProject({ id: 'paper', name: 'Coastal bird survey', path: root, createdAt: 1 });
 const listener = { kind: 'local', port: 0, publicOrigin: '', owner: '' };
-const server = await buildApp({ store, workspace, manuscripts, listener, csrf: 'history-check', serialGit: gitQueue(), dist: path.resolve('dist'), version: 'test' });
+const server = await buildApp({ precompileIdleMs: 600_000, store, workspace, manuscripts, listener, csrf: 'history-check', serialGit: gitQueue(), dist: path.resolve('dist'), version: 'test' });
 server.addHook('preHandler', (request, reply, done) => {
   done();
   // Deliver the transport's close event while the route is awaiting Git.

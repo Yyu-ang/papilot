@@ -2772,5 +2772,8 @@
   "Workstation offline": "워크스테이션 오프라인",
   "Workstation online": "워크스테이션 온라인",
   "Workstation online · all channels online": "워크스테이션 온라인 · 모든 채널 온라인",
-  "Workstation {id}": "워크스테이션 {id}"
+  "Workstation {id}": "워크스테이션 {id}",
+  "Background precompilation": "백그라운드 사전 컴파일",
+  "After an edit, prepare the current view, PDF comparison and HTML reading in the background while idle. Yields to compiles you start.": "편집 후 유휴 상태일 때 현재 보기, PDF 비교, HTML 읽기를 백그라운드에서 준비합니다. 직접 시작한 컴파일을 우선합니다.",
+  "Rendering the diff": "변경 사항 렌더링 중"
 }

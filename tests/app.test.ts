@@ -50,7 +50,7 @@ async function fixture(latexInstallation: AppOptions['latexInstallation'] = asyn
   const systemRequirements = async (): Promise<SystemRequirements> => ({ platform: 'linux', checks: [{ id: 'git', ok: true }, { id: 'latexmk', ok: false }, { id: 'synctex', ok: false }, { id: 'tex-engine', ok: false }] });
   const shared = { store, workspace, updates, diagnostics, systemRequirements, latexInstallation, phitexVersion: async () => '1.0.4', manuscripts: new Manuscripts(), csrf: 'local-csrf', serialGit: gitQueue(), dist, version: '9.9.9', connectReview: async () => review };
   const listener = { kind: 'local' as const, port: 7274, publicOrigin: PUBLIC, owner: 'owner@example' };
-  const local = await buildApp({ ...shared, ...appOverrides, listener });
+  const local = await buildApp({ precompileIdleMs: 600_000, ...shared, ...appOverrides, listener });
   const state = (await local.inject({ url: '/api/state', headers: LOCAL })).json();
   const as = { ...LOCAL, origin: 'http://127.0.0.1:7274', 'x-papilot-token': state.csrf };
   return { updates, diagnosticRequests, manuscripts: shared.manuscripts, store, workspace, review, local, listener, state, as, async close() { updates.close(); await local.close(); workspace.close(); store.close(); fs.rmSync(dist, { recursive: true }); } };
@@ -1552,11 +1552,35 @@ test('manuscript polls repair an older bibliography note on a borrowed anchor', 
   } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
 });
 
-test('the manuscript route prewarms the explicit document it was asked for', async () => {
-  const pending: { projectId: string; root: string; document?: string; canStart?: () => boolean }[] = [];
+test('background precompilation preference toggles through the settings API', async () => {
+  const f = await fixture();
+  try {
+    const initial = await f.local.inject({ url: '/api/precompile-background', headers: LOCAL });
+    assert.equal(initial.statusCode, 200);
+    assert.equal(initial.json().precompileBackground, true);
+    const off = await f.local.inject({ method: 'POST', url: '/api/precompile-background', headers: f.as, payload: { precompileBackground: false } });
+    assert.equal(off.statusCode, 200);
+    assert.equal(off.json().precompileBackground, false);
+    assert.equal(f.store.preference('precompile-background'), false);
+    const on = await f.local.inject({ method: 'POST', url: '/api/precompile-background', headers: f.as, payload: { precompileBackground: true } });
+    assert.equal(on.json().precompileBackground, true);
+    const invalid = await f.local.inject({ method: 'POST', url: '/api/precompile-background', headers: f.as, payload: { precompileBackground: 'yes' } });
+    assert.equal(invalid.statusCode, 400);
+  } finally { await f.close(); }
+});
+
+test('the manuscript route schedules background precompilation for the explicit document it was asked for', async () => {
+  const pending: { projectId: string; root: string; document?: string; background?: boolean }[] = [];
   const html = new HtmlReading();
-  html.prewarm = (projectId, root, document, canStart) => { pending.push({ projectId, root, document, canStart }); };
-  const f = await fixture(undefined, {}, { htmlReading: html });
+  html.prepare = (async (projectId: string, root: string, document: string | undefined, options?: { background?: boolean; signal?: AbortSignal }) => {
+    pending.push({ ...(document ? { document } : {}), projectId, root, background: options?.background });
+    return { status: 'ready' as const, state: { status: 'ready', document: document ?? null } as never };
+  }) as unknown as HtmlReading['prepare'];
+  const fakeChanges = {
+    buildSettingsChanged: () => undefined, busyForProject: () => false,
+    prepare: async () => ({ state: 'ready' as const }), sourceState: async () => ({}),
+  } as unknown as AppOptions['changes'];
+  const f = await fixture(undefined, {}, { htmlReading: html, changes: fakeChanges, precompileIdleMs: 5, precompileProbeMs: 5 });
   const paper = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-explicit-html-'));
   try {
     fs.writeFileSync(path.join(paper, 'main.tex'), '\\documentclass{article}\n\\begin{document}\nMain.\n\\end{document}\n');
@@ -1566,20 +1590,19 @@ test('the manuscript route prewarms the explicit document it was asked for', asy
     execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@localhost', 'commit', '-qm', 'Paper'], { cwd: paper });
     f.store.saveProject({ id: 'thesis', name: 'Thesis', path: paper, createdAt: 1 });
     f.manuscripts.document = async (sessionOrId: string) => sessionOrId === 'thesis' ? 'main.tex' : 'alt.tex';
-    f.manuscripts.state = async () => ({ git: { branch: 'main', upstream: null, ahead: 0, behind: 0, files: [], head: null }, build: { key: 'pdf', status: 'ready', current: true } });
+    f.manuscripts.state = async () => ({ git: { branch: 'main', upstream: null, ahead: 0, behind: 0, files: [], head: null }, build: { key: 'pdf', status: 'ready', current: true, tree: 'a' } });
+    f.manuscripts.refresh = async () => undefined;
     f.manuscripts.reanchor = async (_id, _root, notes) => notes;
     f.manuscripts.noteSections = async () => ({ sections: [], contexts: {}, unplaced: 0 });
     f.manuscripts.busyForProject = () => false;
     const response = await f.local.inject({ url: '/api/projects/thesis/manuscript?document=alt.tex', headers: LOCAL });
     assert.equal(response.statusCode, 200, response.body);
     assert.equal(response.json().document, 'alt.tex');
-    assert.equal(pending.length, 1);
+    await until(() => pending.length > 0);
     assert.equal(pending[0].projectId, 'thesis');
     assert.equal(pending[0].root, paper);
     assert.equal(pending[0].document, 'alt.tex');
-    assert.equal(pending[0].canStart?.(), true);
-    f.manuscripts.busyForProject = () => true;
-    assert.equal(pending[0].canStart?.(), false);
+    assert.equal(pending[0].background, true);
   } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
 });
 

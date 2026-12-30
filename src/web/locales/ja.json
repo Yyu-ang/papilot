@@ -2772,5 +2772,8 @@
   "Workstation offline": "ワークステーションはオフラインです",
   "Workstation online": "ワークステーションはオンラインです",
   "Workstation online · all channels online": "ワークステーションはオンラインです · すべてのチャネルがオンラインです",
-  "Workstation {id}": "ワークステーション {id}"
+  "Workstation {id}": "ワークステーション {id}",
+  "Background precompilation": "バックグラウンド事前コンパイル",
+  "After an edit, prepare the current view, PDF comparison and HTML reading in the background while idle. Yields to compiles you start.": "編集後、アイドル時に現在のビュー、PDF 比較、HTML 閲覧をバックグラウンドで準備します。手動で開始したコンパイルを優先します。",
+  "Rendering the diff": "差分をレンダリング中"
 }

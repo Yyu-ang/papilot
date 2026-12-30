@@ -34,6 +34,7 @@ export const SYNCED_CLIENT_SHORTCUT_KEYS = [
 
 export const SYNCED_SERVER_PREFERENCE_KEYS = [
   'indirect-changes',
+  'precompile-background',
   'note-alternatives',
   'note-alternative-range',
   'memory-learning',

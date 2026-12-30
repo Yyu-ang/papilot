@@ -309,20 +309,27 @@ export function spawnSyncCommand(command, args, options = {}) {
 }
 // Runs a command and resolves with its stdout. The rejection carries stdout,
 // stderr and timeout metadata, which callers inspect without leaking them.
-/** @param {{ timeout?: number, killSignal?: NodeJS.Signals, env?: NodeJS.ProcessEnv, cwd?: string, onStderr?: (chunk: Buffer) => void }} [options] */
+/** @param {{ timeout?: number, killSignal?: NodeJS.Signals, env?: NodeJS.ProcessEnv, cwd?: string, onStderr?: (chunk: Buffer) => void, signal?: AbortSignal }} [options] */
 export function execCommand(command, args, options = {}) {
-  const { timeout, killSignal = 'SIGKILL', env, cwd, onStderr } = options;
+  const { timeout, killSignal = 'SIGKILL', env, cwd, onStderr, signal } = options;
+  if (signal?.aborted) {
+    const failure = new Error('Command cancelled');
+    failure.name = 'AbortError'; failure.aborted = true;
+    return Promise.reject(failure);
+  }
   return new Promise((resolve, reject) => {
     // Give timed commands their own POSIX process group so killTree stops
     // wrapper descendants too instead of leaving orphans or open stdio pipes.
     const child = spawnCommand(command, args, {
       cwd, env, detached: Boolean(timeout) && !WINDOWS, stdio: ['ignore', 'pipe', 'pipe'],
     });
-    let stdout = '', stderr = '', settled = false, timedOut = false;
+    let stdout = '', stderr = '', settled = false, timedOut = false, aborted = false;
+    let abort = () => {};
     const finish = (callback) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
       callback();
     };
     const timer = timeout ? setTimeout(() => {
@@ -336,11 +343,32 @@ export function execCommand(command, args, options = {}) {
       }
     }, timeout) : null;
     timer?.unref?.();
+    abort = () => {
+      if (settled) return;
+      aborted = true;
+      try { if (child.pid) killTree(child.pid, killSignal); else child.kill(killSignal); }
+      catch { try { child.kill(killSignal); } catch { /* already gone */ } }
+      finally {
+        const failure = new Error('Command cancelled');
+        failure.name = 'AbortError'; failure.aborted = true;
+        failure.stdout = stdout; failure.stderr = stderr;
+        finish(() => reject(failure));
+      }
+    };
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) abort();
     child.stdout?.on('data', (data) => { stdout += data; });
     child.stderr?.on('data', (data) => { stderr += data; onStderr?.(data); });
     child.on('error', (error) => finish(() => reject(error)));
     child.on('close', (code, signal) => finish(() => {
-      if (!timedOut && !signal && code === 0) { resolve(stdout); return; }
+      if (!aborted && !timedOut && !signal && code === 0) { resolve(stdout); return; }
+      if (aborted) {
+        const failure = new Error('Command cancelled');
+        failure.name = 'AbortError'; failure.aborted = true;
+        failure.stdout = stdout; failure.stderr = stderr;
+        reject(failure);
+        return;
+      }
       const failure = new Error(timedOut ? `${command} timed out` : stderr.trim() || `${command} failed (${signal || code})`);
       failure.stdout = stdout; failure.stderr = stderr; failure.code = code; failure.signal = signal; failure.timedOut = timedOut;
       reject(failure);

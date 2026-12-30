@@ -404,7 +404,7 @@ async function createFixture() {
     env: process.env,
     ...(converterAvailable ? { converter: converterResolution.converter } : {}),
   });
-  const server = await buildApp({
+  const server = await buildApp({ precompileIdleMs: 600_000,
     store, workspace, manuscripts, listener, csrf: "measure", serialGit: gitQueue(),
     dist: path.resolve(REPO, "dist"), version, connectReview: async () => review, updates, htmlReading,
   });

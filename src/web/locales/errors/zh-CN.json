@@ -427,6 +427,7 @@
   "Send favoriteModels as a list of model entries.": "请将 favoriteModels 作为模型条目列表发送。",
   "Send hiddenModels as a list of model IDs.": "请将 hiddenModels 作为模型 ID 列表提供。",
   "Send indirectChanges as true or false.": "请将 indirectChanges 设为 true 或 false。",
+  "Send precompileBackground as true or false.": "请将 precompileBackground 设为 true 或 false。",
   "Send noteAlternativeRange as few, balanced or many.": "请将 noteAlternativeRange 设为 few、balanced 或 many。",
   "Send noteAlternatives as true or false.": "备选方案设置必须为开启或关闭。",
   "Service tiers are only available for Codex.": "服务等级仅适用于 Codex。",

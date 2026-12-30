@@ -688,7 +688,7 @@ export interface ConnectState {
   activeRemote?: { environmentId: string; label: string } | null;
 }
 
-export interface Snapshot { projects: Project[]; manuscriptNoteCounts?: Record<string, number>; tasks: Task[]; pinnedTaskIds?: string[]; requests: PendingRequest[]; runtime: RuntimeStatus; runtimes?: Partial<Record<AgentId, RuntimeStatus>>; favoriteModels?: FavoriteModel[]; allowedAgents?: AgentId[]; singlePaper?: true; clientDiagnostics?: true; host?: HostChrome; connect?: ConnectState; version: string; gitAvailable?: boolean; browserBridge?: boolean; overleaf?: OverleafState; previewMode?: PreviewMode; inputHistory?: string[] }
+export interface Snapshot { projects: Project[]; manuscriptNoteCounts?: Record<string, number>; tasks: Task[]; pinnedTaskIds?: string[]; requests: PendingRequest[]; runtime: RuntimeStatus; runtimes?: Partial<Record<AgentId, RuntimeStatus>>; favoriteModels?: FavoriteModel[]; allowedAgents?: AgentId[]; singlePaper?: true; clientDiagnostics?: true; host?: HostChrome; connect?: ConnectState; version: string; gitAvailable?: boolean; browserBridge?: boolean; overleaf?: OverleafState; previewMode?: PreviewMode; inputHistory?: string[]; precompileBackground?: boolean }
 // Live synchronization of a paper folder with an Overleaf project. A conflict
 // is a passage (or whole file) both sides changed while Papilot was away:
 // Overleaf's version stayed, and the author's can be put back.
@@ -753,7 +753,7 @@ export interface BuildProgress { step: 'tex' | 'bibliography' | 'pdf'; pass: num
  *  diagnostic log. No synthetic percentage is ever reported. */
 export type TaskCenterTaskType = 'compile' | 'preview' | 'convert' | 'compare';
 export type TaskCenterTaskStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
-export type TaskCenterStage = 'preparing' | 'queued' | 'compiling' | 'tex' | 'bibliography' | 'pdf' | 'converting' | 'finalizing' | 'done' | 'failed' | 'cancelled';
+export type TaskCenterStage = 'preparing' | 'queued' | 'compiling' | 'tex' | 'bibliography' | 'pdf' | 'converting' | 'rendering' | 'finalizing' | 'done' | 'failed' | 'cancelled';
 export interface TaskCenterLogEntry { at: number; level: 'info' | 'warning' | 'error'; message: string }
 export interface TaskCenterProgress { step: 'tex' | 'bibliography' | 'pdf'; pass: number; pages: number; total: number | null }
 export interface TaskCenterTask {
@@ -762,6 +762,8 @@ export interface TaskCenterTask {
   /** Display name only: the document's file name, never a local path. */
   document: string;
   type: TaskCenterTaskType;
+  /** True for work started by background precompilation. */
+  background?: boolean;
   status: TaskCenterTaskStatus;
   stage: TaskCenterStage;
   startedAt: number;

@@ -2772,5 +2772,8 @@
   "Workstation offline": "工作站離線",
   "Workstation online": "工作站線上",
   "Workstation online · all channels online": "工作站線上 · 所有通道都在線上",
-  "Workstation {id}": "工作站 {id}"
+  "Workstation {id}": "工作站 {id}",
+  "Background precompilation": "背景預編譯",
+  "After an edit, prepare the current view, PDF comparison and HTML reading in the background while idle. Yields to compiles you start.": "編輯後閒置時，於背景準備目前檢視、PDF 對比與 HTML 閱讀。開始編譯時會自動讓路。",
+  "Rendering the diff": "正在算繪差異"
 }

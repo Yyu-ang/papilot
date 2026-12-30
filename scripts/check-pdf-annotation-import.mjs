@@ -211,7 +211,7 @@ async function startFixtureServer() {
   });
   const diagnostics = new Diagnostics(async () => ({ version: 'test', ok: true, checks: [] }));
   const listener = { kind: 'local', port: 0, publicOrigin: '', owner: '' };
-  const server = await buildApp({
+  const server = await buildApp({ precompileIdleMs: 600_000,
     store,
     workspace,
     updates,

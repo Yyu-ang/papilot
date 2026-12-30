@@ -427,6 +427,7 @@
   "Send favoriteModels as a list of model entries.": "Skicka favoriteModels som en lista med modellposter.",
   "Send hiddenModels as a list of model IDs.": "Skicka hiddenModels som en lista med modell-ID:n.",
   "Send indirectChanges as true or false.": "Skicka indirectChanges som true eller false.",
+  "Send precompileBackground as true or false.": "Skicka precompileBackground som true eller false.",
   "Send noteAlternativeRange as few, balanced or many.": "Ange noteAlternativeRange som few, balanced eller many.",
   "Send noteAlternatives as true or false.": "Inställningen för alternativ måste vara true eller false.",
   "Service tiers are only available for Codex.": "Tjänstenivåer är endast tillgängliga för Codex.",
