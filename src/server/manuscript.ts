@@ -1930,9 +1930,9 @@ export class Manuscripts extends EventEmitter {
       if (candidate && !candidate.closed) slot = candidate;
     }
     if (!slot && requestedDocument === undefined) {
-      const rootKey = canonicalRoot(root);
+      const rootKey = canonicalRoot(root), knownDocument = this.documents.get(projectId);
       for (const candidate of this.buildSlots.values()) {
-        if (!candidate.closed && candidate.implicit && canonicalRoot(candidate.root) === rootKey) { slot = candidate; break; }
+        if (!candidate.closed && candidate.implicit && canonicalRoot(candidate.root) === rootKey && (knownDocument === undefined || candidate.document === knownDocument)) { slot = candidate; break; }
       }
     }
     const current = slot?.build;
