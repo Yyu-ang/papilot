@@ -94,6 +94,8 @@ test('switches default local on / remote off, and workspace roots bound the loca
   assert.match(initial.workspaceRootsError, /Excluded/);
   assert.equal(initial.edge.enrolled, false);
   assert.equal(initial.staticBearer.configured, false);
+  assert.equal(initial.localEndpoint, 'http://127.0.0.1:7274/mcp');
+  assert.equal(initial.desktopPort, 7274);
   assert.deepEqual(initial.endpoints, ['http://127.0.0.1:7274/mcp']);
   assert.equal(workspace.localMcpEnabled(), true);
 
@@ -198,6 +200,7 @@ test('MCP settings are refused away from this computer', async t => {
   const { app, post } = await fixture();
   t.after(() => app.close());
   const remote = { host: 'example.com', 'content-type': 'application/json', origin: 'https://example.com', 'x-papilot-token': 'local-csrf' };
+  assert.equal((await post('/api/mcp-settings/edge/reconnect', {}, remote)).statusCode, 403);
   assert.equal((await app.inject({ url: '/api/mcp-settings', headers: remote })).statusCode, 403);
   assert.equal((await post('/api/mcp-settings/static-bearer/rotate', {}, remote)).statusCode, 403);
   assert.equal((await post('/api/mcp-settings/device/enroll', { pairingId: 'x', code: '123456' }, remote)).statusCode, 403);
@@ -206,6 +209,7 @@ test('MCP settings are refused away from this computer', async t => {
   assert.equal((await post('/api/mcp-settings/connectors/cancel', { requestId: 'req_abc' }, remote)).statusCode, 403);
   const lan = { ...OWNER, 'x-papilot-lan-proxy': '1' };
   assert.equal((await app.inject({ url: '/api/mcp-settings', headers: lan })).statusCode, 403, 'LAN-forwarded settings refused');
+  assert.equal((await post('/api/mcp-settings/edge/reconnect', {}, OWNER)).statusCode, 200, 'local reconnect reports the current connection state');
 });
 
 test('default all-papers scope, explicit subset and existing sessions across the remote switch', async t => {

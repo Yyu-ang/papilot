@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, screen, session, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, Notification, screen, session, shell } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -256,6 +256,10 @@ else {
       if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) return false;
       if (!event.senderFrame || new URL(event.senderFrame.url).origin !== origin) return false;
       return notifications.show(alert);
+    });
+    ipcMain.handle('papilot:clipboard-write', (event, text: unknown) => {
+      if (!appPage(event) || typeof text !== 'string' || text.length > 100_000) return false;
+      try { clipboard.writeText(text); return true; } catch { return false; }
     });
     const choosePath = async (parent: BrowserWindow, options: Pick<Electron.OpenDialogOptions, 'properties' | 'filters'>) => {
       const result = await dialog.showOpenDialog(parent, { ...options,

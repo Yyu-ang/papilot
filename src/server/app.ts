@@ -541,7 +541,10 @@ export async function buildApp(options: AppOptions) {
     const roots = workspaceRoots();
     const origin = edgeOrigin();
     const link = edgeLink.status();
+    const localEndpoint = `http://127.0.0.1:${listener.port}/mcp`;
     return {
+      localEndpoint,
+      desktopPort: listener.port,
       localEnabled: localMcpEnabled(),
       remoteEnabled: remoteMcpEnabled(),
       projects: store.projects().map(project => ({ id: project.id, name: project.name })),
@@ -557,7 +560,7 @@ export async function buildApp(options: AppOptions) {
         linkError: link.lastError,
       },
       staticBearer: staticBearerStatus(staticBearer),
-      endpoints: [`http://127.0.0.1:${listener.port}/mcp`, ...(origin ? [`${origin}/mcp`] : [])],
+      endpoints: [localEndpoint, ...(origin ? [`${origin}/mcp`] : [])],
     };
   };
   app.get('/api/mcp-settings', request => { requireLocalMcpSettings(request); return mcpSettingsState(); });
@@ -616,6 +619,13 @@ export async function buildApp(options: AppOptions) {
     const secret = staticBearer.rotate(expiresAt);
     remoteMcp.dropSession('static-bearer');
     return { ...mcpSettingsState(), staticBearerSecret: secret };
+  });
+  app.post('/api/mcp-settings/edge/reconnect', request => {
+    requireLocalMcpSettings(request);
+    syncEdgeLink();
+    const identity = edgeDevice.identity();
+    if (identity && remoteMcpEnabled() && edgeOrigin()) edgeLink.restart();
+    return mcpSettingsState();
   });
   app.post('/api/mcp-settings/static-bearer/revoke', request => {
     requireLocalMcpSettings(request);

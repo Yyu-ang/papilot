@@ -18,6 +18,7 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
   const app = Fastify({ logger: false });
   const listener = { kind: 'local' as const, port: 0, publicOrigin: '', owner: '' };
   guard(app, { listener, csrf });
+  app.setErrorHandler((error, _request, reply) => reply.code((error as { statusCode?: number }).statusCode || 400).send({ error: (error as Error).message }));
   app.get('/', async () => '<html>workspace</html>');
   app.get('/api/health', async () => ({ ok: true, name: 'Papilot' }));
   app.get('/api/state', async request => ({ host: request.headers.host, cookie: request.headers.cookie || null }));
@@ -75,6 +76,7 @@ test('LAN access is off by default and refuses connections until enabled', async
   assert.equal(status.enabled, false);
   assert.equal(status.listening, false);
   assert.equal(status.port, 7275);
+  assert.ok(status.addresses.every((address: string) => address.startsWith('http://') && address.endsWith(`:${status.port}`)), 'every listed LAN address includes the explicit port');
   await assert.rejects(fetch(`http://127.0.0.1:${status.port}/api/health`));
   // The local workspace is unaffected.
   assert.equal((await fetch(`http://127.0.0.1:${f.listener.port}/api/health`)).status, 200);
@@ -234,6 +236,29 @@ test('port changes restart the listener and persist with the enabled state', asy
   await restored.startOnBoot();
   assert.equal(restored.status().listening, true);
   assert.equal((await fetch(`http://127.0.0.1:${nextPort}/api/health`)).status, 200);
+});
+
+
+test('a LAN port conflict is reported explicitly and keeps the current listener', async t => {
+  const f = await fixture(t);
+  const status = await enableWithFreePort(f);
+  const blocker = http.createServer();
+  await new Promise<void>(resolve => blocker.listen(0, '0.0.0.0', resolve));
+  const busyPort = (blocker.address() as { port: number }).port;
+  try {
+    const response = await f.local('/api/lan', { port: busyPort });
+    assert.equal(response.status, 409);
+    const body = await response.json() as any;
+    assert.match(body.error, /Could not listen on port/);
+    const after = await (await f.local('/api/lan')).json() as any;
+    assert.equal(after.port, status.port, 'the port is not silently changed');
+    assert.equal(after.listening, true, 'the previous listener stays reachable');
+    assert.equal((await fetch(`http://127.0.0.1:${status.port}/api/health`)).status, 200);
+    const saved = JSON.parse(fs.readFileSync(path.join(f.dataDir, 'lan.json'), 'utf8'));
+    assert.equal(saved.port, status.port);
+  } finally {
+    await new Promise<void>(resolve => blocker.close(() => resolve()));
+  }
 });
 
 test('a ranged PDF keeps its 206/Content-Range/ETag through the LAN proxy', async t => {

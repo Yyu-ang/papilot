@@ -37,8 +37,8 @@ import { WorkspaceSettings, type WorkspaceSettingsOptions } from './workspace-se
 import { ActivitySettings, type LoadActivity } from './activity-settings.tsx';
 import { OverleafAccounts } from './overleaf.tsx';
 import { ZoteroSettings, type ZoteroApi } from './zotero-settings.tsx';
-import { ConnectSettings, type ConnectApi } from './connect/connect-settings.tsx';
-import { LanSettings } from './lan-settings.tsx';
+import type { ConnectApi } from './connect/session-cleanup.ts';
+import { ConnectionsSettings } from './connections-settings.tsx';
 import { McpSettings } from './mcp-settings.tsx';
 import { AccountSettingsPage } from './connect/account-panel.tsx';
 import { useConnectAuth } from './connect/provider.tsx';
@@ -199,12 +199,12 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
   }
   const browserName = LANGUAGES.find(item => item.id === browserLanguage())!.name;
   const close = () => { if (resolvedPage === 'skills') skillControls.current?.cancel(); else navigate(onClose); };
-  const title = resolvedPage === 'licenses' ? t('Third-party licenses') : resolvedPage === 'connect-account' ? t('Account') : resolvedPage === 'connect' ? (showConnectEntry ? t('Papilot Connect') : t('Local network access')) : allEntries.find(entry => entry.page === resolvedPage)!.label;
+  const title = resolvedPage === 'licenses' ? t('Third-party licenses') : resolvedPage === 'connect-account' ? t('Account') : resolvedPage === 'connect' ? t('Connections') : allEntries.find(entry => entry.page === resolvedPage)!.label;
   const search = query.trim().toLocaleLowerCase();
   const connectUser = connectAuth.signedIn ? connectAuth.user : null;
-  const connectDisplayName = connectUser?.name || connectUser?.email || (showConnectEntry ? t('Papilot Connect') : t('Local network access'));
+  const connectDisplayName = connectUser?.name || connectUser?.email || t('Connections');
   const connectOnline = Boolean(connect?.state.linked && connect.state.tunnel.state === 'connected');
-  const connectSearchText = `${t('Papilot Connect')} ${t('Local network access')} ${t('Account')} ${t('Sign in')} ${t('Settings Sync')} ${t('Remote access')} ${connectUser?.name || ''} ${connectUser?.email || ''} Cloudflare Tunnel Clerk LAN`.toLocaleLowerCase();
+  const connectSearchText = `${t('Connections')} ${t('Local MCP')} ${t('LAN access')} ${t('Remote MCP')} ${t('Papilot Connect')} ${t('Local network access')} ${t('Account')} ${t('Sign in')} ${t('Settings Sync')} ${t('Remote access')} ${connectUser?.name || ''} ${connectUser?.email || ''} Cloudflare Tunnel Clerk LAN 7275 port MCP`.toLocaleLowerCase();
   const showConnectNav = showRemoteEntry && (!search || connectSearchText.includes(search));
   const visibleGroups = groups.map(group => ({ ...group, entries: group.entries.filter(entry => `${group.label} ${entry.label} ${entry.keywords || ''}`.toLocaleLowerCase().includes(search)) })).filter(group => group.entries.length);
   const closeButton = <button className="modal-close icon-button" aria-label={t('Close')} onClick={close}><Icon name="close"/></button>;
@@ -234,10 +234,10 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
               )}
               <span className="settings-connect-meta">
                 <span className="settings-connect-name">{connectDisplayName}</span>
-                <span className="settings-connect-sub">
+                {connectUser && <span className="settings-connect-sub">
                   {connectOnline && <span className="settings-connect-dot" aria-hidden="true"/>}
-                  <span>{connectUser ? t('Papilot Connect') : !showConnectEntry ? t('Remote access') : connect?.state.enabled ? t('Sign in') : t('Account')}</span>
-                </span>
+                  <span>{t('Connections')}</span>
+                </span>}
               </span>
             </button>
           </div>
@@ -247,7 +247,7 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
         <header className="settings-content-header">
           {resolvedPage !== 'connect-account' && <button type="button" className="settings-back settings-mobile-back" onClick={browseCategories}><Icon name="chevronLeft" size={14}/>{t('Settings')}</button>}
           {resolvedPage === 'licenses' && <button type="button" className="settings-back" onClick={() => goTo('about')}><Icon name="chevronLeft" size={14}/>{t('About Papilot')}</button>}
-        {resolvedPage === 'connect-account' && <button type="button" className="settings-back" onClick={() => goTo('connect')}><Icon name="chevronLeft" size={14}/>{t('Papilot Connect')}</button>}
+        {resolvedPage === 'connect-account' && <button type="button" className="settings-back" onClick={() => goTo('connect')}><Icon name="chevronLeft" size={14}/>{t('Connections')}</button>}
           {resolvedPage !== 'licenses' && resolvedPage !== 'connect-account' && <span className="settings-breadcrumb-root" aria-hidden="true">{t('Settings')}</span>}
           {resolvedPage !== 'licenses' && resolvedPage !== 'connect-account' && <span className="settings-breadcrumb-sep" aria-hidden="true">/</span>}
           <h2 id="settings-title" tabIndex={-1}>{(resolvedPage === 'latex' || resolvedPage === 'git' || resolvedPage === 'overleaf') && <BrandIcon name={resolvedPage} size={30}/>}{title}</h2>
@@ -321,8 +321,8 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
           {showUpdatesPage && updates && <UpdateSettings api={updates} embedded/>}
           {workspace && <WorkspaceSettings {...workspace}/>}
         </div>}
-        {resolvedPage === 'connect' && !hosted && <>{connect && <ConnectSettings connect={connect.state} api={connect.api} onChanged={connect.onChanged} onOpenAccount={() => goTo('connect-account')}/>}{lanApi && <LanSettings api={lanApi}/>}</>}
-        {resolvedPage === 'mcp' && mcpApi && !hosted && <McpSettings api={mcpApi}/>}
+        {resolvedPage === 'connect' && !hosted && <ConnectionsSettings connect={connect} lanApi={lanApi} mcpApi={mcpApi} onOpenAccount={() => goTo('connect-account')} onOpenMcpSettings={() => goTo('mcp')}/>}
+        {resolvedPage === 'mcp' && mcpApi && !hosted && <McpSettings api={mcpApi} onOpenConnections={() => goTo('connect')}/>}
         {resolvedPage === 'connect-account' && connect && !hosted && <AccountSettingsPage connect={connect.state} api={connect.api} onChanged={connect.onChanged} onBack={() => goTo('connect')}/>}
         {resolvedPage === 'appearance' && <AppearanceSettings theme={theme} onTheme={onTheme} resolved={resolved} appearance={appearance} onAppearance={onAppearance} themesApi={themesApi}/>}
         {resolvedPage === 'review' && <div className="settings-page"><section className="settings-card">

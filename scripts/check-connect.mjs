@@ -1,4 +1,4 @@
-import { disabledLan } from './connection-fixtures.mjs';
+import { demoLan, demoMcpSettings, disabledLan } from './connection-fixtures.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -80,7 +80,9 @@ try {
 
     await context.route('**/api/**', route => {
       const pathname = new URL(route.request().url()).pathname;
-      if (pathname === '/api/lan') return route.fulfill({ json: disabledLan });
+      if (pathname === '/api/lan') return route.fulfill({ json: demoLan });
+      if (pathname === '/api/mcp-settings') return route.fulfill({ json: demoMcpSettings });
+      if (pathname === '/api/mcp-settings/edge/reconnect') return route.fulfill({ json: demoMcpSettings });
       if (pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
       if (pathname === '/api/state') return route.fulfill({ json: state });
       if (pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
@@ -293,7 +295,9 @@ try {
 
     await context.route('**/api/**', route => {
       const pathname = new URL(route.request().url()).pathname;
-      if (pathname === '/api/lan') return route.fulfill({ json: disabledLan });
+      if (pathname === '/api/lan') return route.fulfill({ json: demoLan });
+      if (pathname === '/api/mcp-settings') return route.fulfill({ json: demoMcpSettings });
+      if (pathname === '/api/mcp-settings/edge/reconnect') return route.fulfill({ json: demoMcpSettings });
       if (pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
       if (pathname === '/api/state') return route.fulfill({ json: makeState() });
       if (pathname === '/api/connect/oauth/session') {
@@ -402,7 +406,7 @@ try {
     const topConnectEntry = page.locator('.settings-connect-entry[data-settings-page="connect"]');
     await expect(topConnectEntry).toBeVisible();
     await expect(topConnectEntry).toContainText('Chen');
-    await expect(topConnectEntry).toContainText('Papilot Connect');
+    await expect(topConnectEntry).toContainText('Connections');
     if (variant.width < 760) {
       await verifyLayout(page, `connect-settings-browse-${variant.name}`);
       await page.screenshot({ path: path.join(screenshotsDir, `connect-settings-browse-${variant.name}.png`), animations: 'disabled' });
@@ -526,7 +530,7 @@ try {
     await page.screenshot({ path: path.join(screenshotsDir, `connect-account-security-${variant.name}.png`) });
     // An account-specific limit takes precedence when the user returns to Connect.
     maxTunnelsOverride = 5;
-    await page.locator('.settings-content-header').getByRole('button', { name: 'Papilot Connect' }).click();
+    await page.locator('.settings-content-header').getByRole('button', { name: 'Connections' }).click();
     await expect(page.getByText('Settings Sync')).toBeVisible();
     await expect(page.getByRole('meter', { name: '1/5 tunnel used' })).toHaveAttribute('aria-valuemax', '5');
     // Clicking Switch switches in-place via /api/connect/remote/switch with zero popups.
@@ -630,7 +634,9 @@ try {
 
     await context.route('**/api/**', route => {
       const pathname = new URL(route.request().url()).pathname;
-      if (pathname === '/api/lan') return route.fulfill({ json: disabledLan });
+      if (pathname === '/api/lan') return route.fulfill({ json: demoLan });
+      if (pathname === '/api/mcp-settings') return route.fulfill({ json: demoMcpSettings });
+      if (pathname === '/api/mcp-settings/edge/reconnect') return route.fulfill({ json: demoMcpSettings });
       if (pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
       if (pathname === '/api/state') return route.fulfill({ json: state });
       if (pathname === '/api/connect/oauth/session') {
@@ -751,7 +757,9 @@ try {
       const pathname = new URL(route.request().url()).pathname;
       const method = route.request().method();
       const dpopHeader = route.request().headers()['dpop'] || '';
-      if (pathname === '/api/lan') return route.fulfill({ json: disabledLan });
+      if (pathname === '/api/lan') return route.fulfill({ json: demoLan });
+      if (pathname === '/api/mcp-settings') return route.fulfill({ json: demoMcpSettings });
+      if (pathname === '/api/mcp-settings/edge/reconnect') return route.fulfill({ json: demoMcpSettings });
       if (pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
       if (pathname === '/api/state') {
         if (!remoteAuthenticated) {
@@ -886,7 +894,9 @@ try {
     let switchRequest = null;
     await context.route('**/api/**', route => {
       const pathname = new URL(route.request().url()).pathname;
-      if (pathname === '/api/lan') return route.fulfill({ json: disabledLan });
+      if (pathname === '/api/lan') return route.fulfill({ json: demoLan });
+      if (pathname === '/api/mcp-settings') return route.fulfill({ json: demoMcpSettings });
+      if (pathname === '/api/mcp-settings/edge/reconnect') return route.fulfill({ json: demoMcpSettings });
       if (pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
       if (pathname === '/api/state') {
         if (offline) {
@@ -950,7 +960,9 @@ try {
     await context.route('**/api/**', route => {
       const pathname = new URL(route.request().url()).pathname;
       if (pathname.startsWith('/api/connect/')) connectRequests.push(pathname);
-      if (pathname === '/api/lan') return route.fulfill({ json: disabledLan });
+      if (pathname === '/api/lan') return route.fulfill({ json: demoLan });
+      if (pathname === '/api/mcp-settings') return route.fulfill({ json: demoMcpSettings });
+      if (pathname === '/api/mcp-settings/edge/reconnect') return route.fulfill({ json: demoMcpSettings });
       if (pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
       if (pathname === '/api/state') {
         return route.fulfill({
@@ -1010,6 +1022,266 @@ try {
     await expect(page.locator('[data-settings-page="connect"]')).toHaveCount(0);
     assert.deepEqual(connectRequests, [], `Unexpected Connect requests in HostChrome mode: ${connectRequests.join(', ')}`);
     assert.deepEqual(errors, [], `Page errors in HostChrome mode: ${errors.join('; ')}`);
+    await context.close();
+  }
+
+
+  // 5. Connections page: three labeled channels, visible ports, working copy
+  // buttons verified by pasting, checkbox fallback without Clipboard API, and
+  // desktop/phone-width evidence screenshots with example runtime data.
+  for (const variant of [
+    { name: 'desktop-light', width: 1280, height: 800, theme: 'light' },
+    { name: 'mobile-light', width: 390, height: 844, theme: 'light' },
+  ]) {
+    const context = await browser.newContext({ viewport: { width: variant.width, height: variant.height } });
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+    await context.addInitScript(theme => {
+      localStorage.setItem('papilot:language', 'en');
+      localStorage.setItem('papilot:setup-seen', '1');
+      localStorage.setItem('papilot:theme', theme);
+    }, variant.theme);
+    const state = {
+      version: '0.18.0',
+      csrf: 'fixture',
+      projects: [],
+      tasks: [],
+      requests: [],
+      runtime,
+      connect: {
+        enabled: true,
+        environmentId: 'env_1234567890abcdef1234567890abcdef',
+        label: 'Lab PC',
+        clerkPublishableKey: '',
+        clerkJwtTemplate: 'papilot-relay',
+        relayUrl: '',
+        hostedAppUrl: '',
+        linked: false,
+        linkRevoked: false,
+        cloudUserId: null,
+        linkedAt: null,
+        tunnelUrl: null,
+        tunnelHostname: null,
+        activeSessions: 0,
+        tunnel: {
+          state: 'disabled', pid: null, protocol: null, readyConnections: 0,
+          tunnelId: null, tunnelName: null, error: null,
+          cloudflared: { available: false, supported: true, reason: 'cloudflared is not installed yet.' },
+        },
+        remote: false,
+      },
+    };
+    await context.route('**/api/**', route => {
+      const pathname = new URL(route.request().url()).pathname;
+      if (pathname === '/api/lan') return route.fulfill({ json: demoLan });
+      if (pathname === '/api/mcp-settings') return route.fulfill({ json: demoMcpSettings });
+      if (pathname === '/api/mcp-settings/connectors') return route.fulfill({ json: { enrolled: true, pending: [], connectors: [] } });
+      if (pathname === '/api/mcp-settings/edge/reconnect') return route.fulfill({ json: demoMcpSettings });
+      if (pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
+      if (pathname === '/api/state') return route.fulfill({ json: state });
+      if (pathname === '/api/connect/oauth/session') return route.fulfill({ json: { available: true, signedIn: false, user: null } });
+      if (pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
+      return route.fulfill({ json: {} });
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', err => errors.push(err.message));
+    await page.goto(origin);
+    if (variant.width < 760) await page.locator('.sidebar-toggle').first().click();
+    await page.locator('.settings-link').click();
+    await page.locator('.settings-dialog').waitFor();
+    const nav = page.locator('.settings-connect-entry[data-settings-page="connect"]');
+    await expect(nav).toContainText('Connections');
+    await nav.click();
+    await expect(page.locator('#settings-title')).toHaveText('Connections');
+    const localCard = page.locator('.connections-card[aria-label="Local MCP"]');
+    const lanCard = page.locator('.connections-card[aria-label="LAN access"]');
+    const remoteCard = page.locator('.connections-card[aria-label="Remote MCP"]');
+    await expect(localCard).toContainText('For AI tools running on this computer.');
+    await expect(localCard).toContainText('http://127.0.0.1:7274/mcp');
+    await expect(localCard).toContainText('Port 7274');
+    await expect(localCard).toContainText('Online');
+    await expect(lanCard).toContainText('For the phone app and other computers on the same LAN or overlay network.');
+    await expect(lanCard).toContainText('http://192.0.2.20:7275');
+    await expect(lanCard).toContainText('http://198.51.100.20:7275');
+    await expect(lanCard).toContainText('Default port 7275');
+    await expect(lanCard).toContainText('Port 7275');
+    await expect(lanCard).toContainText('Listening');
+    await expect(lanCard).toContainText('123456');
+    await expect(lanCard).toContainText('iPhone');
+    await expect(remoteCard).toContainText('For external AI clients over the internet.');
+    await expect(remoteCard).toContainText('https://edge.example.com/mcp');
+    await expect(remoteCard).toContainText('Workstation online');
+    await expect(remoteCard).toContainText('Sign in to Papilot Connect');
+    await expect(page.locator('.connections-notes')).toContainText('Papilot Connect: this computer’s identity and remote relay');
+    await expect(page.locator('.connections-notes')).toContainText('MCP: the interface AI uses to read and write papers');
+    const copied = [];
+    async function verifyCopy(card, address, key) {
+      const row = card.locator('.connections-address-row', { hasText: address });
+      const button = row.locator('button');
+      await button.click();
+      await expect(button).toHaveText('Copied');
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), address, `${variant.name} clipboard read for ${key}`);
+      await page.evaluate(() => {
+        const existing = document.getElementById('paste-check');
+        existing?.remove();
+        const field = document.createElement('textarea');
+        field.id = 'paste-check';
+        field.style.cssText = 'position:fixed;inset-block-start:0;left:0;opacity:0';
+        (document.querySelector('.settings-dialog') || document.body).append(field);
+        field.focus();
+      });
+      await page.keyboard.press('Control+V');
+      assert.equal(await page.locator('#paste-check').inputValue(), address, `${variant.name} paste check for ${key}`);
+      await page.evaluate(() => document.getElementById('paste-check')?.remove());
+      copied.push(`${key}=${address}`);
+    }
+    await verifyCopy(localCard, 'http://127.0.0.1:7274/mcp', 'local');
+    await verifyCopy(lanCard, 'http://192.0.2.20:7275', 'lan-1');
+    await verifyCopy(lanCard, 'http://198.51.100.20:7275', 'lan-2');
+    await verifyCopy(remoteCard, 'https://edge.example.com/mcp', 'remote');
+    await verifyLayout(page, `connections-${variant.name}`);
+    const contentHeight = await page.locator('.settings-content-body').evaluate(el => el.scrollHeight);
+    await page.setViewportSize({ width: variant.width, height: Math.min(3600, Math.max(variant.height, contentHeight + 160)) });
+    await page.locator('.settings-content-body').evaluate(el => { el.scrollTop = 0; });
+    await verifyLayout(page, `connections-${variant.name}`);
+    await page.screenshot({ path: path.join(screenshotsDir, `connections-${variant.name}.png`), animations: 'disabled' });
+    assert.deepEqual(errors, [], `Page errors on Connections ${variant.name}: ${errors.join('; ')}`);
+    console.log(`Connections ${variant.name}: ${copied.join(' | ')}`);
+    await context.close();
+  }
+
+  // 5b. Copy buttons still work through the hidden-selection fallback when
+  // the Clipboard API is unavailable (as in a restricted desktop shell).
+  {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await context.addInitScript(() => {
+      localStorage.setItem('papilot:language', 'en');
+      localStorage.setItem('papilot:setup-seen', '1');
+      localStorage.setItem('papilot:theme', 'light');
+      Object.defineProperty(Navigator.prototype, 'clipboard', { get: () => undefined, configurable: true });
+    });
+    await context.route('**/api/**', route => {
+      const pathname = new URL(route.request().url()).pathname;
+      if (pathname === '/api/lan') return route.fulfill({ json: demoLan });
+      if (pathname === '/api/mcp-settings') return route.fulfill({ json: demoMcpSettings });
+      if (pathname === '/api/mcp-settings/connectors') return route.fulfill({ json: { enrolled: true, pending: [], connectors: [] } });
+      if (pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
+      if (pathname === '/api/state') return route.fulfill({ json: { version: '0.18.0', csrf: 'fixture', projects: [], tasks: [], requests: [], runtime } });
+      if (pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
+      return route.fulfill({ json: {} });
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', err => errors.push(err.message));
+    await page.goto(origin);
+    await page.locator('.settings-link').click();
+    await page.locator('.settings-dialog').waitFor();
+    await page.locator('.settings-connect-entry[data-settings-page="connect"]').click();
+    const localCard = page.locator('.connections-card[aria-label="Local MCP"]');
+    const row = localCard.locator('.connections-address-row', { hasText: 'http://127.0.0.1:7274/mcp' });
+    const button = row.locator('button');
+    await button.click();
+    await expect(button).toHaveText('Copied');
+    await page.evaluate(() => {
+      const field = document.createElement('textarea');
+      field.id = 'paste-check-fallback';
+      field.style.cssText = 'position:fixed;inset-block-start:0;left:0;opacity:0';
+      (document.querySelector('.settings-dialog') || document.body).append(field);
+      field.focus();
+    });
+    await page.keyboard.press('Control+V');
+    assert.equal(await page.locator('#paste-check-fallback').inputValue(), 'http://127.0.0.1:7274/mcp', 'fallback paste check');
+    assert.equal(await page.evaluate(() => typeof navigator.clipboard), 'undefined');
+    assert.deepEqual(errors, [], `Page errors on fallback: ${errors.join('; ')}`);
+    await context.close();
+    console.log('Connections copy fallback: ok');
+  }
+
+  // 5c. Offline channels show the reason and a reconnect/turn-on action.
+  {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await context.addInitScript(() => {
+      localStorage.setItem('papilot:language', 'en');
+      localStorage.setItem('papilot:setup-seen', '1');
+      localStorage.setItem('papilot:theme', 'light');
+    });
+    const offlineLan = { ...demoLan, enabled: false, listening: false, pairingCode: null, devices: [] };
+    const offlineMcp = { ...demoMcpSettings, edge: { ...demoMcpSettings.edge, linkConnected: false, linkError: 'Edge link connection failed.' } };
+    await context.route('**/api/**', route => {
+      const pathname = new URL(route.request().url()).pathname;
+      if (pathname === '/api/lan') return route.fulfill({ json: offlineLan });
+      if (pathname === '/api/mcp-settings') return route.fulfill({ json: offlineMcp });
+      if (pathname === '/api/mcp-settings/connectors') return route.fulfill({ json: { enrolled: true, pending: [], connectors: [] } });
+      if (pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
+      if (pathname === '/api/state') return route.fulfill({ json: { version: '0.18.0', csrf: 'fixture', projects: [], tasks: [], requests: [], runtime } });
+      if (pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
+      return route.fulfill({ json: {} });
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', err => errors.push(err.message));
+    await page.goto(origin);
+    await page.locator('.settings-link').click();
+    await page.locator('.settings-dialog').waitFor();
+    await page.locator('.settings-connect-entry[data-settings-page="connect"]').click();
+    await expect(page.locator('.connections-summary')).toContainText('LAN access: LAN access is turned off.');
+    await expect(page.locator('.connections-summary')).toContainText('Remote MCP: Edge link connection failed.');
+    const lanCard = page.locator('.connections-card[aria-label="LAN access"]');
+    await expect(lanCard).toContainText('Offline');
+    await expect(lanCard).toContainText('Port 7275');
+    await expect(lanCard).toContainText('Default port 7275');
+    await expect(lanCard.getByRole('button', { name: 'Turn on', exact: true })).toBeVisible();
+    const remoteCard = page.locator('.connections-card[aria-label="Remote MCP"]');
+    await expect(remoteCard).toContainText('Offline');
+    await expect(remoteCard).toContainText('Edge link connection failed.');
+    await expect(remoteCard.getByRole('button', { name: 'Reconnect', exact: true })).toBeVisible();
+    assert.deepEqual(errors, [], `Page errors on offline channels: ${errors.join('; ')}`);
+    await context.close();
+  }
+
+
+  // 5d. MCP settings keeps only a link to Connections; a LAN port conflict
+  // is reported explicitly and does not change the running port.
+  {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await context.addInitScript(() => {
+      localStorage.setItem('papilot:language', 'en');
+      localStorage.setItem('papilot:setup-seen', '1');
+      localStorage.setItem('papilot:theme', 'light');
+    });
+    await context.route('**/api/**', route => {
+      const pathname = new URL(route.request().url()).pathname;
+      if (pathname === '/api/lan' && route.request().method() === 'POST') {
+        return route.fulfill({ status: 409, json: { error: 'Could not listen on port 7399: address already in use' } });
+      }
+      if (pathname === '/api/lan') return route.fulfill({ json: demoLan });
+      if (pathname === '/api/mcp-settings') return route.fulfill({ json: demoMcpSettings });
+      if (pathname === '/api/mcp-settings/connectors') return route.fulfill({ json: { enrolled: true, pending: [], connectors: [] } });
+      if (pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
+      if (pathname === '/api/state') return route.fulfill({ json: { version: '0.18.0', csrf: 'fixture', projects: [], tasks: [], requests: [], runtime } });
+      if (pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
+      return route.fulfill({ json: {} });
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', err => errors.push(err.message));
+    await page.goto(origin);
+    await page.locator('.settings-link').click();
+    await page.locator('.settings-dialog').waitFor();
+    await page.locator('.settings-category[data-settings-page="mcp"]').click();
+    await expect(page.locator('#settings-title')).toHaveText('MCP');
+    await expect(page.getByRole('button', { name: 'Open Connections', exact: true })).toBeVisible();
+    await expect(page.locator('.settings-content-body')).not.toContainText('http://127.0.0.1:7274/mcp');
+    await expect(page.locator('.mcp-endpoint-row')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Open Connections', exact: true }).click();
+    await expect(page.locator('#settings-title')).toHaveText('Connections');
+    const lanCard = page.locator('.connections-card[aria-label="LAN access"]');
+    await expect(lanCard).toContainText('Port 7275');
+    await lanCard.locator('#connections-lan-port').fill('7399');
+    await lanCard.getByRole('button', { name: 'Apply', exact: true }).click();
+    await expect(lanCard.getByRole('alert')).toContainText('Could not listen on port 7399');
+    await expect(lanCard).toContainText('Port 7275');
+    assert.deepEqual(errors, [], `Page errors on MCP link and LAN port conflict: ${errors.join('; ')}`);
     await context.close();
   }
 
