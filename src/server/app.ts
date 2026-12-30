@@ -1196,6 +1196,7 @@ export async function buildApp(options: AppOptions) {
       browserBridge: isDesktopBrowserAvailable(),
       overleaf: overleaf.state(),
       previewMode: manuscripts.previewModeValue(),
+      precompileBackground: precompileEnabled(),
       csrf: options.csrf,
     });
     // The app polls every second or two and most polls find nothing new: those
@@ -2285,7 +2286,8 @@ export async function buildApp(options: AppOptions) {
     void workspace.publish(task.id); return { ok: true };
   });
   // The manuscript preview compiles each paper's working tree and reports its Git status.
-  app.get<{ Params: { id: string } }>('/api/projects/:id/manuscript', project(), async request => {
+  app.get<{ Params: { id: string }; Querystring: { mode?: string } }>('/api/projects/:id/manuscript', project(), async request => {
+    if (request.query.mode) precompiler.setMode(request.params.id, String(request.query.mode));
     warmProjectReviews(request.params.id);
     return manuscript(request.params.id, false, await requestedDocument(request));
   });
@@ -2739,11 +2741,6 @@ export async function buildApp(options: AppOptions) {
     precompiler.interrupt(request.params.id);
     try { return await manuscript(request.params.id, true, await requestedDocument(request)); }
     finally { precompiler.notify(request.params.id, 'compile'); }
-  });
-  app.post<{ Params: { id: string } }>('/api/projects/:id/manuscript/mode', project(), (request, reply) => {
-    const mode = precompiler.setMode(request.params.id, String((request.body as any)?.mode ?? ''));
-    if (!mode) return reply.code(400).send({ error: 'Unknown manuscript mode.' });
-    return { mode };
   });
   app.post<{ Params: { id: string } }>('/api/projects/:id/changes/retry', project(), async request => {
     const project = store.project(request.params.id);

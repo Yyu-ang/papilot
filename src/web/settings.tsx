@@ -52,7 +52,7 @@ type SettingsEntry = { page: SettingsPage; label: string; icon: string; keywords
 // Shared with the review page's bibliography checks.
 const REFERENCE_CHECKS = 'papilot:review:references';
 
-export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppearance, themesApi, onClose, onOpenSetupGuide, diagnostics, requirements, skills, activity, updates, modelDefaults, workflow, chatgptPro, overleaf, zotero, connect, lanApi, mcpApi, precompileApi, commitWriter, conflictWriter, refreshUsage, memory, host, workspace, singleAgent = false, initialPage = 'general', initialPageSeq = 0 }: AppearanceSettingsProps & { onClose: () => void; onOpenSetupGuide?: () => void; diagnostics?: DiagnosticsSettingsProps; requirements?: { state: RequirementsState; online: boolean } & GitRequirementActions; skills?: SkillLibraryOptions; activity?: LoadActivity; memory?: MemorySettingsOptions; updates?: UpdateApi; modelDefaults: ModelDefaultSettingsProps; commitWriter?: CommitMessageChoice; conflictWriter: CommitMessageChoice; refreshUsage?: RefreshUsage; workflow?: CollaborationSettingsProps; chatgptPro?: ChatgptProSettingsProps; overleaf?: { api: UpdateApi; state: OverleafState | undefined }; zotero?: ZoteroApi; connect?: { state: ConnectState; api: ConnectApi; onChanged: () => Promise<void> }; lanApi?: ConnectApi; mcpApi?: ConnectApi; precompileApi?: { api: <T>(route: string, body?: unknown) => Promise<T> }; host?: HostChrome; singleAgent?: boolean; workspace?: WorkspaceSettingsOptions; initialPage?: SettingsInitialPage; initialPageSeq?: number }) {
+export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppearance, themesApi, onClose, onOpenSetupGuide, diagnostics, requirements, skills, activity, updates, modelDefaults, workflow, chatgptPro, overleaf, zotero, connect, lanApi, mcpApi, precompileApi, precompileBackground, commitWriter, conflictWriter, refreshUsage, memory, host, workspace, singleAgent = false, initialPage = 'general', initialPageSeq = 0 }: AppearanceSettingsProps & { onClose: () => void; onOpenSetupGuide?: () => void; diagnostics?: DiagnosticsSettingsProps; requirements?: { state: RequirementsState; online: boolean } & GitRequirementActions; skills?: SkillLibraryOptions; activity?: LoadActivity; memory?: MemorySettingsOptions; updates?: UpdateApi; modelDefaults: ModelDefaultSettingsProps; commitWriter?: CommitMessageChoice; conflictWriter: CommitMessageChoice; refreshUsage?: RefreshUsage; workflow?: CollaborationSettingsProps; chatgptPro?: ChatgptProSettingsProps; overleaf?: { api: UpdateApi; state: OverleafState | undefined }; zotero?: ZoteroApi; connect?: { state: ConnectState; api: ConnectApi; onChanged: () => Promise<void> }; lanApi?: ConnectApi; mcpApi?: ConnectApi; precompileApi?: { api: <T>(route: string, body?: unknown) => Promise<T>; onChanged?: () => void | Promise<void> }; precompileBackground?: boolean; host?: HostChrome; singleAgent?: boolean; workspace?: WorkspaceSettingsOptions; initialPage?: SettingsInitialPage; initialPageSeq?: number }) {
   const hosted = Boolean(host);
   const dialog = useRef<HTMLDialogElement>(null);
   const skillControls = useRef<SkillLibraryControls>(null);
@@ -63,15 +63,8 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
   const followUpBehavior = useFollowUpBehavior();
   const isMac = window.papilotDesktop?.platform === 'darwin' || (typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent));
   const indirectChanges = useIndirectChanges();
-  const [precompile, setPrecompile] = useState(true);
-  useEffect(() => {
-    if (!precompileApi) return;
-    let alive = true;
-    void precompileApi.api<{ precompileBackground: boolean }>('/precompile-background').then(result => {
-      if (alive && typeof result.precompileBackground === 'boolean') setPrecompile(result.precompileBackground);
-    }).catch(() => undefined);
-    return () => { alive = false; };
-  }, [precompileApi]);
+  const [precompile, setPrecompile] = useState(precompileBackground !== false);
+  useEffect(() => { if (precompileBackground !== undefined) setPrecompile(precompileBackground); }, [precompileBackground]);
   async function savePrecompile(value: boolean) {
     const before = precompile;
     setPrecompile(value);
@@ -79,6 +72,7 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
     try {
       const result = await precompileApi.api<{ precompileBackground: boolean }>('/precompile-background', { precompileBackground: value });
       if (typeof result.precompileBackground === 'boolean') setPrecompile(result.precompileBackground);
+      void precompileApi.onChanged?.();
     } catch { setPrecompile(before); }
   }
   const advancedGit = useAdvancedGit();

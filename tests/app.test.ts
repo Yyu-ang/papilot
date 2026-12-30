@@ -50,7 +50,7 @@ async function fixture(latexInstallation: AppOptions['latexInstallation'] = asyn
   const systemRequirements = async (): Promise<SystemRequirements> => ({ platform: 'linux', checks: [{ id: 'git', ok: true }, { id: 'latexmk', ok: false }, { id: 'synctex', ok: false }, { id: 'tex-engine', ok: false }] });
   const shared = { store, workspace, updates, diagnostics, systemRequirements, latexInstallation, phitexVersion: async () => '1.0.4', manuscripts: new Manuscripts(), csrf: 'local-csrf', serialGit: gitQueue(), dist, version: '9.9.9', connectReview: async () => review };
   const listener = { kind: 'local' as const, port: 7274, publicOrigin: PUBLIC, owner: 'owner@example' };
-  const local = await buildApp({ ...shared, ...appOverrides, listener });
+  const local = await buildApp({ precompileIdleMs: 600_000, ...shared, ...appOverrides, listener });
   const state = (await local.inject({ url: '/api/state', headers: LOCAL })).json();
   const as = { ...LOCAL, origin: 'http://127.0.0.1:7274', 'x-papilot-token': state.csrf };
   return { updates, diagnosticRequests, manuscripts: shared.manuscripts, store, workspace, review, local, listener, state, as, async close() { updates.close(); await local.close(); workspace.close(); store.close(); fs.rmSync(dist, { recursive: true }); } };
