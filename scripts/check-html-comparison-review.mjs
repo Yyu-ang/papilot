@@ -208,6 +208,21 @@ const assertNoOverflow = async (page, label) => {
 const verifyDesktop = async page => {
   await waitForCompare(page);
   const f = frame(page);
+  const sourceGroups = f.locator('.papilot-source-diff-group');
+  await expect(sourceGroups).toHaveCount(3);
+  await expect(f.locator('.papilot-source-diff')).toHaveCount(0);
+  await expect(sourceGroups.locator('.papilot-source-diff-summary')).toHaveText(['Source changes (1)', 'Source changes (2)', 'Source changes (1)']);
+  await expect(sourceGroups.locator('.papilot-source-diff-toggle')).toHaveText(['Show source changes', 'Show source changes', 'Show source changes']);
+  assert.deepEqual(await sourceGroups.locator('.papilot-source-diff-toggle').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-expanded'))), ['false', 'false', 'false']);
+  await screenshot(page, 'desktop-source-collapsed');
+  check('desktop: source changes start collapsed with count summary and expand buttons');
+  await sourceGroups.first().locator('.papilot-source-diff-toggle').click();
+  await expect(f.locator('.papilot-source-diff')).toHaveCount(4);
+  await expect(sourceGroups.locator('.papilot-source-diff-toggle')).toHaveText(['Hide source changes', 'Hide source changes', 'Hide source changes']);
+  assert.deepEqual(await sourceGroups.locator('.papilot-source-diff-toggle').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-expanded'))), ['true', 'true', 'true']);
+  await expect(sourceGroups.locator('.papilot-source-diff-summary')).toHaveText(['Source changes (1)', 'Source changes (2)', 'Source changes (1)']);
+  await screenshot(page, 'desktop-source-expanded');
+  check('desktop: expanding source changes shows every source diff');
   const allMode = revisionBar(page).getByRole('button', { name: 'All Markup', exact: true });
   await expect(allMode).toHaveAttribute('aria-pressed', 'true');
   await expect(revisionBar(page).getByRole('button', { name: 'Simple Markup', exact: true })).toBeVisible();
@@ -248,6 +263,16 @@ const verifyDesktop = async page => {
   }
   assert.equal(tableLines.filter(line => line.includes('Baseline &')).length, 2, 'old and new table rows never merge');
   check('desktop: formula, caption, label and table keep exact source with old/new lines');
+
+  // Collapsing hides the source diffs but keeps the summary and expand buttons.
+  await sourceGroups.first().locator('.papilot-source-diff-toggle').click();
+  await expect(f.locator('.papilot-source-diff')).toHaveCount(0);
+  await expect(sourceGroups.locator('.papilot-source-diff-summary')).toHaveText(['Source changes (1)', 'Source changes (2)', 'Source changes (1)']);
+  await expect(sourceGroups.locator('.papilot-source-diff-toggle')).toHaveText(['Show source changes', 'Show source changes', 'Show source changes']);
+  assert.deepEqual(await sourceGroups.locator('.papilot-source-diff-toggle').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-expanded'))), ['false', 'false', 'false']);
+  check('desktop: collapse hides source diffs while keeping the summary and expand buttons');
+  await sourceGroups.first().locator('.papilot-source-diff-toggle').click();
+  await expect(f.locator('.papilot-source-diff')).toHaveCount(4);
 
   // Block deletion sits between surrounding passages without marking them.
   const deleted = f.locator('.papilot-rev-deleted-block[data-change="c3"]');
@@ -409,7 +434,9 @@ const verifyDesktop = async page => {
   await expect(revisionBar(page).getByRole('button', { name: 'Balloons', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(frame(page).locator('.papilot-rev-block-balloon[data-change="c3"]')).toBeVisible();
   await expect(revisionBar(page).locator('.html-revision-staged')).toHaveText('1 of 8 staged');
-  check('desktop: display mode, layout and decisions persist across reload');
+  await expect(frame(page).locator('.papilot-source-diff-group .papilot-source-diff-toggle').first()).toHaveAttribute('aria-expanded', 'true');
+  await expect(frame(page).locator('.papilot-source-diff')).toHaveCount(4);
+  check('desktop: display mode, layout, source visibility and decisions persist across reload');
 
   // Back to inline; stage all / revert all and undo remain shared.
   await switchModeBar(page, 'Inline');
@@ -440,6 +467,29 @@ const verifyDesktop = async page => {
 const verifyPhone = async page => {
   await waitForCompare(page);
   const f = frame(page);
+  const sourceGroups = f.locator('.papilot-source-diff-group');
+  await expect(sourceGroups).toHaveCount(3);
+  await expect(f.locator('.papilot-source-diff')).toHaveCount(0);
+  await expect(sourceGroups.locator('.papilot-source-diff-summary')).toHaveText(['Source changes (1)', 'Source changes (2)', 'Source changes (1)']);
+  await expect(sourceGroups.locator('.papilot-source-diff-toggle')).toHaveText(['Show source changes', 'Show source changes', 'Show source changes']);
+  assert.deepEqual(await sourceGroups.locator('.papilot-source-diff-toggle').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-expanded'))), ['false', 'false', 'false']);
+  await expect(sourceGroups.locator('.papilot-source-diff-toggle').first()).toBeVisible();
+  await screenshot(page, 'phone-source-collapsed');
+  await sourceGroups.first().locator('.papilot-source-diff-toggle').click();
+  await expect(f.locator('.papilot-source-diff')).toHaveCount(4);
+  const phoneSourceLayout = await f.locator('body').evaluate(doc => {
+    const group = doc.querySelector('.papilot-source-diff-group');
+    const toggle = group.querySelector('.papilot-source-diff-toggle');
+    const first = group.querySelector('.papilot-source-diff');
+    const rect = toggle.getBoundingClientRect();
+    return { toggleHeight: rect.height, toggleTop: rect.top, diffTop: first.getBoundingClientRect().top,
+      viewport: window.innerWidth, width: doc.ownerDocument.documentElement.scrollWidth };
+  });
+  assert.ok(phoneSourceLayout.toggleHeight >= 32, `phone source toggle too small: ${JSON.stringify(phoneSourceLayout)}`);
+  assert.ok(phoneSourceLayout.toggleTop < phoneSourceLayout.diffTop, `phone source toggle sits below the diff: ${JSON.stringify(phoneSourceLayout)}`);
+  assert.ok(phoneSourceLayout.width <= phoneSourceLayout.viewport + 1, `phone source panel causes overflow: ${JSON.stringify(phoneSourceLayout)}`);
+  await screenshot(page, 'phone-source-expanded');
+  check('phone: source changes start collapsed and expand from a touch-sized button above the diff');
   await expect(revisionBar(page).getByRole('button', { name: 'All Markup', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(f.locator('.papilot-rev-item')).toHaveCount(8);
   const paragraph = f.locator('p[data-papilot-lines="4-4"]');
@@ -470,6 +520,12 @@ const verifyPhone = async page => {
 
   // Source changes stay readable and decision buttons reachable on phone.
   assert.deepEqual((await f.locator('.papilot-source-diff[data-change="c2"] pre').innerText()).split('\n'), ['$E = mc^2$', '$E = m c^{3}$']);
+  await f.locator('.papilot-source-diff-toggle').first().click();
+  await expect(f.locator('.papilot-source-diff')).toHaveCount(0);
+  await expect(f.locator('.papilot-source-diff-summary')).toHaveText(['Source changes (1)', 'Source changes (2)', 'Source changes (1)']);
+  await f.locator('.papilot-source-diff-toggle').first().click();
+  await expect(f.locator('.papilot-source-diff')).toHaveCount(4);
+  await assertNoOverflow(page, 'phone source expanded');
   await f.locator('[data-papilot-rev-action="accept"][data-change="c2"]').click();
   await expect.poll(() => decideRequests.length).toBe(1);
   await expect(revisionBar(page).locator('.html-revision-staged')).toHaveText('1 of 8 staged');

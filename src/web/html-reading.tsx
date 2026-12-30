@@ -191,6 +191,12 @@ mark.papilot-note-active{background:color-mix(in srgb,${accent} 48%,transparent)
 .papilot-rev-standalone{position:relative;display:inline-flex;align-items:center;margin:.25em 0}
 .papilot-rev-standalone .papilot-rev-gutter{position:static;max-width:none}
 .papilot-source-diff-group{display:grid;gap:6px;margin:.55em 0 .9em}
+.papilot-source-diff-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;padding:.4em .6em;border:1px solid #d97706;border-left:3px solid #d97706;border-radius:6px;background:color-mix(in srgb,#d97706 4%,${page})}
+.papilot-source-diff-summary{font-size:.82em;font-weight:700;color:#b45309;overflow-wrap:anywhere}
+.papilot-source-diff-toggle{display:inline-flex;align-items:center;min-height:30px;padding:4px 10px;border:1px solid #d97706;border-radius:999px;background:${page};color:#b45309;font:600 .82em/1.2 system-ui,-apple-system,sans-serif;cursor:pointer}
+.papilot-source-diff-toggle:hover{background:color-mix(in srgb,#d97706 10%,${page})}
+.papilot-source-diff-toggle:focus-visible{outline:2px solid ${accent};outline-offset:2px}
+.papilot-source-diff-body{display:grid;gap:6px}
 .papilot-source-diff{padding:.45em .6em;border:1px solid #d97706;border-left:3px solid #d97706;border-radius:6px;background:color-mix(in srgb,#d97706 4%,${page});font-size:.88em;line-height:1.5;cursor:pointer}
 .papilot-source-diff-label{display:block;font-size:.82em;font-weight:700;color:#b45309;margin-bottom:.25em;overflow-wrap:anywhere}
 .papilot-source-diff pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9em;line-height:1.5}
@@ -201,6 +207,7 @@ mark.papilot-note-active{background:color-mix(in srgb,${accent} 48%,transparent)
   .papilot-rev-gutter,.papilot-rev-deleted-block>.papilot-rev-gutter,.papilot-rev-block-balloon>.papilot-rev-gutter{position:static;left:auto;display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px;width:auto;max-width:none;margin:.35em 0 0}
   .papilot-rev-gutter .papilot-rev-balloons{flex-basis:100%;width:auto}
   .papilot-rev-standalone .papilot-rev-gutter{margin:0}
+  .papilot-source-diff-toggle{min-height:38px;padding:6px 12px}
 }
 .papilot-active{background:color-mix(in srgb,${accent} 22%,transparent)!important;outline:2px solid ${accent};outline-offset:2px}
 mark.papilot-find{background:color-mix(in srgb,#eab308 45%,transparent);color:inherit;padding:0;border-radius:2px}
@@ -258,6 +265,7 @@ interface FrameHandlers {
   onEvidence: (ids: string[]) => void;
   onRevisionSelect: (change: string) => void;
   onRevisionExpand: (group: string, change?: string) => void;
+  onSourceToggle: () => void;
   onRevisionAction: (action: 'accept' | 'unstage' | 'reject', change: string) => void;
   /** The in-flight pill itself: open its task, as the PDF tag does. */
   onInFlight: (taskId: string) => void;
@@ -765,6 +773,12 @@ function prepareDocument(doc: Document, size: number, handlers: () => FrameHandl
         const action = revisionAction.dataset.papilotRevAction;
         const change = revisionAction.dataset.change;
         if (change && (action === 'accept' || action === 'unstage' || action === 'reject')) handlers().onRevisionAction(action, change);
+        return;
+      }
+      const sourceToggle = target.closest?.('[data-papilot-source-toggle]') as HTMLElement | null;
+      if (sourceToggle) {
+        event.preventDefault(); event.stopPropagation();
+        handlers().onSourceToggle();
         return;
       }
       const revisionExpand = target.closest?.('[data-papilot-rev-expand]') as HTMLElement | null;
@@ -1287,6 +1301,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     peekEnabled: () => toolRef.current === 'select' && !draft && !wheel,
     onEvidence: ids => { if (ids.length) setEvidenceOpen(ids); },
     onRevisionSelect: change => setSelectedRevision(change),
+    onSourceToggle: () => setRevisionView(current => ({ ...current, sourcesExpanded: !current.sourcesExpanded })),
     onRevisionExpand: (group, change) => {
       setExpandedGroups(current => {
         const next = new Set(current);
@@ -1457,12 +1472,14 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     if (compare) {
       paintRevisions(doc, {
         cards: changed, anchors, hosts: stamped.map(item => item.element), mode: revisionView.mode, layout: revisionView.layout,
-        selected: selectedRevision, expanded: new Set(expandedGroups), disabled: revisionDisabled,
+        selected: selectedRevision, expanded: new Set(expandedGroups), sourcesExpanded: revisionView.sourcesExpanded, disabled: revisionDisabled,
         labels: {
           stage: t('Stage'), unstage: t('Unstage'), revert: t('Revert'),
           selectRevision: t('Select revision'), showChanges: t('Show changes'), hideChanges: t('Hide changes'),
           revisionControls: t('Revision controls'), deletedText: t('Deleted text'),
           sourceChange: t('Source change'), sourceChangeTruncated: t('Source change (truncated)'),
+          sourceChangesSummary: count => t('Source changes ({count})', { count }),
+          showSourceChanges: t('Show source changes'), hideSourceChanges: t('Hide source changes'),
           noPreview: t('No text preview for this change.'),
           previewTruncated: t('Source preview truncated. Review the full change in Changes.'),
         },
