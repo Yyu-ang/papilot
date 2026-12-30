@@ -1296,5 +1296,8 @@
   "Show changes": "显示更改",
   "Hide changes": "隐藏更改",
   "Revisions": "修订",
-  "Original": "原始"
+  "Original": "原始",
+  "Background precompilation": "后台预编译",
+  "After an edit, prepare the current view, PDF comparison and HTML reading in the background while idle. Yields to compiles you start.": "编辑后空闲时，后台准备当前视图、PDF 对比和 HTML 阅读。开始编译时会自动让路。",
+  "Rendering the diff": "正在渲染差异"
 }

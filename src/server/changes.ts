@@ -21,20 +21,20 @@ export interface Unit { id: string; file: string; status: 'added' | 'deleted' | 
 type Decision = 'pending' | 'accepted' | 'rejected' | 'commented';
 export type ChangeAction = 'stage' | 'unstage' | 'revert';
 interface Round { number: number; before: string; after: string; key: string; units: Unit[]; folder: string; warnings: string[]; decisions: Record<string, Decision>; pdf?: string; markdown?: { file: string; before: string; after: string }; baselineErrors?: string[]; revisedErrors?: string[] }
-interface Job { key: string; phase: 'build' | 'render'; status: 'running' | 'failed'; created: number; error?: string; details?: string[]; log?: string; report?: ErrorReport }
+interface Job { key: string; phase: 'build' | 'render'; status: 'running' | 'failed'; created: number; error?: string; details?: string[]; log?: string; report?: ErrorReport; background?: boolean; taskId?: string; stop?: AbortController; done?: Promise<void> }
 interface Recovery { key: string; attempts: number; next: number }
 interface Snapshot { before: string | null; after: string }
 interface Entry { mode: string; sha: string }
 interface Revert { id: string; files: { path: string; disk: Buffer | null; diskMode: number | null; written: Buffer | null; index: Entry | null; indexAfter: Entry | null }[]; signatures: string[]; unitIds: string[] }
-interface Comparison { rounds: Round[]; job: Job | null; next: number; settingsVersion: number; undo: Revert | null; reverted: Set<string>; recovery?: Recovery; snapshot?: { at: number; value: Promise<Snapshot> }; current?: { key: string; units: Unit[] }; staged?: { key: string; value: Set<string> } }
+interface Comparison { rounds: Round[]; job: Job | null; next: number; settingsVersion: number; undo: Revert | null; reverted: Set<string>; recovery?: Recovery; snapshot?: { at: number; value: Promise<Snapshot> }; current?: { key: string; units: Unit[] }; staged?: { key: string; value: Set<string> }; viewed?: number }
 
 const conflict = (message: string) => Object.assign(new Error(message), { statusCode: 409 });
 
 async function engine() {
   const load = (file: string) => import(pathToFileURL(path.join(ENGINE, file)).href);
-  const [{ Builder, BuildError, buildDate }, { Repo }, { loadProject, isFigure }, { diffUnits, diffUnitsAsync, revertUnits, withUnits, splitLines, textOf, MAX_DIFF_FILE_BYTES }, { opcodes }, { textEdits }, { render, more, sourceComparison }] = await Promise.all(
-    ['src/core/build.ts', 'src/core/git.ts', 'src/core/config.ts', 'src/core/changes.ts', 'src/core/diff.ts', 'src/core/text-edits.ts', 'src/core/publish.ts'].map(load));
-  return { Builder, BuildError, buildDate, Repo, loadProject, isFigure, diffUnits, diffUnitsAsync, revertUnits, withUnits, splitLines, textOf, MAX_DIFF_FILE_BYTES, opcodes, textEdits, render, more, sourceComparison } as {
+  const [{ Builder, BuildError, buildDate, reprioritize }, { Repo }, { loadProject, isFigure }, { diffUnits, diffUnitsAsync, revertUnits, withUnits, splitLines, textOf, MAX_DIFF_FILE_BYTES }, { opcodes }, { textEdits }, { render, renderKey, more, sourceComparison, reprioritizeRenders }, { Cancelled }] = await Promise.all(
+    ['src/core/build.ts', 'src/core/git.ts', 'src/core/config.ts', 'src/core/changes.ts', 'src/core/diff.ts', 'src/core/text-edits.ts', 'src/core/publish.ts', 'src/core/process.ts'].map(load));
+  return { Builder, BuildError, buildDate, reprioritize, Repo, loadProject, isFigure, diffUnits, diffUnitsAsync, revertUnits, withUnits, splitLines, textOf, MAX_DIFF_FILE_BYTES, opcodes, textEdits, render, renderKey, more, sourceComparison, reprioritizeRenders, Cancelled } as {
     buildDate: () => { SOURCE_DATE_EPOCH: string; FORCE_SOURCE_DATE?: string };
     Builder: any; BuildError: any; Repo: any; loadProject: (root: string, overrides?: unknown, document?: string) => any; isFigure: (project: any, file: string) => boolean;
     diffUnits: (repo: any, before: string, after: string, isFigure: (file: string) => boolean) => Unit[];
@@ -44,9 +44,13 @@ async function engine() {
     splitLines: (text: string) => string[]; textOf: (data: Buffer | null) => string | null; MAX_DIFF_FILE_BYTES: number;
     opcodes: (a: string[], b: string[]) => Op[];
     textEdits: (a: string, b: string) => Op[];
-    render: (output: string, request: unknown, variant?: (units: Unit[]) => Promise<unknown>) => Promise<void>;
+    render: (output: string, request: unknown, variant?: (units: Unit[]) => Promise<unknown>, priority?: () => 'background' | 'normal' | 'foreground', signal?: AbortSignal) => Promise<void>;
+    renderKey: (request: unknown) => string;
     more: (output: string, unit: string) => Promise<unknown[]>;
     sourceComparison: (units: Unit[]) => unknown;
+    reprioritize: () => void;
+    reprioritizeRenders: () => void;
+    Cancelled: new (message?: string) => Error;
   };
 }
 
@@ -208,7 +212,7 @@ export class Changes {
   // Compile both trees once the working tree, the last commit or the choice
   // of indirect changes changes, and render their comparison. The previous
   // comparison stays readable meanwhile.
-  private schedule(projectId: string, root: string, snapshot: Snapshot) {
+  private schedule(projectId: string, root: string, snapshot: Snapshot, options: { background?: boolean; signal?: AbortSignal } = {}) {
     const indirect = this.indirectChanges(), comparison = this.comparison(projectId), latest = comparison.rounds.at(-1), key = `${snapshot.before}:${snapshot.after}:${indirect}:${comparison.settingsVersion}`;
     // A cached round whose PDF disappeared (for example after build-cache
     // cleanup or an interrupted compile) rebuilds in place; retry a failed
@@ -219,17 +223,41 @@ export class Changes {
         (comparison.job?.key !== key || ((recovery?.attempts ?? 0) < 3 && Date.now() >= (recovery?.next ?? 0)));
     if (!snapshot.before || (latest?.key === key && !pdfMissing) || comparison.job?.status === 'running' || (comparison.job?.key === key && !canRecover)) return;
     if (pdfMissing) comparison.recovery = { key, attempts: (recovery?.attempts ?? 0) + 1, next: Date.now() + 10_000 };
-    const job: Job = { key, phase: 'build', status: 'running', created: Date.now() };
+    const job: Job = { key, phase: 'build', status: 'running', created: Date.now(), background: Boolean(options.background), stop: new AbortController() };
     comparison.job = job;
-    let project: any;
+    let resolveDone!: () => void;
+    job.done = new Promise<void>(resolve => { resolveDone = resolve; });
+    const task = this.taskCenter?.begin({
+      projectId,
+      document: this.document || 'comparison',
+      type: 'compare',
+      status: 'running',
+      stage: 'preparing',
+      startedAt: job.created,
+      ...(job.background ? { background: true } : {}),
+    });
+    if (task) job.taskId = task.id;
+    if (job.taskId && job.background) this.taskCenter?.log(job.taskId, 'info', 'Background precompilation of the PDF comparison.');
+    if (options.signal) {
+      const abort = () => job.stop?.abort();
+      if (options.signal.aborted) abort();
+      else if (job.background) options.signal.addEventListener('abort', abort, { once: true });
+    }
+    let folder = '', project: any;
     void (async () => {
-      const { Builder, BuildError, buildDate, Repo, loadProject, withUnits, render, sourceComparison } = await engine();
+      const { Builder, BuildError, buildDate, Repo, loadProject, withUnits, render, renderKey, sourceComparison, Cancelled } = await engine();
       project = loadProject(root, undefined, this.document);
+      if (job.taskId) this.taskCenter?.update(job.taskId, { document: project.main });
       const repo = new Repo(root), number = comparison.next++;
-      const units = await this.units(projectId, root, snapshot), folder = path.join(this.dir, projectId, String(number));
+      const units = await this.units(projectId, root, snapshot);
+      folder = path.join(this.dir, projectId, String(number));
       let warnings: string[] = [], pdf: string | undefined, markdown: Round['markdown'], baselineErrors: string[] | undefined, revisedErrors: string[] | undefined;
       fs.rmSync(folder, { recursive: true, force: true }); fs.mkdirSync(folder, { recursive: true });
+      const priority = () => Date.now() - (comparison.viewed ?? 0) < 15_000 ? 'foreground' as const : job.background ? 'background' as const : 'normal' as const;
+      const updateTask = (patch: Parameters<TaskCenter['update']>[1]) => { if (job.taskId) this.taskCenter?.update(job.taskId, patch); };
+      const logTask = (message: string) => { if (job.taskId) this.taskCenter?.log(job.taskId, 'info', message); };
       if (project.format === 'markdown') {
+        if (job.taskId) this.taskCenter?.update(job.taskId, { document: project.main });
         markdown = {
           file: project.main,
           before: repo.blob(snapshot.before!, project.main)?.toString('utf8') ?? '',
@@ -241,20 +269,61 @@ export class Changes {
         const builder = new Builder(project, repo), date = buildDate();
         // Untracked sources the baseline needs to compile are not in HEAD yet.
         const baseline = await repo.headWithUntrackedAsync([project.source_dir], (file: string) => !ignorePattern(file));
-        const build = async (tree: string, what: string) => {
-          try { return await builder.build(tree, ['full'], null, { date }); }
+        const build = async (tree: string, what: string, label: string) => {
+          let lastState = '', lastPass = -1, lastStep = '';
+          const watchers = {
+            signal: job.stop?.signal,
+            priority,
+            onState: (state: 'queued' | 'running') => {
+              updateTask({ status: state === 'queued' ? 'queued' : 'running', stage: state === 'queued' ? 'queued' : 'compiling' });
+              if (lastState !== state) {
+                lastState = state;
+                logTask(state === 'queued' ? `Waiting for an available compiler slot (${label}).` : `Compiler slot acquired (${label}).`);
+              }
+            },
+            progress: (progress: { step: 'tex' | 'bibliography' | 'pdf'; pass: number; pages: number; total: number | null }) => {
+              const stage = progress.step === 'tex' ? 'tex' : progress.step === 'bibliography' ? 'bibliography' : 'pdf';
+              updateTask({ status: 'running', stage, progress });
+              if (lastStep !== progress.step || (stage === 'tex' && lastPass !== progress.pass)) {
+                lastStep = progress.step; lastPass = progress.pass;
+                logTask(stage === 'tex' ? `TeX pass ${progress.pass} (${label}).` : `Stage: ${stage === 'bibliography' ? 'bibliography' : 'PDF output'} (${label}).`);
+              }
+            },
+          };
+          try { return await builder.build(tree, ['full'], null, { date, ...watchers }); }
           catch (error) { throw error instanceof BuildError ? Object.assign(new Error(what), { details: (error as any).details, log: (error as any).log }) : error; }
         };
         // The two versions compile at once; a failure is reported once both settle.
-        const builds = [build(baseline, 'The last commit could not be compiled.'), build(snapshot.after, 'The working tree could not be compiled.')];
+        const builds = [build(baseline, 'The last commit could not be compiled.', 'last commit'), build(snapshot.after, 'The working tree could not be compiled.', 'working tree')];
         await Promise.allSettled(builds);
         const old = await builds[0], next = await builds[1];
+        if (job.stop?.signal.aborted) throw new Cancelled();
         job.phase = 'render';
-        // With indirect changes tracked, the engine compiles the commit with
-        // some of the changes when it must tell which of them changes the PDF
-        // elsewhere, such as a macro's uses.
-        await render(folder, { main: project.main, source_dir: project.source_dir, figures: project.figures, old, new: next, units, indirect },
-          indirect ? (subset: Unit[]) => builder.build(withUnits(repo, baseline, snapshot.after, subset), ['full'], null, { date }) : undefined);
+        updateTask({ status: 'running', stage: 'rendering' });
+        logTask('PDFs are ready; rendering the comparison.');
+        const request = { main: project.main, source_dir: project.source_dir, figures: project.figures, old, new: next, units, indirect };
+        const renderFolder = path.join(project.state, 'cache', 'renders', (renderKey as (value: unknown) => string)(request));
+        const rendered = () => fs.existsSync(path.join(renderFolder, 'round.json'));
+        if (rendered()) {
+          fs.cpSync(renderFolder, folder, { recursive: true });
+          logTask('Reused the prepared comparison render.');
+        } else {
+          // With indirect changes tracked, the engine compiles the commit with
+          // some of the changes when it must tell which of them changes the PDF
+          // elsewhere, such as a macro's uses.
+          await render(folder, request,
+            indirect ? (subset: Unit[]) => builder.build(withUnits(repo, baseline, snapshot.after, subset), ['full'], null, { date, priority, signal: job.stop?.signal }) : undefined,
+            priority, job.stop?.signal);
+          try {
+            const cacheRoot = path.dirname(renderFolder);
+            fs.mkdirSync(cacheRoot, { recursive: true });
+            const staging = renderFolder + '.pending-' + randomUUID();
+            fs.cpSync(folder, staging, { recursive: true });
+            try { fs.renameSync(staging, renderFolder); }
+            catch { fs.rmSync(staging, { recursive: true, force: true }); }
+            this.pruneRenderCache(cacheRoot);
+          } catch { /* A render that cannot be cached still shows this round. */ }
+        }
         warnings = next.warnings.filter((warning: string) => !old.warnings.includes(warning));
         baselineErrors = old.errors;
         revisedErrors = next.errors;
@@ -265,7 +334,14 @@ export class Changes {
       // The viewer may still show the round before; older ones go.
       for (const old of comparison.rounds.splice(0, Math.max(0, comparison.rounds.length - 3))) fs.rmSync(old.folder, { recursive: true, force: true });
       if (comparison.job === job) comparison.job = null;
+      if (job.taskId) this.taskCenter?.succeed(job.taskId, 'PDF comparison ready.');
     })().catch(error => {
+      if (job.stop?.signal.aborted || (error as any)?.constructor?.name === 'Cancelled' || (error as any)?.message === 'No longer needed.') {
+        if (comparison.job === job) comparison.job = null;
+        if (folder) fs.rmSync(folder, { recursive: true, force: true });
+        if (job.taskId) this.taskCenter?.cancel(job.taskId, 'Background precompilation cancelled.');
+        return;
+      }
       const detail = error as { message?: string; details?: string[]; log?: string };
       let logExcerpt: string | undefined;
       if (detail.log) try { logExcerpt = fs.readFileSync(detail.log, 'utf8').slice(-4000); } catch { /* the log may be gone */ }
@@ -281,17 +357,78 @@ export class Changes {
       });
       Object.assign(job, { status: 'failed', error: report.message.replace(/\{file\}/g, report.file || 'the source file'), details: detail.details || [], ...(detail.log ? { log: detail.log } : {}), report });
       if (this.taskCenter) {
-        const task = this.taskCenter.begin({
-          projectId,
-          document: project?.main || this.document || 'comparison',
-          type: 'compare',
-          status: 'running',
-          stage: job.phase === 'render' ? 'converting' : 'compiling',
-          startedAt: job.created,
-        });
-        this.taskCenter.fail(task.id, report.message, report.details ? [report.details] : detail.details, { paths: [root], report });
+        if (!job.taskId) {
+          const task = this.taskCenter.begin({
+            projectId,
+            document: project?.main || this.document || 'comparison',
+            type: 'compare',
+            status: 'running',
+            stage: job.phase === 'render' ? 'rendering' : 'compiling',
+            startedAt: job.created,
+            ...(job.background ? { background: true } : {}),
+          });
+          job.taskId = task.id;
+        }
+        this.taskCenter.fail(job.taskId, report.message, report.details ? [report.details] : detail.details, { paths: [root], report });
       }
-    });
+    }).finally(() => resolveDone());
+  }
+
+  private pruneRenderCache(cacheRoot: string) {
+    try {
+      const entries = fs.readdirSync(cacheRoot, { withFileTypes: true })
+        .filter(entry => entry.isDirectory() && !entry.name.startsWith('.'))
+        .map(entry => ({ name: entry.name, at: fs.statSync(path.join(cacheRoot, entry.name)).mtimeMs }))
+        .sort((a, b) => b.at - a.at);
+      for (const entry of entries.slice(16)) fs.rmSync(path.join(cacheRoot, entry.name), { recursive: true, force: true });
+    } catch { /* Pruning is best-effort. */ }
+  }
+
+  // Prepares the current comparison in the background, waiting until this
+  // exact snapshot is rendered or has failed. A cancelled background job is
+  // not a failure and leaves no failed round behind.
+  async prepare(projectId: string, root: string, options: { background?: boolean; signal?: AbortSignal } = {}) {
+    const comparison = this.comparison(projectId), background = options.background ?? true;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (options.signal?.aborted) return { state: 'cancelled' as const };
+      const snapshot = await this.snapshot(projectId, root, true);
+      if (!snapshot.before) return { state: 'no_commits' as const };
+      const indirect = this.indirectChanges();
+      const key = `${snapshot.before}:${snapshot.after}:${indirect}:${comparison.settingsVersion}`;
+      const ready = () => comparison.rounds.find(round => round.key === key && (!round.pdf || fs.existsSync(round.pdf)));
+      const current = ready();
+      if (current) return { state: 'ready' as const, round: current.number };
+      if (comparison.job?.status === 'failed' && comparison.job.key === key) return { state: 'failed' as const };
+      this.schedule(projectId, root, snapshot, { background, signal: options.signal });
+      const job = comparison.job;
+      if (!job) {
+        const settled = ready();
+        return settled ? { state: 'ready' as const, round: settled.number } : { state: 'idle' as const };
+      }
+      let cleanup = () => {};
+      const stopped = new Promise<'stopped'>(resolve => {
+        if (options.signal?.aborted) { resolve('stopped'); return; }
+        const abort = () => resolve('stopped');
+        options.signal?.addEventListener('abort', abort, { once: true });
+        cleanup = () => options.signal?.removeEventListener('abort', abort);
+      });
+      await Promise.race([job.done ?? Promise.resolve(), stopped]);
+      cleanup();
+      if (options.signal?.aborted) return { state: 'cancelled' as const };
+      const round = ready();
+      if (round) return { state: 'ready' as const, round: round.number };
+      if (comparison.job?.status === 'failed' && comparison.job.key === key) return { state: 'failed' as const };
+      if (comparison.job?.status !== 'running') return { state: 'idle' as const };
+    }
+    return { state: 'building' as const };
+  }
+
+  // Retry a failed comparison for the current snapshot (task center Retry).
+  async retry(projectId: string, root: string, csrf: string, document?: string) {
+    const target = document !== undefined ? this.forDocument(projectId, document) : this;
+    const comparison = target.comparison(projectId);
+    if (comparison.job?.status === 'failed') comparison.job = null;
+    return target.state(projectId, root, csrf);
   }
 
   // What the viewer polls, in the review engine's page state shape: the
@@ -299,6 +436,8 @@ export class Changes {
   // (accepted), unstaged (pending), reverted (rejected) or edited since.
   async state(projectId: string, root: string, csrf: string, number?: number) {
     const comparison = this.comparison(projectId), snapshot = await this.snapshot(projectId, root);
+    comparison.viewed = Date.now();
+    void engine().then(({ reprioritize, reprioritizeRenders }) => { reprioritize(); reprioritizeRenders(); }).catch(() => undefined);
     this.schedule(projectId, root, snapshot);
     const latest = comparison.rounds.at(-1) ?? null, round = comparison.rounds.find(item => item.number === number) ?? latest;
     let decisionLock: string | null = mergeInProgress(root) ? 'Finish or abort the merge in the Git panel before staging or reverting changes.' : null;

@@ -42,6 +42,7 @@ import { locateSource, placeCompiledSource, placeSource, readFile, saveSource } 
 import { sourceCompletions } from './manuscript-completions.ts';
 import { compileTypstPreview } from './typst-preview.ts';
 import { HtmlReading } from './html-reading.ts';
+import { Precompiler } from './precompile.ts';
 import { resolveAnnotationSource } from './html-anchors.ts';
 import { captureAnchor, resolveAnchors, isSourceAnchor } from './manuscript-anchors.ts';
 import { gitOverview } from './git-overview.ts';
@@ -248,6 +249,9 @@ export interface AppOptions {
   clientDiagnostics?: boolean;
   /** HTML reading service; injectable so tests can observe prewarm calls. */
   htmlReading?: HtmlReading;
+  /** Background precompilation quiet time and retry delay; tests shorten them. */
+  precompileIdleMs?: number;
+  precompileProbeMs?: number;
   latexInstallation?: typeof detectLatex;
   typstInstallation?: typeof detectTypst;
   phitexVersion?: typeof detectPhitex;
@@ -282,6 +286,17 @@ export async function buildApp(options: AppOptions) {
   if (!htmlReading.taskCenter) htmlReading.taskCenter = taskCenter;
   const changes = options.changes || new Changes(fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-changes-')));
   changes.taskCenter = taskCenter;
+  const precompileEnabled = () => store.preference<boolean>('precompile-background') !== false;
+  const precompiler = new Precompiler({
+    changes, htmlReading, manuscripts,
+    enabled: precompileEnabled,
+    project: id => { try { const project = store.project(id); return { root: project.path }; } catch { return undefined; } },
+    document: async id => { try { const project = store.project(id); return await manuscripts.document(id, project.path); } catch { return undefined; } },
+    ...(options.precompileIdleMs !== undefined ? { idleMs: options.precompileIdleMs } : {}),
+    ...(options.precompileProbeMs !== undefined ? { probeMs: options.precompileProbeMs } : {}),
+  });
+  const annotationChanged = (projectId: string) => precompiler.notify(projectId, 'annotation');
+  store.on('annotation', annotationChanged);
   let inputHistory = inputHistoryByStore.get(store);
   if (!inputHistory) { inputHistory = new ServerInputHistory(store.file); inputHistoryByStore.set(store, inputHistory); }
   const diagnostics = options.diagnostics || new Diagnostics();
@@ -370,6 +385,7 @@ export async function buildApp(options: AppOptions) {
   const buildSettingsChanged = (projectId: string) => changes.buildSettingsChanged(projectId);
   manuscripts.on('build-settings', buildSettingsChanged);
   app.addHook('onClose', async () => { manuscripts.off('build-settings', buildSettingsChanged); });
+  app.addHook('onClose', async () => { store.off('annotation', annotationChanged); precompiler.stop(); });
   guard(app, { listener, csrf: options.csrf, connect: options.connect });
   // Remote MCP follows whshang/herdr-mcp: OAuth and device registration live
   // at the Cloudflare Edge, and this computer is an enrolled device plus
@@ -401,7 +417,7 @@ export async function buildApp(options: AppOptions) {
   const refreshManuscript = (projectId: string) => {
     try {
       const project = store.project(projectId);
-      void manuscripts.refresh(project.id, project.path).catch(() => undefined);
+      void manuscripts.refresh(project.id, project.path).catch(() => undefined).finally(() => precompiler.notify(projectId, 'other'));
     } catch { /* The paper is gone. */ }
   };
   // Markdown documents open from a mirror kept in step with the author's file.
@@ -956,21 +972,11 @@ export async function buildApp(options: AppOptions) {
     await options.prepareDemo?.();
     const root = store.project(id).path, session = manuscripts.session(id, document);
     const state = await manuscripts.state(session, root, rebuild);
+    // Background precompilation follows the paper-open and poll path: a
+    // changed source fingerprint schedules the current mode, then PDF
+    // comparison, then HTML reading/comparison after the paper is idle.
+    precompiler.observe(id, state.build?.tree, state.build?.status, state.build?.document ?? document);
     const scopeDocument = await paperNoteScope(id, session), { includes } = scopeDocument;
-    // Convert to HTML in the background once the PDF build is not running,
-    // so switching to HTML reading does not wait for the converter. This
-    // route is the paper-open and poll path, so a source edit prewarms on
-    // the next poll after its PDF settles; prewarm throttles its checks,
-    // skips non-LaTeX papers and a missing converter silently, and never
-    // holds up this response. Task sessions read their own copies and do
-    // not prewarm the paper. A paper opened on an explicit document is still
-    // the paper's manuscript, so it prewarms that document too. When the
-    // paper's build starts while a prewarm waits in line, prewarm checks
-    // again before it converts; a conversion already running is not
-    // cancelled if a build starts after it began.
-    const busy = () => manuscripts.busyForProject(id);
-    if (state.build.status !== 'building')
-      htmlReading.prewarm(id, root, scopeDocument.document, () => !busy());
     const paperNote = (note: Annotation) => !note.taskId && includes(note);
     const notes = store.annotations(id).filter(paperNote);
     const placed = await manuscripts.reanchor(session, root, notes).catch(() => notes);
@@ -1331,9 +1337,17 @@ export async function buildApp(options: AppOptions) {
     store.savePreference('indirect-changes', value || undefined);
     return { indirectChanges: value };
   });
+  app.get('/api/precompile-background', () => ({ precompileBackground: precompileEnabled() }));
+  app.post('/api/precompile-background', (request, reply) => {
+    const value = (request.body as any)?.precompileBackground;
+    if (typeof value !== 'boolean') return reply.code(400).send({ error: 'Send precompileBackground as true or false.' });
+    store.savePreference('precompile-background', value ? undefined : false);
+    precompiler.setEnabled(value);
+    return { precompileBackground: value };
+  });
   const eventStreams = new Set<ServerResponse>();
   app.addHook('preClose', async () => { for (const stream of eventStreams) stream.end(); });
-  const SYNCED_SERVER_WRITES = /^\/api\/(?:quick-notes|quick-model|agent-settings|note-alternatives|indirect-changes|preferences\/|memory|skills|agents\/|collaboration|chatgpt-pro|tasks\/:id\/memory\/:suggestion)/;
+  const SYNCED_SERVER_WRITES = /^\/api\/(?:quick-notes|quick-model|agent-settings|note-alternatives|indirect-changes|precompile-background|preferences\/|memory|skills|agents\/|collaboration|chatgpt-pro|tasks\/:id\/memory\/:suggestion)/;
   const notifySettingsSyncDirty = () => {
     options.connect?.bumpSyncRevision();
     for (const stream of eventStreams) {
@@ -2290,7 +2304,12 @@ export async function buildApp(options: AppOptions) {
       finally { reply.raw.off('close', closed); }
       return reply.header('Cache-Control', 'no-store').send({ recheck: true });
     }
-    return htmlReading.state(current.id, current.path, document, request.query.retry === '1');
+    const state = await htmlReading.state(current.id, current.path, document, request.query.retry === '1');
+    if (state.status === 'building') {
+      precompiler.interrupt(current.id);
+      precompiler.notify(current.id, 'mode');
+    }
+    return state;
   });
   app.get<{ Params: { id: string }; Querystring: { key?: string } }>('/api/projects/:id/manuscript/html/content', project(), async (request, reply) => {
     const current = store.project(request.params.id);
@@ -2716,7 +2735,23 @@ export async function buildApp(options: AppOptions) {
     // network waits. Other remote operations can change HEAD or working files.
     return action === 'fetch' ? work() : serialGit(project.id, work);
   });
-  app.post<{ Params: { id: string } }>('/api/projects/:id/manuscript', project(), async request => manuscript(request.params.id, true, await requestedDocument(request)));
+  app.post<{ Params: { id: string } }>('/api/projects/:id/manuscript', project(), async request => {
+    precompiler.interrupt(request.params.id);
+    try { return await manuscript(request.params.id, true, await requestedDocument(request)); }
+    finally { precompiler.notify(request.params.id, 'compile'); }
+  });
+  app.post<{ Params: { id: string } }>('/api/projects/:id/manuscript/mode', project(), (request, reply) => {
+    const mode = precompiler.setMode(request.params.id, String((request.body as any)?.mode ?? ''));
+    if (!mode) return reply.code(400).send({ error: 'Unknown manuscript mode.' });
+    return { mode };
+  });
+  app.post<{ Params: { id: string } }>('/api/projects/:id/changes/retry', project(), async request => {
+    const project = store.project(request.params.id);
+    const document = await requestedDocument(request);
+    precompiler.interrupt(project.id);
+    try { await changes.retry(project.id, project.path, options.csrf, document); return { ok: true }; }
+    finally { precompiler.notify(project.id, 'compile'); }
+  });
   // The file browser: the repository's files, and the root document the
   // paper compiles, which can be any of its root documents.
   const listProjectFiles = async (id: string) => {
@@ -2847,9 +2882,11 @@ export async function buildApp(options: AppOptions) {
   app.post<{ Params: { id: string } }>('/api/projects/:id/manuscript/source', { ...project(), bodyLimit: 64 * 1024 * 1024 }, request => {
     const project = store.project(request.params.id);
     // Like reverting a change: one Git write at a time, never during a commit.
+    precompiler.interrupt(project.id);
     return serialGit(project.id, () => workspace.exclusiveCommit(project.id, () => withDocumentSync(project.id, async () => {
-      const saved = await saveSource(project.id, project.path, request.body), at = Date.now();
-      return { ...saved, source: authored(project.id, saved.source), tree: await manuscripts.written(project.id, project.path), at };
+      const saved = await saveSource(project.id, project.path, request.body), at = Date.now(), tree = await manuscripts.written(project.id, project.path);
+      precompiler.notify(project.id, 'source');
+      return { ...saved, source: authored(project.id, saved.source), tree, at };
     })));
   });
   app.get<{ Params: { id: string }; Querystring: { key?: string; file?: string; start?: string; end?: string; near?: string } }>('/api/projects/:id/manuscript/source/place', project(), request => {

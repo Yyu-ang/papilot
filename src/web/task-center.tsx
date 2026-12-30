@@ -32,6 +32,7 @@ function stageLabel(task: TaskCenterTask) {
     case 'bibliography': return t('Bibliography');
     case 'pdf': return t('PDF output');
     case 'converting': return t('Converting');
+    case 'rendering': return t('Rendering the diff');
     case 'finalizing': return t('Full-quality build');
     case 'done': return t('Finished');
     case 'failed': return t('Failed');
@@ -114,8 +115,10 @@ export function TaskCenterIndicator({ api, projects, onOpen }: {
 
   const running = useMemo(() => snapshot.tasks.filter(isActive), [snapshot.tasks]);
   const failed = useMemo(() => snapshot.tasks.filter(task => task.status === 'failed'), [snapshot.tasks]);
-  const visible = useMemo(() => [...running, ...failed], [running, failed]);
-  const count = visible.length;
+  const backgroundDone = useMemo(() => snapshot.tasks.filter(task => task.background && task.status === 'succeeded').slice(0, 5), [snapshot.tasks]);
+  const visible = useMemo(() => [...running, ...failed, ...backgroundDone], [running, failed, backgroundDone]);
+  // Background successes stay in the dropdown without adding a badge.
+  const count = running.length + failed.length;
   const projectNames = useMemo(() => new Map(projects.map(project => [project.id, project.name])), [projects]);
 
   useEffect(() => {
@@ -228,6 +231,8 @@ export function TaskCenterIndicator({ api, projects, onOpen }: {
       const projectId = encodeURIComponent(task.projectId);
       if (task.type === 'convert') {
         await api(`/projects/${projectId}/manuscript/html?${new URLSearchParams({ document: task.document, retry: '1' })}`);
+      } else if (task.type === 'compare') {
+        await api(`/projects/${projectId}/changes/retry`, {});
       } else {
         await api(`/projects/${projectId}/manuscript?${new URLSearchParams({ document: task.document })}`, {});
       }
@@ -301,15 +306,15 @@ export function TaskCenterIndicator({ api, projects, onOpen }: {
                   const failure = isFailed ? failureFor(task) : undefined;
                   const detailsOpen = expanded.has(task.id);
                   const detailsId = 'task-center-details-' + task.id;
-                  const retryable = Boolean(task.projectId && task.type !== 'compare');
+                  const retryable = Boolean(task.projectId);
                   const file = failure?.file || task.document;
                   return <article key={task.id} className={'task-center-entry is-' + task.status} data-task-id={task.id} data-status={task.status} data-type={task.type}>
                     <div className="task-center-entry-head">
-                      <span className={'task-center-status is-' + task.status} aria-hidden="true">{active ? <span className="spinner"/> : <Icon name="alert" size={13}/>}</span>
+                      <span className={'task-center-status is-' + task.status} aria-hidden="true">{active ? <span className="spinner"/> : isFailed ? <Icon name="alert" size={13}/> : <Icon name="check" size={13}/>}</span>
                       <div className="task-center-entry-info">
                         <div className="task-center-entry-top">
                           <strong className="task-center-doc" title={task.document}>{task.document}</strong>
-                          <span className={'task-center-type is-' + task.type}>{typeLabel(task.type)}</span>
+                          <span className={'task-center-type is-' + task.type} title={task.background ? t('Background precompilation') : undefined}>{typeLabel(task.type)}{task.background ? ` · ${t('Background')}` : ''}</span>
                         </div>
                         <div className="task-center-entry-project" title={projectName}>{projectName}</div>
                         <div className="task-center-entry-meta" role={active ? 'status' : undefined}>
@@ -332,6 +337,9 @@ export function TaskCenterIndicator({ api, projects, onOpen }: {
                         <button type="button" className="icon-button task-center-dismiss" disabled={pending === task.id} aria-label={t('Dismiss')} title={t('Dismiss')} onClick={() => void dismissTask(task)}>{pending === task.id ? <span className="spinner"/> : <Icon name="close" size={14}/>}</button>
                       </div>
                     </>}
+                    {!active && !isFailed && <div className="task-center-entry-actions">
+                      <button type="button" className="icon-button task-center-dismiss" disabled={pending === task.id} aria-label={t('Dismiss')} title={t('Dismiss')} onClick={() => void dismissTask(task)}>{pending === task.id ? <span className="spinner"/> : <Icon name="close" size={14}/>}</button>
+                    </div>}
                   </article>;
                 })}
               </div>}

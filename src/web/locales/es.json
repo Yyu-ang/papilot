@@ -2772,5 +2772,8 @@
   "Workstation offline": "Estación de trabajo sin conexión",
   "Workstation online": "Estación de trabajo en línea",
   "Workstation online · all channels online": "Estación de trabajo en línea · todos los canales en línea",
-  "Workstation {id}": "Estación de trabajo {id}"
+  "Workstation {id}": "Estación de trabajo {id}",
+  "Background precompilation": "Precompilación en segundo plano",
+  "After an edit, prepare the current view, PDF comparison and HTML reading in the background while idle. Yields to compiles you start.": "Tras una edición, prepara en segundo plano la vista actual, la comparación de PDF y la lectura HTML mientras está inactivo. Cede ante las compilaciones que inicies.",
+  "Rendering the diff": "Renderizando las diferencias"
 }

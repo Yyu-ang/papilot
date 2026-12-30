@@ -52,7 +52,7 @@ type SettingsEntry = { page: SettingsPage; label: string; icon: string; keywords
 // Shared with the review page's bibliography checks.
 const REFERENCE_CHECKS = 'papilot:review:references';
 
-export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppearance, themesApi, onClose, onOpenSetupGuide, diagnostics, requirements, skills, activity, updates, modelDefaults, workflow, chatgptPro, overleaf, zotero, connect, lanApi, mcpApi, commitWriter, conflictWriter, refreshUsage, memory, host, workspace, singleAgent = false, initialPage = 'general', initialPageSeq = 0 }: AppearanceSettingsProps & { onClose: () => void; onOpenSetupGuide?: () => void; diagnostics?: DiagnosticsSettingsProps; requirements?: { state: RequirementsState; online: boolean } & GitRequirementActions; skills?: SkillLibraryOptions; activity?: LoadActivity; memory?: MemorySettingsOptions; updates?: UpdateApi; modelDefaults: ModelDefaultSettingsProps; commitWriter?: CommitMessageChoice; conflictWriter: CommitMessageChoice; refreshUsage?: RefreshUsage; workflow?: CollaborationSettingsProps; chatgptPro?: ChatgptProSettingsProps; overleaf?: { api: UpdateApi; state: OverleafState | undefined }; zotero?: ZoteroApi; connect?: { state: ConnectState; api: ConnectApi; onChanged: () => Promise<void> }; lanApi?: ConnectApi; mcpApi?: ConnectApi; host?: HostChrome; singleAgent?: boolean; workspace?: WorkspaceSettingsOptions; initialPage?: SettingsInitialPage; initialPageSeq?: number }) {
+export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppearance, themesApi, onClose, onOpenSetupGuide, diagnostics, requirements, skills, activity, updates, modelDefaults, workflow, chatgptPro, overleaf, zotero, connect, lanApi, mcpApi, precompileApi, commitWriter, conflictWriter, refreshUsage, memory, host, workspace, singleAgent = false, initialPage = 'general', initialPageSeq = 0 }: AppearanceSettingsProps & { onClose: () => void; onOpenSetupGuide?: () => void; diagnostics?: DiagnosticsSettingsProps; requirements?: { state: RequirementsState; online: boolean } & GitRequirementActions; skills?: SkillLibraryOptions; activity?: LoadActivity; memory?: MemorySettingsOptions; updates?: UpdateApi; modelDefaults: ModelDefaultSettingsProps; commitWriter?: CommitMessageChoice; conflictWriter: CommitMessageChoice; refreshUsage?: RefreshUsage; workflow?: CollaborationSettingsProps; chatgptPro?: ChatgptProSettingsProps; overleaf?: { api: UpdateApi; state: OverleafState | undefined }; zotero?: ZoteroApi; connect?: { state: ConnectState; api: ConnectApi; onChanged: () => Promise<void> }; lanApi?: ConnectApi; mcpApi?: ConnectApi; precompileApi?: { api: <T>(route: string, body?: unknown) => Promise<T> }; host?: HostChrome; singleAgent?: boolean; workspace?: WorkspaceSettingsOptions; initialPage?: SettingsInitialPage; initialPageSeq?: number }) {
   const hosted = Boolean(host);
   const dialog = useRef<HTMLDialogElement>(null);
   const skillControls = useRef<SkillLibraryControls>(null);
@@ -63,6 +63,24 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
   const followUpBehavior = useFollowUpBehavior();
   const isMac = window.papilotDesktop?.platform === 'darwin' || (typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent));
   const indirectChanges = useIndirectChanges();
+  const [precompile, setPrecompile] = useState(true);
+  useEffect(() => {
+    if (!precompileApi) return;
+    let alive = true;
+    void precompileApi.api<{ precompileBackground: boolean }>('/precompile-background').then(result => {
+      if (alive && typeof result.precompileBackground === 'boolean') setPrecompile(result.precompileBackground);
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [precompileApi]);
+  async function savePrecompile(value: boolean) {
+    const before = precompile;
+    setPrecompile(value);
+    if (!precompileApi) return;
+    try {
+      const result = await precompileApi.api<{ precompileBackground: boolean }>('/precompile-background', { precompileBackground: value });
+      if (typeof result.precompileBackground === 'boolean') setPrecompile(result.precompileBackground);
+    } catch { setPrecompile(before); }
+  }
   const advancedGit = useAdvancedGit();
   const gitAgents = (diagnostics ? offeredAgents(diagnostics.runtimes).map(value => ({ value, label: agentLabel(value), runtime: diagnostics.runtimes[value] })) : modelDefaults.agents).filter(item => item.value !== 'collaboration' && item.value !== 'chatgpt');
   const commitLanguage = useCommitMessageLanguage();
@@ -342,6 +360,13 @@ export function SettingsDialog({ theme, onTheme, resolved, appearance, onAppeara
             </div>
             <input id="settings-effects" type="checkbox" role="switch" className="switch" aria-describedby="settings-effects-detail" checked={indirectChanges} onChange={event => void saveIndirectChanges(event.target.checked)}/>
           </div>
+          {precompileApi && <div className="settings-row settings-toggle">
+            <div className="settings-text">
+              <label className="settings-name" htmlFor="settings-precompile">{t('Background precompilation')}</label>
+              <p id="settings-precompile-detail">{t('After an edit, prepare the current view, PDF comparison and HTML reading in the background while idle. Yields to compiles you start.')}</p>
+            </div>
+            <input id="settings-precompile" type="checkbox" role="switch" className="switch" aria-describedby="settings-precompile-detail" checked={precompile} onChange={event => void savePrecompile(event.target.checked)}/>
+          </div>}
         </section></div>}
         {resolvedPage === 'shortcuts' && <ShortcutSettings/>}
         {resolvedPage === 'reading' && <HtmlReadingWidthSettings/>}

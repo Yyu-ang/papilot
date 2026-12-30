@@ -145,6 +145,7 @@ export class TaskCenter extends EventEmitter {
     projectId?: string;
     document: string;
     type: TaskCenterTaskType;
+    background?: boolean;
     status?: 'queued' | 'running';
     stage?: TaskCenterStage;
     startedAt?: number;
@@ -156,6 +157,7 @@ export class TaskCenter extends EventEmitter {
       ...(input.projectId ? { projectId: input.projectId } : {}),
       document: displayDocumentName(input.document),
       type: input.type,
+      ...(input.background ? { background: true } : {}),
       status: input.status ?? 'queued',
       stage: input.stage ?? 'preparing',
       startedAt,
@@ -169,6 +171,7 @@ export class TaskCenter extends EventEmitter {
 
   update(id: string | undefined, patch: {
     document?: string;
+    background?: boolean;
     status?: 'queued' | 'running';
     stage?: TaskCenterStage;
     progress?: TaskCenterProgress | null;
@@ -179,6 +182,10 @@ export class TaskCenter extends EventEmitter {
     if (patch.document !== undefined) {
       const document = displayDocumentName(patch.document);
       if (document !== task.document) { task.document = document; changed = true; }
+    }
+    if (patch.background !== undefined && Boolean(task.background) !== patch.background) {
+      if (patch.background) task.background = true; else delete task.background;
+      changed = true;
     }
     if (patch.status !== undefined && patch.status !== task.status) { task.status = patch.status; changed = true; }
     if (patch.stage !== undefined && patch.stage !== task.stage) { task.stage = patch.stage; changed = true; }

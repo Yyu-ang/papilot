@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { sharedWords } from "./segments.ts";
 import { paintChanges, type PaintAnchor } from "./paint.ts";
 import { tokenDiff as opcodes } from "../core/sequence.ts";
@@ -84,11 +86,95 @@ export function furniture(document: Pick<PdfDocument, "length" | "page">) {
   );
 }
 const read = new WeakMap<Build, Words>();
+// Bump when glyph/token extraction or normalization changes so cached words
+// from an older renderer are ignored.
+const WORDS_CACHE_VERSION = 1;
+function wordsCacheFile(build: Build) {
+  try {
+    const key = build.info?.key;
+    if (key && /^[a-f0-9]{32}$/.test(key))
+      return path.join(
+        path.dirname(build.info.root),
+        `papilot-words-v${WORDS_CACHE_VERSION}.json`,
+      );
+  } catch {
+    /* A build without a cached result.json keeps no words cache. */
+  }
+  return null;
+}
+function wordsFrom(
+  build: Build,
+  document: PdfDocument,
+  glyphs: Glyph[],
+  list: Words["tokens"],
+  ranges: Words["lines"],
+  rulers: Map<number, string>,
+): Words {
+  const baselineCache = new WeakMap<Glyph, number | undefined>();
+  let baselineRows: Map<number, Glyph[]> | undefined;
+  return {
+    document,
+    ...(build.locator?.baselines
+      ? {
+          baseline: (glyph: Glyph) => {
+            if (!baselineCache.has(glyph)) {
+              if (!baselineRows) {
+                baselineRows = new Map();
+                for (const g of glyphs) {
+                  if (!baselineRows.has(g.pair)) baselineRows.set(g.pair, []);
+                  baselineRows.get(g.pair)!.push(g);
+                }
+              }
+              const row = baselineRows.get(glyph.pair)!;
+              const values = build.locator.baselines(
+                glyph.page,
+                row.map((g) => g.origin),
+              );
+              row.forEach((g, i) => baselineCache.set(g, values[i]));
+              baselineRows.delete(glyph.pair);
+            }
+            return baselineCache.get(glyph);
+          },
+        }
+      : {}),
+    glyphs,
+    tokens: list,
+    lines: ranges,
+    rulers,
+  };
+}
 // Running heads are a reading-flow hint. Retain the glyphs of side rulers
 // so changed numbers or changed placement remain available to comparison.
 export function words(build: Build): Words {
   const known = read.get(build);
   if (known) return known;
+  const cachedFile = wordsCacheFile(build);
+  if (cachedFile) {
+    try {
+      const cached = JSON.parse(fs.readFileSync(cachedFile, "utf8"));
+      if (
+        cached?.version === WORDS_CACHE_VERSION &&
+        cached.key === build.info.key &&
+        Array.isArray(cached.glyphs) &&
+        Array.isArray(cached.tokens) &&
+        Array.isArray(cached.lines) &&
+        Array.isArray(cached.rulers)
+      ) {
+        const result = wordsFrom(
+          build,
+          build.document,
+          cached.glyphs,
+          cached.tokens,
+          cached.lines,
+          new Map(cached.rulers),
+        );
+        read.set(build, result);
+        return result;
+      }
+    } catch {
+      /* Missing or stale cache; extract the PDF below. */
+    }
+  }
   const document = build.document,
     edges = furniture(document),
     glyphs: Glyph[] = [],
@@ -182,38 +268,34 @@ export function words(build: Build): Words {
     const line = glyphs[token.start].pair;
     ranges[line] = [ranges[line]?.[0] ?? i, i + 1];
   });
-  const baselineCache = new WeakMap<Glyph, number | undefined>();
-  let baselineRows: Map<number, Glyph[]> | undefined;
-  const result = {
+  const result = wordsFrom(
+    build,
     document,
-    ...(build.locator?.baselines
-      ? {
-          baseline: (glyph: Glyph) => {
-            if (!baselineCache.has(glyph)) {
-              if (!baselineRows) {
-                baselineRows = new Map();
-                for (const g of glyphs) {
-                  if (!baselineRows.has(g.pair)) baselineRows.set(g.pair, []);
-                  baselineRows.get(g.pair)!.push(g);
-                }
-              }
-              const row = baselineRows.get(glyph.pair)!;
-              const values = build.locator.baselines(
-                glyph.page,
-                row.map((g) => g.origin),
-              );
-              row.forEach((g, i) => baselineCache.set(g, values[i]));
-              baselineRows.delete(glyph.pair);
-            }
-            return baselineCache.get(glyph);
-          },
-        }
-      : {}),
     glyphs,
-    tokens: list,
-    lines: ranges.filter(Boolean),
+    list,
+    ranges.filter(Boolean),
     rulers,
-  };
+  );
+  if (cachedFile && build.info?.key) {
+    try {
+      fs.mkdirSync(path.dirname(cachedFile), { recursive: true });
+      const temp = cachedFile + "." + process.pid + ".tmp";
+      fs.writeFileSync(
+        temp,
+        JSON.stringify({
+          version: WORDS_CACHE_VERSION,
+          key: build.info.key,
+          glyphs,
+          tokens: list,
+          lines: ranges.filter(Boolean),
+          rulers: [...rulers],
+        }),
+      );
+      fs.renameSync(temp, cachedFile);
+    } catch {
+      /* A read-only or pruned build cache still renders without the cache. */
+    }
+  }
   read.set(build, result);
   return result;
 }

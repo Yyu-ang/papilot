@@ -753,7 +753,7 @@ export interface BuildProgress { step: 'tex' | 'bibliography' | 'pdf'; pass: num
  *  diagnostic log. No synthetic percentage is ever reported. */
 export type TaskCenterTaskType = 'compile' | 'preview' | 'convert' | 'compare';
 export type TaskCenterTaskStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
-export type TaskCenterStage = 'preparing' | 'queued' | 'compiling' | 'tex' | 'bibliography' | 'pdf' | 'converting' | 'finalizing' | 'done' | 'failed' | 'cancelled';
+export type TaskCenterStage = 'preparing' | 'queued' | 'compiling' | 'tex' | 'bibliography' | 'pdf' | 'converting' | 'rendering' | 'finalizing' | 'done' | 'failed' | 'cancelled';
 export interface TaskCenterLogEntry { at: number; level: 'info' | 'warning' | 'error'; message: string }
 export interface TaskCenterProgress { step: 'tex' | 'bibliography' | 'pdf'; pass: number; pages: number; total: number | null }
 export interface TaskCenterTask {
@@ -762,6 +762,8 @@ export interface TaskCenterTask {
   /** Display name only: the document's file name, never a local path. */
   document: string;
   type: TaskCenterTaskType;
+  /** True for work started by background precompilation. */
+  background?: boolean;
   status: TaskCenterTaskStatus;
   stage: TaskCenterStage;
   startedAt: number;

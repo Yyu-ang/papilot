@@ -235,7 +235,7 @@ export class Store extends EventEmitter {
     if (!note) throw new Error('Note not found.');
     return note;
   }
-  saveAnnotation(a: Annotation) { this.db.prepare('INSERT INTO annotations VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(a.id, a.projectId, JSON.stringify(a)); this.emit('change'); return a; }
+  saveAnnotation(a: Annotation) { this.db.prepare('INSERT INTO annotations VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(a.id, a.projectId, JSON.stringify(a)); this.emit('change'); if (!a.taskId) this.emit('annotation', a.projectId); return a; }
   returnAnnotation(copy: Annotation, decision?: string) {
     const existing = this.findAnnotation(copy.projectId, copy.id), replay = copy.returnReplay;
     if (existing && ((decision && existing.returnDecisions?.includes(decision)) || (replay && existing.returnReplays?.includes(replay)))) return existing;

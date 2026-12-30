@@ -682,7 +682,7 @@ export function assetFile(buildDir: string, relpath: string): string | null {
 }
 
 interface BuildMeta { key: string; projectId: string; document: string; builtAt: number }
-interface Job { key: string; wanted?: string; taskId?: string; done: Promise<void>; waiters: Set<() => void> }
+interface Job { key: string; wanted?: string; taskId?: string; background?: boolean; stop?: AbortController; done: Promise<void>; waiters: Set<() => void> }
 interface Failure { projectId: string; key: string; error: string; report: ErrorReport; at: number }
 interface FileStamp { size: number; mtimeMs: number; ino: number }
 interface CachedContent {
@@ -776,6 +776,14 @@ export class HtmlReading {
     return this.projectEpochs.get(projectId) ?? 0;
   }
 
+  /** True while this paper has a conversion under way. */
+  busyForProject(projectId: string): boolean {
+    for (const slot of this.jobs.keys()) {
+      try { if (JSON.parse(slot)[0] === projectId) return true; } catch { /* ignore malformed slot */ }
+    }
+    return false;
+  }
+
   /** True while the paper still holds the sources a conversion started from.
    *  Checked before a conversion result is reported, so stale output is never
    *  read as the current paper's state (#50). */
@@ -848,7 +856,7 @@ export class HtmlReading {
         const epoch = this.projectEpoch(entry.projectId);
         try {
           if (this.projectEpoch(entry.projectId) !== epoch) continue;
-          const { job } = await this.stateInternal(entry.projectId, entry.root, entry.document);
+          const { job } = await this.stateInternal(entry.projectId, entry.root, entry.document, false, { background: true });
           // Hold the lane until this conversion ends, so the next paper's
           // fingerprint and converter start after it, not beside it.
           await job?.done;
@@ -886,7 +894,34 @@ export class HtmlReading {
    *  have no finished one. Never waits for the conversion itself, and never
    *  queues behind prewarming: a reader who switches to HTML converts now. */
   async state(projectId: string, root: string, document: string | undefined, retry = false): Promise<HtmlReadingState> {
-    return (await this.stateInternal(projectId, root, document, retry)).state;
+    return (await this.stateInternal(projectId, root, document, retry, { promote: true })).state;
+  }
+
+  /** Prepares the current conversion as background work, waiting for it. */
+  async prepare(projectId: string, root: string, document: string | undefined, options: { background?: boolean; signal?: AbortSignal } = {}) {
+    const background = options.background ?? true;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (options.signal?.aborted) return { status: 'cancelled' as const };
+      const { state, job } = await this.stateInternal(projectId, root, document, false, { background });
+      if (!job || state.status !== 'building') return { status: state.status, state };
+      // A reader started or joined this conversion; leave it to them and let
+      // background precompilation yield instead of competing with it.
+      if (!job.background) return { status: 'building' as const, state };
+      let cleanup = () => {};
+      const stopped = new Promise<'stopped'>(resolve => {
+        if (options.signal?.aborted) { resolve('stopped'); return; }
+        const abort = () => resolve('stopped');
+        options.signal?.addEventListener('abort', abort, { once: true });
+        cleanup = () => options.signal?.removeEventListener('abort', abort);
+      });
+      await Promise.race([job.done, stopped]);
+      cleanup();
+      if (options.signal?.aborted) {
+        if (job.background) job.stop?.abort();
+        return { status: 'cancelled' as const };
+      }
+    }
+    return { status: 'building' as const };
   }
 
   // A wake-up carries no build or key. The reader must ask for state again to
@@ -907,7 +942,7 @@ export class HtmlReading {
     });
   }
 
-  private async stateInternal(projectId: string, root: string, document: string | undefined, retry = false): Promise<{ state: HtmlReadingState; job?: Job }> {
+  private async stateInternal(projectId: string, root: string, document: string | undefined, retry = false, options: { background?: boolean; promote?: boolean } = {}): Promise<{ state: HtmlReadingState; job?: Job }> {
     if (!document) return { state: { status: 'unsupported', error: 'This paper has no root document to convert to HTML.' } };
     if (documentFormat(root, document) !== 'latex')
       return { state: { status: 'unsupported', document, error: 'HTML reading is only available for LaTeX papers.' } };
@@ -933,6 +968,10 @@ export class HtmlReading {
     const slot = JSON.stringify([projectId, document]);
     const running = this.jobs.get(slot);
     if (running) {
+      if (options.promote) {
+        running.background = false;
+        this.taskCenter?.update(running.taskId, { background: false });
+      }
       // Sources changed under a running conversion: remember the newer
       // fingerprint so it converts next instead of waiting for a poll
       // after this one finishes.
@@ -943,22 +982,24 @@ export class HtmlReading {
     if (!retry && failure?.key === key && Date.now() - failure.at < FAILURE_RETRY_MS)
       return { state: { status: 'failed', document, error: failure.error, errorReport: failure.report, ...staleState } };
 
-    const job = this.start(slot, projectId, root, document, key, resolved.converter);
+    const job = this.start(slot, projectId, root, document, key, resolved.converter, options.background);
     return { state: { status: 'building', document, ...staleState }, job };
   }
 
-  private start(slot: string, projectId: string, root: string, document: string, key: string, converter: Converter) {
-    const epoch = this.projectEpoch(projectId);
-    const task = this.taskCenter?.begin({ projectId, document, type: 'convert', status: 'running', stage: 'preparing' });
-    const job: Job = { key, taskId: task?.id, done: Promise.resolve(), waiters: new Set() };
-    this.taskCenter?.log(job.taskId, 'info', 'Preparing HTML conversion.');
-    job.done = this.convert(projectId, root, document, key, converter, job.taskId)
+  private start(slot: string, projectId: string, root: string, document: string, key: string, converter: Converter, background = false) {
+    const epoch = this.projectEpoch(projectId), stop = new AbortController();
+    const task = this.taskCenter?.begin({ projectId, document, type: 'convert', status: 'running', stage: 'preparing', ...(background ? { background: true } : {}) });
+    const job: Job = { key, taskId: task?.id, background, stop, done: Promise.resolve(), waiters: new Set() };
+    this.taskCenter?.log(job.taskId, 'info', background ? 'Preparing background HTML precompilation.' : 'Preparing HTML conversion.');
+    job.done = this.convert(projectId, root, document, key, converter, job.taskId, stop.signal)
       .then(() => {
+        if (stop.signal.aborted) { this.taskCenter?.cancel(job.taskId, 'Background precompilation cancelled.'); return; }
         if (this.projectEpoch(projectId) !== epoch) { this.taskCenter?.cancel(job.taskId, 'Document was removed or moved.'); return; }
         this.taskCenter?.succeed(job.taskId, 'HTML conversion finished.');
         if (this.failures.get(slot)?.key === key) this.failures.delete(slot);
       })
       .catch((error: Error) => {
+        if (stop.signal.aborted) { this.taskCenter?.cancel(job.taskId, 'Background precompilation cancelled.'); return; }
         if (this.projectEpoch(projectId) !== epoch) { this.taskCenter?.cancel(job.taskId, 'Document was removed or moved.'); return; }
         // #50: output for sources that moved on is not this paper's failure.
         // Convert what is current now rather than showing a stale verdict.
@@ -974,7 +1015,7 @@ export class HtmlReading {
       .finally(() => {
         if (this.jobs.get(slot) === job) this.jobs.delete(slot);
         for (const wake of job.waiters) wake();
-        if (this.projectEpoch(projectId) !== epoch) return;
+        if (stop.signal.aborted || this.projectEpoch(projectId) !== epoch) return;
         // The sources moved on while converting; convert what is current
         // now rather than leaving the reader on a stale copy.
         if (job.wanted && job.wanted !== key && !this.builds(projectId, document).some(build => build.key === job.wanted))
@@ -984,7 +1025,7 @@ export class HtmlReading {
     return job;
   }
 
-  private async convert(projectId: string, root: string, document: string, key: string, converter: Converter, taskId?: string) {
+  private async convert(projectId: string, root: string, document: string, key: string, converter: Converter, taskId?: string, signal?: AbortSignal) {
     const dir = this.projectDir(projectId);
     const destination = path.join(dir, key);
     if (fs.existsSync(path.join(destination, 'index.html'))) {
@@ -1020,7 +1061,7 @@ export class HtmlReading {
         this.taskCenter?.update(taskId, { stage: 'converting' });
         this.taskCenter?.log(taskId, 'info', 'Running the HTML converter.');
         await execCommand(converter.command, [...(converter.args ?? []), sourceArg, `--dest=${path.join(staging, 'index.html')}`, `--log=${devNull}`],
-          { cwd: sourceRoot, env: this.env, timeout: this.timeoutMs, killSignal: 'SIGTERM',
+          { cwd: sourceRoot, env: this.env, timeout: this.timeoutMs, killSignal: 'SIGTERM', signal,
             onStderr: (chunk: Buffer | string) => { converterStderr = (converterStderr + chunk.toString()).slice(-64 * 1024); } });
       } catch (error) {
         const failure = error as Error & { stdout?: string; stderr?: string; timedOut?: boolean };
