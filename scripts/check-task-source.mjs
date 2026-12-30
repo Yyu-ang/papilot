@@ -50,7 +50,7 @@ await workspace.refresh('sources');
 const manuscripts = new Manuscripts();
 manuscripts.predict = async () => {};
 const listener = { kind: 'local', port: 0, publicOrigin: '', owner: '' };
-const server = await buildApp({ listener, store, workspace, manuscripts, csrf: 'fixture', serialGit: gitQueue(), dist: path.resolve('dist'), version: 'test', connectReview });
+const server = await buildApp({ precompileIdleMs: 600_000, listener, store, workspace, manuscripts, csrf: 'fixture', serialGit: gitQueue(), dist: path.resolve('dist'), version: 'test', connectReview });
 await server.listen({ host: '127.0.0.1', port: 0 });
 listener.port = server.server.address().port;
 const browser = await chromium.launch({ channel: process.env.PAPILOT_BROWSER_CHANNEL || 'chrome', headless: true });

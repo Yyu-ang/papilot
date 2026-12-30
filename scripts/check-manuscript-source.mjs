@@ -49,7 +49,7 @@ const workspace = new Workspace(store, new InertAgent(), async () => review, Obj
 store.saveProject({ id: 'paper', name: 'Pelican paper', path: root, createdAt: Date.now() });
 const listener = { kind: 'local', port: 0, publicOrigin: '', owner: '' };
 const updates = new Updates({ root: process.cwd(), data: process.env.PAPILOT_DATA, version: '0.9.2', port: 0, supported: false, busy: () => false, shutdown() {}, latest: async () => '0.9.2' });
-const server = await buildApp({ store, workspace, manuscripts, listener, csrf: 'source-edit-test', serialGit: gitQueue(), dist: path.resolve('dist'), version: '0.9.2', connectReview: async () => review, updates });
+const server = await buildApp({ precompileIdleMs: 600_000, store, workspace, manuscripts, listener, csrf: 'source-edit-test', serialGit: gitQueue(), dist: path.resolve('dist'), version: '0.9.2', connectReview: async () => review, updates });
 await server.listen({ host: '127.0.0.1', port: 0 }); listener.port = server.server.address().port;
 const origin = `http://127.0.0.1:${listener.port}`;
 const browser = await chromium.launch({ channel: process.env.PAPILOT_BROWSER_CHANNEL || 'chrome', headless: true });

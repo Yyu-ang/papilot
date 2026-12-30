@@ -427,6 +427,7 @@
   "Send favoriteModels as a list of model entries.": "Invia favoriteModels come elenco di voci di modello.",
   "Send hiddenModels as a list of model IDs.": "Invia hiddenModels come elenco di ID modello.",
   "Send indirectChanges as true or false.": "Invia indirectChanges come true o false.",
+  "Send precompileBackground as true or false.": "Invia precompileBackground come true o false.",
   "Send noteAlternativeRange as few, balanced or many.": "Imposta noteAlternativeRange su few, balanced o many.",
   "Send noteAlternatives as true or false.": "L’impostazione delle alternative deve essere true o false.",
   "Service tiers are only available for Codex.": "I livelli di servizio sono disponibili solo per Codex.",

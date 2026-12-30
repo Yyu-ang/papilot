@@ -40,7 +40,7 @@ for (const [id, title, answer] of [['ask-1', 'Explain each section', 'The paper 
 }
 const listener = { kind: 'local', port: 0, publicOrigin: '', owner: '' };
 const updates = new Updates({ root: process.cwd(), data: process.env.PAPILOT_DATA, version: '0.9.2', port: 0, supported: false, busy: () => false, shutdown() {}, latest: async () => '0.9.2' });
-const server = await buildApp({ store, workspace, manuscripts, listener, csrf: 'panel-docking-test', serialGit: gitQueue(), dist: path.resolve('dist'), version: '0.9.2', connectReview: noReview, updates });
+const server = await buildApp({ precompileIdleMs: 600_000, store, workspace, manuscripts, listener, csrf: 'panel-docking-test', serialGit: gitQueue(), dist: path.resolve('dist'), version: '0.9.2', connectReview: noReview, updates });
 await server.listen({ host: '127.0.0.1', port: 0 }); listener.port = server.server.address().port;
 const browser = await chromium.launch({ channel: process.env.PAPILOT_BROWSER_CHANNEL || 'chrome', headless: true });
 const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1400, height: 900 } });

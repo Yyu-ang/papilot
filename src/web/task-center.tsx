@@ -314,7 +314,7 @@ export function TaskCenterIndicator({ api, projects, onOpen }: {
                       <div className="task-center-entry-info">
                         <div className="task-center-entry-top">
                           <strong className="task-center-doc" title={task.document}>{task.document}</strong>
-                          <span className={'task-center-type is-' + task.type} title={task.background ? t('Background precompilation') : undefined}>{typeLabel(task.type)}{task.background ? ` · ${t('Background')}` : ''}</span>
+                          <span className={'task-center-type is-' + task.type} title={task.background ? t('Background precompilation') : undefined}>{typeLabel(task.type)}{task.background ? ` · ${t('Background precompilation')}` : ''}</span>
                         </div>
                         <div className="task-center-entry-project" title={projectName}>{projectName}</div>
                         <div className="task-center-entry-meta" role={active ? 'status' : undefined}>

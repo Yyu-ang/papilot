@@ -427,6 +427,7 @@
   "Send favoriteModels as a list of model entries.": "favoriteModels는 모델 항목 목록으로 보내야 합니다.",
   "Send hiddenModels as a list of model IDs.": "hiddenModels를 모델 ID 목록으로 전송하세요.",
   "Send indirectChanges as true or false.": "indirectChanges는 true 또는 false로 전송하세요.",
+  "Send precompileBackground as true or false.": "precompileBackground는 true 또는 false로 전송하세요.",
   "Send noteAlternativeRange as few, balanced or many.": "noteAlternativeRange를 few, balanced 또는 many로 설정하세요.",
   "Send noteAlternatives as true or false.": "대안 설정은 켜짐 또는 꺼짐이어야 합니다.",
   "Service tiers are only available for Codex.": "서비스 등급은 Codex에서만 사용할 수 있습니다.",

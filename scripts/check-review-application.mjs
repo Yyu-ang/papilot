@@ -110,7 +110,7 @@ try {
   assert.equal((await settle()).status, 'ready');
   const listener = { kind: 'local', port: 0, publicOrigin: '', owner: '' };
   updates = new Updates({ root: process.cwd(), data: process.env.PAPILOT_DATA, version: '0.9.2', port: 0, supported: false, busy: () => false, shutdown() {}, latest: async () => '0.9.2' });
-  server = await buildApp({ store, workspace, manuscripts, listener, csrf: 'batching-test', serialGit: gitQueue(), dist: path.resolve('dist'), version: '0.9.2', connectReview: async () => client, updates });
+  server = await buildApp({ store, workspace, manuscripts, listener, csrf: 'batching-test', serialGit: gitQueue(), dist: path.resolve('dist'), version: '0.9.2', connectReview: async () => client, updates, precompileIdleMs: 600_000 });
   await server.listen({ host: '127.0.0.1', port: 0 }); listener.port = server.server.address().port;
   const origin = `http://127.0.0.1:${listener.port}`;
   console.log(`Isolated web test: ${origin}, real review service: ${engine.url}`);
