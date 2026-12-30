@@ -1029,6 +1029,7 @@ try {
   await page.getByLabel('Page number').fill('1');
   await page.getByLabel('Page number').press('Enter');
   await page.clock.runFor(200);
+  await page.evaluate(() => { window.holdPdfResize = false; window.pendingPdfResize = null; });
   await expect(page.getByLabel('Page number')).toHaveValue('1');
   await contentsTrigger.press('ArrowDown');
   assert.equal(await contents.isVisible(), true);
