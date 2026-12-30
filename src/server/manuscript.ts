@@ -1045,6 +1045,8 @@ interface BuildSlot {
   key: string;
   root: string;
   document?: string;
+  /** Opened without an explicit document, so later default sessions may join. */
+  implicit?: boolean;
   build: Build;
   sessions: Set<string>;
   closed?: boolean;
@@ -1885,6 +1887,7 @@ export class Manuscripts extends EventEmitter {
     // A non-forced request for the same tree joins the shared build.
     if (!incomingWins) {
       if (!target.document) target.document = project.main;
+      target.implicit = target.implicit || slot.implicit;
       for (const sessionId of incomingSessions) this.assignSession(target, sessionId, root, target.document);
       if (!existing.pdf && build.pdf) Object.assign(existing, this.previewFallback(build));
       this.retireSlot(slot);
@@ -1905,6 +1908,7 @@ export class Manuscripts extends EventEmitter {
       this.assignSession(slot, sessionId, root, project.main);
     }
     for (const sessionId of incomingSessions) this.assignSession(slot, sessionId, root, project.main);
+    slot.implicit = slot.implicit || target.implicit;
     this.retireSlot(target);
     if (slot.key !== slotKey && this.buildSlots.get(slot.key) === slot) this.buildSlots.delete(slot.key);
     slot.key = slotKey; slot.root = root; slot.document = project.main;
@@ -1924,6 +1928,12 @@ export class Manuscripts extends EventEmitter {
     if (!slot) {
       const candidate = this.buildSlots.get(this.buildSlotKey(root, requestedDocument ?? ''));
       if (candidate && !candidate.closed) slot = candidate;
+    }
+    if (!slot && requestedDocument === undefined) {
+      const rootKey = canonicalRoot(root);
+      for (const candidate of this.buildSlots.values()) {
+        if (!candidate.closed && candidate.implicit && canonicalRoot(candidate.root) === rootKey) { slot = candidate; break; }
+      }
     }
     const current = slot?.build;
     const join = (target: BuildSlot, build: Build) => {
@@ -1946,7 +1956,7 @@ export class Manuscripts extends EventEmitter {
     }
     if (!slot) {
       const key = this.buildSlotKey(root, requestedDocument ?? '');
-      slot = { key, root, document: requestedDocument, build: undefined as unknown as Build, sessions: new Set(), closed: false };
+      slot = { key, root, document: requestedDocument, implicit: requestedDocument === undefined, build: undefined as unknown as Build, sessions: new Set(), closed: false };
       this.buildSlots.set(key, slot);
     }
     const oldBuild = slot.build;
