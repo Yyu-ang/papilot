@@ -1654,7 +1654,10 @@ export async function buildApp(options: AppOptions) {
           if (appClosed) break;
           if (isWarmStale(picked.project.id, picked.task.name, picked.key, epoch)) { warmAgain = true; continue; }
           if (outcome === 'done') markRoundWarmed(picked.key);
-          else if (outcome !== 'busy') {
+          else if (outcome === 'busy') {
+            // A reservation can clear just after this pass; keep the round queued instead of dropping it.
+            nextRetryAt = Math.min(nextRetryAt, Date.now() + WARM_RETRY_MS);
+          } else {
             const retry = recordWarmRetry(picked.key);
             if (retry.attempts < MAX_WARM_ATTEMPTS) nextRetryAt = Math.min(nextRetryAt, retry.retryAt);
           }
