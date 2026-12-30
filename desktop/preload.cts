@@ -36,6 +36,7 @@ contextBridge.exposeInMainWorld('papilotDesktop', {
   openEnvironment: () => ipcRenderer.invoke('papilot:open-environment'),
   environment: (): Promise<string> => ipcRenderer.invoke('papilot:current-environment'),
   notify: (alert: { taskId: string | null; title: string; body: string; sound: boolean }): Promise<boolean> => ipcRenderer.invoke('papilot:notify', alert),
+  writeClipboard: (text: string): Promise<boolean> => ipcRenderer.invoke('papilot:clipboard-write', text),
   onOpenTask: (listener: (taskId: string) => void) => {
     const receive = (_event: IpcRendererEvent, taskId: unknown) => { if (typeof taskId === 'string') listener(taskId); };
     ipcRenderer.on('papilot:open-task', receive);

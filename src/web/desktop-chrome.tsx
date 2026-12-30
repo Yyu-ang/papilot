@@ -40,6 +40,7 @@ declare global {
       takeNewPaper?(): Promise<{ id: string; version: string } | null>;
       onNewPaper?(listener: () => void): () => void;
       notify?(alert: { taskId: string | null; title: string; body: string; sound: boolean }): Promise<boolean>;
+      writeClipboard?(text: string): Promise<boolean>;
       onOpenTask?(listener: (taskId: string) => void): () => void;
       setZoom?(factor: number): void;
       onZoom?(listener: (direction: 'in' | 'out' | 'reset') => void): () => void;
