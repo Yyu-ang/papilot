@@ -36,7 +36,7 @@ test('one edited paragraph with several source edits becomes one revision group'
   assert.deepEqual(groups[0]!.source, []);
 });
 
-test('markup changes on one figure group together but stay source-diff items', () => {
+test('readable caption prose groups on the figure while a label stays source-only', () => {
   const anchors = [anchor('main.tex', 4), anchor('main.tex', 14, 17), anchor('main.tex', 21, 27)];
   const cards = [
     card('caption', '\\caption{Old pipeline}', '\\caption{New pipeline}', [15, 15]),
@@ -46,8 +46,8 @@ test('markup changes on one figure group together but stay source-diff items', (
   assert.equal(groups.length, 1);
   assert.equal(groups[0]!.host, 1);
   assert.deepEqual(groups[0]!.cards.map(item => item.id), ['caption', 'label']);
-  assert.deepEqual(groups[0]!.prose, []);
-  assert.deepEqual(groups[0]!.source.map(item => item.id), ['caption', 'label']);
+  assert.deepEqual(groups[0]!.prose.map(item => item.id), ['caption']);
+  assert.deepEqual(groups[0]!.source.map(item => item.id), ['label']);
 });
 
 test('a removed paragraph stays a block-deletion group at its own boundary', () => {

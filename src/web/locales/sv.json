@@ -2614,7 +2614,6 @@
   "The HTML reading view could not be built.": "HTML-läsvyn kunde inte skapas.",
   "This paper has no root document to convert to HTML yet.": "Den här artikeln har ännu inget konverterbart rot-dokument.",
   "This paper is no longer available.": "Den här artikeln är inte längre tillgängligt.",
-
   "This view stopped working. Reloading may discard unsaved changes.": "Den här vyn slutade fungera. Omladdning kan förlora osparade ändringar.",
   "Try building again": "Skapa igen",
   "Updating Papilot…": "Uppdaterar Papilot…",
@@ -2783,5 +2782,17 @@
   "Rendering the diff": "Renderar differensen",
   "Local MCP port {port}": "Lokal MCP-port {port}",
   "Local MCP port {configured} is in use, so this launch uses port {bound} instead. The saved port stays {configured}. Quit the app using port {configured} and restart Papilot to use it again.": "Den lokala MCP-porten {configured} används, så den här starten använder port {bound}. Den sparade porten förblir {configured}. Stäng appen som använder port {configured} och starta om Papilot för att använda den igen.",
-  "Approximate match": "Ungefärlig matchning"
+  "Approximate match": "Ungefärlig matchning",
+  "Network download": "Nätverksnedladdning",
+  "Rendering": "Rendering",
+  "Loading HTML reading…": "Laddar HTML-läsning…",
+  "HTML reading is available for LaTeX documents only.": "HTML-läsning är endast tillgänglig för LaTeX-dokument.",
+  "Binary change": "Binär ändring",
+  "Change too large to preview": "Ändringen är för stor för förhandsvisning",
+  "Layout or table change": "Layout- eller tabelländring",
+  "Formula change": "Formeländring",
+  "Command-only change": "Endast kommandoändring",
+  "Comment change": "Kommentarändring",
+  "Whitespace-only change": "Endast blankstegsändring",
+  "Unplaced source change": "Källändring utan placering"
 }

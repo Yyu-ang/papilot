@@ -1303,5 +1303,17 @@
   "Rendering the diff": "正在渲染差异",
   "Local MCP port {port}": "本机 MCP 端口 {port}",
   "Local MCP port {configured} is in use, so this launch uses port {bound} instead. The saved port stays {configured}. Quit the app using port {configured} and restart Papilot to use it again.": "本机 MCP 端口 {configured} 已被占用，因此本次启动改用端口 {bound}。保存的端口仍为 {configured}。请关闭占用端口 {configured} 的应用，然后重启 Papilot 以再次使用。",
-  "Approximate match": "近似匹配"
+  "Approximate match": "近似匹配",
+  "Network download": "网络下载",
+  "Rendering": "渲染",
+  "Loading HTML reading…": "正在加载 HTML 阅读…",
+  "HTML reading is available for LaTeX documents only.": "HTML 阅读仅适用于 LaTeX 文档。",
+  "Binary change": "二进制改动",
+  "Change too large to preview": "改动过大，无法预览",
+  "Layout or table change": "排版或表格改动",
+  "Formula change": "公式改动",
+  "Command-only change": "仅命令改动",
+  "Comment change": "注释改动",
+  "Whitespace-only change": "仅空白改动",
+  "Unplaced source change": "未定位的源码改动"
 }

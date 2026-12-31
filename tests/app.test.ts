@@ -4034,9 +4034,14 @@ Proposed & 0.93 \\
     assert.ok(added.after.startsWith('A newly added paragraph describes the loading protocol.'));
     assert.ok(removed.before.startsWith('Paragraph seven is removed entirely by the edit.'));
 
-    // What the HTML comparison shows for each unit: exact raw lines for markup,
-    // exact prose words for text. Markup can never be masked behind readable prose.
-    for (const unit of [formula, label, caption, cite, heading, tableCaption, cell]) {
+    // What the HTML comparison shows for each unit: verbatim source for
+    // unrenderable markup, readable prose for headings and captions.
+    for (const unit of [caption, tableCaption, heading]) {
+      assert.equal(needsSourceDiff(unit.before, unit.after, unit), false, `${unit.id} is readable prose`);
+      const segments = diffSegments(unit.before, unit.after);
+      assert.ok(segments.some(segment => segment.removed || segment.added), `${unit.id} shows a prose change`);
+    }
+    for (const unit of [formula, label, cite, cell]) {
       assert.equal(needsSourceDiff(unit.before, unit.after, unit), true, `${unit.id} needs the source diff`);
       const segments = rawDiffSegments(unit.before, unit.after);
       const removedText = segments.filter(segment => segment.removed).map(segment => segment.text).join('');

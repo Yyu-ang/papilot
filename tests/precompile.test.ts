@@ -72,12 +72,12 @@ test('background precompilation prepares the current mode, PDF comparison, then 
     h.log.length = 0;
     h.precompiler.setMode('p1', 'changes');
     await until(() => h.log.includes('source'));
-    assert.deepEqual(h.log, ['compare', 'html', 'source']);
+    assert.deepEqual(h.log, ['pdf', 'compare', 'html', 'source']);
 
     h.log.length = 0;
     h.precompiler.setMode('p1', 'html');
     await until(() => h.log.includes('source'));
-    assert.deepEqual(h.log, ['html', 'compare', 'source']);
+    assert.deepEqual(h.log, ['html', 'pdf', 'compare', 'source']);
   } finally { h.precompiler.stop(); }
 });
 
@@ -95,7 +95,29 @@ test('a user action cancels the active background step and resumes after idle', 
     h.setBlocked(false);
     h.precompiler.notify('p1', 'compile');
     await until(() => h.log.includes('source'));
-    assert.deepEqual(h.log, ['compare', 'html', 'source'], 'resumes in the requested mode after the user action');
+    assert.deepEqual(h.log, ['pdf', 'compare', 'html', 'source'], 'resumes in the requested mode after the user action');
+  } finally { h.precompiler.stop(); }
+});
+
+test('a cancelled precompile is retried when the route observes the same tree again', async () => {
+  const h = harness({ idleMs: 5 });
+  try {
+    h.setBlocked(true);
+    h.precompiler.observe('p1', 'tree-1', 'ready', 'main.tex');
+    await until(() => h.log.includes('compare'));
+    h.precompiler.interrupt('p1');
+    await until(() => h.log.includes('compare-aborted'));
+    await wait(40);
+    h.log.length = 0;
+    h.setBlocked(false);
+    h.precompiler.observe('p1', 'tree-1', 'ready', 'main.tex');
+    await until(() => h.log.includes('source'));
+    assert.deepEqual(h.log, ['pdf', 'compare', 'html', 'source']);
+    await wait(40);
+    h.log.length = 0;
+    h.precompiler.observe('p1', 'tree-1', 'ready', 'main.tex');
+    await wait(40);
+    assert.deepEqual(h.log, [], 'a completed tree is not prepared again');
   } finally { h.precompiler.stop(); }
 });
 

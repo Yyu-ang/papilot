@@ -1303,3 +1303,81 @@ test('uncommitted comparisons pin one build date for both sides and reuse only s
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('a fresh server session publishes the cached PDF without compiling again', { timeout: 30000 }, async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-cache-hit-')), root = path.join(base, 'paper');
+  const stub = compilerStub(base), restorePath = stub.install();
+  const first = new Manuscripts({ watch: false });
+  try {
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, 'main.tex'), paperText('First wording.'));
+    const paper = gitPaper(root); paper.git('add', '.'); paper.commit();
+    const built = await untilReady(first, 'paper', root);
+    assert.equal(built.status, 'ready', built.error);
+    assert.equal(stub.entries().length, 1);
+    first.forgetProject('paper');
+    await sleep(50);
+    const fresh = new Manuscripts({ watch: false });
+    try {
+      const reopened = await fresh.state('paper', root);
+      assert.equal(reopened.build.status, 'ready', 'unchanged source reopened as a ready PDF');
+      assert.equal(reopened.build.key, built.key, 'the cached build key is reused');
+      assert.equal(stub.entries().length, 1, 'no new compiler process ran');
+    } finally { fresh.forgetProject('paper'); await sleep(50); }
+  } finally {
+    first.forgetProject('paper');
+    restorePath();
+    await sleep(100);
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('a changed source keeps the previous PDF visible while compiling', { timeout: 30000 }, async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-previous-pdf-')), root = path.join(base, 'paper'), hold = path.join(base, 'release');
+  const stub = compilerStub(base, { behaviors: { second: { holdFile: hold } } }), restorePath = stub.install();
+  const manuscripts = new Manuscripts({ watch: false });
+  try {
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, 'main.tex'), paperText('First wording.'));
+    const paper = gitPaper(root); paper.git('add', '.'); paper.commit();
+    const built = await untilReady(manuscripts, 'paper', root);
+    assert.equal(built.status, 'ready', built.error);
+    fs.writeFileSync(path.join(root, 'main.tex'), paperText('Second wording.'));
+    await manuscripts.refresh('paper', root);
+    const compiling = (await manuscripts.state('paper', root)).build;
+    assert.equal(compiling.status, 'building');
+    assert.equal(compiling.key, built.key, 'the previous PDF key stays available while compiling');
+    const internal = manuscripts.cachedBuild('paper')!;
+    assert.ok(internal.pdf && fs.existsSync(internal.pdf), 'the previous PDF file stays on disk');
+    fs.writeFileSync(hold, '');
+    const ready = await untilReady(manuscripts, 'paper', root, build => build.tree !== built.tree);
+    assert.equal(ready.status, 'ready', ready.error);
+    assert.notEqual(ready.key, built.key);
+    assert.deepEqual(stub.entries().map(entry => entry.label), ['first', 'second']);
+  } finally {
+    manuscripts.forgetProject('paper');
+    restorePath();
+    await sleep(100);
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('workingTree ignores compiler artifacts but keeps figure PDFs', { timeout: 30000 }, async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-snapshot-')), root = path.join(base, 'paper');
+  try {
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, 'main.tex'), paperText('First wording.'));
+    const paper = gitPaper(root); paper.git('add', '.'); paper.commit();
+    const clean = await workingTree(root);
+    fs.writeFileSync(path.join(root, 'main.aux'), 'aux');
+    fs.writeFileSync(path.join(root, 'main.log'), 'log');
+    fs.writeFileSync(path.join(root, 'main.pdf'), '%PDF');
+    fs.writeFileSync(path.join(root, 'main.synctex.gz'), 'sync');
+    assert.equal(await workingTree(root), clean, 'unignored build artifacts do not change the tree');
+    fs.mkdirSync(path.join(root, 'figures'));
+    fs.writeFileSync(path.join(root, 'figures', 'plot.pdf'), '%PDF');
+    assert.notEqual(await workingTree(root), clean, 'a figure PDF stays part of the snapshot');
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});

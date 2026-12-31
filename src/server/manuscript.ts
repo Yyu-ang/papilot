@@ -27,7 +27,7 @@ import { parseLatexRepair } from './latex-repair.ts';
 import { MEMORY_PATHS } from './memory.ts';
 import { MARKDOWN_FILE, readOrigin } from './documents.ts';
 import { followLines, sourceExcerpt, type LineOp, type Located } from './note-location.ts';
-import { WATCH_MAX_WAIT_MS, watchManuscript, type ManuscriptWatch } from './manuscript-watch.ts';
+import { WATCH_MAX_WAIT_MS, ignoredSnapshotPath, watchManuscript, type ManuscriptWatch } from './manuscript-watch.ts';
 import { TaskCenter } from './task-center.ts';
 import { buildErrorReport } from '../../engine/src/core/error-report.ts';
 // Where a note comes from in the source, worked out in the PDF reader's worker.
@@ -913,6 +913,7 @@ export async function workingTree(root: string) {
     // Writing memory is not part of the paper: the snapshot keeps the
     // committed copy, so saving a shared preference compiles nothing.
     await git(root, ['reset', '-q', 'HEAD', '--', MEMORY_PATHS.shared], env).catch(() => undefined);
+    await dropSnapshotArtifacts(root, env);
     return (await git(root, ['write-tree'], env)).trim();
   };
   try {
@@ -929,6 +930,18 @@ export async function workingTree(root: string) {
     }
     return tree;
   } finally { await fs.promises.rm(folder, { recursive: true, force: true }); }
+}
+// Compiler output is not a source edit: an unignored .aux/.log or a main.pdf
+// left by an external latexmk run would otherwise churn the tree and make
+// every open compile again. Tracked artifacts keep their committed copy.
+async function dropSnapshotArtifacts(root: string, env: NodeJS.ProcessEnv) {
+  const indexed = (await git(root, ['ls-files', '-z'], env)).split('\0').filter(Boolean);
+  const artifacts = indexed.filter(file => ignoredSnapshotPath(root, path.join(root, file)));
+  if (!artifacts.length) return;
+  const head = new Set((await git(root, ['ls-tree', '-r', '-z', '--name-only', 'HEAD'], env).catch(() => '')).split('\0').filter(Boolean));
+  const tracked = artifacts.filter(file => head.has(file)), added = artifacts.filter(file => !head.has(file));
+  if (tracked.length) await git(root, ['reset', '-q', 'HEAD', '--', ...tracked], env).catch(() => undefined);
+  if (added.length) await git(root, ['rm', '--cached', '-q', '--ignore-unmatch', '--', ...added], env).catch(() => undefined);
 }
 // Copies an index and keeps its modification time, which Git compares with
 // each file's to catch edits made in the instant the index was written.
@@ -1029,6 +1042,11 @@ interface Build {
   taskId?: string;
   /** Started by background precompilation; yields to viewed builds. */
   background?: boolean;
+}
+
+interface CachedReady {
+  project: BuildProject; result: BuildInfo; pages: [number, number][]; problems: StoredProblem[];
+  log?: string; mode: PreviewMode; quality: PreviewQuality; builtAt: number; requestedMode: PreviewMode;
 }
 
 interface WatchEntry {
@@ -1628,6 +1646,37 @@ export class Manuscripts extends EventEmitter {
     return value;
   }
 
+  /** Finished disk cache entry for this tree, if a compatible build is ready. */
+  private async cachedReady(projectId: string, root: string, tree: string, requestedMode: PreviewMode): Promise<CachedReady | undefined> {
+    const started = Date.now();
+    try {
+      const { Builder, Repo, loadProject, PdfDocument } = await engine();
+      const project = loadProject(root, undefined, this.sessions.get(projectId)?.document);
+      const builder = new Builder(project, new Repo(root));
+      const modes: PreviewMode[] = requestedMode === 'adaptive' ? ['standard'] : requestedMode === 'fast' ? ['fast', 'standard'] : ['standard'];
+      let result: BuildInfo | null | undefined, usedMode: PreviewMode = 'standard';
+      for (const candidate of modes) {
+        result = await builder.cached(tree, ['full'], null, { mode: candidate });
+        if (result) { usedMode = candidate; break; }
+      }
+      if (!result) return undefined;
+      const pages = project.format === 'markdown' ? [] : await pageSizes(PdfDocument, result.pdf);
+      const log = project.format === 'typst'
+        ? path.join(path.dirname(result.root), 'typst.log')
+        : project.format === 'latex' ? String(result.pdf).replace(/\.pdf$/, '.log') : '';
+      let problems: StoredProblem[] = [];
+      if (project.format !== 'latex') problems = typstProblems(result.warnings, { cwd: result.cwd, root: result.root, sourceDir: project.source_dir || '' });
+      else try { problems = collectProblems(await fs.promises.readFile(log), { cwd: result.cwd, root: result.root, sourceDir: project.source_dir || '', outDir: path.dirname(result.pdf) }); } catch { /* A cached build without a readable log reports no problems. */ }
+      problems.push(...unexplainedErrors(result.errors || [], problems).map((message): StoredProblem => ({ kind: 'error', severity: 'error', message: scrubLog(message, path.dirname(result.root)) })));
+      const builtAt = await fs.promises.stat(result.pdf).then(stat => stat.mtimeMs).catch(() => Date.now());
+      const mode: PreviewMode = usedMode === 'fast' ? 'fast' : 'standard';
+      const quality: PreviewQuality = usedMode === 'fast' ? 'draft' : 'final';
+      const key = previewKey(result.key, result.pdf, result.root);
+      console.log(`PDF cache hit: project=${projectId} key=${key} tree=${tree.slice(0, 12)} mode=${mode} ms=${Date.now() - started}`);
+      return { project, result, pages, problems, log, mode, quality, builtAt, requestedMode };
+    } catch { return undefined; }
+  }
+
   async state(projectId: string, root: string, rebuild = false): Promise<{ git: GitStatus; build: ManuscriptBuild }> {
     const current = this.builds.get(projectId), wasBuilding = current?.status === 'building';
     this.viewed.set(projectId, Date.now());
@@ -1688,7 +1737,13 @@ export class Manuscripts extends EventEmitter {
     const modeChanged = build && build.requestedMode !== this.previewModeValue();
     const forceRestart = rebuild && (!build || build.tree !== tree || build.status !== 'building' || !build.forced);
     if (active && (!build || (!pending && (build.tree !== tree || forceRestart || modeChanged)))) {
-      build = this.start(projectId, root, tree, build, rebuild, undefined, order);
+      // Source unchanged and a finished PDF already on disk: publish it as
+      // ready without registering a compile task or showing "compiling".
+      const cached = !forceRestart && !rebuild ? await this.cachedReady(projectId, root, tree, this.previewModeValue()) : undefined;
+      // Another request may have started this tree while the cache lookup ran.
+      const latest = this.builds.get(projectId);
+      if (cached && latest && latest !== build && latest.tree === tree && (latest.status === 'building' || latest.status === 'ready')) build = latest;
+      else build = cached ? this.start(projectId, root, tree, build, false, undefined, order, false, cached) : this.start(projectId, root, tree, build, rebuild, undefined, order);
     }
     if (!build) return { git: status, build: { status: 'failed', current: false, tree, error: 'The project was closed.' } };
     const { status: state, key, pages, builtAt, failedAt, error, failureId } = build, document = key ? this.documentOf(projectId, key) : undefined;
@@ -1718,7 +1773,11 @@ export class Manuscripts extends EventEmitter {
     // through previous, and its cancellation leaves no cache folder.
     if (!build || build.tree !== tree) {
       if (build && (build.treeOrder ?? 0) > order) return;
-      this.start(projectId, root, tree, build, false, undefined, order, Boolean(options.background));
+      const cached = await this.cachedReady(projectId, root, tree, this.previewModeValue());
+      if (!this.watchActive(projectId, watch)) return;
+      const latest = this.builds.get(projectId);
+      if (cached && latest && latest !== build && latest.tree === tree && (latest.status === 'building' || latest.status === 'ready')) return;
+      this.start(projectId, root, tree, build, false, undefined, order, Boolean(options.background), cached);
     }
   }
 
@@ -1920,7 +1979,7 @@ export class Manuscripts extends EventEmitter {
   }
 
   // Keep the previous pages visible while a newer working tree compiles.
-  private start(projectId: string, root: string, tree: string, previous?: Build, force = false, tested?: { project: BuildProject; result: BuildInfo; pages: [number, number][] }, order = previous?.treeOrder ?? 0, background = false) {
+  private start(projectId: string, root: string, tree: string, previous?: Build, force = false, tested?: { project: BuildProject; result: BuildInfo; pages: [number, number][] }, order = previous?.treeOrder ?? 0, background = false, precomputed?: CachedReady) {
     const requestedDocument = this.sessions.get(projectId)?.document;
     let slot: BuildSlot | undefined;
     const previousSlot = previous?.slotKey ? this.buildSlots.get(previous.slotKey) : undefined;
@@ -1973,6 +2032,35 @@ export class Manuscripts extends EventEmitter {
       previous.stop?.abort();
     }
     const base = oldBuild ?? previous;
+    if (precomputed) {
+      const { project, result, pages, problems, log, mode, quality, builtAt } = precomputed;
+      const document = project.main, slotKey = this.buildSlotKey(root, document), target = this.buildSlots.get(slotKey);
+      if (!target || target === slot || target.closed) {
+        const key = previewKey(result.key, result.pdf, result.root);
+        if (this.buildSlots.get(slot.key) === slot) this.buildSlots.delete(slot.key);
+        slot.key = slotKey; slot.root = root; slot.document = document;
+        const ready: Build = {
+          tree, treeOrder: order, slotKey, forced: false, status: 'ready', stop: new AbortController(),
+          requestedMode: precomputed.requestedMode, mode, quality, key, pdf: result.pdf, root: result.root, cwd: result.cwd,
+          sourceDir: project.source_dir || '', pages, builtAt, problems, problemsKey: key,
+          log: log && fs.existsSync(log) ? log : undefined, logFolder: path.dirname(result.root),
+        };
+        slot.build = ready;
+        const kept = new Set<string>([projectId]);
+        for (const sessionId of slot.sessions) {
+          if (oldBuild ? this.builds.get(sessionId) === oldBuild : sessionId === projectId) kept.add(sessionId);
+        }
+        slot.sessions = kept;
+        for (const sessionId of [...kept]) {
+          this.assignSession(slot, sessionId, root, requestedDocument ?? document);
+          this.documents.set(sessionId, document);
+          this.remember(sessionId, key, result.pdf, result.root, project.source_dir || '', document, result.cwd, mode, quality);
+        }
+        this.buildSlots.set(slotKey, slot);
+        this.publishSlot(slot);
+        return ready;
+      }
+    }
     const build: Build = {
       tree, treeOrder: order, slotKey: slot.key, forced: force, status: 'building', stop: new AbortController(),
       requestedMode: this.previewModeValue(), mode: base?.mode, quality: base?.quality,

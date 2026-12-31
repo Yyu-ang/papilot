@@ -33,7 +33,8 @@ import { ReadRequest, canStreamUpdates, mergeTimeline } from './refresh.ts';
 import { browserStorage, getActiveRemoteScope, setActiveRemoteScope, storageKey } from './storage.ts';
 import { requestId } from './request-id.ts';
 import { readPlace, savePlace } from './places.ts';
-import { ModeSwitch, type PdfMode } from './mode-switch.tsx';
+import { ModeSwitch, type HtmlModeState, type PdfMode } from './mode-switch.tsx';
+import { OpeningStatus, buildProgressText } from './opening-status.tsx';
 import { ErrorBoundary } from './error-boundary.tsx';
 import { HtmlReading, type HtmlReadingHandle } from './html-reading.tsx';
 import type { HtmlReadingState, VersionState } from '../shared.ts';
@@ -1065,7 +1066,17 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
   // counts too: HTML stays readable when the PDF build itself failed.
   const rootDocument = build?.document ?? data?.document;
   const latexDoc = Boolean(rootDocument && /\.tex$/i.test(rootDocument));
+  const htmlState: HtmlModeState = isPlayground || markdownDoc ? 'unavailable' : rootDocument === undefined ? 'loading' : latexDoc ? 'ready' : 'unavailable';
   useEffect(() => { if ((mode === 'html' || mode === 'html-changes') && rootDocument && !latexDoc) showMode('pdf'); }, [mode, rootDocument, latexDoc]);
+  // Opening stages and the elapsed timer shown while the PDF becomes readable.
+  const openingStarted = useRef(Date.now()), openingDataAt = useRef<number | undefined>(undefined);
+  const openingCompile = useRef<{ startedAt?: number; endedAt?: number }>({});
+  if (data && openingDataAt.current === undefined) openingDataAt.current = Date.now();
+  if (build?.status === 'building') {
+    if (openingCompile.current.startedAt === undefined) openingCompile.current = { startedAt: Date.now() };
+  } else if (build?.status === 'ready' && openingCompile.current.startedAt !== undefined && openingCompile.current.endedAt === undefined) {
+    openingCompile.current = { ...openingCompile.current, endedAt: build.builtAt && build.builtAt >= openingCompile.current.startedAt ? build.builtAt : Date.now() };
+  }
   const setMode = (value: PdfMode) => {
     if (isPlayground && value === 'changes') { window.dispatchEvent(new CustomEvent('papilot:playground-open', { detail: 'example-clarity' })); return; }
     showMode(value); savePlace('mode:' + project.id, value); };
@@ -1077,8 +1088,6 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
     if (isPlayground) return;
     const key = project.id + ':' + mode;
     if (reportedMode.current === key) return;
-    // The server starts in PDF mode; only other or changed modes need telling.
-    if (!reportedMode.current.startsWith(project.id + ':') && mode === 'pdf') { reportedMode.current = key; return; }
     reportedMode.current = key;
     void api(`/projects/${project.id}/manuscript?mode=${encodeURIComponent(mode)}`).catch(() => undefined);
   }, [project.id, mode]);
@@ -1110,7 +1119,7 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
     ? <><span className="commit-state">{tn(staged.length, '{n} file staged', '{n} files staged')}</span><button type="button" className="commit-button" onClick={() => setCommitting(true)}>{t('Commit…')}</button></>
     : <button type="button" className="button ghost compact commit-staged" title={t('Commit what is staged')} onClick={() => setCommitting(true)}><Icon name="commit" size={14}/><span>{t('Commit…')}</span></button>);
   const [outline, setOutline] = useState<OutlineItem[]>([]), [section, setSection] = useState(-1);
-  const switcher = <>{navigation}<ModeSwitch mode={mode} html={latexDoc && !isPlayground} onMode={async value => { if (await closeReadingNotes()) setMode(value); }}/>
+  const switcher = <>{navigation}<ModeSwitch mode={mode} htmlState={htmlState} onMode={async value => { if (await closeReadingNotes()) setMode(value); }}/>
   </>;
   const numbered = notes.map((note, index) => ({ note, number: index + 1 }));
   const isPhone = useMedia('(max-width: 680px)');
@@ -1218,13 +1227,13 @@ function ManuscriptView({ evidenceActions, evidenceFocus, onEvidenceShown, shows
                   noteActions={pdfNoteActions(actions)}
                   history={actions.history} onOpenTask={onOpenTask}
                   onSource={isPhone ? undefined : lines => { showPanel('source'); source.reveal(build.document!, lines, []); }}/>
-                : build?.key ? <ErrorBoundary compact><Suspense fallback={<div className="review-loading"><p role="status">{t('Opening the PDF…')}</p></div>}><PdfView key={place} ref={pdf} place={place} pdfKey={build.key} url={typstLiveUrl ?? pdfAsset(`/api/projects/${project.id}/manuscript.pdf?key=${build.key}`)} words={typstLiveUrl ? undefined : wordAsset(`/api/projects/${project.id}/manuscript/words?key=${build.key}`)} keyedNotes revealNote={returnedPlace} onNoteShown={onPlaceShown} notes={numbered} active={active} region={region} setRegion={setRegion} group={actions.group} onGroupChange={actions.setGroup} markingDisabled={actions.sending || draftPreview}
+                : build?.key ? <ErrorBoundary compact><Suspense fallback={<div className="review-loading"><OpeningStatus active="render" timings={{ compile: openingCompile.current }}/></div>}><PdfView key={place} ref={pdf} place={place} pdfKey={build.key} url={typstLiveUrl ?? pdfAsset(`/api/projects/${project.id}/manuscript.pdf?key=${build.key}`)} words={typstLiveUrl ? undefined : wordAsset(`/api/projects/${project.id}/manuscript/words?key=${build.key}`)} keyedNotes revealNote={returnedPlace} onNoteShown={onPlaceShown} notes={numbered} active={active} region={region} setRegion={setRegion} group={actions.group} onGroupChange={actions.setGroup} markingDisabled={actions.sending || draftPreview}
                   inFlightMarks={data?.inFlightMarks} onOpenTask={onOpenTask} margin={evidence.length && evidenceActions ? page => <PaperEvidence marks={evidence.filter(mark => mark.page === page)} actions={evidenceActions} focus={shownEvidence}/> : undefined}
                   anchorApi={(action, body) => api(`/projects/${project.id}/manuscript/anchors${action === 'resolve' ? '/resolve' : ''}`, body)}
                   history={actions.history} noteActions={pdfNoteActions(actions)} onDeselect={() => setActive('')}
-                  onCreate={actions.add} onSelect={async note => { if (await closeReadingNotes()) setActive(note.id); }} outline={outline} section={section} onOutline={setOutline} onSection={setSection} parked={!pdfActive} suspended={!pdfActive} lead={pdfActive ? switcher : null} tools={pdfActive ? pdfTools : null}
+                  onCreate={actions.add} onSelect={async note => { if (await closeReadingNotes()) setActive(note.id); }} outline={outline} section={section} onOutline={setOutline} onSection={setSection} parked={!pdfActive} suspended={!pdfActive} lead={pdfActive ? switcher : null} tools={pdfActive ? <>{build?.status === 'building' && <OpeningStatus compact active="compile" timings={{ compile: openingCompile.current }} detail={buildProgressText(build.progress)}/>}{pdfTools}</> : null} openingCompile={openingCompile.current} openingStartedAt={openingStarted.current}
                   onSource={async (target, key) => { if (!await closeReadingNotes()) return; setActive(''); showPanel('source'); void source.open(target, key); }} passage={source.passage}/></Suspense></ErrorBoundary>
-                : !error && build?.status !== 'failed' && <div className="review-placeholder"><div className="placeholder-icon"><span className="spinner large"/></div><h2>{markdownDoc ? t('Loading…') : t('Compiling the PDF…')}</h2></div>}
+                : !error && build?.status !== 'failed' && <div className="review-placeholder"><OpeningStatus active={build?.status === 'building' ? 'compile' : 'download'} detail={build?.status === 'building' ? buildProgressText(build.progress) : undefined} timings={{ download: { startedAt: openingStarted.current, endedAt: openingDataAt.current }, compile: build?.status === 'building' ? openingCompile.current : undefined }}/></div>}
               {returnedPlace && active === returnedPlace && notes.some(note => note.id === returnedPlace && note.key !== build?.key) && <div className="manuscript-note" role="status"><NotePlacementWarning/></div>}
       </div>}
       {activeView !== 'changes' && readingNotesPanel}
