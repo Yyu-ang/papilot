@@ -1007,7 +1007,8 @@ export class Builder {
     const run: Active = { key: requestKey, priority, paused: false, watchers: new Set([...waiters.flatMap((w) => (w.pass ? [w.pass] : [])), ...(extra ?? [])]) };
     const dateKey = `${date.SOURCE_DATE_EPOCH}\0${date.FORCE_SOURCE_DATE ?? ""}`;
     active.add(run);
-    compilingDates.set(requestKey, dateKey);
+    // Only a start with no prior PDF to reuse forces TeX to run with this date.
+    if (start === "author" || start === null) compilingDates.set(requestKey, dateKey);
     // Keep the latest update even when nobody initially requested progress:
     // another task or PDF view can join this shared compilation later.
     const progress = (value: BuildProgress) => {
