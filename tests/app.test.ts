@@ -76,6 +76,42 @@ test('closing the app ends an open workspace event stream', async () => {
   } finally { controller.abort(); await f.close(); }
 });
 
+test('health and the first page answer while agent initialisation is still pending', async () => {
+  const f = await fixture();
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  try {
+    // start.ts binds the socket before it touches the agent SDKs; a slow or
+    // wedged SDK load must not hold up health or the first page.
+    (f.workspace as any).preload = () => pending;
+    (f.workspace as any).connect = () => pending;
+    const starting = f.workspace.connect();
+    const url = await f.local.listen({ host: '127.0.0.1', port: 0 });
+    f.listener.port = Number(new URL(url).port);
+    const health = await fetch(url + '/api/health', { signal: AbortSignal.timeout(5000) });
+    assert.equal(health.status, 200);
+    assert.equal((await health.json()).ok, true);
+    const page = await fetch(url + '/', { signal: AbortSignal.timeout(5000) });
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /<html>app<\/html>/);
+    release();
+    await starting;
+  } finally { release(); await f.close(); }
+});
+
+test('an agent that fails to start keeps the server answering and shows the error', async () => {
+  const f = await fixture();
+  try {
+    (f.workspace as any).connectAgent = async (id: string) => { if (id === 'claude') throw new Error('The agent SDK could not be loaded.'); };
+    await f.workspace.connect();
+    const health = await f.local.inject({ url: '/api/health', headers: LOCAL });
+    assert.equal(health.statusCode, 200);
+    assert.equal(health.json().ok, true);
+    const state = (await f.local.inject({ url: '/api/state', headers: f.as })).json();
+    assert.equal(state.runtimes.claude.error, 'The agent SDK could not be loaded.', 'the failure is visible to the UI');
+  } finally { await f.close(); }
+});
+
 test('client diagnostics stay off by default and keep CSRF and local-only reads when enabled', async () => {
   const payload = { event: 'pagerendered', build: 'test', ua: 'test', inner: [355, 761], visual: null, dpr: 3.5,
     container: [355, 700], scroll: [0, 0], scale: 0.58, scaleValue: 'page-width', sessionZoom: false,

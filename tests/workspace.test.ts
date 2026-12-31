@@ -311,6 +311,39 @@ const taskModels = [
   { id: 'small', name: 'Small', isDefault: false, efforts: ['low', 'high'], defaultEffort: 'low' },
 ];
 
+test('startup connects agents three at a time, and one failing agent leaves the rest their turn', async () => {
+  const f = fixture();
+  try {
+    let active = 0, peak = 0;
+    const attempts: AgentId[] = [];
+    (f.workspace as any).connectAgent = async (id: AgentId) => {
+      attempts.push(id);
+      active++; peak = Math.max(peak, active);
+      try {
+        await new Promise(resolve => setTimeout(resolve, 10));
+        // Detection reads PATH; a host whose lookup throws must not stop here.
+        if (id === 'claude') throw new Error('Could not read PATH');
+      } finally { active--; }
+    };
+    await f.workspace.connect();
+    assert.ok(peak <= 3, `at most three agents connect at once, saw ${peak}`);
+    assert.ok(peak > 1, 'the startup fan-out still overlaps work');
+    const offered = AGENT_IDS.filter(id => id !== 'collaboration');
+    assert.deepEqual([...new Set(attempts.filter(id => id !== 'collaboration'))].sort(), [...offered].sort(),
+      'every offered agent is connected even after one of them throws');
+    assert.ok(attempts.includes('collaboration'), 'collaboration still connects after the fan-out');
+    assert.equal(f.workspace.runtimes.claude?.error, 'Could not read PATH', 'the failure is shown on that agent');
+    assert.equal((f.workspace as any).connecting, null, 'the slot is released so Reconnect can run');
+
+    // Reconnect looks again: the failed agent is retried and its error clears.
+    attempts.length = 0;
+    (f.workspace as any).connectAgent = async (id: AgentId) => { attempts.push(id); f.workspace.runtimes[id].error = null; };
+    await f.workspace.connect(true);
+    assert.ok(attempts.includes('claude'), 'Reconnect retries the agent that failed');
+    assert.equal(f.workspace.runtimes.claude?.error, null);
+  } finally { f.close(); }
+});
+
 test('late agent events after shutdown never touch the closed database', async () => {
   const f = fixture();
   uncertainRun(f);

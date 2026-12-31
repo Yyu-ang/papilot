@@ -959,6 +959,94 @@ test('prewarm waits out its startup delay, runs one paper at a time, and never b
     && (await reading.state('paper-3', third, 'main.tex')).status === 'ready');
 });
 
+test('prewarming waits 15 seconds by default before the first conversion', async t => {
+  const { root, reading, runs } = fixture(t);
+  reading.prewarm('paper-1', root, 'main.tex');
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(runs(), 0, 'nothing prewarms during the startup rush');
+  const remaining = ((reading as any).prewarmReadyAt as number) - Date.now();
+  assert.ok(remaining > 14_000 && remaining <= 15_000, `the default delay is 15s, saw ${remaining}ms left`);
+  reading.close();
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(runs(), 0, 'closing the reader drops the queued prewarm');
+});
+
+test('a prewarm that throws does not stall the papers queued behind it', async t => {
+  const { base, root, cacheRoot, script, env, runs } = fixture(t);
+  const other = path.join(base, 'other-paper');
+  fs.mkdirSync(other, { recursive: true });
+  fs.writeFileSync(path.join(other, 'main.tex'), '\\documentclass{article}\\begin{document}Other\\end{document}');
+  const reading = new HtmlReading({
+    cacheRoot, env, prewarmIntervalMs: 0, prewarmDelayMs: 0,
+    converter: { command: process.execPath, args: [script] },
+  });
+  // The first paper's turn explodes where the queue cannot see it coming.
+  const internal = reading as unknown as { stateInternal: (...args: any[]) => Promise<unknown> };
+  const convert = internal.stateInternal.bind(reading);
+  internal.stateInternal = async (projectId: string, ...rest: unknown[]) => {
+    if (projectId === 'paper-1') throw new Error('the prewarm step exploded');
+    return convert(projectId, ...rest);
+  };
+  reading.prewarm('paper-1', root, 'main.tex');
+  reading.prewarm('paper-2', other, 'main.tex');
+  await until('the queued paper to be converted after the throw', () => runs() === 1);
+  reading.close();
+});
+
+test('a prewarm whose paper is busy stays queued instead of spinning or being dropped', async t => {
+  const { base, root, cacheRoot, script, env, runs } = fixture(t);
+  const other = path.join(base, 'other-paper');
+  fs.mkdirSync(other, { recursive: true });
+  fs.writeFileSync(path.join(other, 'main.tex'), '\\documentclass{article}\\begin{document}Other\\end{document}');
+  // The first paper converts slowly, so the second waits for the lane.
+  fs.appendFileSync(path.join(root, 'main.tex'), '% SLOWME\n');
+  const reading = new HtmlReading({
+    cacheRoot, env, prewarmIntervalMs: 0, prewarmDelayMs: 0,
+    converter: { command: process.execPath, args: [script] },
+  });
+  let busy = false, checks = 0;
+  const canStart = () => { checks++; return !busy; };
+  reading.prewarm('paper-1', root, 'main.tex');
+  await until('the first prewarm to start', () => runs() === 1);
+  reading.prewarm('paper-2', other, 'main.tex', canStart);
+  // Its PDF build starts while it waits its turn.
+  busy = true;
+  await new Promise(resolve => setTimeout(resolve, 800));
+  assert.equal(runs(), 1, 'a busy paper is not converted when its turn comes');
+  // Further polls while it is busy look once each: no timer, no tight loop.
+  const before = checks;
+  for (let i = 0; i < 4; i++) reading.prewarm('paper-2', other, 'main.tex', canStart);
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.equal(runs(), 1, 'the deferred paper is still waiting');
+  assert.ok(checks - before <= 4, `polls check the condition at most once each, saw ${checks - before}`);
+  // The build is done: the next poll converts what was kept queued.
+  busy = false;
+  reading.prewarm('paper-2', other, 'main.tex', canStart);
+  await until('the deferred prewarm to run once the paper is free', () => runs() === 2);
+  reading.close();
+});
+
+test('closing the reader cancels a running background conversion and the queue', async t => {
+  const { base, root, cacheRoot, script, env, runs } = fixture(t);
+  const other = path.join(base, 'other-paper');
+  fs.mkdirSync(other, { recursive: true });
+  fs.writeFileSync(path.join(other, 'main.tex'), '\\documentclass{article}\\begin{document}Other\\end{document}');
+  fs.appendFileSync(path.join(root, 'main.tex'), '% SLOWME\n');
+  const reading = new HtmlReading({
+    cacheRoot, env, prewarmIntervalMs: 0, prewarmDelayMs: 0,
+    converter: { command: process.execPath, args: [script] },
+  });
+  reading.prewarm('paper-1', root, 'main.tex');
+  reading.prewarm('paper-2', other, 'main.tex');
+  await until('the first prewarm to start', () => runs() === 1);
+  reading.close();
+  assert.equal(reading.busyForProject('paper-1'), false, 'the aborted conversion is no longer tracked');
+  // A poll that arrives after shutdown is ignored rather than queued.
+  reading.prewarm('paper-1', root, 'main.tex');
+  await new Promise(resolve => setTimeout(resolve, 600));
+  assert.equal(runs(), 1, 'the queued paper never starts after close');
+});
+
 test('block elements anchor to their source lines in document order', async t => {
   const { root } = fixture(t);
   fs.mkdirSync(path.join(root, 'sections'), { recursive: true });

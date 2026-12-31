@@ -58,6 +58,13 @@ export function resumeTasks(store: Store, workspace: Workspace): Promise<void> {
     } else if (task.review?.round && task.status !== 'deleting' && !task.archivedAt && !taskFinished(task)) refresh(task.projectId, task.id);
   }
   return mapLimit([...refreshes.values()], 2, async taskIds => {
-    for (const taskId of taskIds) await workspace.refresh(taskId);
-  });
+    for (const taskId of taskIds) {
+      // One task's refresh failing must not abandon the rest of its project
+      // (or the other project in flight); the task view reports its own
+      // problems when the author opens it.
+      try { await workspace.refresh(taskId); } catch { /* shown on the task */ }
+    }
+  // Startup recovery is background work started with `void`: a surprise here
+  // must never become an unhandled rejection that a host answers by exiting.
+  }).catch(() => undefined);
 }

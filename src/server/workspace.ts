@@ -969,7 +969,7 @@ export class Workspace extends EventEmitter {
     // that for every installed agent at once is the startup spike. Agents
     // later in the list simply report connected a little later.
     this.connecting = mapLimit(real, 3, async id => {
-      await this.connectAgent(id, false, refresh);
+      await this.connectQuietly(id, false, refresh);
       if (this.closing) return;
       // Show each agent as it lands and let its queued tasks start without
       // waiting for the slowest agent in the list.
@@ -977,12 +977,26 @@ export class Workspace extends EventEmitter {
     })
       .then(async () => {
         if (this.closing) return;
-        if (this.isAgentAllowed('collaboration')) await this.connectAgent('collaboration', false, refresh);
+        if (this.isAgentAllowed('collaboration')) await this.connectQuietly('collaboration', false, refresh);
         if (this.closing) return;
         this.syncCollaborationRuntime(); this.emit('change'); this.schedule();
       })
       .finally(() => { this.connecting = null; });
     return this.connecting;
+  }
+  /** Connects one agent during the startup fan-out, where a throw must not
+   *  take its lane with it: an agent whose detection throws (it reads PATH)
+   *  would otherwise skip every agent behind it in the list, or keep
+   *  collaboration from connecting. The error is shown on that agent, the
+   *  rest connect, and Reconnect tries it again. */
+  private async connectQuietly(id: AgentId, wake: boolean, refresh: boolean) {
+    try {
+      await this.connectAgent(id, wake, refresh);
+    } catch (error) {
+      if (this.closing) return;
+      const runtime = this.runtimes[id];
+      if (!runtime.connected) runtime.error = errorText(error);
+    }
   }
   /** Reads one agent's account and models again, after its credentials change. */
   async refreshAgent(id: AgentId, wake = false, strict = false) {

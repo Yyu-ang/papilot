@@ -280,8 +280,11 @@ if (!process.env.PAPILOT_UPDATE_PROBE) {
     void manuscripts.warm().catch(() => undefined);
     // Managed web hosts and single-paper sessions skip SDK preload entirely;
     // everyone else preloads, then connects (connect caps its own fan-out).
-    if (fastStart) void workspace.connect();
-    else void workspace.preload().catch(() => undefined).then(() => workspace.connect());
+    // Nothing here may reject into an unhandled rejection that ends the
+    // process: per-agent failures are reported on the agent instead, and the
+    // server keeps answering either way.
+    if (fastStart) void workspace.connect().catch(() => undefined);
+    else void workspace.preload().catch(() => undefined).then(() => workspace.connect()).catch(() => undefined);
   }, 500).unref();
   if (connect) void connect.startOnBoot().catch(() => undefined);
   updates.start();
