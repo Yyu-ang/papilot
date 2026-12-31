@@ -1315,7 +1315,9 @@ const output = {
       timingOrigin: "browser performance.now relative to navigation start for opens, or to the measured mode-switch click/edit start for mode switch and update",
     },
     notes: [
-      "PDF modes use a stand-in latexmk that copies the repository preview PDF because no TeX distribution is installed on the measuring host. The configured compiler is latexmk and the stand-in was actually invoked (marker file and spawn spans, plus PDF bytes matching the preview).",
+      realCompilerAvailable
+        ? "PDF modes use a deliberate stand-in latexmk that copies the repository preview PDF so results stay comparable with the 2026-12-28 baseline. A TeX executable exists on PATH but this harness does not invoke it; PDF build timings are the stand-in's process time, not real typesetting. The configured compiler is latexmk and the stand-in was actually invoked (marker file and spawn spans, plus PDF bytes matching the preview)."
+        : "PDF modes use a stand-in latexmk that copies the repository preview PDF because no TeX distribution is installed on the measuring host. The configured compiler is latexmk and the stand-in was actually invoked (marker file and spawn spans, plus PDF bytes matching the preview).",
       "HTML modes use latexml-oxide 0.8.0 on the measurement variant of examples/papilot-paper with TikZ, pgfplots, algorithm/algpseudocode and cleveref constructs stripped. The unmodified paper exercises those constructs and the converter on this host reported errors for them; HTML measurements of the unmodified paper are recorded as not measured with reason.",
       "Cold open uses a fresh fixture/server/data directory and a fresh browser context; warm open uses a fresh browser context against the same fixture/server/build and HTML caches.",
       "Mode switch measures hot switches after all four views were visited once in the same page; the warm-up cycle is discarded. First-visit behavior is covered by cold/warm open.",
