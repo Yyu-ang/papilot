@@ -215,7 +215,7 @@ export class RemoteMcpService {
     switch (name) {
       case 'project_list': {
         const projects = session.projectIds.flatMap(id => { try { return [this.deps.store.project(id)]; } catch { return []; } });
-        if (session.projectIds.length && !projects.length) throw new Error('None of the configured workspace projects could be loaded.');
+        if (session.projectIds.length && !projects.length) throw new Error(`None of the configured workspace projects (${session.projectIds.length}) could be loaded.`);
         return projects.map(project => ({ id: project.id, name: project.name }));
       }
       case 'compile': {
