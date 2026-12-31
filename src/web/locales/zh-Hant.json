@@ -2778,5 +2778,7 @@
   "Workstation {id}": "工作站 {id}",
   "Background precompilation": "背景預編譯",
   "After an edit, prepare the current view, PDF comparison and HTML reading in the background while idle. Yields to compiles you start.": "編輯後閒置時，於背景準備目前檢視、PDF 對比與 HTML 閱讀。開始編譯時會自動讓路。",
-  "Rendering the diff": "正在算繪差異"
+  "Rendering the diff": "正在算繪差異",
+  "Local MCP port {port}": "本機 MCP 連接埠 {port}",
+  "Local MCP port {configured} is in use, so this launch uses port {bound} instead. The saved port stays {configured}. Quit the app using port {configured} and restart Papilot to use it again.": "本機 MCP 連接埠 {configured} 已被使用，因此本次啟動改用連接埠 {bound}。儲存的連接埠維持為 {configured}。請關閉使用連接埠 {configured} 的應用程式，然後重新啟動 Papilot 以再次使用。"
 }

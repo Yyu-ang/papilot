@@ -1050,4 +1050,6 @@ export const zhCN: Record<string, string> = {
   "Workstation online": "工作站在线",
   "Workstation online · all channels online": "工作站在线 · 所有通道在线",
   "Workstation {id}": "工作站 {id}",
+  "Local MCP port {port}": "本机 MCP 端口 {port}",
+  "Local MCP port {configured} is in use, so this launch uses port {bound} instead. The saved port stays {configured}. Quit the app using port {configured} and restart Papilot to use it again.": "本机 MCP 端口 {configured} 已被占用，因此本次启动改用端口 {bound}。保存的端口仍为 {configured}。请关闭占用端口 {configured} 的应用，然后重启 Papilot 以再次使用。",
 };

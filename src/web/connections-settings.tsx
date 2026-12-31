@@ -148,7 +148,10 @@ export function ConnectionsSettings({
   const connectOnline = Boolean(connect?.state.linked && connect.state.tunnel.state === 'connected');
   const localOnline = Boolean(mcp && mcp.remoteEnabled && mcp.localEnabled);
   const lanOnline = Boolean(lan?.listening);
-  const remoteOnline = Boolean(mcp && mcp.remoteEnabled && mcp.edge.enrolled && mcp.edge.linkConnected);
+  const toolHealth = mcp?.toolHealth;
+  const toolHealthy = toolHealth ? toolHealth.ok : true;
+  const remoteConnected = Boolean(mcp && mcp.remoteEnabled && mcp.edge.enrolled && mcp.edge.linkConnected);
+  const remoteOnline = remoteConnected && toolHealthy;
   const workstationOnline = remoteOnline || connectOnline;
 
   const localReasons: string[] = [];
@@ -172,7 +175,9 @@ export function ConnectionsSettings({
         ? t('This computer is not enrolled with an Edge yet.')
         : !mcp.edge.linkConnected
           ? mcp.edge.linkError || t('Edge link is not connected.')
-          : '';
+          : !toolHealthy
+            ? toolHealth?.lastError?.message || 'Remote MCP tools are failing.'
+            : '';
 
   const offlineParts = [
     ...(mcp && !localOnline ? [`${t('Local MCP')}: ${localReason}`] : []),
@@ -215,9 +220,15 @@ export function ConnectionsSettings({
           </div>
         : <p className="connections-muted">{mcpUnavailable ? t('MCP settings are only available on this computer.') : t('Checking local endpoint…')}</p>}
       {mcp && <div className="connections-meta">
-        <span>{t('Port {port}', { port: String(mcp.desktopPort ?? '—') })}</span>
+        <span>{t('Local MCP port {port}', { port: String(mcp.localMcpPort ?? '—') })}</span>
         {!localOnline && <span className="connections-reason">{localReason}</span>}
       </div>}
+      {mcp?.localMcpPortConflict && <p className="settings-warning" role="alert">
+        {t('Local MCP port {configured} is in use, so this launch uses port {bound} instead. The saved port stays {configured}. Quit the app using port {configured} and restart Papilot to use it again.', {
+          configured: String(mcp.localMcpPortConflict.configuredPort),
+          bound: String(mcp.localMcpPortConflict.boundPort),
+        })}
+      </p>}
       {!localOnline && mcp && <div className="connections-actions">
         {!mcp.localEnabled && <button type="button" className="button secondary compact" disabled={Boolean(busy)}
           onClick={() => void updateMcp({ localEnabled: true })}>{t('Turn on local MCP tools')}</button>}

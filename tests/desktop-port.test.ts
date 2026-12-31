@@ -5,10 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { portFile, readSavedPort, recordPort, validPort, writePortFile } from '../desktop/port-file.ts';
 
-// desktop-port.json is the desktop backend's saved origin port: a bare JSON
-// number that packaging scripts read with `cat`. It is not CLI/MCP discovery.
-// These tests pin the format, the "never overwrite on conflict" rule, and the
-// rule that a transient read failure (EBUSY/EACCES) is not a first launch.
+// desktop-port.json is the desktop local HTTP listener's saved origin port, which
+// is also the Local MCP endpoint port: a bare JSON number that packaging scripts
+// read with `cat`. It is neither LAN discovery (lan.json, default 7275) nor CLI
+// RPC discovery (cli.json). These tests pin the format, the "never overwrite on
+// conflict" rule, and the rule that a transient read failure is not a first launch.
 
 const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-desktop-port-'));
 const cleanup = (data: string) => fs.rmSync(data, { recursive: true, force: true });
@@ -136,6 +137,21 @@ test('recordPort remembers the first port, keeps the saved one, and never overwr
     assert.deepEqual(readSavedPort(file), { state: 'invalid' });
     assert.deepEqual(recordPort(file, { state: 'invalid' }, 50123), { saved: 50123, written: true, conflict: false });
     assert.deepEqual(readSavedPort(file), { state: 'saved', port: 50123 });
+  } finally { cleanup(data); }
+});
+
+test('a quoted legacy port survives reloads and migration without being reset', () => {
+  const data = scratch();
+  try {
+    const file = path.join(data, 'desktop-port.json');
+    fs.writeFileSync(file, '"61939"');
+    assert.deepEqual(readSavedPort(file), { state: 'saved', port: 61939 });
+    // An upgrade may replace optional files around the data directory; the port
+    // value itself stays authoritative and is never rewritten when it matches.
+    fs.writeFileSync(path.join(data, 'environment.json'), '{}');
+    assert.deepEqual(recordPort(file, readSavedPort(file), 61939), { saved: 61939, written: false, conflict: false });
+    assert.equal(fs.readFileSync(file, 'utf8'), '"61939"');
+    assert.deepEqual(readSavedPort(file), { state: 'saved', port: 61939 });
   } finally { cleanup(data); }
 });
 

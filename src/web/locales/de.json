@@ -2778,5 +2778,7 @@
   "Workstation {id}": "Workstation {id}",
   "Background precompilation": "Vorabkompilierung im Hintergrund",
   "After an edit, prepare the current view, PDF comparison and HTML reading in the background while idle. Yields to compiles you start.": "Nach einer Bearbeitung werden aktuelle Ansicht, PDF-Vergleich und HTML-Ansicht im Leerlauf im Hintergrund vorbereitet. Manuell gestartete Kompilierungen haben Vorrang.",
-  "Rendering the diff": "Diff wird gerendert"
+  "Rendering the diff": "Diff wird gerendert",
+  "Local MCP port {port}": "Lokaler MCP-Port {port}",
+  "Local MCP port {configured} is in use, so this launch uses port {bound} instead. The saved port stays {configured}. Quit the app using port {configured} and restart Papilot to use it again.": "Der lokale MCP-Port {configured} ist belegt, daher verwendet dieser Start Port {bound}. Der gespeicherte Port bleibt {configured}. Beenden Sie die App, die Port {configured} verwendet, und starten Sie Papilot neu, um ihn wieder zu verwenden."
 }

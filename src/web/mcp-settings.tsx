@@ -14,7 +14,9 @@ export interface McpSettingsState {
   workspaceAllPapers: boolean;
   workspaceRootsError: string | null;
   localEndpoint?: string;
-  desktopPort?: number;
+  localMcpPort?: number;
+  configuredLocalMcpPort?: number | null;
+  localMcpPortConflict?: { configuredPort: number; boundPort: number; reason: 'in-use' } | null;
   edge: {
     origin: string;
     deviceId: string | null;
@@ -22,6 +24,14 @@ export interface McpSettingsState {
     enrolled: boolean;
     linkConnected: boolean;
     linkError: string | null;
+  };
+  toolHealth?: {
+    ok: boolean;
+    lastSuccessAt: number | null;
+    lastError: { at: number; tool: string; step: string; cause: string; next: string; message: string } | null;
+    consecutiveFailures: number;
+    totalCalls: number;
+    totalFailures: number;
   };
   staticBearer: { configured: boolean; createdAt: number | null; expiresAt: number | null; source: string | null };
   endpoints: string[];
