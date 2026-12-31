@@ -5476,11 +5476,6 @@
     "textHash": "31c2afaf8ba87d89cadb3b095af9c2f1185d65cd2ce653693c76040dad49b1d9",
     "model": "Gemini 4 Carbon (Medium)"
   },
-  "Refresh": {
-    "revision": "2878d4b170a562e6e8d75a5735740df0c57253d288cb7b3bc499dc5aadcbe67e",
-    "textHash": "d7d646faaecb54e87491dc29758fc371643595097cbeae39ecfc6c3d87857ff9",
-    "model": "gemini-4-argon-medium"
-  },
   "Refresh changes": {
     "revision": "ce7adda3a0f02f583a0430db2e3557a1f7dbf10458ba2a9d2be855b315f29666",
     "textHash": "eda49682bc3b91572996b84d34bbb1c19fe1eb0af5893700fe52f59e756462ca",

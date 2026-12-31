@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Icon } from './icons.tsx';
 import { errorText, t } from './i18n.ts';
 import { ErrorReportView } from '../../engine/src/web/ErrorReport.tsx';
-import { buildErrorReport } from '../../engine/src/core/error-report.ts';
+import { classifyHtmlIssue, classifyRequestError, keepsChecking, queryHtmlReadiness, type HtmlRequestFailure } from './html-readiness.ts';
 import { browserStorage, onBrowserStorageWrite } from './storage.ts';
 import { applyHtmlReadingWidth, toggleHtmlReadingWidth, useHtmlReadingWidth } from './reading-width.ts';
 import { ReadingWidthHandles } from './reading-width.tsx';
@@ -994,7 +994,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   active = '', locate, onSelectNote, onDeselect, group = null, onGroupChange, history, markingDisabled, onSource, noteActions, inFlightMarks = NO_IN_FLIGHT_MARKS, onOpenTask,
   evidence = NO_EVIDENCE, evidenceActions, evidenceFocus, onEditing }, ref) {
   const [state, setState] = useState<HtmlReadingState | null>(null);
-  const [loadError, setLoadError] = useState('');
+  const [loadError, setLoadError] = useState<HtmlRequestFailure | null>(null);
   const [shownKey, setShownKey] = useState('');
   const [size, setSize] = useState(savedSize);
   const [zoom, setZoom] = useState<{ src: string; alt: string } | null>(null);
@@ -1667,15 +1667,16 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       || (last.buildStatus === 'building' && buildStatus === 'ready'));
     previous.current = { projectId, retry, buildStatus };
     let request: AbortController;
-    const lostAccess = (error: unknown) => [401, 403, 404].includes((error as { status?: number })?.status ?? 0);
     const poll = async () => {
       request = new AbortController();
       try {
         const bypass = retryOnce;
         retryOnce = false;
-        const next = await load(bypass, request.signal);
+        // A verdict about the paper itself is confirmed by one fresh query
+        // before it becomes this view's answer (#50).
+        const { state: next } = await queryHtmlReadiness(load, bypass, request.signal);
         if (cancelled) return;
-        setLoadError('');
+        setLoadError(null);
         // Do not flash a provisional error while waiting for the terminal recheck.
         setState(buildStatus === 'building' && next.status === 'failed' ? null : next);
         setShownKey(next.status === 'ready' || next.status === 'building' ? next.key ?? '' : '');
@@ -1684,7 +1685,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
         if (next.status === 'building' && next.document) {
           timer = setTimeout(() => request.abort(), 5000);
           const wake = await waitForBuild(next.document, request.signal).catch(error => {
-            if (lostAccess(error)) throw error;
+            if (classifyRequestError(error).kind === 'access') throw error;
             return null;
           });
           clearTimeout(timer);
@@ -1699,14 +1700,21 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
           : next.stale ? 30_000
           // While the paper is still compiling, its finished build rechecks
           // this view; keep waiting instead of sitting on a failure.
-          : buildStatus === 'building' ? 2000 : 0;
+          : buildStatus === 'building' ? 2000
+          // Everything but a document that can never convert here can change
+          // on its own (sources move, a converter or root document appears),
+          // so the view keeps checking instead of settling on the verdict.
+          : keepsChecking(next) ? 30_000 : 0;
         if (delay) timer = setTimeout(poll, delay);
       } catch (error) {
         if (cancelled) return;
         clearTimeout(timer);
-        if (lostAccess(error)) setShownKey('');
-        setLoadError(error instanceof Error ? error.message : String(error));
-        timer = setTimeout(poll, 5000);
+        const failure = classifyRequestError(error);
+        // Revoked access does not come back by asking again; the page has to
+        // be reloaded. A transport failure is retried on its own.
+        if (failure.kind === 'access') setShownKey('');
+        setLoadError(failure);
+        if (failure.kind !== 'access') timer = setTimeout(poll, 5000);
       }
     };
     void poll();
@@ -2655,21 +2663,39 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   // A compile still running may yet produce what the HTML view needs: wait
   // for it to finish, then recheck the same document once it is ready.
   const compiling = buildStatus === 'building';
-  const blocked = (!compiling && status === 'failed') || status === 'unsupported' || status === 'unavailable' || Boolean(loadError && !shownKey);
+  // The five states stay apart (#50): pending conversion, stale output,
+  // transport error, revoked access and the converter's terminal verdict.
+  const issue = classifyHtmlIssue({ state, failure: loadError, shownKey, compiling });
+  const blocked = Boolean(issue);
   const banner = shownKey && status === 'building'
     ? state?.stale ? t('Showing an earlier version while the reading view updates.') : t('Updating the HTML reading view…')
+    // A finished conversion keeps its place on screen while the server cannot
+    // be reached; the banner says why it is not being refreshed.
+    : shownKey && loadError?.kind === 'transport' ? t('Check your connection and try again.')
     : '';
-  const blockedTitle = status === 'unsupported'
-    ? t('HTML reading is not supported for this document.')
-    : status === 'unavailable'
-      ? t('HTML reading is not available for this document.')
-      : t('The HTML reading view could not be built.');
-  const failureReport = state?.errorReport ?? (state?.error || loadError ? buildErrorReport({
-    operation: 'HTML conversion failed',
-    message: state?.error || loadError,
-    file: state?.document,
-    step: 'HTML conversion',
-  }) : undefined);
+  const issueTitle = !issue ? ''
+    : issue.kind === 'transport' ? t('The HTML reading view cannot be reached.')
+    : issue.kind === 'access' ? t('This paper is no longer available.')
+    : issue.kind === 'terminal' ? t('The HTML reading view could not be built.')
+    : status === 'unavailable' ? t('HTML reading is not available for this document.')
+    : state?.reason === 'no-document' ? t('This paper has no root document to convert to HTML yet.')
+    : t('HTML reading is not supported for this document.');
+  // The cause travels with the title: a #72 report for a conversion verdict,
+  // the server's own words otherwise, and for an unreachable server the
+  // reason the request failed. A pending root document needs no report — the
+  // title says what is missing, and the reader can ask again.
+  const issueBody = !issue ? null
+    : issue.kind === 'unsupported' && state?.reason === 'no-document' ? null
+    : issue.kind === 'transport'
+      ? <><p role="alert">{t('Check your connection and try again.')}</p>{issue.message && <p className="inline-error">{issue.message}</p>}</>
+      : issue.kind === 'access' ? <p role="alert">{issue.message}</p>
+      : issue.report ? <ErrorReportView report={issue.report} />
+      : <p role="alert">{errorText(issue.message)}</p>;
+  // Asking again means different things per state: a conversion verdict is
+  // retried as a conversion, an unreachable server is simply re-queried, and
+  // revoked access is not retried as conversion at all.
+  const retryConversion = () => { setLoadError(null); setState(null); setRetry(value => value + 1); };
+  const refresh = () => { setLoadError(null); setRetry(value => value + 1); };
 
   const bookmarkStale = (bookmark: PdfAnchor) =>
     Boolean(bookmark.source && relocated && !relocated.has(bookmark.id));
@@ -2862,12 +2888,15 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
           {!parked && <ReadingWidthHandles frame={frame} width={width}/>}
         </div>
       </div>
-      : blocked ? <div className="review-placeholder">
+      : blocked && issue ? <div className="review-placeholder" data-html-issue={issue.kind}>
           <div className="placeholder-icon"><Icon name="alert" size={22}/></div>
-          <h2>{blockedTitle}</h2>
-          {(state?.error || loadError) && (failureReport ? <ErrorReportView report={failureReport} /> : <p role="alert">{state?.error ? errorText(state.error) : loadError}</p>)}
+          <h2>{issueTitle}</h2>
+          {issueBody}
           <div className="html-reading-actions">
-            {status !== 'unsupported' && <button type="button" className="button" onClick={() => { setLoadError(''); setState(null); setRetry(value => value + 1); }}>{t('Try building again')}</button>}
+            {(issue.kind === 'terminal' || (issue.kind === 'unsupported' && issue.retryable)) &&
+              <button type="button" className="button" onClick={retryConversion}>{t('Try building again')}</button>}
+            {issue.kind === 'transport' && <button type="button" className="button" onClick={refresh}>{t('Refresh')}</button>}
+            {issue.kind === 'access' && <button type="button" className="button" onClick={() => window.location.reload()}>{t('Reload page')}</button>}
             <button type="button" className="button" onClick={onBackToPdf}>{t('Back to PDF')}</button>
           </div>
         </div>

@@ -943,13 +943,16 @@ export class HtmlReading {
   }
 
   private async stateInternal(projectId: string, root: string, document: string | undefined, retry = false, options: { background?: boolean; promote?: boolean } = {}): Promise<{ state: HtmlReadingState; job?: Job }> {
-    if (!document) return { state: { status: 'unsupported', error: 'This paper has no root document to convert to HTML.' } };
+    // The reason travels with the status (#50): a reader must be able to tell
+    // a paper whose root document has not appeared yet from one that can never
+    // be converted here, without parsing the message.
+    if (!document) return { state: { status: 'unsupported', reason: 'no-document', error: 'This paper has no root document to convert to HTML.' } };
     if (documentFormat(root, document) !== 'latex')
-      return { state: { status: 'unsupported', document, error: 'HTML reading is only available for LaTeX papers.' } };
+      return { state: { status: 'unsupported', reason: 'not-latex', document, error: 'HTML reading is only available for LaTeX papers.' } };
     if (!fs.existsSync(path.join(root, document))) {
       const error = `The root document ${document} was not found in the paper.`;
       const errorReport = buildErrorReport({ operation: 'HTML conversion failed', message: error, root, file: document, step: 'HTML conversion' });
-      return { state: { status: 'failed', document, error, errorReport } };
+      return { state: { status: 'failed', reason: 'missing-source', document, error, errorReport } };
     }
 
     const key = await sourceFingerprint(root, document);
@@ -962,7 +965,7 @@ export class HtmlReading {
     const resolved = this.converterOverride ? { converter: this.converterOverride } : resolveConverter(this.env);
     if ('error' in resolved) {
       const errorReport = buildErrorReport({ operation: 'HTML conversion failed', message: resolved.error, root, file: document, step: 'HTML conversion' });
-      return { state: { status: 'unavailable', document, error: resolved.error, errorReport, ...staleState } };
+      return { state: { status: 'unavailable', reason: 'converter-missing', document, error: resolved.error, errorReport, ...staleState } };
     }
 
     const slot = JSON.stringify([projectId, document]);
@@ -980,7 +983,7 @@ export class HtmlReading {
     }
     const failure = this.failures.get(slot);
     if (!retry && failure?.key === key && Date.now() - failure.at < FAILURE_RETRY_MS)
-      return { state: { status: 'failed', document, error: failure.error, errorReport: failure.report, ...staleState } };
+      return { state: { status: 'failed', reason: 'conversion-failed', document, error: failure.error, errorReport: failure.report, ...staleState } };
 
     const job = this.start(slot, projectId, root, document, key, resolved.converter, options.background);
     return { state: { status: 'building', document, ...staleState }, job };
