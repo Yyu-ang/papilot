@@ -6,10 +6,15 @@
 // the current hashed assets) with the cached copy as an offline fallback;
 // hashed /assets/* files are immutable, so they are cache-first.
 //
-// Bump CACHE_VERSION whenever the shell file list below changes; activation
-// deletes every older papilot-shell-* cache.
-const CACHE_VERSION = 'v2';
+// The cache name carries the build stamp that `npm run build` writes into this
+// file (the package version plus a digest of the emitted index.html, see
+// scripts/service-worker-version.ts). Every build therefore gets its own cache
+// and activate() drops the previous one, so hashed assets from older builds
+// stop piling up. The browser also notices the changed file, which is what
+// starts the update in the first place.
+const CACHE_VERSION = '__PAPILOT_BUILD__';
 const CACHE = `papilot-shell-${CACHE_VERSION}`;
+const CACHE_PREFIX = 'papilot-shell-';
 const SHELL = [
   '/',
   '/index.html',
@@ -35,7 +40,9 @@ self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys()
       .then(keys => Promise.all(keys
-        .filter(key => key.startsWith('papilot-shell-') && key !== CACHE)
+        // Only the shell caches are ours; a stale build's cache is deleted, the
+        // current one is kept, and caches from other origins never appear here.
+        .filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE)
         .map(key => caches.delete(key))))
       .then(() => self.clients.claim()),
   );
@@ -48,10 +55,11 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) return;
   // The API is live workspace data: never intercept, never cache.
   if (url.pathname.startsWith('/api/')) return;
+  // Embedded documents (the /review/ viewer) are served by the server exactly as
+  // they are; caching their HTML as the shell would break them.
+  if (url.pathname === '/review' || url.pathname.startsWith('/review/')) return;
 
-  // Only the app shell's own navigations are ours. Embedded documents such
-  // as the /review/ viewer must load exactly as the server serves them;
-  // intercepting them would also cache their HTML as the shell.
+  // Only the app shell's own navigations are ours.
   if (request.mode === 'navigate' && (url.pathname === '/' || url.pathname === '/index.html')) {
     event.respondWith(
       fetch(request)

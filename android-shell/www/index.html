@@ -99,6 +99,7 @@
   .panel[hidden]{display:none}
   .panel h3{margin:0 0 4px;font-size:16px}
   .panel .hint{margin:0 0 14px;font-size:13px;color:var(--text-2);line-height:1.55}
+  .panel .hint.note{margin:-8px 0 14px;color:var(--text-3);font-size:12.5px}
   label{display:block;font-size:12.5px;font-weight:600;color:var(--text-2);margin:12px 0 6px}
   label:first-of-type{margin-top:0}
   input{
@@ -181,11 +182,12 @@
   <section class="panel" id="add-panel" hidden>
     <h3 id="form-title">添加服务器</h3>
     <p class="hint" data-i18n="formHint">填 Papilot 服务的地址。局域网地址要先连上同一网络；Connect 地址以 https 开头。</p>
+    <p class="hint note" data-i18n="httpNote">局域网 http 地址是明文传输、不加密，只在可信的私有网络里使用；公网请用 Connect 的 https 地址。</p>
     <label for="f-name" data-i18n="name">名称</label>
     <input id="f-name" type="text" placeholder="例如：家里电脑" data-i18n-ph="namePh" autocomplete="off">
     <label for="f-url" data-i18n="address">地址</label>
     <input id="f-url" class="mono" type="url" inputmode="url" autocomplete="url"
-           autocapitalize="none" spellcheck="false" placeholder="192.168.1.20:7275">
+           autocapitalize="none" spellcheck="false" placeholder="192.0.2.10:7275">
     <div class="result" id="test-result" role="status"></div>
     <div class="row">
       <button class="btn ghost" id="test-btn" type="button" data-i18n="test">测试连接</button>
@@ -235,17 +237,20 @@
       myServers: '我的服务器', refresh: '刷新状态', addServer: '添加服务器',
       editServer: '编辑服务器',
       formHint: '填 Papilot 服务的地址。局域网地址要先连上同一网络；Connect 地址以 https 开头。',
+      httpNote: '局域网 http 地址是明文传输、不加密，只在可信的私有网络里使用；公网请用 Connect 的 https 地址。',
       name: '名称', namePh: '例如：家里电脑', address: '地址', test: '测试连接',
       saveConnect: '保存并连接', save: '保存', saveAnyway: '仍然保存', cancel: '取消',
       deleteServer: '删除这台服务器', version: 'Papilot 安卓版', reset: '清除数据重置',
       retry: '重试', openAnyway: '仍然打开', count: '{n} 台',
-      empty: '还没有服务器<br>点下方「添加服务器」，填电脑上 Papilot 的地址',
+      empty: '还没有服务器。点下方「添加服务器」，填电脑上 Papilot 的地址',
       checking: '检测中…', online: '在线', offline: '连不上',
       connectAria: '连接 {name}', editAria: '编辑', myServer: '我的服务器',
       never: '尚未连接', justNow: '刚刚连接过', minAgo: '{n} 分钟前连接',
       hourAgo: '{n} 小时前连接', dayAgo: '{n} 天前连接',
       badAddr: '地址格式不对',
-      badAddrDetail: '例如 192.168.1.20:7275，或 https://… 的 Connect 地址。',
+      badAddrDetail: '例如 192.0.2.10:7275，或 https://… 的 Connect 地址。',
+      badAddrCredentials: '地址里不能带用户名或密码。',
+      badAddrPath: '地址只填到端口：不要带路径、查询参数或 # 片段。',
       testing: '正在测试连接…', testOk: '连接成功',
       testOkDetail: 'Papilot v{v} · 延迟 {ms}ms，可以保存了。',
       testFail: '连不上这台服务器',
@@ -266,17 +271,20 @@
       myServers: 'My servers', refresh: 'Refresh', addServer: 'Add server',
       editServer: 'Edit server',
       formHint: 'Enter the address of your Papilot server. A LAN address needs this phone on the same network; Connect addresses start with https.',
+      httpNote: 'A LAN http address is sent unencrypted. Use it only on a private network you trust; use a Connect https address anywhere else.',
       name: 'Name', namePh: 'e.g. Home PC', address: 'Address', test: 'Test connection',
       saveConnect: 'Save and connect', save: 'Save', saveAnyway: 'Save anyway', cancel: 'Cancel',
       deleteServer: 'Delete this server', version: 'Papilot for Android', reset: 'Reset saved data',
       retry: 'Retry', openAnyway: 'Open anyway', count: '{n}',
-      empty: 'No servers yet<br>Tap “Add server” below and enter the Papilot address from your computer',
+      empty: 'No servers yet. Tap “Add server” below and enter the Papilot address from your computer',
       checking: 'Checking…', online: 'Online', offline: 'Unreachable',
       connectAria: 'Connect to {name}', editAria: 'Edit', myServer: 'My server',
       never: 'Never connected', justNow: 'Connected just now', minAgo: 'Connected {n} min ago',
       hourAgo: 'Connected {n} h ago', dayAgo: 'Connected {n} d ago',
       badAddr: 'That address does not look right',
-      badAddrDetail: 'For example 192.168.1.20:7275, or an https:// Connect address.',
+      badAddrDetail: 'For example 192.0.2.10:7275, or an https:// Connect address.',
+      badAddrCredentials: 'That address includes a user name or password.',
+      badAddrPath: 'Enter the address up to the port only: no path, query or #fragment.',
       testing: 'Testing connection…', testOk: 'Connection works',
       testOkDetail: 'Papilot v{v} · {ms} ms. You can save it now.',
       testFail: 'Cannot reach this server',
@@ -335,22 +343,75 @@
     return list;
   }
   function save(list) { try { localStorage.setItem(KEY, JSON.stringify(list)); } catch (e) { /* ignore */ } }
-  function register(srv) {
-    try {
-      if (window.PapilotShell && PapilotShell.registerServer) PapilotShell.registerServer(srv.url);
-    } catch (e) { /* not running in the Android shell */ }
-  }
+  /* The Android shell's bridge (ShellBridge.java). Its messages are accepted
+     only from this page's own origin and main frame, and the native side keeps
+     its own copy of the server list - so pushing the whole list is what makes
+     deleting, editing or resetting a server drop its native authorization. */
+  var shell = {
+    post: function (message) {
+      try {
+        if (window.PapilotShell && PapilotShell.postMessage) PapilotShell.postMessage(JSON.stringify(message));
+      } catch (e) { /* not running in the Android shell */ }
+    },
+    syncServers: function (list) {
+      shell.post({ op: 'setServers', urls: list.map(function (srv) { return srv.url; }) });
+    }
+  };
   var servers = load();
 
+  /* An address is an origin and nothing else: no credentials, no path, no query,
+     no fragment. Papilot is served from the server root, so a sub-path would
+     point the health probe (and everything after it) at the wrong place;
+     rejecting it with a reason is clearer than guessing. */
   function normalize(raw) {
     var value = (raw || '').trim().replace(/\s+/g, '');
-    if (!value) return '';
+    if (!value) return { url: '', error: '' };
     if (!/^https?:\/\//i.test(value)) value = 'http://' + value;
-    try {
-      var url = new URL(value);
-      if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname) return '';
-      return url.href.replace(/\/$/, '');
-    } catch (e) { return ''; }
+    var url;
+    try { url = new URL(value); } catch (e) { return { url: '', error: '' }; }
+    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname) return { url: '', error: '' };
+    if (url.username || url.password) return { url: '', error: 'credentials' };
+    if (url.search || url.hash) return { url: '', error: 'query' };
+    if (url.pathname && url.pathname !== '/') return { url: '', error: 'path' };
+    return { url: url.protocol + '//' + url.host, error: '' };
+  }
+  function normalizeReason(code) {
+    if (code === 'credentials') return t.badAddrCredentials;
+    if (code === 'path' || code === 'query') return t.badAddrPath;
+    return '';
+  }
+  /* Static icons are the only markup this page ever injects. Everything a
+     server sends (its version, an address, an error) goes in with textContent,
+     so a hostile response can only ever show up as text. */
+  function iconNode(name) {
+    var holder = document.createElement('div');
+    holder.innerHTML = ICONS[name];
+    return holder.firstElementChild;
+  }
+  function el(tag, className) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    return node;
+  }
+  function setResult(kind, title, details) {
+    resultEl.className = 'result ' + kind + ' show';
+    resultEl.textContent = '';
+    if (kind === 'busy') {
+      resultEl.appendChild(el('div', 'spin'));
+    } else {
+      resultEl.appendChild(iconNode(kind === 'ok' ? 'ok' : 'bad'));
+    }
+    var body = el('div');
+    var strong = el('b');
+    strong.textContent = title;
+    body.appendChild(strong);
+    (details || []).forEach(function (line) {
+      if (!line) return;
+      var span = el('span', 'detail');
+      span.textContent = line;
+      body.appendChild(span);
+    });
+    resultEl.appendChild(body);
   }
   function ago(ts) {
     if (!ts) return t.never;
@@ -371,38 +432,78 @@
 
   function render() {
     $('count').textContent = servers.length ? fmt(t.count, { n: servers.length }) : '';
-    servers.forEach(register);
-    serversEl.innerHTML = '';
+    // Every render pushes the whole list, so the native allowlist is exactly
+    // what the user can see here (see shell.syncServers).
+    shell.syncServers(servers);
+    serversEl.textContent = '';
     if (!servers.length) {
-      serversEl.innerHTML = '<div class="empty">' + ICONS.empty + t.empty + '</div>';
+      var empty = el('div', 'empty');
+      empty.appendChild(iconNode('empty'));
+      var emptyText = el('span');
+      emptyText.textContent = t.empty;
+      empty.appendChild(emptyText);
+      serversEl.appendChild(empty);
       return;
     }
     servers.slice().sort(function (a, b) { return (b.lastUsed || 0) - (a.lastUsed || 0); })
       .forEach(function (srv, i) {
-        var card = document.createElement('div');
-        card.className = 'card';
+        var card = el('div', 'card');
         card.style.animationDelay = (i * 60) + 'ms';
         card.setAttribute('role', 'button');
         card.setAttribute('aria-label', fmt(t.connectAria, { name: srv.name }));
-        card.innerHTML =
-          '<div class="avatar">' + ICONS.server + '</div>' +
-          '<div class="meta"><div class="name"><span class="dot checking" data-dot></span>' +
-          '<span data-name></span>' + '</div>' +
-          '<div class="addr"></div>' +
-          '<div class="sub"><span data-state>' + t.checking + '</span><span>·</span><span>' + ago(srv.lastUsed) + '</span></div></div>' +
-          '<button class="icon-btn" type="button" aria-label="' + t.editAria + '">' + ICONS.edit + '</button>' + ICONS.chev;
-        card.querySelector('[data-name]').textContent = srv.name;
-        card.querySelector('.addr').textContent = srv.url.replace(/^https?:\/\//, '');
+
+        var avatar = el('div', 'avatar');
+        avatar.appendChild(iconNode('server'));
+
+        var meta = el('div', 'meta');
+        var nameRow = el('div', 'name');
+        var dot = el('span', 'dot checking');
+        dot.setAttribute('data-dot', '');
+        var nameText = el('span');
+        nameText.setAttribute('data-name', '');
+        nameText.textContent = srv.name;
+        nameRow.appendChild(dot);
+        nameRow.appendChild(nameText);
+
+        var addr = el('div', 'addr');
+        addr.textContent = srv.url.replace(/^https?:\/\//, '');
+
+        var sub = el('div', 'sub');
+        var state = el('span');
+        state.setAttribute('data-state', '');
+        state.textContent = t.checking;
+        var dotSep = el('span');
+        dotSep.textContent = '·';
+        var when = el('span');
+        when.textContent = ago(srv.lastUsed);
+        sub.appendChild(state);
+        sub.appendChild(dotSep);
+        sub.appendChild(when);
+
+        meta.appendChild(nameRow);
+        meta.appendChild(addr);
+        meta.appendChild(sub);
+
+        var edit = el('button', 'icon-btn');
+        edit.type = 'button';
+        edit.setAttribute('aria-label', t.editAria);
+        edit.appendChild(iconNode('edit'));
+
+        card.appendChild(avatar);
+        card.appendChild(meta);
+        card.appendChild(edit);
+        card.appendChild(iconNode('chev'));
+
         card.addEventListener('click', function () { connect(srv); });
-        card.querySelector('.icon-btn').addEventListener('click', function (ev) {
+        edit.addEventListener('click', function (ev) {
           ev.stopPropagation(); openForm(srv);
         });
         var pressTimer = null;
         card.addEventListener('touchstart', function () {
           pressTimer = setTimeout(function () { openForm(srv); }, 550);
         }, { passive: true });
-        ['touchend', 'touchmove', 'touchcancel'].forEach(function (t) {
-          card.addEventListener(t, function () { clearTimeout(pressTimer); }, { passive: true });
+        ['touchend', 'touchmove', 'touchcancel'].forEach(function (type) {
+          card.addEventListener(type, function () { clearTimeout(pressTimer); }, { passive: true });
         });
         serversEl.appendChild(card);
         probe(srv, card);
@@ -459,7 +560,7 @@
     $('delete-btn').hidden = !srv;
     $('save-btn').disabled = true;
     $('save-btn').textContent = srv ? t.save : t.saveConnect;
-    resultEl.className = 'result'; resultEl.innerHTML = '';
+    resultEl.className = 'result'; resultEl.textContent = '';
     addPanel.hidden = false;
     addPanel.scrollIntoView({ behavior: 'smooth', block: 'center' });
     if (!srv) setTimeout(function () { $('f-url').focus(); }, 250);
@@ -471,7 +572,7 @@
   $('cancel-btn').addEventListener('click', closeForm);
   ['f-name', 'f-url'].forEach(function (id) {
     $(id).addEventListener('input', function () {
-      var current = normalize($('f-url').value);
+      var current = normalize($('f-url').value).url;
       if (current !== testedUrl && current !== failedUrl) {
         $('save-btn').disabled = true;
         $('save-btn').textContent = editingId ? t.save : t.saveConnect;
@@ -479,15 +580,14 @@
     });
   });
   $('test-btn').addEventListener('click', function () {
-    var url = normalize($('f-url').value);
-    if (!url) {
-      resultEl.className = 'result err show';
-      resultEl.innerHTML = ICONS.bad + '<div><b>' + t.badAddr + '</b><span class="detail">' + t.badAddrDetail + '</span></div>';
+    var parsed = normalize($('f-url').value);
+    if (!parsed.url) {
+      setResult('err', t.badAddr, [normalizeReason(parsed.error) || t.badAddrDetail]);
       return;
     }
+    var url = parsed.url;
     $('f-url').value = url;
-    resultEl.className = 'result busy show';
-    resultEl.innerHTML = '<div class="spin"></div><div><b>' + t.testing + '</b><span class="detail">' + url + '</span></div>';
+    setResult('busy', t.testing, [url]);
     $('test-btn').disabled = true;
     checkHealth(url, 8000).then(function (r) {
       $('test-btn').disabled = false;
@@ -495,23 +595,19 @@
         testedUrl = url; failedUrl = '';
         $('save-btn').disabled = false;
         $('save-btn').textContent = editingId ? t.save : t.saveConnect;
-        resultEl.className = 'result ok show';
-        resultEl.innerHTML = ICONS.ok + '<div><b>' + t.testOk + '</b><span class="detail">' +
-          fmt(t.testOkDetail, { v: r.version, ms: r.ms }) + '</span></div>';
+        setResult('ok', t.testOk, [fmt(t.testOkDetail, { v: r.version, ms: r.ms })]);
       } else {
         // A failed probe must not block saving: the server may simply be
         // off right now, or unreachable from this network.
         testedUrl = ''; failedUrl = url;
         $('save-btn').disabled = false;
         $('save-btn').textContent = t.saveAnyway;
-        resultEl.className = 'result err show';
-        resultEl.innerHTML = ICONS.bad + '<div><b>' + t.testFail + '</b><span class="detail">' +
-          reasonText(r, url) + ' ' + t.testFailAnyway + '</span></div>';
+        setResult('err', t.testFail, [reasonText(r, url) + ' ' + t.testFailAnyway]);
       }
     });
   });
   $('save-btn').addEventListener('click', function () {
-    var url = normalize($('f-url').value);
+    var url = normalize($('f-url').value).url;
     if (!url || (url !== testedUrl && url !== failedUrl)) return;
     var verified = url === testedUrl;
     var name = $('f-name').value.trim() || url.replace(/^https?:\/\//, '');
@@ -525,7 +621,7 @@
       else { srv = { id: 's' + Date.now(), name: name, url: url, lastUsed: 0 }; servers.push(srv); }
     }
     save(servers);
-    if (srv) register(srv);
+    if (srv) shell.syncServers(servers);
     closeForm(); render();
     if (srv && verified) connect(srv);
   });
@@ -564,7 +660,7 @@
   });
   $('ov-retry').addEventListener('click', function () { if (connecting) connect(connecting); });
   function navigate(srv) {
-    srv.lastUsed = Date.now(); save(servers); register(srv);
+    srv.lastUsed = Date.now(); save(servers); shell.syncServers(servers);
     try { localStorage.setItem(OLD_KEY, srv.url); sessionStorage.setItem(OLD_KEY + '.launched', '1'); } catch (e) { /* ignore */ }
     // Cache-bust the shell navigation: a WebView that cached an older
     // index.html would keep loading that build's assets after a server
