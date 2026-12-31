@@ -317,6 +317,9 @@ interface Waiter { priority: WantedPriority; pass?: (preview: PassPreview) => vo
 const waiting = new Map<string, Set<Waiter>>();
 const followers = new Map<string, Set<(preview: PassPreview) => void>>();
 const building = new Map<string, Promise<BuildInfo>>();
+// The date each compilation under way runs with, so a dated comparison build
+// can join the same tree's running undated compilation.
+const compilingDates = new Map<string, string>();
 // Stops the compilation under way for a key, once nobody waits for it.
 const stops = new Map<string, AbortController>();
 // The newest explicit recompile for a cache key owns its preferred pointer;
@@ -759,24 +762,24 @@ export class Builder {
         : [],
       envContext = latexEnv.some(Boolean) ? [latexEnv] : [],
       context = hash(JSON.stringify([signature(p), version, ...(fixedDate ? [fixedDate] : []), ...perlContext, ...previewContext, ...envContext])),
-      cacheKey = hash(
-        JSON.stringify([
-          tree,
-          targets,
-          seed?.key ?? null,
-          signature(p),
-          version,
-          dated ? date : null,
-          SELF,
-          ...perlContext,
-          // A fast or adaptive build compiles a draft copy, so it is cached apart from the standard build.
-          ...previewContext,
-          ...envContext,
-          // Existing keys stay valid: only a build past errors adds this.
-          ...(options.pastErrors ? ["past errors"] : []),
-        ]),
-      ).slice(0, 32);
-    return { partial, tree, date, dated, context, cacheKey, perlEnv };
+      keyFields = [
+        tree,
+        targets,
+        seed?.key ?? null,
+        signature(p),
+        version,
+        SELF,
+        ...perlContext,
+        // A fast or adaptive build compiles a draft copy, so it is cached apart from the standard build.
+        ...previewContext,
+        ...envContext,
+        // Existing keys stay valid: only a build past errors adds this.
+        ...(options.pastErrors ? ["past errors"] : []),
+      ],
+      cacheKey = hash(JSON.stringify([...keyFields.slice(0, 5), dated ? date : null, ...keyFields.slice(5)])).slice(0, 32),
+      // The key the same build would use without a pinned comparison date.
+      plainKey = hash(JSON.stringify([...keyFields.slice(0, 5), null, ...keyFields.slice(5)])).slice(0, 32);
+    return { partial, tree, date, dated, context, cacheKey, plainKey, perlEnv };
   }
   /** The completed build of `rev`, if there is one, without compiling. */
   async cached(rev: string, targets = ["full"], seed: BuildInfo | null = null, options: { date?: ReturnType<typeof buildDate>; pastErrors?: boolean; mode?: PreviewMode } = {}) {
@@ -838,7 +841,7 @@ export class Builder {
     }
     const p = this.project,
       priority = options.priority ?? "normal",
-      { partial, tree, date, dated, context, cacheKey, perlEnv } = await this.resolve(rev, targets, seed, options),
+      { partial, tree, date, dated, context, cacheKey, plainKey, perlEnv } = await this.resolve(rev, targets, seed, options),
       compileOptions = { ...options, perlEnv },
       // Manual recompilation gets a fresh output directory. Other previews
       // and review rounds may still be reading the previous cached PDF.
@@ -847,6 +850,16 @@ export class Builder {
       folder = path.join(this.cache, key),
       forceGuard = options.force ? { key: `${canonicalCache(this.cache)}\0${cacheKey}`, token: ++forcedSequence } : undefined;
     if (forceGuard) forcedLatest.set(forceGuard.key, forceGuard.token);
+    // A comparison pins the date into its cache key so both sides share it.
+    // Join the same tree's undated compilation already under way with that
+    // same date, so opening the comparison does not compile it a second time.
+    // A finished undated preview cache is never reused here: ordinary previews
+    // may keep an older PDF without running TeX, so their request date does
+    // not prove which date their pages show.
+    if (dated && options.date && !partial && !options.force && !options.pastErrors && !process.env.SOURCE_DATE_EPOCH && plainKey !== cacheKey) {
+      const dateKey = `${date.SOURCE_DATE_EPOCH}\0${date.FORCE_SOURCE_DATE ?? ""}`;
+      if (compilingDates.get(this.scopeKey(plainKey)) === dateKey) return this.build(rev, targets, seed, { ...options, date: undefined });
+    }
     // Someone now waits for a build of this key that may already be running,
     // and sees its passes from now on, starting with the latest one.
     const waiter: Waiter = { priority, pass: options.pass, progress: options.progress };
@@ -992,7 +1005,10 @@ export class Builder {
     const extra = followers.get(requestKey);
     if (extra) followers.delete(requestKey);
     const run: Active = { key: requestKey, priority, paused: false, watchers: new Set([...waiters.flatMap((w) => (w.pass ? [w.pass] : [])), ...(extra ?? [])]) };
+    const dateKey = `${date.SOURCE_DATE_EPOCH}\0${date.FORCE_SOURCE_DATE ?? ""}`;
     active.add(run);
+    // Only a start with no prior PDF to reuse forces TeX to run with this date.
+    if (start === "author" || start === null) compilingDates.set(requestKey, dateKey);
     // Keep the latest update even when nobody initially requested progress:
     // another task or PDF view can join this shared compilation later.
     const progress = (value: BuildProgress) => {
@@ -1028,6 +1044,7 @@ export class Builder {
       }
     } finally {
       active.delete(run);
+      if (compilingDates.get(requestKey) === dateKey) compilingDates.delete(requestKey);
       schedule();
     }
     // A forced build that was superseded by a newer force must not write the

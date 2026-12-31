@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { Builder, type PassPreview } from "../../src/core/build.ts";
+import { Builder, buildDate, type PassPreview } from "../../src/core/build.ts";
 import { loadProject, writeSettings } from "../../src/core/config.ts";
 import { Repo } from "../../src/core/git.ts";
 import * as processTools from "../../src/core/process.ts";
@@ -90,6 +90,59 @@ it("sends the outline trace and chapter preamble through a build-local latexmkrc
       expect(hex).toBeDefined();
       expect(Buffer.from(hex!, "hex").toString("utf8")).toBe(expected);
     }
+  } finally {
+    await f.close();
+  }
+});
+
+it("does not reuse an undated preview cache for a dated comparison", async () => {
+  const f = new Fixture();
+  try {
+    const builder = new Builder(loadProject(f.root), f.repo);
+    vi.spyOn(processTools, "commandVersion").mockResolvedValue("fixture pdfTeX");
+    let compiles = 0;
+    vi.spyOn(processTools, "runAsync").mockImplementation(async (command, _args, options) => {
+      if (command === "latexmk") compiles++;
+      fs.writeFileSync(path.join(options!.cwd!, "build", "main.pdf"), "%PDF-");
+      return Buffer.alloc(0);
+    });
+    const plain = await builder.build("HEAD", ["full"], null, {});
+    const today = await builder.build("HEAD", ["full"], null, { date: buildDate() });
+    expect(today.key).not.toBe(plain.key);
+    expect(compiles).toBe(2);
+  } finally {
+    await f.close();
+  }
+});
+
+it("joins the same tree's undated build in flight for a dated comparison", async () => {
+  const f = new Fixture();
+  try {
+    const builder = new Builder(loadProject(f.root), f.repo);
+    vi.spyOn(processTools, "commandVersion").mockResolvedValue("fixture pdfTeX");
+    let compiles = 0, release!: () => void, started!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const compileStarted = new Promise<void>((resolve) => { started = resolve; });
+    vi.spyOn(processTools, "runAsync").mockImplementation(async (command, _args, options) => {
+      if (command === "latexmk") {
+        compiles++;
+        if (compiles === 1) {
+          started();
+          await gate;
+        }
+      }
+      fs.writeFileSync(path.join(options!.cwd!, "build", "main.pdf"), "%PDF-");
+      return Buffer.alloc(0);
+    });
+    const first = builder.build("HEAD", ["full"], null, {});
+    await compileStarted;
+    const second = builder.build("HEAD", ["full"], null, { date: buildDate() });
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(compiles).toBe(1);
+    release();
+    const [a, b] = await Promise.all([first, second]);
+    expect(a.key).toBe(b.key);
+    expect(compiles).toBe(1);
   } finally {
     await f.close();
   }
