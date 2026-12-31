@@ -2610,7 +2610,11 @@
   "Showing an earlier version while the reading view updates.": "Se muestra una versión anterior mientras se actualiza la vista.",
   "Smaller text": "Texto más pequeño",
   "Something went wrong": "Algo salió mal",
+  "The HTML reading view cannot be reached.": "No se puede acceder a la vista de lectura HTML.",
   "The HTML reading view could not be built.": "No se pudo generar la vista de lectura HTML.",
+  "This paper has no root document to convert to HTML yet.": "Este artículo aún no tiene un documento raíz convertible.",
+  "This paper is no longer available.": "Este artículo ya no está disponible.",
+
   "This view stopped working. Reloading may discard unsaved changes.": "Esta vista dejó de funcionar. Recargar puede descartar los cambios sin guardar.",
   "Try building again": "Generar de nuevo",
   "Updating Papilot…": "Actualizando Papilot…",

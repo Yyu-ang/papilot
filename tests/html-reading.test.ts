@@ -259,6 +259,7 @@ test('a missing converter reports unavailable with setup guidance', async t => {
   const reading = new HtmlReading({ cacheRoot, env: { ...process.env, PAPILOT_LATEXML_OXIDE: '/nonexistent/latexml_oxide' } });
   const state = await reading.state('paper-1', root, 'main.tex');
   assert.equal(state.status, 'unavailable');
+  assert.equal(state.reason, 'converter-missing', 'the reader can tell a fixable setup gap from a conversion verdict (#50)');
   assert.match(state.error ?? '', /PAPILOT_LATEXML_OXIDE/);
 
   const resolved = resolveConverter({ PAPILOT_LATEXML_OXIDE: process.execPath });
@@ -304,10 +305,48 @@ test('Typst, Markdown and missing documents are unsupported', async t => {
   const { root, reading } = fixture(t);
   fs.writeFileSync(path.join(root, 'main.typ'), '= Hello');
   fs.writeFileSync(path.join(root, 'notes.md'), '# Hello');
-  assert.equal((await reading.state('paper-1', root, 'main.typ')).status, 'unsupported');
-  assert.equal((await reading.state('paper-1', root, 'notes.md')).status, 'unsupported');
-  assert.equal((await reading.state('paper-1', root, undefined)).status, 'unsupported');
-  assert.equal((await reading.state('paper-1', root, 'gone.tex')).status, 'failed');
+  const typ = await reading.state('paper-1', root, 'main.typ');
+  assert.equal(typ.status, 'unsupported');
+  assert.equal(typ.reason, 'not-latex', 'a Typst paper never converts here (#50)');
+  const md = await reading.state('paper-1', root, 'notes.md');
+  assert.equal(md.status, 'unsupported');
+  assert.equal(md.reason, 'not-latex');
+  const none = await reading.state('paper-1', root, undefined);
+  assert.equal(none.status, 'unsupported');
+  assert.equal(none.reason, 'no-document', 'no root document yet is not a permanent verdict (#50)');
+  const gone = await reading.state('paper-1', root, 'gone.tex');
+  assert.equal(gone.status, 'failed');
+  assert.equal(gone.reason, 'missing-source', 'a missing root document differs from the converter failing (#50)');
+});
+
+test('a failed conversion stops being terminal once the sources are edited', async t => {
+  const { root, reading } = fixture(t);
+  const main = path.join(root, 'main.tex');
+  fs.appendFileSync(main, '\n% FAILME\n');
+  const failed = await untilState(reading, root, 'main.tex', 'failed');
+  assert.equal(failed.reason, 'conversion-failed');
+  // The author fixes the source: the verdict describes the old fingerprint
+  // and must not stay this paper's answer (#50).
+  fs.writeFileSync(main, '\\documentclass{article}\\begin{document}Hello again\\end{document}');
+  const next = await reading.state('paper-1', root, 'main.tex');
+  assert.equal(next.status, 'building', 'the fixed sources start a new conversion instead of replaying the failure');
+  const ready = await untilState(reading, root, 'main.tex', 'ready');
+  assert.equal(ready.reason, undefined);
+  assert.ok(ready.key && !ready.stale, 'the published conversion is the fixed one');
+  assert.match((await reading.content('paper-1', ready.key!, root))!.html, /Hello/);
+});
+
+test('a paper with no root document converts once its root document appears', async t => {
+  const { root, reading } = fixture(t);
+  const main = path.join(root, 'main.tex');
+  fs.rmSync(main);
+  const empty = await reading.state('paper-1', root, undefined);
+  assert.equal(empty.status, 'unsupported');
+  assert.equal(empty.reason, 'no-document');
+  fs.writeFileSync(main, '\\documentclass{article}\\begin{document}Hello\\end{document}');
+  const ready = await untilState(reading, root, 'main.tex', 'ready');
+  assert.ok(ready.key, 'the empty verdict is replaced by the conversion (#50)');
+  assert.equal(ready.stale, undefined);
 });
 
 test('conversion runs once, caches by fingerprint, and serves stale while rebuilding', async t => {
