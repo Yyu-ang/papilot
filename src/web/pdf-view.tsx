@@ -38,6 +38,9 @@ import { OpeningStatus } from './opening-status.tsx';
 
 pdfjs.GlobalWorkerOptions.workerSrc = worker;
 const CMapData = cMapData(import.meta.glob<string>('../../node_modules/pdfjs-dist/cmaps/*.bcmap', { eager: true, import: 'default', query: '?url&no-inline' }));
+// Fetch the 90MB+ PDF in 64KB ranges as pages become visible instead of
+// streaming the rest in the background while page 1 is still rendering.
+const PDF_LOAD_OPTIONS = { enableXfa: false, disableAutoFetch: true, rangeChunkSize: 65536 } as const;
 
 // Keep pdf.js's stylesheet inside the viewer without @scope, which older
 // WebViews drop wholesale (see pdf-viewer-styles.ts).
@@ -258,7 +261,7 @@ export function PdfThumbnail({ url, width, page: number = 1, marks, lazy }: { ur
   useEffect(() => {
     if (!visible) return;
     let cancelled = false, render: { cancel(): void } | undefined;
-    const task = pdfjs.getDocument({ url, enableXfa: false, BinaryDataFactory: CMapData });
+    const task = pdfjs.getDocument({ url, ...PDF_LOAD_OPTIONS, BinaryDataFactory: CMapData });
     void (async () => {
       const page = await (await task.promise).getPage(number), element = canvas.current;
       if (cancelled || !element) return;
@@ -717,7 +720,7 @@ export const PdfView = forwardRef<PdfHandle, {
     // installs document-wide paste/drop handlers even in its default NONE mode.
     // PDF.js 6 accepts abortSignal at runtime but omits it from its option type.
     const viewerOptions = { container: box, viewer: inner.current!, eventBus: bus, linkService: links, findController: find, removePageBorders: true, annotationMode: pdfjs.AnnotationMode.ENABLE,
-      annotationEditorMode: pdfjs.AnnotationEditorType.DISABLE, enableSelectionRendering: false, abortSignal: lifetime.signal };
+      annotationEditorMode: pdfjs.AnnotationEditorType.DISABLE, enableSelectionRendering: false, maxCanvasPixels: 2_000_000, abortSignal: lifetime.signal };
     const viewer = new PDFViewer(viewerOptions);
     links.setViewer(viewer);
     // Geometry-only diagnostics (no paper content), off unless the server
@@ -1165,7 +1168,7 @@ export const PdfView = forwardRef<PdfHandle, {
         url = source.url; next.errors = source.errors;
       }
       if (cancelled) return;
-      task = pdfjs.getDocument({ url, enableXfa: false, BinaryDataFactory: CMapData });
+      task = pdfjs.getDocument({ url, ...PDF_LOAD_OPTIONS, BinaryDataFactory: CMapData });
       if (firstOpen) task.onProgress = (progress: { loaded: number; total: number }) => {
         setOpening(prev => prev ? { ...prev, loaded: progress.loaded, total: progress.total } : prev);
       };

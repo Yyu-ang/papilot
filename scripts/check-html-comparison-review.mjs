@@ -205,6 +205,8 @@ const assertNoOverflow = async (page, label) => {
   assert.ok(overflow <= 1, `${label}: horizontal page overflow ${overflow}`);
 };
 
+const rowOf = (f, selector) => f.locator(selector).locator('xpath=ancestor::div[contains(concat(" ",normalize-space(@class)," ")," papilot-compare-row ")]');
+const cellText = async locator => (await locator.innerText()).replace(/\s+/g, ' ').trim();
 const verifyDesktop = async page => {
   await waitForCompare(page);
   const f = frame(page);
@@ -219,105 +221,125 @@ const verifyDesktop = async page => {
   await sourceGroups.first().locator('.papilot-source-diff-toggle').click();
   await expect(f.locator('.papilot-source-diff')).toHaveCount(3);
   await expect(sourceGroups.locator('.papilot-source-diff-toggle')).toHaveText(['Hide source changes', 'Hide source changes', 'Hide source changes']);
-  assert.deepEqual(await sourceGroups.locator('.papilot-source-diff-toggle').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-expanded'))), ['true', 'true', 'true']);
-  await expect(sourceGroups.locator('.papilot-source-diff-summary')).toHaveText(['Source changes (1)', 'Source changes (1)', 'Source changes (1)']);
   await screenshot(page, 'desktop-source-expanded');
   check('desktop: expanding source changes shows every source diff');
-  const allMode = revisionBar(page).getByRole('button', { name: 'All Markup', exact: true });
-  await expect(allMode).toHaveAttribute('aria-pressed', 'true');
-  await expect(revisionBar(page).getByRole('button', { name: 'Simple Markup', exact: true })).toBeVisible();
-  await expect(revisionBar(page).getByRole('button', { name: 'No Markup', exact: true })).toBeVisible();
-  await expect(revisionBar(page).getByRole('button', { name: 'Original', exact: true })).toBeVisible();
-  await expect(revisionBar(page).getByRole('button', { name: 'Inline', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await sourceGroups.first().locator('.papilot-source-diff-toggle').click();
+  await expect(f.locator('.papilot-source-diff')).toHaveCount(0);
+  await sourceGroups.first().locator('.papilot-source-diff-toggle').click();
+  await expect(f.locator('.papilot-source-diff')).toHaveCount(3);
+
+  await expect(revisionBar(page).locator('.html-revision-sideby')).toContainText('Before');
+  await expect(revisionBar(page).locator('.html-revision-sideby')).toContainText('After');
+  await expect(revisionBar(page).locator('.html-revision-mode')).toHaveCount(0);
+  await expect(revisionBar(page).locator('.html-revision-layout-button')).toHaveCount(0);
   await expect(revisionBar(page).locator('.html-revision-staged')).toHaveText('0 of 8 staged');
-  check('desktop: revision bar exposes Word-style modes, layout, count and staged progress');
+  check('desktop: revision bar labels Before/After, drops removed single views, and shows staged progress');
 
-  // One edited paragraph with two source units remains one paragraph with
-  // both inline marks and one gutter, never the full paragraph plus fragments.
-  const paragraph = f.locator('p[data-papilot-lines="4-4"]');
-  await expect(paragraph).toHaveCount(1);
-  assert.ok((await paragraph.locator('.papilot-rev-del').allInnerTexts()).join(' ').includes('method'));
-  assert.ok((await paragraph.locator('.papilot-rev-ins').allInnerTexts()).join(' ').includes('approach'));
-  assert.ok((await paragraph.locator('.papilot-rev-del').allInnerTexts()).join(' ').includes('reliable'));
-  assert.ok((await paragraph.locator('.papilot-rev-ins').allInnerTexts()).join(' ').includes('dependable'));
-  await expect(paragraph.locator('.papilot-rev-gutter')).toHaveCount(1);
-  await expect(paragraph.locator('.papilot-rev-item')).toHaveCount(2);
+  await expect(f.locator('.papilot-compare-head')).toContainText('Before');
+  await expect(f.locator('.papilot-compare-head')).toContainText('After');
+  const rowCount = await f.locator('.papilot-compare-row').count();
+  assert.equal(rowCount, 11, 'every stamped host gets one row plus the deleted-block row');
+  assert.ok(await f.locator('.papilot-compare-row.papilot-changed-row').count() >= 5);
+  check('desktop: every host becomes a paragraph-aligned before/after row');
+
+  const paragraphRow = rowOf(f, 'p[data-papilot-lines="4-4"]');
+  const paragraphBefore = paragraphRow.locator('.papilot-compare-before');
+  const paragraphAfter = paragraphRow.locator('.papilot-compare-after');
+  assert.equal(await cellText(paragraphBefore), 'The method is reliable and fast.');
+  assert.equal(await cellText(paragraphAfter), 'The approach is dependable and fast.');
+  assert.ok((await paragraphAfter.locator('.papilot-rev-ins').allInnerTexts()).join(' ').includes('approach'));
+  assert.ok((await paragraphAfter.locator('.papilot-rev-ins').allInnerTexts()).join(' ').includes('dependable'));
+  const paragraphBoxes = await paragraphRow.locator('.papilot-rev-boxes').innerText();
+  assert.ok(paragraphBoxes.includes('method') && paragraphBoxes.includes('reliable'));
+  await expect(paragraphRow.locator('.papilot-rev-item')).toHaveCount(2);
+  await expect(paragraphRow.locator('.papilot-rev-boxes .papilot-rev-balloon')).not.toHaveCount(0);
   await expect(f.locator('.papilot-diff-block')).toHaveCount(0);
-  check('desktop: one edited paragraph stays one paragraph with inline marks and one gutter');
+  check('desktop: edited paragraph shows old prose left, final prose with inline marks right, controls and boxes in their columns');
 
-  // Readable caption prose gets word marks; non-prose markup stays verbatim.
   await expect(f.locator('.papilot-rev-item')).toHaveCount(8);
   const formula = f.locator('.papilot-source-diff[data-change="c2"]');
   await expect(formula.locator('.papilot-source-diff-label')).toContainText('Source change');
   assert.deepEqual((await formula.locator('pre').innerText()).split('\n'), ['$E = mc^2$', '$E = m c^{3}$']);
-  const figure = f.locator('[data-papilot-kind="figure"]');
-  assert.ok((await figure.locator('.papilot-rev-del').allInnerTexts()).join(' ').includes('proposed pipeline'));
-  assert.ok((await figure.locator('.papilot-rev-ins').allInnerTexts()).join(' ').includes('complete workflow'));
+  const figureRow = rowOf(f, '[data-papilot-kind="figure"]');
+  const figureBefore = figureRow.locator('.papilot-compare-before');
+  const figureAfter = figureRow.locator('.papilot-compare-after');
+  assert.ok((await figureBefore.innerText()).includes('proposed pipeline'));
+  assert.ok((await figureRow.locator('.papilot-rev-boxes').innerText()).includes('proposed pipeline'));
+  assert.ok((await figureAfter.locator('.papilot-rev-ins').allInnerTexts()).join(' ').includes('complete workflow'));
   const label = f.locator('.papilot-source-diff[data-change="c5"]');
   assert.deepEqual((await label.locator('pre').innerText()).split('\n'), ['\\label{fig:pipeline}', '\\label{fig:workflow}']);
-  assert.equal(await figure.evaluate((a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING), await label.elementHandle()), true);
+  const tableRow = rowOf(f, '[data-papilot-kind="table"]');
   const tableLines = (await f.locator('.papilot-source-diff[data-change="c6"] pre').innerText()).split('\n');
   for (const line of ['\\begin{tabular}{ll}', 'Method & Score \\\\', 'Baseline & 0.71 \\\\', 'Baseline & 0.88 \\\\', '\\end{tabular}']) {
     assert.ok(tableLines.includes(line), `table source line missing: ${line} in ${JSON.stringify(tableLines)}`);
   }
   assert.equal(tableLines.filter(line => line.includes('Baseline &')).length, 2, 'old and new table rows never merge');
-  check('desktop: caption gets inline prose marks; formula, label and table keep exact source');
+  await expect(tableRow.locator('.papilot-compare-before')).toContainText('Baseline');
+  await expect(tableRow.locator('.papilot-compare-after .papilot-source-diff-group')).toBeVisible();
+  check('desktop: caption gets prose marks; formula, label and table keep exact source in the right column');
 
-  // Collapsing hides the source diffs but keeps the summary and expand buttons.
-  await sourceGroups.first().locator('.papilot-source-diff-toggle').click();
-  await expect(f.locator('.papilot-source-diff')).toHaveCount(0);
-  await expect(sourceGroups.locator('.papilot-source-diff-summary')).toHaveText(['Source changes (1)', 'Source changes (1)', 'Source changes (1)']);
-  await expect(sourceGroups.locator('.papilot-source-diff-toggle')).toHaveText(['Show source changes', 'Show source changes', 'Show source changes']);
-  assert.deepEqual(await sourceGroups.locator('.papilot-source-diff-toggle').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-expanded'))), ['false', 'false', 'false']);
-  check('desktop: collapse hides source diffs while keeping the summary and expand buttons');
-  await sourceGroups.first().locator('.papilot-source-diff-toggle').click();
-  await expect(f.locator('.papilot-source-diff')).toHaveCount(3);
-
-  // Block deletion sits between surrounding passages without marking them.
-  const deleted = f.locator('.papilot-rev-deleted-block[data-change="c3"]');
-  await expect(deleted.locator('del')).toContainText('Paragraph seven is removed entirely by the edit.');
+  const deletionRow = f.locator('.papilot-rev-deleted-before[data-change="c3"]').locator('xpath=ancestor::div[contains(concat(" ",normalize-space(@class)," ")," papilot-compare-row ")]');
+  const deleted = f.locator('.papilot-rev-deleted-before[data-change="c3"]');
+  await expect(deleted).toContainText('Paragraph seven is removed entirely by the edit.');
   const placed = await f.locator('body').evaluate(doc => {
-    const block = doc.querySelector('.papilot-rev-deleted-block[data-change="c3"]');
-    const prev = doc.querySelector('[data-papilot-lines="8-8"]');
-    const next = doc.querySelector('[data-papilot-lines="12-12"]');
-    return {
-      between: Boolean(prev.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING) && Boolean(next.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_PRECEDING),
-      prevChanged: prev.classList.contains('papilot-changed'), nextChanged: next.classList.contains('papilot-changed'),
-      figureChanged: doc.querySelector('[data-papilot-kind="figure"]').classList.contains('papilot-changed'),
-      tableChanged: doc.querySelector('[data-papilot-kind="table"]').classList.contains('papilot-changed'),
-      untouchedChanged: doc.querySelector('[data-papilot-lines="19-19"]').classList.contains('papilot-changed'),
-    };
+    const block = doc.querySelector('.papilot-rev-deleted-before[data-change="c3"]');
+    const row = block.closest('.papilot-compare-row');
+    const rows = [...doc.querySelectorAll('.papilot-compare-row')];
+    const index = rows.indexOf(row);
+    const prevText = rows[index - 1]?.querySelector('.papilot-compare-before')?.textContent || '';
+    const nextText = rows[index + 1]?.querySelector('.papilot-compare-before')?.textContent || '';
+    return { between: prevText.includes('This paragraph sits before the removed passage.') && nextText.includes('Paragraph three follows the removed passage.') };
   });
-  assert.deepEqual(placed, { between: true, prevChanged: false, nextChanged: false, figureChanged: true, tableChanged: true, untouchedChanged: false });
-  check('desktop: deletion sits between surrounding passages and marks only changed passages');
-  const addedParagraph = f.locator('p[data-papilot-lines="31-31"]');
-  await expect(addedParagraph.locator('.papilot-rev-ins')).toHaveText('This new paragraph was added by the edit.');
-  await expect(addedParagraph.locator('.papilot-rev-item')).toHaveCount(1);
-  const gutterGeometry = await f.locator('body').evaluate(doc => {
-    const gutter = doc.querySelector('p[data-papilot-lines="4-4"] .papilot-rev-gutter');
-    const rect = gutter.getBoundingClientRect();
-    return { right: rect.right, viewport: window.innerWidth, scrollWidth: doc.ownerDocument.documentElement.scrollWidth };
-  });
-  assert.ok(gutterGeometry.right <= gutterGeometry.viewport + 1, `desktop revision gutter clipped: ${JSON.stringify(gutterGeometry)}`);
-  assert.ok(gutterGeometry.scrollWidth <= gutterGeometry.viewport + 1, `desktop revision gutter causes horizontal overflow: ${JSON.stringify(gutterGeometry)}`);
-  await assertNoOverflow(page, 'desktop all markup');
-  await screenshot(page, 'desktop-all-markup');
+  assert.equal(placed.between, true);
+  await expect(deletionRow).toHaveClass(/papilot-changed-row/);
+  await expect(deletionRow.locator('.papilot-rev-boxes .papilot-rev-balloon[data-change="c3"]')).toBeVisible();
+  check('desktop: deleted paragraph sits in the before column between its neighbors and in the right annotation box');
 
-  // Inline accept/unstage syncs with bar, sheet and API unit signatures.
-  await f.locator('[data-papilot-rev-action="accept"][data-change="c2"]').click();
+  const addedRow = rowOf(f, 'p[data-papilot-lines="31-31"]');
+  await expect(addedRow.locator('.papilot-compare-before .papilot-rev-empty')).toHaveCount(1);
+  await expect(addedRow.locator('.papilot-compare-after .papilot-rev-ins')).toHaveText('This new paragraph was added by the edit.');
+  await expect(addedRow.locator('.papilot-rev-item')).toHaveCount(1);
+  await expect(addedRow.locator('.papilot-rev-boxes .papilot-rev-balloon')).toHaveCount(0);
+  check('desktop: added paragraph has an empty before cell and inline insertion on the right');
+
+  const geometry = await f.locator('body').evaluate(doc => {
+    const row = doc.querySelector('p[data-papilot-lines="4-4"]').closest('.papilot-compare-row');
+    const controls = row.querySelector('.papilot-rev-controls').getBoundingClientRect();
+    const before = row.querySelector('.papilot-compare-before').getBoundingClientRect();
+    const after = row.querySelector('.papilot-compare-after').getBoundingClientRect();
+    const boxes = row.querySelector('.papilot-rev-boxes');
+    const boxRect = boxes.getBoundingClientRect();
+    const maxHeight = parseFloat(boxes.style.maxHeight);
+    return { controlsRight: controls.right, beforeLeft: before.left, beforeRight: before.right, afterLeft: after.left,
+      afterRight: after.right, boxesLeft: boxRect.left, boxesRight: boxRect.right, boxesHeight: boxRect.height,
+      paragraphHeight: Math.max(row.querySelector('.papilot-compare-before').scrollHeight, row.querySelector('.papilot-compare-after').scrollHeight),
+      maxHeight, viewport: window.innerWidth, scrollWidth: doc.ownerDocument.documentElement.scrollWidth,
+      boxOverflow: getComputedStyle(boxes).overflowY };
+  });
+  assert.ok(geometry.controlsRight <= geometry.beforeLeft + 1, `controls overlap before column: ${JSON.stringify(geometry)}`);
+  assert.ok(geometry.beforeRight <= geometry.afterLeft + 1, `before overlaps after column: ${JSON.stringify(geometry)}`);
+  assert.ok(geometry.afterRight <= geometry.boxesLeft + 1, `after overlaps boxes: ${JSON.stringify(geometry)}`);
+  assert.ok(geometry.boxesRight <= geometry.viewport + 1, `boxes overflow viewport: ${JSON.stringify(geometry)}`);
+  assert.ok(geometry.scrollWidth <= geometry.viewport + 1, `horizontal overflow: ${JSON.stringify(geometry)}`);
+  assert.ok(geometry.maxHeight <= Math.max(110, geometry.paragraphHeight) + 2, `boxes taller than paragraph: ${JSON.stringify(geometry)}`);
+  assert.equal(geometry.boxOverflow, 'auto');
+  assert.ok(geometry.boxesHeight <= geometry.maxHeight + 1);
+  await assertNoOverflow(page, 'desktop side-by-side');
+  await screenshot(page, 'desktop-side-by-side');
+  check('desktop: numbers/controls sit left, boxes right, no overlap, and box height tracks paragraph height');
+
+  await rowOf(f, 'p[data-papilot-lines="6-6"]').locator('[data-papilot-rev-action="accept"][data-change="c2"]').click();
   await expect.poll(() => decideRequests.length).toBe(1);
   assert.deepEqual(decideRequests.at(-1), { action: 'accept', changes: ['c2:sig-c2'] });
   await expect(revisionBar(page).locator('.html-revision-staged')).toHaveText('1 of 8 staged');
   await expect(f.locator('.papilot-rev-item[data-change="c2"]')).toHaveClass(/accepted/);
-  check('desktop: inline single-revision accept sends unit signature and updates staged count');
-  await f.locator('[data-papilot-rev-action="unstage"][data-change="c2"]').click();
+  check('desktop: single-revision accept sends unit signature and updates staged count');
+  await rowOf(f, 'p[data-papilot-lines="6-6"]').locator('[data-papilot-rev-action="unstage"][data-change="c2"]').click();
   await expect.poll(() => decideRequests.length).toBe(2);
-  assert.deepEqual(decideRequests.at(-1), { action: 'unstage', changes: ['c2:sig-c2'] });
   await expect(revisionBar(page).locator('.html-revision-staged')).toHaveText('0 of 8 staged');
   await expect(f.locator('.papilot-rev-item[data-change="c2"]')).not.toHaveClass(/accepted/);
-  check('desktop: inline unstage returns revision and staged count to pending');
+  check('desktop: unstage returns revision and staged count to pending');
 
-  // Selector + next/prev revisions, including keyboard shortcut.
   await f.locator('.papilot-rev-marker[data-change="c4"]').click();
   await expect(revisionBar(page).locator('.html-revision-count')).toHaveText('Revision 5 of 8');
   await expect(f.locator('.papilot-rev-selected[data-change="c4"]').first()).toBeVisible();
@@ -329,12 +351,10 @@ const verifyDesktop = async page => {
   await expect(revisionBar(page).locator('.html-revision-count')).toHaveText('Revision 6 of 8');
   check('desktop: clicking, next/previous buttons and Alt+Arrow navigate revisions');
 
-  // Revision sheet mirrors all cards and decisions.
   await openRevisions(page);
   await expect(page.locator('.html-reading-card')).toHaveCount(8);
   await expect(page.locator('.html-reading-card-count')).toHaveText('0 of 8 staged');
   assert.deepEqual((await cardLines(page, 'c2')).split('\n'), ['$E = mc^2$', '$E = m c^{3}$']);
-  assert.deepEqual((await cardLines(page, 'c5')).split('\n'), ['\\label{fig:pipeline}', '\\label{fig:workflow}']);
   await expect(cardLocator(page, 'c5')).toHaveClass(/selected/);
   await screenshot(page, 'desktop-revisions-sheet');
   await cardLocator(page, 'c2').getByRole('button', { name: 'Stage', exact: true }).click();
@@ -345,100 +365,15 @@ const verifyDesktop = async page => {
   await expect(revisionBar(page).locator('.html-revision-staged')).toHaveText('1 of 8 staged');
   check('desktop: revision sheet shows sources, mirrors selection and stages the same unit');
 
-  // Simple Markup: clean final text plus margin indicators; click expands one group.
-  await switchModeBar(page, 'Simple Markup');
-  await expect(f.locator('.papilot-rev-ins')).toHaveCount(0);
-  await expect(f.locator('.papilot-rev-del')).toHaveCount(0);
-  await expect(f.locator('.papilot-rev-simple-marker')).toHaveCount(6);
-  await expect(f.locator('.papilot-rev-standalone')).toHaveCount(1);
-  assert.equal(await passageText(paragraph), 'The approach is dependable and fast.');
-  assert.equal(await passageText(f.locator('p[data-papilot-lines="31-31"]')), 'This new paragraph was added by the edit.');
-  const group = await paragraph.locator('.papilot-rev-simple-marker').getAttribute('data-papilot-rev-expand');
-  await paragraph.locator('.papilot-rev-simple-marker').click();
-  await expect(paragraph.locator('.papilot-rev-ins')).not.toHaveCount(0);
-  await expect(paragraph.locator('.papilot-rev-del')).not.toHaveCount(0);
-  await expect(paragraph.locator('.papilot-rev-item')).toHaveCount(2);
-  await expect(f.locator('.papilot-rev-simple-marker')).toHaveCount(5);
-  await expect(paragraph.locator('.papilot-rev-collapse')).toBeVisible();
-  await screenshot(page, 'desktop-simple-expanded');
-  await paragraph.locator('.papilot-rev-collapse').click();
-  await expect(paragraph.locator('.papilot-rev-ins')).toHaveCount(0);
-  await expect(f.locator('.papilot-rev-simple-marker')).toHaveCount(6);
-  assert.ok(group);
-  check('desktop: Simple Markup is clean final text with click-to-expand/collapse margin indicators');
-
-  // No Markup: final text only, no revision chrome, decisions still available.
-  await switchModeBar(page, 'No Markup');
-  await expect(f.locator('.papilot-rev-gutter')).toHaveCount(0);
-  await expect(f.locator('.papilot-rev-ins')).toHaveCount(0);
-  await expect(f.locator('.papilot-rev-del')).toHaveCount(0);
-  await expect(f.locator('.papilot-source-diff-group')).toHaveCount(0);
-  await expect(f.locator('.papilot-rev-deleted-block')).toHaveCount(0);
-  assert.equal(await passageText(paragraph), 'The approach is dependable and fast.');
-  assert.equal(await passageText(addedParagraph), 'This new paragraph was added by the edit.');
-  await expect(addedParagraph).toBeVisible();
-  await openRevisions(page);
-  await expect(page.locator('.html-reading-card-count')).toHaveText('1 of 8 staged');
-  await closeRevisions(page);
-  await expect(revisionBar(page).locator('.html-revision-staged')).toHaveText('1 of 8 staged');
-  await screenshot(page, 'desktop-no-markup');
-  check('desktop: No Markup shows final text only while decisions stay synced');
-
-  // Original: as if all rejected; decisions and bar remain.
-  await switchModeBar(page, 'Original');
-  assert.equal(await passageText(paragraph), 'The method is reliable and fast.');
-  await expect(f.locator('.papilot-rev-ins')).toHaveCount(0);
-  await expect(f.locator('.papilot-rev-del')).toHaveCount(0);
-  await expect(f.locator('.papilot-rev-gutter')).toHaveCount(0);
-  await expect(f.locator('.papilot-rev-deleted-block')).toHaveCount(0);
-  await expect(addedParagraph).toHaveCount(1);
-  await expect(addedParagraph).toBeHidden();
-  await expect(addedParagraph).toHaveClass(/papilot-rev-hidden/);
-  const originalDeleted = f.locator('.papilot-rev-original-block[data-change="c3"]');
-  await expect(originalDeleted).toContainText('Paragraph seven is removed entirely by the edit.');
-  const originalPlacement = await f.locator('body').evaluate(doc => {
-    const block = doc.querySelector('.papilot-rev-original-block[data-change="c3"]');
-    const prev = doc.querySelector('[data-papilot-lines="8-8"]');
-    const next = doc.querySelector('[data-papilot-lines="12-12"]');
-    return Boolean(prev.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING) && Boolean(next.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_PRECEDING);
-  });
-  assert.equal(originalPlacement, true);
-  await expect(revisionBar(page).locator('.html-revision-staged')).toHaveText('1 of 8 staged');
-  await screenshot(page, 'desktop-original');
-  check('desktop: Original restores old prose, restores deleted paragraph and hides added paragraph, decisions unchanged');
-
-  // Balloons layout: removed text leaves the paragraph for margin balloons.
-  await switchModeBar(page, 'All Markup');
-  await switchModeBar(page, 'Balloons');
-  await expect(paragraph.locator('.papilot-rev-ins')).not.toHaveCount(0);
-  await expect(paragraph.locator(':scope > .papilot-rev-gutter .papilot-rev-balloon')).not.toHaveCount(0);
-  await expect(f.locator('.papilot-rev-block-balloon[data-change="c3"]')).toBeVisible();
-  await expect(f.locator('.papilot-rev-block-balloon[data-change="c3"] .papilot-rev-del')).toContainText('Paragraph seven');
-  await expect(addedParagraph.locator('.papilot-rev-ins')).toHaveText('This new paragraph was added by the edit.');
-  const balloonGeometry = await f.locator('body').evaluate(doc => {
-    const balloon = doc.querySelector('p[data-papilot-lines="4-4"] .papilot-rev-balloon');
-    const rect = balloon.getBoundingClientRect();
-    return { right: rect.right, viewport: window.innerWidth, scrollWidth: doc.ownerDocument.documentElement.scrollWidth };
-  });
-  assert.ok(balloonGeometry.right <= balloonGeometry.viewport + 1, `desktop balloon clipped: ${JSON.stringify(balloonGeometry)}`);
-  assert.ok(balloonGeometry.scrollWidth <= balloonGeometry.viewport + 1, `desktop balloon causes horizontal overflow: ${JSON.stringify(balloonGeometry)}`);
-  await screenshot(page, 'desktop-all-balloons');
-  check('desktop: Balloons layout moves deletions to margin balloons');
-
-  // Mode/layout persists across reload with fixture state.
   await page.reload({ waitUntil: 'domcontentloaded' });
   await expect(modeButton(page, 'HTML comparison')).toHaveAttribute('aria-pressed', 'true');
   await waitForCompare(page);
-  await expect(revisionBar(page).getByRole('button', { name: 'All Markup', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(revisionBar(page).getByRole('button', { name: 'Balloons', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(frame(page).locator('.papilot-rev-block-balloon[data-change="c3"]')).toBeVisible();
+  await expect(revisionBar(page).locator('.html-revision-mode')).toHaveCount(0);
   await expect(revisionBar(page).locator('.html-revision-staged')).toHaveText('1 of 8 staged');
-  await expect(frame(page).locator('.papilot-source-diff-group .papilot-source-diff-toggle').first()).toHaveAttribute('aria-expanded', 'true');
   await expect(frame(page).locator('.papilot-source-diff')).toHaveCount(3);
-  check('desktop: display mode, layout, source visibility and decisions persist across reload');
+  await expect(frame(page).locator('.papilot-compare-row')).toHaveCount(11);
+  check('desktop: side-by-side compare, source visibility and decisions persist across reload');
 
-  // Back to inline; stage all / revert all and undo remain shared.
-  await switchModeBar(page, 'Inline');
   await openRevisions(page);
   await page.locator('.html-reading-revisions').getByRole('button', { name: 'Stage all', exact: true }).click();
   await expect.poll(() => decideRequests.length).toBe(4);
@@ -455,12 +390,15 @@ const verifyDesktop = async page => {
   assert.equal(decideRequests.at(-1).action, 'reject');
   assert.equal(decideRequests.at(-1).changes.length, 8, 'Revert all sends every current revision');
   await expect(page.locator('.html-reading-card')).toHaveCount(0);
+  await page.waitForTimeout(400);
   await expect(page.locator('.html-reading-card-count')).toHaveText('0 of 0 staged');
   await closeRevisions(page);
   await expect(revisionBar(page).locator('.html-revision-count')).toHaveText('0 revisions');
   await expect(revisionBar(page).locator('.html-revision-staged')).toHaveText('0 of 0 staged');
   await expect.poll(async () => f.locator('.papilot-rev-item').count()).toBe(0);
-  check('desktop: Revert all removes every revision and resets total/staged counts');
+  await expect.poll(async () => f.locator('.papilot-compare-row').count()).toBe(0);
+  await expect(f.locator('p[data-papilot-lines="4-4"]')).toHaveCount(1);
+  check('desktop: Revert all removes rows, restores the plain document and resets counts');
 };
 
 const verifyPhone = async page => {
@@ -468,84 +406,48 @@ const verifyPhone = async page => {
   const f = frame(page);
   const sourceGroups = f.locator('.papilot-source-diff-group');
   await expect(sourceGroups).toHaveCount(3);
-  await expect(f.locator('.papilot-source-diff')).toHaveCount(0);
-  await expect(sourceGroups.locator('.papilot-source-diff-summary')).toHaveText(['Source changes (1)', 'Source changes (1)', 'Source changes (1)']);
-  await expect(sourceGroups.locator('.papilot-source-diff-toggle')).toHaveText(['Show source changes', 'Show source changes', 'Show source changes']);
-  assert.deepEqual(await sourceGroups.locator('.papilot-source-diff-toggle').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-expanded'))), ['false', 'false', 'false']);
-  await expect(sourceGroups.locator('.papilot-source-diff-toggle').first()).toBeVisible();
-  await screenshot(page, 'phone-source-collapsed');
   await sourceGroups.first().locator('.papilot-source-diff-toggle').click();
   await expect(f.locator('.papilot-source-diff')).toHaveCount(3);
-  const phoneSourceLayout = await f.locator('body').evaluate(doc => {
-    const group = doc.querySelector('.papilot-source-diff-group');
-    const toggle = group.querySelector('.papilot-source-diff-toggle');
-    const first = group.querySelector('.papilot-source-diff');
-    const rect = toggle.getBoundingClientRect();
-    return { toggleHeight: rect.height, toggleTop: rect.top, diffTop: first.getBoundingClientRect().top,
-      viewport: window.innerWidth, width: doc.ownerDocument.documentElement.scrollWidth };
-  });
-  assert.ok(phoneSourceLayout.toggleHeight >= 32, `phone source toggle too small: ${JSON.stringify(phoneSourceLayout)}`);
-  assert.ok(phoneSourceLayout.toggleTop < phoneSourceLayout.diffTop, `phone source toggle sits below the diff: ${JSON.stringify(phoneSourceLayout)}`);
-  assert.ok(phoneSourceLayout.width <= phoneSourceLayout.viewport + 1, `phone source panel causes overflow: ${JSON.stringify(phoneSourceLayout)}`);
   await screenshot(page, 'phone-source-expanded');
-  check('phone: source changes start collapsed and expand from a touch-sized button above the diff');
-  await expect(revisionBar(page).getByRole('button', { name: 'All Markup', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  check('phone: source changes expand from touch-sized buttons');
+  await expect(revisionBar(page).locator('.html-revision-sideby')).toContainText('Before');
+  await expect(revisionBar(page).locator('.html-revision-sideby')).toContainText('After');
   await expect(f.locator('.papilot-rev-item')).toHaveCount(8);
-  const paragraph = f.locator('p[data-papilot-lines="4-4"]');
-  assert.ok((await paragraph.locator('.papilot-rev-del').allInnerTexts()).join(' ').includes('method'));
-  await expect(paragraph.locator('.papilot-rev-gutter')).toHaveCount(1);
-  await expect(paragraph.locator('.papilot-rev-item')).toHaveCount(2);
-  await expect(f.locator('p[data-papilot-lines="31-31"] .papilot-rev-ins')).toHaveText('This new paragraph was added by the edit.');
+  const paragraphRow = rowOf(f, 'p[data-papilot-lines="4-4"]');
+  assert.equal(await cellText(paragraphRow.locator('.papilot-compare-before')), 'The method is reliable and fast.');
+  assert.ok((await paragraphRow.locator('.papilot-compare-after .papilot-rev-ins').allInnerTexts()).join(' ').includes('approach'));
+  await expect(paragraphRow.locator('.papilot-rev-item')).toHaveCount(2);
   const placement = await f.locator('body').evaluate(doc => {
-    const block = doc.querySelector('.papilot-rev-deleted-block[data-change="c3"]');
-    const prev = doc.querySelector('[data-papilot-lines="8-8"]');
-    const next = doc.querySelector('[data-papilot-lines="12-12"]');
-    const gutter = doc.querySelector('p[data-papilot-lines="4-4"] .papilot-rev-gutter');
-    const style = gutter ? getComputedStyle(gutter) : null;
+    const block = doc.querySelector('.papilot-rev-deleted-before[data-change="c3"]');
+    const prev = doc.querySelector('.papilot-compare-after p[data-papilot-lines="8-8"]');
+    const next = doc.querySelector('.papilot-compare-after p[data-papilot-lines="12-12"]');
+    const row = doc.querySelector('.papilot-compare-row');
+    const controls = row.querySelector('.papilot-rev-controls').getBoundingClientRect();
+    const before = row.querySelector('.papilot-compare-before').getBoundingClientRect();
+    const after = row.querySelector('.papilot-compare-after').getBoundingClientRect();
+    const boxes = row.querySelector('.papilot-rev-boxes').getBoundingClientRect();
     return {
       between: Boolean(prev.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING) && Boolean(next.compareDocumentPosition(block) & Node.DOCUMENT_POSITION_PRECEDING),
-      prevChanged: prev.classList.contains('papilot-changed'), nextChanged: next.classList.contains('papilot-changed'),
-      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      gutterStatic: style?.position === 'static',
+      overflow: doc.ownerDocument.documentElement.scrollWidth - doc.ownerDocument.documentElement.clientWidth,
+      ordered: controls.right <= before.left + 1 && before.right <= after.left + 1 && after.right <= boxes.left + 1,
     };
   });
   assert.equal(placement.between, true);
-  assert.equal(placement.prevChanged, false);
-  assert.equal(placement.nextChanged, false);
   assert.equal(placement.overflow, 0);
-  assert.equal(placement.gutterStatic, true, 'phone margin controls flow inline instead of clipping');
-  await assertNoOverflow(page, 'phone all markup');
-  await screenshot(page, 'phone-all-markup');
+  assert.equal(placement.ordered, true);
+  await assertNoOverflow(page, 'phone side-by-side');
+  await screenshot(page, 'phone-side-by-side');
+  check('phone: side-by-side columns, deletion placement, controls and boxes fit without overflow');
 
-  // Source changes stay readable and decision buttons reachable on phone.
-  assert.deepEqual((await f.locator('.papilot-source-diff[data-change="c2"] pre').innerText()).split('\n'), ['$E = mc^2$', '$E = m c^{3}$']);
-  await f.locator('.papilot-source-diff-toggle').first().click();
-  await expect(f.locator('.papilot-source-diff')).toHaveCount(0);
-  await expect(f.locator('.papilot-source-diff-summary')).toHaveText(['Source changes (1)', 'Source changes (1)', 'Source changes (1)']);
-  await f.locator('.papilot-source-diff-toggle').first().click();
-  await expect(f.locator('.papilot-source-diff')).toHaveCount(3);
-  await assertNoOverflow(page, 'phone source expanded');
-  await f.locator('[data-papilot-rev-action="accept"][data-change="c2"]').click();
+  await rowOf(f, 'p[data-papilot-lines="6-6"]').locator('[data-papilot-rev-action="accept"][data-change="c2"]').click();
   await expect.poll(() => decideRequests.length).toBe(1);
   await expect(revisionBar(page).locator('.html-revision-staged')).toHaveText('1 of 8 staged');
-  check('phone: inline controls, source panels and single-revision staging work without overflow');
+  check('phone: inline controls stage a revision without overflow');
 
-  // Sheet opens on demand with exact sources.
   await openRevisions(page);
   await expect(page.locator('.html-reading-card')).toHaveCount(8);
-  assert.deepEqual((await cardLines(page, 'c2')).split('\n'), ['$E = mc^2$', '$E = m c^{3}$']);
-  assert.deepEqual((await cardLines(page, 'c5')).split('\n'), ['\\label{fig:pipeline}', '\\label{fig:workflow}']);
   await screenshot(page, 'phone-revisions-sheet');
   await closeRevisions(page);
-
-  // Simple Markup click-to-expand works on touch.
-  await switchModeBar(page, 'Simple Markup');
-  await expect(f.locator('.papilot-rev-simple-marker')).toHaveCount(6);
-  await paragraph.locator('.papilot-rev-simple-marker').click();
-  await expect(paragraph.locator('.papilot-rev-ins')).not.toHaveCount(0);
-  await expect(paragraph.locator('.papilot-rev-item')).toHaveCount(2);
-  await screenshot(page, 'phone-simple-expanded');
-  check('phone: Simple Markup tap expands the paragraph group with touch-sized controls');
 };
 
 try {

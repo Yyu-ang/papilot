@@ -165,29 +165,42 @@ const passage = async (locator, side) => locator.evaluate((element, which) => {
   clone.querySelectorAll('.papilot-rev-gutter').forEach(node => node.remove());
   return (clone.textContent || '').replace(/\s+/g, ' ').trim();
 }, side);
+const rowOf = (f, selector) => f.locator(selector).locator('xpath=ancestor::div[contains(concat(" ",normalize-space(@class)," ")," papilot-compare-row ")]');
+const cellText = async locator => (await locator.innerText()).replace(/\s+/g, ' ').trim();
 const verify = async page => {
   await waitForCompare(page);
   const f = frame(page);
+  await expect(revisionBar(page).locator('.html-revision-sideby')).toContainText('Before');
+  await expect(revisionBar(page).locator('.html-revision-sideby')).toContainText('After');
+  await expect(revisionBar(page).locator('.html-revision-mode')).toHaveCount(0);
+  await expect(revisionBar(page).locator('.html-revision-layout-button')).toHaveCount(0);
+  check('side-by-side revision bar labels Before/After and no longer offers removed single views');
+
   const title = f.locator('h1[data-papilot-file="manuscript/zh/Manuscript_ZH.tex"][data-papilot-lines="29-29"]');
-  await expect(title.locator('.papilot-rev-del')).not.toHaveCount(0);
-  await expect(title.locator('.papilot-rev-ins')).not.toHaveCount(0);
-  assert.equal(await passage(title, 'original'), oldTitle);
-  assert.equal(await passage(title, 'final'), newTitle);
-  await expect(f.locator('[data-papilot-file="manuscript/zh/Manuscript_ZH.tex"][data-papilot-lines="29-29"]')).not.toContainText('\\title');
-  check('title renders as in-body strikethrough and insertion, not a source block');
+  const titleRow = rowOf(f, 'h1[data-papilot-file="manuscript/zh/Manuscript_ZH.tex"][data-papilot-lines="29-29"]');
+  await expect(titleRow.locator('.papilot-compare-before')).toContainText(oldTitle);
+  await expect(titleRow.locator('.papilot-compare-after .papilot-rev-ins')).not.toHaveCount(0);
+  assert.equal(await cellText(titleRow.locator('.papilot-compare-before')), oldTitle);
+  assert.equal(await cellText(titleRow.locator('.papilot-compare-after')), newTitle);
+  await expect(titleRow.locator('.papilot-rev-item')).toHaveCount(1);
+  await expect(titleRow.locator('.papilot-rev-item')).toBeVisible();
+  assert.ok((await titleRow.locator('.papilot-compare-after').innerText()).length > 0);
+  await expect(titleRow.locator('.papilot-compare-after')).not.toContainText('\\title');
+  check('title shows old heading on the left and revised heading with inline marks on the right');
 
-  const abstract = f.locator('[data-papilot-file="manuscript/zh/Manuscript_ZH.tex"][data-papilot-lines="38-38"]');
-  await expect(abstract.locator('.papilot-rev-del')).not.toHaveCount(0);
-  await expect(abstract.locator('.papilot-rev-ins')).not.toHaveCount(0);
-  assert.equal(await passage(abstract, 'original'), oldAbstract);
-  assert.equal(await passage(abstract, 'final'), newAbstract);
+  const abstractRow = rowOf(f, '[data-papilot-file="manuscript/zh/Manuscript_ZH.tex"][data-papilot-lines="38-38"]');
+  await expect(abstractRow.locator('.papilot-compare-before')).toContainText(oldAbstract);
+  await expect(abstractRow.locator('.papilot-compare-after .papilot-rev-ins')).not.toHaveCount(0);
+  assert.equal(await cellText(abstractRow.locator('.papilot-compare-before')), oldAbstract);
+  assert.equal(await cellText(abstractRow.locator('.papilot-compare-after')), newAbstract);
   await expect(f.locator('.papilot-source-diff[data-change="abstract"]')).toHaveCount(0);
-  check('abstract paragraph with converted degree math renders inline marks');
+  check('abstract paragraph compares old and new prose side by side with inline marks');
 
-  const included = f.locator('[data-papilot-file="sections/introduction.tex"][data-papilot-lines="1-1"]');
-  await expect(included.locator('.papilot-rev-ins')).toHaveText(includedText);
+  const includedRow = rowOf(f, '[data-papilot-file="sections/introduction.tex"][data-papilot-lines="1-1"]');
+  await expect(includedRow.locator('.papilot-compare-before .papilot-rev-empty')).toHaveCount(1);
+  await expect(includedRow.locator('.papilot-compare-after .papilot-rev-ins')).toHaveText(includedText);
   await expect(f.locator('.papilot-source-diff[data-change="included"]')).toHaveCount(0);
-  check('change inside an \\input-ed section maps to its rendered paragraph');
+  check('change inside an \\input-ed section maps to its rendered paragraph row');
 
   await expect(f.locator('.papilot-source-diff-group')).toHaveCount(1);
   await f.locator('.papilot-source-diff-toggle').click();
@@ -198,28 +211,34 @@ const verify = async page => {
   await expect(f.locator('.papilot-source-diff[data-change="abstract"]')).toHaveCount(0);
   check('command-only edit stays a source block with its reason stated');
 
-  await screenshot(page, 'desktop-all-markup');
-  await setMode(page, 'Simple Markup');
-  await expect(f.locator('.papilot-rev-ins')).toHaveCount(0);
-  await expect(f.locator('.papilot-rev-del')).toHaveCount(0);
-  await expect(f.locator('.papilot-rev-simple-marker')).not.toHaveCount(0);
-  await screenshot(page, 'desktop-simple-markup');
+  const rowCount = await f.locator('.papilot-compare-row').count();
+  assert.ok(rowCount >= 5, 'compare lists all stamped hosts');
+  const geometry = await f.locator('body').evaluate(doc => {
+    const row = doc.querySelector('.papilot-compare-row.papilot-changed-row');
+    const controls = row.querySelector('.papilot-rev-controls').getBoundingClientRect();
+    const before = row.querySelector('.papilot-compare-before').getBoundingClientRect();
+    const after = row.querySelector('.papilot-compare-after').getBoundingClientRect();
+    const boxes = row.querySelector('.papilot-rev-boxes');
+    const boxRect = boxes.getBoundingClientRect();
+    return { controlsRight: controls.right, beforeLeft: before.left, beforeRight: before.right, afterLeft: after.left, boxesLeft: boxRect.left,
+      boxesRight: boxRect.right, afterRight: after.right, viewport: window.innerWidth,
+      scrollWidth: doc.ownerDocument.documentElement.scrollWidth, maxHeight: boxes.style.maxHeight };
+  });
+  assert.ok(geometry.controlsRight <= geometry.beforeLeft + 1, 'controls sit left of before column: ' + JSON.stringify(geometry));
+  assert.ok(geometry.beforeRight <= geometry.afterLeft + 1, 'before and after columns do not overlap: ' + JSON.stringify(geometry));
+  assert.ok(geometry.afterRight <= geometry.boxesLeft + 1, 'annotation boxes sit right of after column: ' + JSON.stringify(geometry));
+  assert.ok(geometry.boxesRight <= geometry.viewport + 1, 'boxes stay inside viewport: ' + JSON.stringify(geometry));
+  assert.ok(geometry.scrollWidth <= geometry.viewport + 1, 'no horizontal overflow: ' + JSON.stringify(geometry));
+  assert.match(geometry.maxHeight, /^\d+px$/);
+  await screenshot(page, 'desktop-side-by-side');
 
-  await setMode(page, 'No Markup');
-  await expect(f.locator('.papilot-rev-gutter')).toHaveCount(0);
-  await expect(f.locator('.papilot-rev-ins')).toHaveCount(0);
-  await expect(f.locator('.papilot-rev-del')).toHaveCount(0);
-  await expect(title).toHaveText(newTitle);
-  await screenshot(page, 'desktop-no-markup');
-
-  await setMode(page, 'Original');
-  await expect(f.locator('.papilot-rev-ins')).toHaveCount(0);
-  await expect(f.locator('.papilot-rev-del')).toHaveCount(0);
-  await expect(title).toHaveText(oldTitle);
-  assert.ok((await abstract.innerText()).includes('0.21∘'));
-  await expect(included).toHaveClass(/papilot-rev-hidden/);
-  await screenshot(page, 'desktop-original');
-  check('all four display modes show the expected final or original text');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(modeButton(page, 'HTML comparison')).toHaveAttribute('aria-pressed', 'true');
+  await waitForCompare(page);
+  await expect(revisionBar(page).locator('.html-revision-mode')).toHaveCount(0);
+  await expect(frame(page).locator('.papilot-source-diff')).toHaveCount(1);
+  await expect(frame(page).locator('.papilot-source-diff-group .papilot-source-diff-toggle').first()).toHaveAttribute('aria-expanded', 'true');
+  check('side-by-side compare and source visibility persist across reload');
 };
 
 try {

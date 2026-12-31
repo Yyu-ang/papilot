@@ -28,6 +28,7 @@ async function fixture(options = {}) {
     { id: 'fail-1', projectId: 'paper', document: 'main.tex', type: 'compile', status: 'failed', stage: 'failed', startedAt: now - 30000, finishedAt: now - 20000, durationMs: 10000, error: 'Undefined control sequence in main.tex', errorReport: { kind: 'compile_failed', operation: 'Compilation failed', message: 'Undefined control sequence in {file}', file: 'main.tex', step: 'Compile', next: 'Fix the undefined command in {file}, then recompile.', details: '! Undefined control sequence.\nl.12 \\foo' }, logs: [] },
     { id: 'fail-2', projectId: 'other', document: 'paper.tex', type: 'convert', status: 'failed', stage: 'failed', startedAt: now - 50000, finishedAt: now - 40000, durationMs: 10000, error: 'HTML conversion could not finish.', errorReport: { kind: 'converter_failed', operation: 'HTML conversion failed', message: 'HTML conversion could not finish.', file: 'paper.tex', step: 'HTML conversion', next: 'Check that the document builds as PDF, then retry the conversion.', details: 'Converter exited with code 1' }, logs: [] },
     { id: 'done-1', projectId: 'paper', document: 'done.tex', type: 'compile', status: 'succeeded', stage: 'done', startedAt: now - 60000, finishedAt: now - 59000, durationMs: 1000, logs: [] },
+    { id: 'bg-done-1', projectId: 'paper', document: 'Manuscript_ZH.tex', type: 'compile', status: 'succeeded', stage: 'done', background: true, startedAt: now - 40000, finishedAt: now - 19000, durationMs: 21000, logs: [] },
   ];
   const snapshot = () => ({ tasks: tasks.map(task => ({ ...task })), active: tasks.filter(task => task.status === 'queued' || task.status === 'running').length });
   const state = {
@@ -105,6 +106,8 @@ try {
   await expect(dialog.locator('.task-center-entry[data-status="failed"]')).toHaveCount(2);
   await expect(dialog.getByText('done.tex', { exact: true })).toHaveCount(0);
   await expect(dialog.getByText('Succeeded', { exact: true })).toHaveCount(0);
+  await expect(dialog.locator('.task-center-entry[data-task-id="bg-done-1"]')).toHaveCount(0);
+  await expect(dialog).not.toContainText('Manuscript_ZH.tex');
   const failedOther = dialog.locator('.task-center-entry[data-task-id="fail-2"]');
   await expect(failedOther).toContainText('Other paper');
   await expect(failedOther).toContainText('paper.tex');
