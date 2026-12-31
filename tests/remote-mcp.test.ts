@@ -123,6 +123,37 @@ test('a tool failure the middleware raised reports a fixed reason and keeps the 
   assert.match(text, /The file changed since it was read/);
   assert.ok(!text.includes('/home/owner'), 'the client never sees the server’s absolute paths');
   assert.match(fs.readFileSync(auditLog, 'utf8'), /\/home\/owner\/papers\/thesis\/main\.tex is locked/, 'the cause is kept in the audit trail');
+  const health = service.health();
+  assert.equal(health.ok, false);
+  assert.equal(health.totalFailures, 1);
+  assert.equal(health.lastError?.tool, 'source_write');
+  assert.equal(health.lastError?.step, 'save source file');
+  assert.match(health.lastError?.message ?? '', /Next:/);
+  const failedAudit = fs.readFileSync(auditLog, 'utf8').trim().split('\n').map(line => JSON.parse(line)).at(-1);
+  assert.equal(failedAudit.failed, true);
+  assert.equal(failedAudit.step, 'save source file');
+  assert.equal(failedAudit.next, 'Run source_read again and retry with the new revision.');
+});
+
+test('an unexpected middleware failure names the step, hides absolute paths and records health', async () => {
+  const dir = tempData(), auditLog = path.join(dir, 'remote-mcp-audit.jsonl');
+  const service = new RemoteMcpService({
+    store: paperStore(),
+    workspace: {
+      exclusiveCommit: async () => { throw new Error('disk full while writing C:\\Users\\owner\\secret\\main.tex'); },
+    } as unknown as Workspace,
+    manuscripts: {} as Manuscripts,
+    serialGit: (async (_projectId, run) => run()) as SerialGit,
+    version: 'test',
+    auditLog,
+  });
+  const failed = await service.handle(sessionFor(['paper-1']), { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'source_write', arguments: { projectId: 'paper-1', file: 'main.tex', text: 'x', revision: 'a'.repeat(64), id: 'edit-2' } } });
+  const text = (failed.body as any).result.content[0].text;
+  assert.match(text, /Papilot could not complete source_write at step "save source file": disk full while writing <path>/);
+  assert.match(text, /Next: Retry the call once/);
+  assert.ok(!text.includes('C:\\Users'), 'no absolute path reaches the client');
+  assert.equal(service.health().lastError?.cause, 'disk full while writing <path>');
+  assert.match(fs.readFileSync(auditLog, 'utf8'), /C:\\\\Users\\\\owner\\\\secret\\\\main\.tex/, 'the raw cause stays in the audit log');
 });
 
 test('a batch is bounded, cannot nest, and leaves notifications out of the answer', async () => {
