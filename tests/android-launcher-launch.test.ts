@@ -77,7 +77,15 @@ class El {
   }
 
   get innerHTML(): string {
-    return this.html;
+    // A real element serialises whatever is in it, so rendering through the DOM
+    // API (createElement/appendChild) is as visible here as an innerHTML write.
+    return this.children.length ? this.children.map(child => child.serialize()).join('') : this.html;
+  }
+
+  serialize(): string {
+    const className = this.className ? ` class="${this.className}"` : '';
+    const attributes = Object.entries(this.attrs).map(([name, value]) => ` ${name}="${value}"`).join('');
+    return `<${this.tagName}${className}${attributes}>${this.children.map(child => child.serialize()).join('')}${this.text}</${this.tagName}>`;
   }
 
   set textContent(value: string) {

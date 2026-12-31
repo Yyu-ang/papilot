@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { sha256Hex } from './connect/crypto.ts';
+import { ANDROID_LAUNCHER_ORIGINS } from './access.ts';
 import { isLocalRequest } from './security.ts';
 
 // Local-network access: an independent proxy listener on 0.0.0.0 that forwards
@@ -421,8 +422,20 @@ export class LanAccess {
     return { origin };
   }
 
+  /** The launcher origin of an Android launcher health probe, or null. */
+  private launcherHealthOrigin(request: http.IncomingMessage): string | null {
+    const origin = request.headers.origin;
+    if (typeof origin !== 'string' || !ANDROID_LAUNCHER_ORIGINS.has(origin.toLowerCase())) return null;
+    // Same address rule as sameOrigin(): the probe must arrive on this listener's
+    // own address, so a forwarded or rewritten Host cannot borrow it.
+    const address = request.socket.localAddress;
+    const suffix = this.state.port === 80 ? '' : ':' + this.state.port;
+    const host = request.headers.host || '';
+    if (!address || (host !== address + suffix && !(address === '127.0.0.1' && host === 'localhost' + suffix))) return null;
+    return origin;
+  }
+
   private async handle(request: http.IncomingMessage, response: http.ServerResponse) {
-    if (!this.validateOrigin(request)) return this.json(response, 403, { error: 'The request origin does not match.' });
     let pathname: string;
     try {
       pathname = decodeURIComponent(new URL(request.url || '/', 'http://localhost').pathname);
@@ -430,6 +443,15 @@ export class LanAccess {
       return this.json(response, 400, { error: 'Invalid request URL.' });
     }
     const method = (request.method || 'GET').toUpperCase();
+    // The Android launcher page (https://localhost) probes /api/health before
+    // navigating to the server the user typed, which is cross-origin by nature.
+    // That single read may come from the launcher's own origin; every other
+    // request keeps the same-origin rule, and the CORS header is added when the
+    // answer comes back.
+    const launcherProbeOrigin = method === 'GET' && pathname === '/api/health' ? this.launcherHealthOrigin(request) : null;
+    // The launcher probe is the one cross-origin request the proxy answers, so it
+    // is judged by its own origin allowlist instead of the same-origin rule below.
+    if (!launcherProbeOrigin && !this.validateOrigin(request)) return this.json(response, 403, { error: 'The request origin does not match.' });
 
     if (method === 'POST' && pathname === '/api/lan/pair') return this.pair(request, response);
     // LAN and MCP settings are managed only from this computer; never forward them.
@@ -439,7 +461,7 @@ export class LanAccess {
     if (pathname === '/api/mcp-settings' || pathname.startsWith('/api/mcp-settings/')) {
       return this.json(response, 403, { error: 'MCP settings are only available on this computer.' });
     }
-    if (method === 'GET' && pathname === '/api/health') return this.forward(request, response);
+    if (method === 'GET' && pathname === '/api/health') return this.forward(request, response, launcherProbeOrigin);
     // The local MCP endpoint refuses forwarded requests itself (loopback_open
     // and the static bearer are true-loopback only; outside connectors use
     // OAuth at the Cloudflare Edge). The proxy marker keeps a forwarded
@@ -566,7 +588,7 @@ export class LanAccess {
     }
   }
 
-  private forward(request: http.IncomingMessage, response: http.ServerResponse) {
+  private forward(request: http.IncomingMessage, response: http.ServerResponse, launcherOrigin: string | null = null) {
     const mainPort = this.getMainPort();
     const headers = stripForwardedHeaders(request.headers);
     headers.host = `127.0.0.1:${mainPort}`;
@@ -585,7 +607,14 @@ export class LanAccess {
     const upstream = http.request(
       { host: '127.0.0.1', port: mainPort, method: request.method, path: request.url, headers },
       upstreamResponse => {
-        response.writeHead(upstreamResponse.statusCode || 502, stripForwardedHeaders(upstreamResponse.headers));
+        const outgoing = stripForwardedHeaders(upstreamResponse.headers);
+        // The launcher's page reads this answer cross-origin, so it needs the
+        // header the main server could not add (its origin was rewritten above).
+        if (launcherOrigin && upstreamResponse.statusCode === 200) {
+          outgoing['access-control-allow-origin'] = launcherOrigin;
+          outgoing.vary = 'Origin';
+        }
+        response.writeHead(upstreamResponse.statusCode || 502, outgoing);
         upstreamResponse.pipe(response);
       },
     );

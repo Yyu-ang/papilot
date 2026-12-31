@@ -52,6 +52,19 @@ const PUBLIC_CONNECT_TUNNEL_ROUTES = new Set([
 export const isPublicTunnelRoute = (method: string, matchedRoute: string | undefined) =>
   Boolean(matchedRoute) && PUBLIC_CONNECT_TUNNEL_ROUTES.has(`${method} ${matchedRoute}`);
 
+/** Origins the Android shell's bundled launcher page is served from
+ *  (see capacitor.config.json: androidScheme https, host localhost). */
+export const ANDROID_LAUNCHER_ORIGINS = new Set(['https://localhost', 'http://localhost']);
+
+/** Pathname of a request URL, or '' when it cannot be parsed. */
+function pathnameOf(url: string): string {
+  try {
+    return new URL(url, 'http://localhost').pathname;
+  } catch {
+    return '';
+  }
+}
+
 function isPublicTunnelAssetOrShell(method: string, pathname: string, matchedRoute: string | undefined, is404: boolean): boolean {
   if (method !== 'GET' && method !== 'HEAD') return false;
   // Reject percent-encoded characters, traversal segments, backslashes, or double slashes
@@ -70,15 +83,25 @@ export function guard(app: FastifyInstance, { listener, csrf, connect }: { liste
   app.addHook('onRequest', async (request, reply) => {
     reply.header('X-Content-Type-Options', 'nosniff').header('Referrer-Policy', 'same-origin').header('X-Frame-Options', 'SAMEORIGIN').header('Cache-Control', 'no-store');
     const tunnelHost = connect?.tunnelHostname() ?? null;
-    // The Android launcher probes /api/health cross-origin (capacitor://localhost)
-    // before navigating. Health reveals only name and version, so allow any
-    // origin for that one read; every other check in authorize still applies.
-    const isHealthProbe = request.method.toUpperCase() === 'GET'
-      && new URL(request.url, 'http://localhost').pathname === '/api/health';
-    if (isHealthProbe) reply.header('Access-Control-Allow-Origin', '*');
-    const authHeaders = isHealthProbe ? { ...request.headers, origin: undefined } : request.headers;
+    const requestOrigin = typeof request.headers.origin === 'string' ? request.headers.origin.toLowerCase() : '';
+    // The Android launcher probes /api/health from the page Capacitor serves
+    // (https://localhost) before navigating to the server the user entered.
+    // That single read is the only cross-origin request the server answers:
+    // it gets the CORS header for that origin, and its origin header is set
+    // aside so the launcher's own origin is not mistaken for a browser page's.
+    // Every other request keeps its origin header, so authorize() applies its
+    // local/Tailscale/Connect origin checks as usual, the CSRF checks below
+    // never change, and nothing but /api/health is readable cross-origin.
+    // Health reveals only the app name and version.
+    const launcherHealthProbe = request.method.toUpperCase() === 'GET'
+      && pathnameOf(request.url) === '/api/health'
+      && ANDROID_LAUNCHER_ORIGINS.has(requestOrigin);
+    const authHeaders = launcherHealthProbe ? { ...request.headers, origin: undefined } : request.headers;
     const denied = authorize(authHeaders, request.raw.socket.remoteAddress, listener.port, listener.publicOrigin, listener.owner, tunnelHost);
     if (denied) return reply.code(403).send({ error: denied });
+    // Only a request the server is actually answering gets the CORS header, so a
+    // refused probe (wrong Host, no listener, another path) leaks nothing to it.
+    if (launcherHealthProbe) reply.header('Access-Control-Allow-Origin', requestOrigin).header('Vary', 'Origin');
     // Serve authenticates the owner; Funnel must never expose the workspace.
     if (request.headers['tailscale-funnel-request']) return reply.code(403).send({ error: 'Use your authorized Tailscale account to access Papilot.' });
 
