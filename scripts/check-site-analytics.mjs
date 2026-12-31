@@ -46,7 +46,7 @@ try {
     'README.md', 'CHANGELOG.md', '.github/CONTRIBUTING.md', 'engine/docs/reference.md',
     'src', 'public', 'i18n/config.json', 'i18n/languages.json',
     'package.json', 'index.html', 'vite.config.ts', 'LICENSE', 'engine/src', 'engine/package.json',
-    'examples/playground-paper', 'scripts/playground-assets.ts', 'scripts/licenses.ts',
+    'examples/playground-paper', 'scripts/playground-assets.ts', 'scripts/licenses.ts', 'scripts/service-worker-version.ts',
     'scripts/build-site.mjs', 'scripts/site-i18n.mjs', 'scripts/site-analytics.mjs', 'scripts/site-blog.mjs', 'scripts/site-docs.mjs',
   ]) {
     const target = path.join(fixture, entry);
