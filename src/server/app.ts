@@ -385,7 +385,7 @@ export async function buildApp(options: AppOptions) {
   const buildSettingsChanged = (projectId: string) => changes.buildSettingsChanged(projectId);
   manuscripts.on('build-settings', buildSettingsChanged);
   app.addHook('onClose', async () => { manuscripts.off('build-settings', buildSettingsChanged); });
-  app.addHook('onClose', async () => { store.off('annotation', annotationChanged); precompiler.stop(); });
+  app.addHook('onClose', async () => { store.off('annotation', annotationChanged); precompiler.stop(); htmlReading.close?.(); });
   guard(app, { listener, csrf: options.csrf, connect: options.connect });
   // Remote MCP follows whshang/herdr-mcp: OAuth and device registration live
   // at the Cloudflare Edge, and this computer is an enrolled device plus
