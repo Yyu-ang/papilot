@@ -1150,7 +1150,7 @@ export async function buildApp(options: AppOptions) {
   if (clientDiagnostics) {
     registerClientDiagnostics(app, {
       file: path.join(DATA, 'client-diagnostics.log'),
-      local: request => isLocalRequest(request.headers, listener.port),
+      local: request => isLocalRequest(request.headers, listener.port, request.raw.socket.remoteAddress),
     });
   }
   app.post('/api/diagnostics', request => {

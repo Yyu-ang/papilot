@@ -806,5 +806,6 @@
   "Git arguments must not contain NUL bytes": "Gli argomenti di Git non devono contenere byte NUL",
   "Missing git subcommand": "Manca il sottocomando git",
   "Unsafe workspace roots: HOME directory is not set; cannot verify HOME ancestry or protected-path safety.": "Radici dell’area di lavoro non sicure. La directory HOME non è impostata. Non è possibile verificare se i percorsi sono antenati di HOME né se i percorsi protetti sono al sicuro.",
-  "Workspace roots must be paper project IDs.": "Le radici dell’area di lavoro devono essere ID dei progetti degli articoli."
+  "Workspace roots must be paper project IDs.": "Le radici dell’area di lavoro devono essere ID dei progetti degli articoli.",
+  "Too many diagnostic reports.": "Troppi rapporti di diagnostica."
 }

@@ -806,5 +806,6 @@
   "Git arguments must not contain NUL bytes": "Git 인수에 NUL 바이트를 포함할 수 없습니다",
   "Missing git subcommand": "git 하위 명령이 없습니다",
   "Unsafe workspace roots: HOME directory is not set; cannot verify HOME ancestry or protected-path safety.": "작업 공간 루트가 안전하지 않습니다. HOME 디렉터리가 설정되지 않아 HOME의 상위 디렉터리나 보호된 경로의 안전성을 확인할 수 없습니다.",
-  "Workspace roots must be paper project IDs.": "작업 공간 루트는 논문 프로젝트 ID로 지정해야 합니다."
+  "Workspace roots must be paper project IDs.": "작업 공간 루트는 논문 프로젝트 ID로 지정해야 합니다.",
+  "Too many diagnostic reports.": "진단 보고서가 너무 많습니다."
 }

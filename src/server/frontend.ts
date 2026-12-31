@@ -11,6 +11,20 @@ export const REVIEW_STATIC_ASSET = /^(assets|fonts)(?:\/[A-Za-z0-9_-][\w.-]*)+$/
 
 const FRONTEND_STATIC_ASSET = /^\/assets(?:\/[A-Za-z0-9_-][\w.-]*)+$/;
 const UNSAFE_PATH = /[?#%\x00-\x1f\x7f\\]|\/\/|(?:\.\.)|(?:^|\/)\./;
+// Vite's default asset naming is `assets/[name]-[hash].[ext]`, with an
+// 8-character base64url hash; precompressed sidecars append `.br` or `.gz`.
+const HASHED_ASSET = /-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$/;
+
+function isHashedAsset(filePath: string): boolean {
+  const name = path.basename(filePath).replace(/\.(?:br|gz)$/, '');
+  return filePath.includes(`${path.sep}assets${path.sep}`) && HASHED_ASSET.test(name);
+}
+
+function setStaticCacheHeaders(reply: { header(name: string, value: string): unknown }, filePath: string) {
+  if (isHashedAsset(filePath)) { reply.header('Cache-Control', 'public, max-age=31536000, immutable'); return; }
+  reply.header('Cache-Control', 'no-store');
+  reply.header('Pragma', 'no-cache');
+}
 
 export interface ReviewFrontendRoute {
   project: string;
@@ -48,19 +62,16 @@ export async function registerFrontend(app: FastifyInstance, root: string) {
   // Limit sidecar lookup to built assets. The shared sendFile decorator also serves user PDFs.
   await app.register(staticFiles, {
     root: path.join(root, 'assets'), prefix: '/assets/', decorateReply: false,
-    preCompressed: true, immutable: true, maxAge: '1y', dotfiles: 'deny',
+    preCompressed: true, cacheControl: false, setHeaders: setStaticCacheHeaders, dotfiles: 'deny',
   });
   // Resolve assets at request time, so a frontend build can be deployed without
   // restarting the server or interrupting active Codex turns.
   await app.register(staticFiles, {
     root, prefix: '/', wildcard: true, cacheControl: false, dotfiles: 'deny',
-    // The shell must never be cached: a stale index.html points at asset
-    // hashes from an older build and the page comes up blank. Hashed assets
-    // are immutable, so they can be cached forever.
-    setHeaders: (reply, filePath) => {
-      if (filePath.endsWith('index.html') || filePath.endsWith('sw.js') || filePath.endsWith('.webmanifest')) reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache');
-      else if (filePath.includes(`${path.sep}assets${path.sep}`)) reply.header('Cache-Control', 'public, max-age=31536000, immutable');
-    },
+    // Only content-hashed Vite assets are immutable. The shell and every
+    // fixed-name file must revalidate: a stale index.html points at asset
+    // hashes from an older build and the page comes up blank.
+    setHeaders: setStaticCacheHeaders,
   });
   app.setNotFoundHandler((request, reply) => {
     const pathname = new URL(request.url, 'http://localhost').pathname;

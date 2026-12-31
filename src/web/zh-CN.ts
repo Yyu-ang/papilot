@@ -16,7 +16,7 @@ export const zhCN: Record<string, string> = {
   'Something went wrong': '出了点问题',
   'Updating Papilot…': '正在更新 Papilot…',
   'Part of Papilot could not be downloaded. Check the connection, then reload.': 'Papilot 的一部分没能下载下来。检查连接后重新加载。',
-  'This view stopped working. Reloading usually fixes it.': '这个视图停止工作了。重新加载通常能恢复。',
+  'This view stopped working. Reloading may discard unsaved changes.': '这个视图停止工作了。重新加载可能会丢失未保存的修改。',
   'Reload': '重新加载',
   'Error details': '错误详情',
   'Try again': '重试',

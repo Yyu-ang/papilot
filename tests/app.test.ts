@@ -97,6 +97,8 @@ test('client diagnostics stay off by default and keep CSRF and local-only reads 
     assert.equal(local.json().reports.at(-1).build, 'test');
     const remote = await on.local.inject({ url: '/api/client-diagnostics', headers: { host: 'mini.example.ts.net:8443', 'tailscale-user-login': 'owner@example' } });
     assert.equal(remote.statusCode, 403);
+    const forgedHost = await on.local.inject({ url: '/api/client-diagnostics', headers: LOCAL, remoteAddress: '203.0.113.5' });
+    assert.equal(forgedHost.statusCode, 403);
   } finally { await on.close(); }
 });
 

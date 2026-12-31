@@ -2611,7 +2611,7 @@
   "Smaller text": "Kleinerer Text",
   "Something went wrong": "Etwas ist schiefgelaufen",
   "The HTML reading view could not be built.": "Die HTML-Ansicht konnte nicht erstellt werden.",
-  "This view stopped working. Reloading usually fixes it.": "Diese Ansicht funktioniert nicht mehr. Neu laden behebt das meist.",
+  "This view stopped working. Reloading may discard unsaved changes.": "Diese Ansicht funktioniert nicht mehr. Neu laden kann ungespeicherte Änderungen verwerfen.",
   "Try building again": "Erneut erstellen",
   "Updating Papilot…": "Papilot wird aktualisiert…",
   "Updating the HTML reading view…": "HTML-Ansicht wird aktualisiert…",

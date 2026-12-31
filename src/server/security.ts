@@ -45,7 +45,9 @@ export function authorize(
 }
 
 // A request from a browser on this computer, not one forwarded by Tailscale Serve or Cloudflare Tunnel.
-// Call only after `authorize` accepted the connection.
-export function isLocalRequest(headers: IncomingHttpHeaders, port: number) {
+// Call only after `authorize` accepted the connection. Pass remoteAddress when
+// available so a forged Host header alone cannot pass as local.
+export function isLocalRequest(headers: IncomingHttpHeaders, port: number, remoteAddress?: string) {
+  if (remoteAddress !== undefined && !LOOPBACK_ADDRESSES.has(remoteAddress)) return false;
   return !headers['x-forwarded-for'] && !headers['tailscale-user-login'] && !headers['cf-connecting-ip'] && !headers['cf-ray'] && [`localhost:${port}`, `127.0.0.1:${port}`].includes(headers.host || '');
 }
