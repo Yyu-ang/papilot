@@ -262,6 +262,7 @@
   "Invalid task pin state.": "任务置顶参数无效。",
   "Invalid update activation.": "更新激活无效。",
   "Invalid upload data.": "上传数据无效。",
+  "LAN access could not start listening.": "局域网访问无法开始监听。",
   "Lightweight Git is not installed.": "尚未安装轻量 Git。",
   "Linked memory files are not used. Replace the link with a regular file.": "不使用链接的记忆文件。请将链接替换为普通文件。",
   "Live preview is available for Typst documents only.": "实时预览仅支持 Typst 文档。",

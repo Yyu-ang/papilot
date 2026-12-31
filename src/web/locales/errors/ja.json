@@ -262,6 +262,7 @@
   "Invalid task pin state.": "タスクの固定状態が無効です。",
   "Invalid update activation.": "アップデートの有効化が無効です。",
   "Invalid upload data.": "アップロードデータが無効です。",
+  "LAN access could not start listening.": "LAN アクセスは待ち受けを開始できませんでした。",
   "Lightweight Git is not installed.": "軽量版 Git はインストールされていません。",
   "Linked memory files are not used. Replace the link with a regular file.": "リンクされたメモリファイルは使用されません。リンクを通常のファイルに置き換えてください。",
   "Live preview is available for Typst documents only.": "ライブプレビューはTypstドキュメントでのみ利用できます。",
