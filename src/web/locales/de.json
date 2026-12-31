@@ -2633,7 +2633,8 @@
   "Paired {date}": "Gekoppelt am {date}",
   "Revoke": "Widerrufen",
   "Revoke all devices": "Alle Geräte widerrufen",
-  "Traffic is plain HTTP, not encrypted. Only turn this on on a network you trust. A paired device has full access to all your workspaces, like this computer.": "Der Datenverkehr ist unverschlüsseltes HTTP. Schalten Sie dies nur in einem Netzwerk ein, dem Sie vertrauen. Ein gekoppeltes Gerät hat vollen Zugriff auf alle Ihre Arbeitsbereiche, wie dieser Computer.",
+  "Plain HTTP, not encrypted: anyone on this network can read or change this traffic and steal the session cookie, and pairing does not protect it. The listener accepts connections on all IPv4 interfaces, not only the addresses listed here. Never forward this port on your router or expose it to the internet; open only trusted subnets in your firewall. A paired device has full access to all your workspaces, like this computer.": "Unverschlüsseltes HTTP: Jeder in diesem Netzwerk kann diesen Datenverkehr mitlesen oder verändern und das Sitzungs-Cookie stehlen; die Kopplung schützt davor nicht. Der Listener nimmt Verbindungen auf allen IPv4-Schnittstellen an, nicht nur auf den hier gelisteten Adressen. Leiten Sie diesen Port niemals im Router weiter und setzen Sie ihn nicht dem Internet aus; öffnen Sie in der Firewall nur vertrauenswürdige Subnetze. Ein gekoppeltes Gerät hat vollen Zugriff auf alle Ihre Arbeitsbereiche, wie dieser Computer.",
+  "Each paired device keeps access for 90 days, or until you revoke it. Turning access off disconnects devices but keeps them paired; turning it back on restores the ones that are neither revoked nor expired.": "Jedes gekoppelte Gerät behält den Zugriff 90 Tage lang oder bis Sie es widerrufen. Schalten Sie den Zugriff aus, werden Geräte getrennt, bleiben aber gekoppelt; beim erneuten Einschalten werden die Geräte wiederhergestellt, die weder widerrufen noch abgelaufen sind.",
   "A relative path is resolved from the repository folder and must stay outside it.": "Relative Pfade werden ab dem Repository-Ordner aufgelöst und müssen außerhalb liegen.",
   "A relative path such as ../papilot-worktrees resolves beside each project repository.": "Ein relativer Pfad wie ../papilot-worktrees wird neben jedem Projekt-Repository aufgelöst.",
   "Auto-allow file edits; command approvals still apply": "Dateibearbeitungen automatisch erlauben; Befehlsgenehmigungen bleiben weiterhin aktiv",
@@ -2775,5 +2776,7 @@
   "Workstation {id}": "Workstation {id}",
   "Background precompilation": "Vorabkompilierung im Hintergrund",
   "After an edit, prepare the current view, PDF comparison and HTML reading in the background while idle. Yields to compiles you start.": "Nach einer Bearbeitung werden aktuelle Ansicht, PDF-Vergleich und HTML-Ansicht im Leerlauf im Hintergrund vorbereitet. Manuell gestartete Kompilierungen haben Vorrang.",
-  "Rendering the diff": "Diff wird gerendert"
+  "Rendering the diff": "Diff wird gerendert",
+  "Local MCP port {port}": "Lokaler MCP-Port {port}",
+  "Local MCP port {configured} is in use, so this launch uses port {bound} instead. The saved port stays {configured}. Quit the app using port {configured} and restart Papilot to use it again.": "Der lokale MCP-Port {configured} ist belegt, daher verwendet dieser Start Port {bound}. Der gespeicherte Port bleibt {configured}. Beenden Sie die App, die Port {configured} verwendet, und starten Sie Papilot neu, um ihn wieder zu verwenden."
 }

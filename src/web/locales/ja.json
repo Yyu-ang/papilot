@@ -2633,7 +2633,8 @@
   "Paired {date}": "{date} にペアリング",
   "Revoke": "取り消す",
   "Revoke all devices": "すべてのデバイスを取り消す",
-  "Traffic is plain HTTP, not encrypted. Only turn this on on a network you trust. A paired device has full access to all your workspaces, like this computer.": "通信は暗号化されていない平文HTTPです。信頼できるネットワークでのみ有効にしてください。ペアリング済みデバイスは、このコンピューターと同様に、すべてのワークスペースへ完全にアクセスできます。",
+  "Plain HTTP, not encrypted: anyone on this network can read or change this traffic and steal the session cookie, and pairing does not protect it. The listener accepts connections on all IPv4 interfaces, not only the addresses listed here. Never forward this port on your router or expose it to the internet; open only trusted subnets in your firewall. A paired device has full access to all your workspaces, like this computer.": "暗号化されていない平文 HTTP です。このネットワーク上の誰でもこの通信を読んだり改ざんしたり、セッション Cookie を盗んだりできます。ペアリングはそれを防ぎません。リスナーはここに表示されるアドレスだけでなく、すべての IPv4 インターフェースで接続を受け付けます。ルーターでこのポートを転送したり、インターネットに公開したりしないでください。ファイアウォールでは信頼できるサブネットだけを許可してください。ペアリング済みの端末は、このコンピューターと同じく全ワークスペースへの完全なアクセス権を持ちます。",
+  "Each paired device keeps access for 90 days, or until you revoke it. Turning access off disconnects devices but keeps them paired; turning it back on restores the ones that are neither revoked nor expired.": "ペアリング済みの端末は 90 日間、または取り消すまでアクセスできます。アクセスをオフにすると端末は切断されますがペアリングは残ります。再びオンにすると、取り消しも期限切れもしていない端末が復元されます。",
   "A relative path is resolved from the repository folder and must stay outside it.": "相対パスはリポジトリフォルダー基準で解決され、リポジトリの外にある必要があります。",
   "A relative path such as ../papilot-worktrees resolves beside each project repository.": "../papilot-worktrees のような相対パスは、各プロジェクトリポジトリの隣に解決されます。",
   "Auto-allow file edits; command approvals still apply": "ファイル編集を自動許可；コマンドの承認は引き続き必要",
@@ -2775,5 +2776,7 @@
   "Workstation {id}": "ワークステーション {id}",
   "Background precompilation": "バックグラウンド事前コンパイル",
   "After an edit, prepare the current view, PDF comparison and HTML reading in the background while idle. Yields to compiles you start.": "編集後、アイドル時に現在のビュー、PDF 比較、HTML 閲覧をバックグラウンドで準備します。手動で開始したコンパイルを優先します。",
-  "Rendering the diff": "差分をレンダリング中"
+  "Rendering the diff": "差分をレンダリング中",
+  "Local MCP port {port}": "ローカル MCP ポート {port}",
+  "Local MCP port {configured} is in use, so this launch uses port {bound} instead. The saved port stays {configured}. Quit the app using port {configured} and restart Papilot to use it again.": "ローカル MCP ポート {configured} は使用中なので、この起動ではポート {bound} を使用します。保存されたポートは {configured} のままです。ポート {configured} を使用しているアプリを終了し、Papilot を再起動すると再び使用できます。"
 }

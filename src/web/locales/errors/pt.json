@@ -262,6 +262,7 @@
   "Invalid task pin state.": "Estado de fixação da tarefa inválido.",
   "Invalid update activation.": "Ativação de atualização inválida.",
   "Invalid upload data.": "Dados de envio inválidos.",
+  "LAN access could not start listening.": "O listener de LAN não conseguiu iniciar.",
   "Lightweight Git is not installed.": "O Git leve não está instalado.",
   "Linked memory files are not used. Replace the link with a regular file.": "Arquivos de memória vinculados não são usados. Substitua o link por um arquivo comum.",
   "Live preview is available for Typst documents only.": "A pré-visualização em tempo real está disponível apenas para documentos Typst.",

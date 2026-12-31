@@ -197,6 +197,10 @@ export function ConnectionsSettings({
     try { return new Intl.DateTimeFormat(locale(), { dateStyle: 'medium' }).format(new Date(iso)); } catch { return ''; }
   };
 
+  const formatTime = (iso: string) => {
+    try { return new Intl.DateTimeFormat(locale(), { timeStyle: 'short' }).format(new Date(iso)); } catch { return ''; }
+  };
+
   return <div className="settings-page connections-page">
     <p className={'connections-summary' + (offlineParts.length ? ' is-attention' : '')} role="status">{overall}</p>
     {error && <ErrorReportView report={buildErrorReport({ operation: 'MCP connection request failed', message: error, step: 'Connections' })} compact />}
@@ -220,9 +224,15 @@ export function ConnectionsSettings({
           </div>
         : <p className="connections-muted">{mcpUnavailable ? t('MCP settings are only available on this computer.') : t('Checking local endpoint…')}</p>}
       {mcp && <div className="connections-meta">
-        <span>{t('Port {port}', { port: String(mcp.desktopPort ?? '—') })}</span>
+        <span>{t('Local MCP port {port}', { port: String(mcp.localMcpPort ?? '—') })}</span>
         {!localOnline && <span className="connections-reason">{localReason}</span>}
       </div>}
+      {mcp?.localMcpPortConflict && <p className="settings-warning" role="alert">
+        {t('Local MCP port {configured} is in use, so this launch uses port {bound} instead. The saved port stays {configured}. Quit the app using port {configured} and restart Papilot to use it again.', {
+          configured: String(mcp.localMcpPortConflict.configuredPort),
+          bound: String(mcp.localMcpPortConflict.boundPort),
+        })}
+      </p>}
       {!localOnline && mcp && <div className="connections-actions">
         {!mcp.localEnabled && <button type="button" className="button secondary compact" disabled={Boolean(busy)}
           onClick={() => void updateMcp({ localEnabled: true })}>{t('Turn on local MCP tools')}</button>}
@@ -277,13 +287,14 @@ export function ConnectionsSettings({
             {lan.enabled ? t('Reconnect') : t('Turn on')}
           </button>}
         </div>
-        <p className="settings-warning" role="note">{t('Traffic is plain HTTP, not encrypted. Only turn this on on a network you trust. A paired device has full access to all your workspaces, like this computer.')}</p>
+        <p className="settings-warning" role="note">{t('Plain HTTP, not encrypted: anyone on this network can read or change this traffic and steal the session cookie, and pairing does not protect it. The listener accepts connections on all IPv4 interfaces, not only the addresses listed here. Never forward this port on your router or expose it to the internet; open only trusted subnets in your firewall. A paired device has full access to all your workspaces, like this computer.')}</p>
         {lan.enabled && <div className="connections-detail-row">
           <div>
             <strong>{t('Pairing code')}</strong>
             <p>{lan.pairingCode ? t('Enter this code on the device within 10 minutes. It works once.') : t('Generate a code, then enter it on the device within 10 minutes. It works once.')}</p>
           </div>
           {lan.pairingCode && <code className="lan-pairing-code">{lan.pairingCode}</code>}
+          {lan.pairingCode && lan.pairingCodeExpiresAt && <span className="connections-muted">{t('Expires {date}', { date: formatTime(lan.pairingCodeExpiresAt) })}</span>}
           <button type="button" className="button secondary compact" disabled={Boolean(busy)}
             onClick={() => void actLan(() => callLan('/lan/pairing-code', {}))}>
             {lan.pairingCode ? t('New code') : t('Generate code')}
@@ -301,6 +312,7 @@ export function ConnectionsSettings({
               onClick={() => void actLan(() => callLan('/lan/devices/revoke', { all: true }))}>{t('Revoke all devices')}</button>
           </div>
         </div>}
+        {lan.enabled && <p className="connections-muted">{t('Each paired device keeps access for 90 days, or until you revoke it. Turning access off disconnects devices but keeps them paired; turning it back on restores the ones that are neither revoked nor expired.')}</p>}
       </> : <p className="connections-muted">{lanUnavailable ? t('Local network settings are only available on this computer.') : t('Checking LAN access…')}</p>}
     </section>
 

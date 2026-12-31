@@ -32,6 +32,10 @@ const MAX_PAIR_FAILURES = 5;
 const MAX_GLOBAL_PAIR_FAILURES = 10;
 const PAIR_LOCK_MS = 5 * 60 * 1000;
 const MAX_PAIR_BODY_BYTES = 16 * 1024;
+// Bodies are read before the code is checked, so the number of attempts in
+// flight has to be bounded too: a slow-body flood must not queue unbounded
+// work behind one 6-digit code.
+const MAX_PAIR_IN_FLIGHT = 8;
 
 export interface LanDevice {
   id: string;
@@ -149,6 +153,11 @@ document.getElementById('pair').addEventListener('submit', async event => {
 export class LanAccess {
   private state: LanState = { enabled: false, port: LAN_DEFAULT_PORT, devices: [] };
   private server: http.Server | null = null;
+  // A listener that has been asked to start but has not reached its listen
+  // callback yet. Tracked so a shutdown that arrives mid-start still closes it.
+  private startingServer: http.Server | null = null;
+  private startPromise: Promise<void> | null = null;
+  private listeningPort = 0;
   private sockets = new Map<net.Socket, Set<string>>();
   private pending: Promise<unknown> = Promise.resolve();
 
@@ -161,6 +170,7 @@ export class LanAccess {
   private pairing: { code: string; codeHash: string; expiresAtMs: number } | null = null;
   private failures = new Map<string, { count: number; lockedUntilMs: number }>();
   private globalFailures = { count: 0, lockedUntilMs: 0 };
+  private pairInFlight = 0;
   private lastError: string | null = null;
   private lastPersistedSeen = new Map<string, number>();
 
@@ -234,6 +244,7 @@ export class LanAccess {
   private async changeEnabled(enabled: boolean): Promise<LanStatus> {
     if (enabled) {
       await this.listen();
+      if (!this.server) throw Object.assign(new Error('LAN access could not start listening.'), { statusCode: 409 });
       this.state.enabled = true;
       if (!this.pairing || this.pairing.expiresAtMs <= Date.now()) this.regeneratePairingCode();
     } else {
@@ -275,7 +286,7 @@ export class LanAccess {
 
   revokeDevice(id: string): LanStatus {
     this.state.devices = this.state.devices.filter(device => device.id !== id);
-    for (const [socket, ids] of this.sockets) if (ids.has(id)) socket.destroy();
+    this.disconnectDevice(id);
     this.lastPersistedSeen.delete(id);
     this.persist();
     return this.status();
@@ -283,42 +294,95 @@ export class LanAccess {
 
   revokeAllDevices(): LanStatus {
     this.state.devices = [];
-    for (const [socket, ids] of this.sockets) if (ids.size) socket.destroy();
+    for (const [socket, ids] of this.sockets) {
+      if (!ids.size) continue;
+      this.sockets.delete(socket);
+      socket.destroy();
+    }
     this.lastPersistedSeen.clear();
     this.persist();
     return this.status();
+  }
+
+  /** Drop every live SSE/WebSocket connection authenticated with a device, so
+   *  revoking takes effect on open streams instead of only on the next request. */
+  private disconnectDevice(id: string) {
+    for (const [socket, ids] of this.sockets) {
+      if (!ids.has(id)) continue;
+      ids.delete(id);
+      this.sockets.delete(socket);
+      socket.destroy();
+    }
   }
 
   close() { return this.sequence(() => this.stopListening()); }
 
   private listen(): Promise<void> {
     if (this.server) return Promise.resolve();
+    // One start at a time, shared by every caller that arrives while it runs.
+    if (!this.startPromise) this.startPromise = this.startListener().finally(() => { this.startPromise = null; });
+    return this.startPromise;
+  }
+
+  private startListener(): Promise<void> {
+    const port = this.state.port;
     const server = http.createServer((request, response) => { void this.handle(request, response); });
     server.on('connection', socket => {
       this.sockets.set(socket, new Set());
       socket.on('close', () => this.sockets.delete(socket));
     });
     server.on('upgrade', (request, socket, head) => this.handleUpgrade(request, socket as net.Socket, head));
+    // Track the listener from the moment it is asked to start, not only after
+    // the listen callback: a shutdown that lands in between must still stop it.
+    this.startingServer = server;
     return new Promise((resolve, reject) => {
-      const onError = (error: Error) => { this.server = null; this.lastError = error.message; reject(Object.assign(new Error(`Could not listen on port ${this.state.port}: ${error.message}`), { statusCode: 409 })); };
+      const onError = (error: Error) => {
+        this.startingServer = null;
+        this.server = null;
+        this.listeningPort = 0;
+        this.lastError = error.message;
+        server.close(() => undefined);
+        reject(Object.assign(new Error(`Could not listen on port ${port}: ${error.message}`), { statusCode: 409 }));
+      };
       server.once('error', onError);
-      server.listen(this.state.port, '0.0.0.0', () => {
+      // A close that lands before this listener ever reports 'listening' (a
+      // shutdown during start) must settle the start instead of leaving it pending.
+      server.once('close', () => {
+        server.off('error', onError);
+        if (this.startingServer === server) this.startingServer = null;
+        resolve();
+      });
+      server.listen(port, '0.0.0.0', () => {
         server.off('error', onError);
         server.on('error', error => { this.lastError = error.message; });
+        if (this.startingServer !== server) {
+          // A shutdown ran while this listener was starting: close it instead of
+          // registering a server that nothing is tracking any more.
+          this.startingServer = null;
+          server.close(() => undefined);
+          resolve();
+          return;
+        }
+        this.startingServer = null;
         this.server = server;
+        this.listeningPort = port;
         this.lastError = null;
         resolve();
       });
     });
   }
 
-  private stopListening(): Promise<void> {
+  private async stopListening(): Promise<void> {
+    const starting = this.startingServer;
     const server = this.server;
+    this.startingServer = null;
     this.server = null;
+    this.listeningPort = 0;
     for (const socket of this.sockets.keys()) socket.destroy();
     this.sockets.clear();
-    if (!server) return Promise.resolve();
-    return new Promise(resolve => server.close(() => resolve()));
+    const closing = [server, starting].filter((value): value is http.Server => Boolean(value));
+    if (!closing.length) return;
+    await Promise.all(closing.map(close => new Promise<void>(done => { close.close(() => done()); })));
   }
 
   private authenticate(request: http.IncomingMessage): LanDevice | null {
@@ -337,16 +401,28 @@ export class LanAccess {
     return device;
   }
 
-  private sameOrigin(request: http.IncomingMessage) {
-    const { host, origin } = request.headers;
+  /** Validate Host and Origin against the address this listener was reached
+   *  on. Nothing is rewritten until this passes: a cross-site page cannot ride
+   *  a paired cookie and rely on the proxy to make its Origin look local. */
+  private validateOrigin(request: http.IncomingMessage): { origin: string | null } | null {
     const address = request.socket.localAddress;
-    const suffix = this.state.port === 80 ? '' : ':' + this.state.port;
-    if (!address || (host !== address + suffix && !(address === '127.0.0.1' && host === 'localhost' + suffix))) return false;
-    return origin === undefined || origin === 'http://' + host;
+    if (!address) return null;
+    const port = this.listeningPort || this.state.port;
+    const suffix = port === 80 ? '' : ':' + port;
+    const host = String(request.headers.host || '').toLowerCase();
+    const allowed = new Set([address.toLowerCase() + suffix]);
+    if (address === '127.0.0.1' || address === '::1') allowed.add('localhost' + suffix);
+    if (!allowed.has(host)) return null;
+    // Browsers mark cross-site requests; refuse them even without an Origin.
+    if (String(request.headers['sec-fetch-site'] || '').toLowerCase() === 'cross-site') return null;
+    const origin = request.headers.origin;
+    if (origin === undefined) return { origin: null };
+    if (typeof origin !== 'string' || origin.toLowerCase() !== 'http://' + host) return null;
+    return { origin };
   }
 
   private async handle(request: http.IncomingMessage, response: http.ServerResponse) {
-    if (!this.sameOrigin(request)) return this.json(response, 403, { error: 'The request origin does not match.' });
+    if (!this.validateOrigin(request)) return this.json(response, 403, { error: 'The request origin does not match.' });
     let pathname: string;
     try {
       pathname = decodeURIComponent(new URL(request.url || '/', 'http://localhost').pathname);
@@ -380,77 +456,114 @@ export class LanAccess {
     return this.forward(request, response);
   }
 
+  /** Milliseconds left on the strictest pairing lockout that applies to an
+   *  address. Read and applied in one synchronous turn. */
+  private pairLockoutMs(remote: string, now: number): number {
+    const until = Math.max(this.failures.get(remote)?.lockedUntilMs ?? 0, this.globalFailures.lockedUntilMs);
+    return until > now ? until - now : 0;
+  }
+
+  /** Reserve one attempt before any body is read. A locked-out address is
+   *  refused without waiting for a body, and the in-flight cap bounds how many
+   *  unaccounted attempts a slow-body flood can queue. */
+  private reservePairAttempt(remote: string, now: number): 'ok' | 'locked' | 'busy' {
+    if (this.pairLockoutMs(remote, now) > 0) return 'locked';
+    if (this.pairInFlight >= MAX_PAIR_IN_FLIGHT) return 'busy';
+    this.pairInFlight += 1;
+    return 'ok';
+  }
+
+  private releasePairAttempt() {
+    if (this.pairInFlight > 0) this.pairInFlight -= 1;
+  }
+
+  /** Record one failed attempt and report whether the address is locked out
+   *  afterwards. An already engaged lock wins: an attempt that was in flight
+   *  when the lock engaged must not reset the budget and reopen pairing. */
+  private recordPairFailure(remote: string, now: number): boolean {
+    if (this.pairLockoutMs(remote, now) > 0) return true;
+    const count = (this.failures.get(remote)?.count ?? 0) + 1;
+    this.failures.set(remote, count >= MAX_PAIR_FAILURES
+      ? { count: 0, lockedUntilMs: now + PAIR_LOCK_MS }
+      : { count, lockedUntilMs: 0 });
+    const globalCount = this.globalFailures.count + 1;
+    this.globalFailures = globalCount >= MAX_GLOBAL_PAIR_FAILURES
+      ? { count: 0, lockedUntilMs: now + PAIR_LOCK_MS }
+      : { count: globalCount, lockedUntilMs: 0 };
+    return this.pairLockoutMs(remote, now) > 0;
+  }
+
+  private tooManyPairAttempts(response: http.ServerResponse) {
+    return this.json(response, 429, { error: 'Too many pairing attempts. Wait a few minutes and try again.' });
+  }
+
   private async pair(request: http.IncomingMessage, response: http.ServerResponse) {
     const remote = request.socket.remoteAddress || 'unknown';
-    const body = await new Promise<string>((resolve, reject) => {
-      const chunks: Buffer[] = [];
-      let size = 0;
-      request.on('data', chunk => { size += chunk.length; if (size > MAX_PAIR_BODY_BYTES) { reject(new Error('too large')); request.destroy(); } else chunks.push(chunk); });
-      request.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-      request.on('error', reject);
-    }).catch(() => null);
-    // Check the current budget after the last await, before consuming the code.
-    const failure = this.failures.get(remote);
-    if ((failure && failure.lockedUntilMs > Date.now()) || this.globalFailures.lockedUntilMs > Date.now()) {
-      return this.json(response, 429, { error: 'Too many pairing attempts. Wait a few minutes and try again.' });
-    }
-    if (body === null) return this.json(response, 400, { error: 'Invalid pairing request.' });
-    let code = '';
-    let name = '';
+    const reservation = this.reservePairAttempt(remote, Date.now());
+    if (reservation !== 'ok') return this.tooManyPairAttempts(response);
     try {
-      const parsed = JSON.parse(body) as { code?: unknown; name?: unknown };
-      code = typeof parsed.code === 'string' ? parsed.code.trim() : '';
-      name = typeof parsed.name === 'string' ? parsed.name.trim().slice(0, 60) : '';
-    } catch {
-      const params = new URLSearchParams(body);
-      code = (params.get('code') || '').trim();
-      name = (params.get('name') || '').trim().slice(0, 60);
-    }
-    const pairing = this.pairing && this.pairing.expiresAtMs > Date.now() ? this.pairing : null;
-    const submitted = Buffer.from(sha256Hex(code));
-    const expected = Buffer.from(pairing?.codeHash || sha256Hex(''));
-    const matches = Boolean(pairing) && submitted.length === expected.length && timingSafeEqual(submitted, expected);
-    if (!matches) {
-      // Re-read: concurrent attempts may have counted while the body arrived.
-      const count = (this.failures.get(remote)?.count || 0) + 1;
-      const globalCount = this.globalFailures.count + 1;
-      const locked = count >= MAX_PAIR_FAILURES || globalCount >= MAX_GLOBAL_PAIR_FAILURES;
-      this.failures.set(remote, count >= MAX_PAIR_FAILURES
-        ? { count: 0, lockedUntilMs: Date.now() + PAIR_LOCK_MS }
-        : { count, lockedUntilMs: 0 });
-      this.globalFailures = globalCount >= MAX_GLOBAL_PAIR_FAILURES
-        ? { count: 0, lockedUntilMs: Date.now() + PAIR_LOCK_MS }
-        : { count: globalCount, lockedUntilMs: 0 };
-      return this.json(response, locked ? 429 : 401, {
-        error: locked
-          ? 'Too many pairing attempts. Wait a few minutes and try again.'
-          : pairing ? 'That pairing code is not correct.' : 'The pairing code has expired. Generate a new one in Settings.',
+      const body = await new Promise<string>((resolve, reject) => {
+        const chunks: Buffer[] = [];
+        let size = 0;
+        request.on('data', chunk => { size += chunk.length; if (size > MAX_PAIR_BODY_BYTES) { reject(new Error('too large')); request.destroy(); } else chunks.push(chunk); });
+        request.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+        request.on('error', reject);
+      }).catch(() => null);
+      // Re-check after the last await, in the same synchronous turn that records
+      // the outcome below: attempts that overlapped this read may have spent the
+      // budget in the meantime.
+      if (this.pairLockoutMs(remote, Date.now()) > 0) return this.tooManyPairAttempts(response);
+      if (body === null) return this.json(response, 400, { error: 'Invalid pairing request.' });
+      let code = '';
+      let name = '';
+      try {
+        const parsed = JSON.parse(body) as { code?: unknown; name?: unknown };
+        code = typeof parsed.code === 'string' ? parsed.code.trim() : '';
+        name = typeof parsed.name === 'string' ? parsed.name.trim().slice(0, 60) : '';
+      } catch {
+        const params = new URLSearchParams(body);
+        code = (params.get('code') || '').trim();
+        name = (params.get('name') || '').trim().slice(0, 60);
+      }
+      const pairing = this.pairing && this.pairing.expiresAtMs > Date.now() ? this.pairing : null;
+      const submitted = Buffer.from(sha256Hex(code));
+      const expected = Buffer.from(pairing?.codeHash || sha256Hex(''));
+      const matches = Boolean(pairing) && submitted.length === expected.length && timingSafeEqual(submitted, expected);
+      if (!matches) {
+        const locked = this.recordPairFailure(remote, Date.now());
+        return this.json(response, locked ? 429 : 401, {
+          error: locked
+            ? 'Too many pairing attempts. Wait a few minutes and try again.'
+            : pairing ? 'That pairing code is not correct.' : 'The pairing code has expired. Generate a new one in Settings.',
+        });
+      }
+      // One-time code: consumed on success, a new one is generated in Settings.
+      // A correct code also clears the failure budgets; only someone holding
+      // the code can trigger that.
+      this.pairing = null;
+      this.failures.delete(remote);
+      this.globalFailures = { count: 0, lockedUntilMs: 0 };
+      const token = `plan_${randomBytes(32).toString('base64url')}`;
+      const now = Date.now();
+      this.state.devices = this.state.devices.filter(device => device.expiresAtMs > now);
+      this.state.devices.push({
+        id: randomUUID(),
+        tokenHash: sha256Hex(token),
+        name: name || deviceNameFromUserAgent(request.headers['user-agent']),
+        createdAt: new Date(now).toISOString(),
+        lastSeenAt: new Date(now).toISOString(),
+        expiresAtMs: now + DEVICE_TTL_MS,
       });
+      this.persist();
+      response.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
+        'Set-Cookie': `${LAN_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(DEVICE_TTL_MS / 1000)}`,
+      });
+      response.end(JSON.stringify({ ok: true }));
+    } finally {
+      this.releasePairAttempt();
     }
-    // One-time code: consumed on success, a new one is generated in Settings.
-    // A correct code also clears the failure budgets; only someone holding
-    // the code can trigger that.
-    this.pairing = null;
-    this.failures.delete(remote);
-    this.globalFailures = { count: 0, lockedUntilMs: 0 };
-    const token = `plan_${randomBytes(32).toString('base64url')}`;
-    const now = Date.now();
-    this.state.devices = this.state.devices.filter(device => device.expiresAtMs > now);
-    this.state.devices.push({
-      id: randomUUID(),
-      tokenHash: sha256Hex(token),
-      name: name || deviceNameFromUserAgent(request.headers['user-agent']),
-      createdAt: new Date(now).toISOString(),
-      lastSeenAt: new Date(now).toISOString(),
-      expiresAtMs: now + DEVICE_TTL_MS,
-    });
-    this.persist();
-    response.writeHead(200, {
-      'Content-Type': 'application/json',
-      'Cache-Control': 'no-store',
-      'Set-Cookie': `${LAN_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(DEVICE_TTL_MS / 1000)}`,
-    });
-    response.end(JSON.stringify({ ok: true }));
   }
 
   private forward(request: http.IncomingMessage, response: http.ServerResponse) {
@@ -458,7 +571,9 @@ export class LanAccess {
     const headers = stripForwardedHeaders(request.headers);
     headers.host = `127.0.0.1:${mainPort}`;
     headers['x-papilot-lan-proxy'] = '1';
-    if (headers.origin) headers.origin = `http://127.0.0.1:${mainPort}`;
+    // Host and Origin were checked against this listener before forwarding, so
+    // the rewrite below cannot launder a cross-site request.
+    if (typeof headers.origin === 'string') headers.origin = `http://127.0.0.1:${mainPort}`;
     if (typeof headers.referer === 'string') {
       try {
         const referer = new URL(headers.referer);
@@ -486,7 +601,7 @@ export class LanAccess {
   private handleUpgrade(request: http.IncomingMessage, socket: net.Socket, head: Buffer) {
     let pathname = '';
     try { pathname = decodeURIComponent(new URL(request.url || '/', 'http://localhost').pathname); } catch { /* rejected below */ }
-    if (!this.sameOrigin(request) || !pathname || pathname === '/api/lan' || pathname.startsWith('/api/lan/') || pathname === '/api/mcp-settings' || pathname.startsWith('/api/mcp-settings/') || !this.authenticate(request)) {
+    if (!this.validateOrigin(request) || !pathname || pathname === '/api/lan' || pathname.startsWith('/api/lan/') || pathname === '/api/mcp-settings' || pathname.startsWith('/api/mcp-settings/') || !this.authenticate(request)) {
       socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
       return;
     }
@@ -494,7 +609,8 @@ export class LanAccess {
     const headers = stripForwardedHeaders(request.headers);
     headers.host = `127.0.0.1:${mainPort}`;
     headers['x-papilot-lan-proxy'] = '1';
-    if (headers.origin) headers.origin = `http://127.0.0.1:${mainPort}`;
+    // Same rule as HTTP: the Origin is only rewritten after the check above.
+    if (typeof headers.origin === 'string') headers.origin = `http://127.0.0.1:${mainPort}`;
     const cookie = withoutLanCookie(request.headers.cookie);
     if (cookie) headers.cookie = cookie; else delete headers.cookie;
     const upstream = net.connect(mainPort, '127.0.0.1', () => {

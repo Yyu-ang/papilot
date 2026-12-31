@@ -1180,7 +1180,8 @@
   "Paired {date}": "{date} 配对",
   "Revoke": "撤销",
   "Revoke all devices": "撤销全部设备",
-  "Traffic is plain HTTP, not encrypted. Only turn this on on a network you trust. A paired device has full access to all your workspaces, like this computer.": "流量为明文 HTTP，未加密。只在可信网络中开启。已配对设备拥有全部工作区的完整权限，与这台电脑相同。",
+  "Plain HTTP, not encrypted: anyone on this network can read or change this traffic and steal the session cookie, and pairing does not protect it. The listener accepts connections on all IPv4 interfaces, not only the addresses listed here. Never forward this port on your router or expose it to the internet; open only trusted subnets in your firewall. A paired device has full access to all your workspaces, like this computer.": "明文 HTTP，未加密：同一网络中的任何人都能读取或篡改这些流量并窃取会话 cookie，配对不会提供保护。监听端口接受所有 IPv4 接口的连接，不只是这里列出的地址。切勿在路由器上转发此端口或把它暴露到公网；防火墙只放行可信网段。已配对设备拥有全部工作区的完整权限，与这台电脑相同。",
+  "Each paired device keeps access for 90 days, or until you revoke it. Turning access off disconnects devices but keeps them paired; turning it back on restores the ones that are neither revoked nor expired.": "每台已配对设备可访问 90 天，或直到你撤销它。关闭访问会断开设备但仍保留配对；重新开启会恢复未撤销且未过期的设备。",
   "A relative path is resolved from the repository folder and must stay outside it.": "相对路径按仓库文件夹解析，且必须位于仓库之外。",
   "A relative path such as ../papilot-worktrees resolves beside each project repository.": "相对路径（如 ../papilot-worktrees）会解析到每个项目仓库的同级目录。",
   "Add to task": "加入任务",
@@ -1299,5 +1300,7 @@
   "Original": "原始",
   "Background precompilation": "后台预编译",
   "After an edit, prepare the current view, PDF comparison and HTML reading in the background while idle. Yields to compiles you start.": "编辑后空闲时，后台准备当前视图、PDF 对比和 HTML 阅读。开始编译时会自动让路。",
-  "Rendering the diff": "正在渲染差异"
+  "Rendering the diff": "正在渲染差异",
+  "Local MCP port {port}": "本机 MCP 端口 {port}",
+  "Local MCP port {configured} is in use, so this launch uses port {bound} instead. The saved port stays {configured}. Quit the app using port {configured} and restart Papilot to use it again.": "本机 MCP 端口 {configured} 已被占用，因此本次启动改用端口 {bound}。保存的端口仍为 {configured}。请关闭占用端口 {configured} 的应用，然后重启 Papilot 以再次使用。"
 }

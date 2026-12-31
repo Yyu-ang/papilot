@@ -11,7 +11,9 @@ export const demoMcpSettings = {
   workspaceAllPapers: true,
   workspaceRootsError: null,
   localEndpoint: 'http://127.0.0.1:7274/mcp',
-  desktopPort: 7274,
+  localMcpPort: 7274,
+  configuredLocalMcpPort: 7274,
+  localMcpPortConflict: null,
   edge: {
     origin: 'https://edge.example.com',
     deviceId: 'dev_demo',

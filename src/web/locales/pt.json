@@ -2633,7 +2633,8 @@
   "Paired {date}": "Emparelhado em {date}",
   "Revoke": "Revogar",
   "Revoke all devices": "Revogar todos os dispositivos",
-  "Traffic is plain HTTP, not encrypted. Only turn this on on a network you trust. A paired device has full access to all your workspaces, like this computer.": "O tráfego é HTTP simples, sem encriptação. Ative apenas numa rede em que confia. Um dispositivo emparelhado tem acesso total a todos os seus espaços de trabalho, tal como este computador.",
+  "Plain HTTP, not encrypted: anyone on this network can read or change this traffic and steal the session cookie, and pairing does not protect it. The listener accepts connections on all IPv4 interfaces, not only the addresses listed here. Never forward this port on your router or expose it to the internet; open only trusted subnets in your firewall. A paired device has full access to all your workspaces, like this computer.": "HTTP sem criptografia: qualquer pessoa nesta rede pode ler ou alterar este tráfego e roubar o cookie de sessão, e o emparelhamento não protege disso. O listener aceita conexões em todas as interfaces IPv4, não apenas nos endereços listados aqui. Nunca encaminhe esta porta no router nem a exponha à internet; abra no firewall apenas sub-redes confiáveis. Um dispositivo emparelhado tem acesso total a todos os seus espaços de trabalho, como este computador.",
+  "Each paired device keeps access for 90 days, or until you revoke it. Turning access off disconnects devices but keeps them paired; turning it back on restores the ones that are neither revoked nor expired.": "Cada dispositivo emparelhado mantém o acesso por 90 dias, ou até você revogá-lo. Desligar o acesso desconecta os dispositivos mas mantém o emparelhamento; ao ligar de novo, voltam os que não foram revogados nem expiraram.",
   "A relative path is resolved from the repository folder and must stay outside it.": "Caminhos relativos são resolvidos a partir da pasta do repositório e devem ficar fora dele.",
   "A relative path such as ../papilot-worktrees resolves beside each project repository.": "Um caminho relativo como ../papilot-worktrees é resolvido ao lado de cada repositório do projeto.",
   "Auto-allow file edits; command approvals still apply": "Permitir edições de arquivos automaticamente; as aprovações de comandos continuam válidas",
@@ -2775,5 +2776,7 @@
   "Workstation {id}": "Estação de trabalho {id}",
   "Background precompilation": "Pré-compilação em segundo plano",
   "After an edit, prepare the current view, PDF comparison and HTML reading in the background while idle. Yields to compiles you start.": "Após uma edição, prepara em segundo plano a vista atual, a comparação de PDF e a leitura HTML enquanto ocioso. Cede às compilações que você iniciar.",
-  "Rendering the diff": "Renderizando as diferenças"
+  "Rendering the diff": "Renderizando as diferenças",
+  "Local MCP port {port}": "Porta MCP local {port}",
+  "Local MCP port {configured} is in use, so this launch uses port {bound} instead. The saved port stays {configured}. Quit the app using port {configured} and restart Papilot to use it again.": "A porta MCP local {configured} está em uso, então esta inicialização usa a porta {bound}. A porta salva continua {configured}. Feche o aplicativo que usa a porta {configured} e reinicie o Papilot para usá-la novamente."
 }

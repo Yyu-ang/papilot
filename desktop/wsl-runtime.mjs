@@ -127,6 +127,7 @@ if (action === 'install') {
     if (options.installerResult) { env.PAPILOT_DESKTOP_INSTALLER_RESULT = JSON.stringify(options.installerResult); options.installerResult = undefined; }
     if (options.installerError) { env.PAPILOT_DESKTOP_INSTALLER_ERROR = options.installerError; options.installerError = undefined; }
     if (options.port) env.PAPILOT_PORT = String(options.port);
+    if (options.configuredPort) env.PAPILOT_DESKTOP_CONFIGURED_PORT = String(options.configuredPort);
     if (options.probe) env.PAPILOT_UPDATE_PROBE = '1';
     const next = startBackend({ node: process.execPath, root: folder, data, log: backendLog, env });
     backend = next;

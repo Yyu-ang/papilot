@@ -262,6 +262,7 @@
   "Invalid task pin state.": "Ogiltigt fästläge för uppgiften.",
   "Invalid update activation.": "Ogiltig aktivering av uppdatering.",
   "Invalid upload data.": "Ogiltiga uppladdningsdata.",
+  "LAN access could not start listening.": "LAN-lyssnaren kunde inte starta.",
   "Lightweight Git is not installed.": "Lättvikts-Git är inte installerat.",
   "Linked memory files are not used. Replace the link with a regular file.": "Länkade minnesfiler används inte. Ersätt länken med en vanlig fil.",
   "Live preview is available for Typst documents only.": "Direktförhandsgranskning är endast tillgängligt för Typst-dokument.",
