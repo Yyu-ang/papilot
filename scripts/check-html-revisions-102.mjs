@@ -170,37 +170,36 @@ const cellText = async locator => (await locator.innerText()).replace(/\s+/g, ' 
 const verify = async page => {
   await waitForCompare(page);
   const f = frame(page);
-  await expect(revisionBar(page).locator('.html-revision-sideby')).toContainText('Before');
-  await expect(revisionBar(page).locator('.html-revision-sideby')).toContainText('After');
-  await expect(revisionBar(page).locator('.html-revision-mode')).toHaveCount(0);
-  await expect(revisionBar(page).locator('.html-revision-layout-button')).toHaveCount(0);
-  check('side-by-side revision bar labels Before/After and no longer offers removed single views');
+  const bar = revisionBar(page);
+  const titleId = 'h1[data-papilot-file="manuscript/zh/Manuscript_ZH.tex"][data-papilot-lines="29-29"]';
+  await expect(bar.locator('.html-revision-mode')).toHaveCount(4);
+  assert.deepEqual(await bar.locator('.html-revision-mode').allInnerTexts(), ['Original', 'Simple Markup', 'All Markup', 'Side-by-side']);
+  await expect(bar.locator('.html-revision-mode[aria-pressed="true"]')).toHaveText('All Markup');
+  await expect(bar.locator('.html-revision-layout-button')).toHaveText(['Inline', 'Balloons']);
+  await expect(bar.locator('.html-revision-layout-button[aria-pressed="true"]')).toHaveText('Inline');
+  await expect(bar.getByRole('button', { name: 'No Markup', exact: true })).toHaveCount(0);
+  check('revision bar exposes Original, Simple Markup, All Markup and Side-by-side with inline/boxes switch');
 
-  const title = f.locator('h1[data-papilot-file="manuscript/zh/Manuscript_ZH.tex"][data-papilot-lines="29-29"]');
-  const titleRow = rowOf(f, 'h1[data-papilot-file="manuscript/zh/Manuscript_ZH.tex"][data-papilot-lines="29-29"]');
-  await expect(titleRow.locator('.papilot-compare-before')).toContainText(oldTitle);
-  await expect(titleRow.locator('.papilot-compare-after .papilot-rev-ins')).not.toHaveCount(0);
-  assert.equal(await cellText(titleRow.locator('.papilot-compare-before')), oldTitle);
-  assert.equal(await cellText(titleRow.locator('.papilot-compare-after')), newTitle);
-  await expect(titleRow.locator('.papilot-rev-item')).toHaveCount(1);
-  await expect(titleRow.locator('.papilot-rev-item')).toBeVisible();
-  assert.ok((await titleRow.locator('.papilot-compare-after').innerText()).length > 0);
-  await expect(titleRow.locator('.papilot-compare-after')).not.toContainText('\\title');
-  check('title shows old heading on the left and revised heading with inline marks on the right');
+  const title = f.locator(titleId);
+  await expect(title.locator('.papilot-rev-del')).not.toHaveCount(0);
+  await expect(title.locator('.papilot-rev-ins')).not.toHaveCount(0);
+  assert.equal(await passage(title, 'original'), oldTitle);
+  assert.equal(await passage(title, 'final'), newTitle);
+  await expect(title).not.toContainText('\\title');
+  check('title renders as in-body strikethrough and insertion, not a source block');
 
-  const abstractRow = rowOf(f, '[data-papilot-file="manuscript/zh/Manuscript_ZH.tex"][data-papilot-lines="38-38"]');
-  await expect(abstractRow.locator('.papilot-compare-before')).toContainText(oldAbstract);
-  await expect(abstractRow.locator('.papilot-compare-after .papilot-rev-ins')).not.toHaveCount(0);
-  assert.equal(await cellText(abstractRow.locator('.papilot-compare-before')), oldAbstract);
-  assert.equal(await cellText(abstractRow.locator('.papilot-compare-after')), newAbstract);
+  const abstract = f.locator('[data-papilot-file="manuscript/zh/Manuscript_ZH.tex"][data-papilot-lines="38-38"]');
+  await expect(abstract.locator('.papilot-rev-del')).not.toHaveCount(0);
+  await expect(abstract.locator('.papilot-rev-ins')).not.toHaveCount(0);
+  assert.equal(await passage(abstract, 'original'), oldAbstract);
+  assert.equal(await passage(abstract, 'final'), newAbstract);
   await expect(f.locator('.papilot-source-diff[data-change="abstract"]')).toHaveCount(0);
-  check('abstract paragraph compares old and new prose side by side with inline marks');
+  check('abstract paragraph with converted degree math renders inline marks');
 
-  const includedRow = rowOf(f, '[data-papilot-file="sections/introduction.tex"][data-papilot-lines="1-1"]');
-  await expect(includedRow.locator('.papilot-compare-before .papilot-rev-empty')).toHaveCount(1);
-  await expect(includedRow.locator('.papilot-compare-after .papilot-rev-ins')).toHaveText(includedText);
+  const included = f.locator('[data-papilot-file="sections/introduction.tex"][data-papilot-lines="1-1"]');
+  await expect(included.locator('.papilot-rev-ins')).toHaveText(includedText);
   await expect(f.locator('.papilot-source-diff[data-change="included"]')).toHaveCount(0);
-  check('change inside an \\input-ed section maps to its rendered paragraph row');
+  check('change inside an \\input-ed section maps to its rendered paragraph');
 
   await expect(f.locator('.papilot-source-diff-group')).toHaveCount(1);
   await f.locator('.papilot-source-diff-toggle').click();
@@ -211,8 +210,67 @@ const verify = async page => {
   await expect(f.locator('.papilot-source-diff[data-change="abstract"]')).toHaveCount(0);
   check('command-only edit stays a source block with its reason stated');
 
-  const rowCount = await f.locator('.papilot-compare-row').count();
-  assert.ok(rowCount >= 5, 'compare lists all stamped hosts');
+  const titleRow = title.locator('xpath=ancestor::div[contains(concat(" ",normalize-space(@class)," ")," papilot-rev-row ")]');
+  const inlineGeometry = await f.locator('body').evaluate(doc => {
+    const row = doc.querySelector('h1').closest('.papilot-rev-row');
+    const controls = row.querySelector('.papilot-rev-controls').getBoundingClientRect();
+    const body = row.querySelector('.papilot-rev-body').getBoundingClientRect();
+    const boxes = row.querySelector('.papilot-rev-boxes');
+    const boxRect = boxes.getBoundingClientRect();
+    return { ordered: controls.right <= body.left + 1 && body.right <= boxRect.left + 1,
+      overflow: doc.ownerDocument.documentElement.scrollWidth - doc.ownerDocument.documentElement.clientWidth,
+      overflowY: getComputedStyle(boxes).overflowY, maxHeight: boxes.style.maxHeight };
+  });
+  assert.equal(inlineGeometry.ordered, true);
+  assert.equal(inlineGeometry.overflow, 0);
+  assert.equal(inlineGeometry.overflowY, 'auto');
+  assert.match(inlineGeometry.maxHeight, /^\d+px$/);
+  await screenshot(page, 'desktop-all-markup-inline');
+
+  await setMode(page, 'Balloons');
+  await expect(titleRow.locator('.papilot-rev-body .papilot-rev-del')).toHaveCount(0);
+  await expect(titleRow.locator('.papilot-rev-boxes .papilot-rev-balloon')).not.toHaveCount(0);
+  await screenshot(page, 'desktop-all-markup-balloons');
+  await setMode(page, 'Inline');
+
+  await setMode(page, 'Simple Markup');
+  await expect(bar.locator('.html-revision-layout')).toHaveCount(0);
+  await expect(f.locator('.papilot-rev-ins')).toHaveCount(0);
+  await expect(f.locator('.papilot-rev-indicator')).toHaveCount(4);
+  await screenshot(page, 'desktop-simple-markup');
+  await f.locator(titleId).locator('xpath=ancestor::div[contains(concat(" ",normalize-space(@class)," ")," papilot-rev-row ")]').locator('.papilot-rev-indicator').click();
+  await expect(title.locator('.papilot-rev-ins')).not.toHaveCount(0);
+  await expect(bar.locator('.html-revision-layout')).toHaveCount(0);
+  await screenshot(page, 'desktop-simple-expanded');
+  await title.locator('xpath=ancestor::div[contains(concat(" ",normalize-space(@class)," ")," papilot-rev-row ")]').locator('.papilot-rev-collapse').click();
+  await expect(title.locator('.papilot-rev-ins')).toHaveCount(0);
+  check('Simple Markup shows red indicators, expands one line and hides the layout switch');
+
+  await setMode(page, 'Original');
+  await expect(f.locator('.papilot-rev-ins')).toHaveCount(0);
+  await expect(f.locator('.papilot-rev-del')).toHaveCount(0);
+  assert.equal(await passage(title, 'final'), oldTitle);
+  assert.ok((await abstract.innerText()).includes('0.21∘'));
+  await expect(included).toHaveClass(/papilot-rev-hidden/);
+  await screenshot(page, 'desktop-original');
+  check('Original restores the before prose and hides the added paragraph');
+
+  await setMode(page, 'Side-by-side');
+  await expect(bar.locator('.html-revision-sideby')).toContainText('Before');
+  await expect(bar.locator('.html-revision-sideby')).toContainText('After');
+  await expect(bar.locator('.html-revision-layout')).toHaveCount(0);
+  const titleSide = rowOf(f, titleId);
+  await expect(titleSide.locator('.papilot-compare-before')).toContainText(oldTitle);
+  await expect(titleSide.locator('.papilot-compare-after .papilot-rev-ins')).not.toHaveCount(0);
+  assert.equal(await cellText(titleSide.locator('.papilot-compare-before')), oldTitle);
+  assert.equal(await cellText(titleSide.locator('.papilot-compare-after')), newTitle);
+  await expect(titleSide.locator('.papilot-rev-item')).toHaveCount(1);
+  const abstractSide = rowOf(f, '[data-papilot-file="manuscript/zh/Manuscript_ZH.tex"][data-papilot-lines="38-38"]');
+  await expect(abstractSide.locator('.papilot-compare-before')).toContainText(oldAbstract);
+  await expect(abstractSide.locator('.papilot-compare-after .papilot-rev-ins')).not.toHaveCount(0);
+  const includedSide = rowOf(f, '[data-papilot-file="sections/introduction.tex"][data-papilot-lines="1-1"]');
+  await expect(includedSide.locator('.papilot-compare-before .papilot-rev-empty')).toHaveCount(1);
+  await expect(includedSide.locator('.papilot-compare-after .papilot-rev-ins')).toHaveText(includedText);
   const geometry = await f.locator('body').evaluate(doc => {
     const row = doc.querySelector('.papilot-compare-row.papilot-changed-row');
     const controls = row.querySelector('.papilot-rev-controls').getBoundingClientRect();
@@ -231,14 +289,16 @@ const verify = async page => {
   assert.ok(geometry.scrollWidth <= geometry.viewport + 1, 'no horizontal overflow: ' + JSON.stringify(geometry));
   assert.match(geometry.maxHeight, /^\d+px$/);
   await screenshot(page, 'desktop-side-by-side');
+  check('Side-by-side keeps before/after rows with controls left and boxes right');
 
   await page.reload({ waitUntil: 'domcontentloaded' });
   await expect(modeButton(page, 'HTML comparison')).toHaveAttribute('aria-pressed', 'true');
   await waitForCompare(page);
-  await expect(revisionBar(page).locator('.html-revision-mode')).toHaveCount(0);
+  await expect(bar.locator('.html-revision-mode')).toHaveCount(4);
+  await expect(bar.locator('.html-revision-mode[aria-pressed="true"]')).toHaveText('Side-by-side');
   await expect(frame(page).locator('.papilot-source-diff')).toHaveCount(1);
   await expect(frame(page).locator('.papilot-source-diff-group .papilot-source-diff-toggle').first()).toHaveAttribute('aria-expanded', 'true');
-  check('side-by-side compare and source visibility persist across reload');
+  check('chosen display and source visibility persist across reload');
 };
 
 try {
@@ -263,9 +323,38 @@ try {
   await modeButton(phonePage, 'HTML comparison').click();
   await expect(modeButton(phonePage, 'HTML comparison')).toHaveAttribute('aria-pressed', 'true');
   await waitForCompare(phonePage);
-  await screenshot(phonePage, 'phone-all-markup');
-  const overflow = await phonePage.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  assert.ok(overflow <= 1, `phone horizontal overflow ${overflow}`);
+  const pbar = revisionBar(phonePage);
+  const pf = frame(phonePage);
+  const assertPhoneNoOverflow = async label => {
+    const overflow = await phonePage.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    assert.ok(overflow <= 1, `${label}: phone horizontal overflow ${overflow}`);
+  };
+  await expect(pbar.locator('.html-revision-mode')).toHaveCount(4);
+  await screenshot(phonePage, 'phone-all-markup-inline');
+  await assertPhoneNoOverflow('phone all markup inline');
+  const pTitle = pf.locator('h1[data-papilot-file="manuscript/zh/Manuscript_ZH.tex"][data-papilot-lines="29-29"]');
+  await pbar.getByRole('button', { name: 'Balloons', exact: true }).click();
+  await expect(pbar.getByRole('button', { name: 'Balloons', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await screenshot(phonePage, 'phone-all-markup-balloons');
+  await assertPhoneNoOverflow('phone all markup balloons');
+  await pbar.getByRole('button', { name: 'Inline', exact: true }).click();
+  await pbar.getByRole('button', { name: 'Simple Markup', exact: true }).click();
+  await expect(pbar.getByRole('button', { name: 'Simple Markup', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(pbar.locator('.html-revision-layout')).toHaveCount(0);
+  await screenshot(phonePage, 'phone-simple-markup');
+  await assertPhoneNoOverflow('phone simple markup');
+  await pTitle.locator('xpath=ancestor::div[contains(concat(" ",normalize-space(@class)," ")," papilot-simple-row ")]').locator('.papilot-rev-indicator').click();
+  await expect(pTitle.locator('.papilot-rev-ins')).not.toHaveCount(0);
+  await screenshot(phonePage, 'phone-simple-expanded');
+  await pTitle.locator('xpath=ancestor::div[contains(concat(" ",normalize-space(@class)," ")," papilot-rev-row ")]').locator('.papilot-rev-collapse').click();
+  await pbar.getByRole('button', { name: 'Original', exact: true }).click();
+  await expect(pbar.getByRole('button', { name: 'Original', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await screenshot(phonePage, 'phone-original');
+  await assertPhoneNoOverflow('phone original');
+  await pbar.getByRole('button', { name: 'Side-by-side', exact: true }).click();
+  await expect(pbar.getByRole('button', { name: 'Side-by-side', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await screenshot(phonePage, 'phone-side-by-side');
+  await assertPhoneNoOverflow('phone side-by-side');
   await phone.close();
 
   assert.deepEqual(report.errors, [], 'no page errors');

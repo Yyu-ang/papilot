@@ -19,7 +19,11 @@ import { elementText, normalizeSpanText } from './html-note-span.ts';
 // display groups units that land on one passage so one edited paragraph stays
 // one readable paragraph with inline marks, never a stack of fragment cards.
 
+export type RevisionMode = 'all' | 'simple' | 'original' | 'side';
+export type RevisionLayout = 'inline' | 'balloons';
 export interface RevisionView {
+  mode: RevisionMode;
+  layout: RevisionLayout;
   sourcesExpanded: boolean;
 }
 
@@ -28,10 +32,13 @@ export const LONG_DELETION_CHARS = 90;
 
 export function parseRevisionView(raw: string | null): RevisionView {
   try {
-    const parsed = raw ? JSON.parse(raw) as { sourcesExpanded?: unknown } : null;
-    return { sourcesExpanded: parsed?.sourcesExpanded === true };
+    const parsed = raw ? JSON.parse(raw) as { mode?: unknown; layout?: unknown; sourcesExpanded?: unknown } : null;
+    const mode = parsed?.mode === 'simple' || parsed?.mode === 'original' || parsed?.mode === 'side' || parsed?.mode === 'all'
+      ? parsed.mode : 'all';
+    const layout = parsed?.layout === 'balloons' ? 'balloons' : 'inline';
+    return { mode, layout, sourcesExpanded: parsed?.sourcesExpanded === true };
   } catch {
-    return { sourcesExpanded: false };
+    return { mode: 'all', layout: 'inline', sourcesExpanded: false };
   }
 }
 
@@ -109,7 +116,10 @@ export interface PaintRevisionsOptions {
   cards: HtmlChangeCard[];
   anchors: ChangeAnchor[];
   hosts: Element[];
+  mode: RevisionMode;
+  layout: RevisionLayout;
   selected: string;
+  expanded: ReadonlySet<string>;
   sourcesExpanded: boolean;
   disabled?: boolean;
   labels: RevisionLabels;
@@ -119,6 +129,7 @@ interface DocRevisionState {
   hosts: Map<Element, Node[]>;
   inserted: Element[];
   moved: { host: Element; row: Element }[];
+  lastAfter: Map<Element, Element>;
 }
 const docStates = new WeakMap<Document, DocRevisionState>();
 
@@ -248,7 +259,10 @@ function insertRelative(host: Element | null, node: Element, position: 'before' 
   } else if (position === 'before') {
     host.before(node);
   } else {
-    host.after(node);
+    const last = state.lastAfter.get(host);
+    if (last) last.after(node);
+    else host.after(node);
+    state.lastAfter.set(host, node);
   }
   state.inserted.push(node);
 }
@@ -498,11 +512,330 @@ function applyAfterHost(doc: Document, host: Element, groups: RevisionGroup[], o
   }
 }
 
-export function paintRevisions(doc: Document, options: PaintRevisionsOptions): RevisionGroup[] {
+interface BalloonEntry { card: HtmlChangeCard; text: string }
+
+function touchHost(host: Element, state: DocRevisionState, groupId = '') {
+  if (!state.hosts.has(host)) state.hosts.set(host, [...host.childNodes].map(node => node.cloneNode(true)));
+  host.classList.add('papilot-rev-host');
+  if (groupId) host.setAttribute('data-papilot-rev-group', groupId);
+}
+
+function diffFragment(doc: Document, card: HtmlChangeCard, options: PaintRevisionsOptions, balloons: BalloonEntry[]) {
+  const fragment = doc.createDocumentFragment();
+  for (const segment of diffSegments(card.before, card.after)) {
+    if (segment.removed) {
+      const text = normalized(segment.text);
+      if (!text) continue;
+      if (options.layout === 'balloons' || text.length > LONG_DELETION_CHARS) {
+        balloons.push({ card, text });
+        continue;
+      }
+      const del = doc.createElement('del');
+      del.className = 'papilot-rev-del' + (card.id === options.selected ? ' papilot-rev-selected' : '');
+      del.dataset.change = card.id;
+      del.dataset.papilotRevSelect = card.id;
+      del.textContent = segment.text;
+      fragment.append(del);
+    } else if (segment.added) {
+      const ins = doc.createElement('ins');
+      ins.className = 'papilot-rev-ins' + (card.id === options.selected ? ' papilot-rev-selected' : '');
+      ins.dataset.change = card.id;
+      ins.dataset.papilotRevSelect = card.id;
+      ins.textContent = segment.text;
+      fragment.append(ins);
+    } else fragment.append(doc.createTextNode(segment.text));
+  }
+  return fragment;
+}
+
+function simpleIndicator(doc: Document, group: RevisionGroup, options: PaintRevisionsOptions) {
+  return button(doc, 'papilot-rev-indicator', '', options.labels.showChanges,
+    { papilotRevExpand: group.id, change: group.cards[0]!.id }, options.disabled);
+}
+
+function wrapSimpleHost(doc: Document, host: Element, group: RevisionGroup, options: PaintRevisionsOptions,
+  state: DocRevisionState) {
+  const row = doc.createElement('div');
+  row.className = 'papilot-rev-row papilot-simple-row';
+  row.dataset.papilotUi = '1';
+  const body = doc.createElement('div');
+  body.className = 'papilot-rev-body papilot-rev-simple-line';
+  body.dataset.papilotUi = '1';
+  body.dataset.papilotRevExpand = group.id;
+  body.dataset.change = group.cards[0]!.id;
+  host.before(row);
+  row.append(body);
+  body.append(simpleIndicator(doc, group, options), host);
+  state.moved.push({ host, row });
+  state.inserted.push(row);
+  return row;
+}
+
+function paintSimpleDeletedBlock(doc: Document, group: RevisionGroup, anchor: Element | null,
+  options: PaintRevisionsOptions, state: DocRevisionState) {
+  const row = doc.createElement('div');
+  row.className = 'papilot-rev-row papilot-simple-row papilot-rev-simple-deleted';
+  row.dataset.papilotUi = '1';
+  const body = doc.createElement('div');
+  body.className = 'papilot-rev-body papilot-rev-simple-line';
+  body.dataset.papilotUi = '1';
+  body.dataset.papilotRevExpand = group.id;
+  body.dataset.change = group.cards[0]!.id;
+  body.append(simpleIndicator(doc, group, options));
+  row.append(body);
+  insertRelative(anchor, row, group.position, state, doc);
+}
+
+function wrapMarkupHost(doc: Document, host: Element, editGroups: RevisionGroup[], options: PaintRevisionsOptions,
+  numbers: Map<string, number>, isSimple: boolean, state: DocRevisionState,
+  layoutPairs: { boxes: Element; body: Element }[]) {
+  const row = doc.createElement('div');
+  row.className = 'papilot-rev-row' + (isSimple ? ' papilot-rev-simple-expanded' : ' papilot-rev-changed-row');
+  row.dataset.papilotUi = '1';
+  const body = doc.createElement('div');
+  body.className = 'papilot-rev-body';
+  body.dataset.papilotUi = '1';
+  const boxes = doc.createElement('div');
+  boxes.className = 'papilot-rev-boxes';
+  boxes.dataset.papilotUi = '1';
+  const controls = controlsFor(doc, editGroups.flatMap(group => group.cards), options, numbers);
+  if (isSimple) {
+    for (const group of editGroups) {
+      controls.prepend(button(doc, 'papilot-rev-marker papilot-rev-collapse', '\u25be', options.labels.hideChanges,
+        { papilotRevExpand: group.id, change: group.cards[0]!.id }, options.disabled));
+    }
+  }
+  host.before(row);
+  row.append(controls, body, boxes);
+  body.append(host);
+  state.moved.push({ host, row });
+  state.inserted.push(row);
+  touchHost(host, state, editGroups.map(group => group.id).join(' '));
+
+  const balloons: BalloonEntry[] = [];
+  const sourceCards: HtmlChangeCard[] = [];
+  for (const group of editGroups) {
+    const { nodes, normalized: text } = elementText(host);
+    const used: [number, number][] = [];
+    const plans: PlannedDiff[] = [];
+    const fallback: HtmlChangeCard[] = [];
+    for (const card of group.prose) {
+      const after = normalized(card.after);
+      if (!after) continue;
+      const span = findSpan(text.text, after, used);
+      if (!span) { fallback.push({ ...card, diffReason: 'unlocated' }); continue; }
+      used.push(span);
+      plans.push({ card, start: span[0], end: span[1] });
+    }
+    plans.sort((a, b) => b.start - a.start);
+    for (const plan of plans) {
+      const fragment = diffFragment(doc, plan.card, options, balloons);
+      if (!replaceRange(doc, host, nodes, text, plan.start, plan.end, fragment)) {
+        fallback.push({ ...plan.card, diffReason: 'unlocated' });
+      }
+    }
+    for (const card of group.prose) {
+      if (normalized(card.after) || !normalized(card.before)) continue;
+      const oldText = plain(card.before);
+      if (!oldText) continue;
+      if (options.layout === 'balloons' || normalized(oldText).length > LONG_DELETION_CHARS) {
+        balloons.push({ card, text: oldText });
+      } else {
+        const del = doc.createElement('del');
+        del.className = 'papilot-rev-del' + (card.id === options.selected ? ' papilot-rev-selected' : '');
+        del.dataset.change = card.id;
+        del.dataset.papilotRevSelect = card.id;
+        del.textContent = oldText;
+        if (host.textContent && /\S$/.test(host.textContent)) host.append(doc.createTextNode(' '));
+        host.append(del);
+      }
+    }
+    sourceCards.push(...group.source, ...fallback);
+  }
+  if (sourceCards.length) {
+    const panel = sourcePanel(doc, sourceCards, options);
+    if (panel) body.append(panel);
+  }
+  for (const balloon of balloons) addBalloon(doc, boxes, balloon.card, balloon.text, options);
+  layoutPairs.push({ boxes, body });
+  return row;
+}
+
+function paintMarkupDeletedBlock(doc: Document, group: RevisionGroup, anchor: Element | null,
+  options: PaintRevisionsOptions, numbers: Map<string, number>, state: DocRevisionState,
+  layoutPairs: { boxes: Element; body: Element }[]) {
+  const card = group.cards[0]!;
+  const text = plain(card.before);
+  const row = doc.createElement('div');
+  row.className = 'papilot-rev-row papilot-rev-changed-row papilot-rev-deleted-row';
+  row.dataset.papilotUi = '1';
+  const body = doc.createElement('div');
+  body.className = 'papilot-rev-body';
+  body.dataset.papilotUi = '1';
+  const boxes = doc.createElement('div');
+  boxes.className = 'papilot-rev-boxes';
+  boxes.dataset.papilotUi = '1';
+  const controls = controlsFor(doc, group.cards, options, numbers);
+  if (options.mode === 'simple') {
+    controls.prepend(button(doc, 'papilot-rev-marker papilot-rev-collapse', '\u25be', options.labels.hideChanges,
+      { papilotRevExpand: group.id, change: card.id }, options.disabled));
+  }
+  const long = options.layout === 'balloons' || text.length > LONG_DELETION_CHARS;
+  if (long) {
+    addBalloon(doc, boxes, card, text, options);
+    const placeholder = doc.createElement('div');
+    placeholder.className = 'papilot-rev-deleted-placeholder';
+    placeholder.textContent = options.labels.deletedText;
+    body.append(placeholder);
+  } else {
+    const block = doc.createElement('p');
+    block.className = 'papilot-rev-deleted-block';
+    if (card.id === options.selected) block.classList.add('papilot-rev-selected');
+    block.dataset.change = card.id;
+    block.dataset.papilotRevSelect = card.id;
+    const del = doc.createElement('del');
+    del.className = 'papilot-rev-del';
+    del.dataset.change = card.id;
+    del.textContent = text;
+    block.append(del);
+    body.append(block);
+  }
+  if (group.source.length) {
+    const panel = sourcePanel(doc, group.source, options);
+    if (panel) body.append(panel);
+  }
+  row.append(controls, body, boxes);
+  insertRelative(anchor, row, group.position, state, doc);
+  layoutPairs.push({ boxes, body });
+  return row;
+}
+
+function paintOriginalGroup(doc: Document, group: RevisionGroup, host: Element,
+  options: PaintRevisionsOptions, state: DocRevisionState) {
+  touchHost(host, state, group.id);
+  const hostText = elementText(host).normalized.text;
+  const onlyAdded = group.cards.length === 1 && group.prose.length === 1 && group.source.length === 0
+    && !normalized(group.prose[0]!.before) && normalized(group.prose[0]!.after) === hostText;
+  if (onlyAdded) {
+    host.classList.add('papilot-rev-hidden');
+    return;
+  }
+  const { nodes, normalized: text } = elementText(host);
+  const used: [number, number][] = [];
+  const plans: PlannedDiff[] = [];
+  const fallback: HtmlChangeCard[] = [];
+  for (const card of group.prose) {
+    const after = normalized(card.after);
+    if (!after) continue;
+    const span = findSpan(text.text, after, used);
+    if (!span) { fallback.push({ ...card, diffReason: 'unlocated' }); continue; }
+    used.push(span);
+    plans.push({ card, start: span[0], end: span[1] });
+  }
+  plans.sort((a, b) => b.start - a.start);
+  for (const plan of plans) {
+    const fragment = doc.createDocumentFragment();
+    const oldText = plain(plan.card.before);
+    if (oldText) fragment.append(doc.createTextNode(oldText));
+    if (!replaceRange(doc, host, nodes, text, plan.start, plan.end, fragment)) {
+      fallback.push({ ...plan.card, diffReason: 'unlocated' });
+    }
+  }
+  for (const card of group.prose) {
+    if (normalized(card.after) || !normalized(card.before)) continue;
+    const oldText = plain(card.before);
+    if (oldText) host.append(doc.createTextNode((host.textContent && /\S$/.test(host.textContent) ? ' ' : '') + oldText));
+  }
+  const sourceCards = [...group.source, ...fallback];
+  if (sourceCards.length) {
+    const panel = sourcePanel(doc, sourceCards, options);
+    if (panel) insertRelative(host, panel, group.position, state, doc);
+  }
+}
+
+function paintOriginalDeletedBlock(doc: Document, group: RevisionGroup, anchor: Element | null,
+  options: PaintRevisionsOptions, state: DocRevisionState) {
+  const card = group.cards[0]!;
+  const block = doc.createElement('p');
+  block.className = 'papilot-rev-original-block';
+  block.dataset.change = card.id;
+  block.dataset.papilotRevSelect = card.id;
+  block.textContent = plain(card.before);
+  insertRelative(anchor, block, group.position, state, doc);
+}
+
+function paintMarkup(doc: Document, options: PaintRevisionsOptions): RevisionGroup[] {
   const displayCards = expandChangeCards(options.cards, options.anchors, options.hosts);
   const groups = groupChangeCards(displayCards, options.anchors);
   if (!options.cards.length) return groups;
-  const state: DocRevisionState = { hosts: new Map(), inserted: [], moved: [] };
+  const state: DocRevisionState = { hosts: new Map(), inserted: [], moved: [], lastAfter: new Map() };
+  const numbers = new Map<string, number>();
+  for (const card of displayCards) if (!numbers.has(card.id)) numbers.set(card.id, numbers.size + 1);
+  if (options.mode === 'original') {
+    for (const group of groups) {
+      if (group.host === null || !options.hosts[group.host]) {
+        const panel = sourcePanel(doc, group.cards, options);
+        if (panel) insertRelative(null, panel, 'after', state, doc);
+        continue;
+      }
+      const host = options.hosts[group.host]!;
+      if (group.blockDeletion) paintOriginalDeletedBlock(doc, group, host, options, state);
+      else paintOriginalGroup(doc, group, host, options, state);
+    }
+    docStates.set(doc, state);
+    return groups;
+  }
+  const effective: PaintRevisionsOptions = options.mode === 'simple' ? { ...options, layout: 'inline' } : options;
+  const hostGroups = new Map<Element, RevisionGroup[]>();
+  const unplaced: RevisionGroup[] = [];
+  for (const group of groups) {
+    if (group.host === null || !options.hosts[group.host]) { unplaced.push(group); continue; }
+    const host = options.hosts[group.host]!;
+    hostGroups.set(host, [...(hostGroups.get(host) || []), group]);
+  }
+  const layoutPairs: { boxes: Element; body: Element }[] = [];
+  const seen = new Set<Element>();
+  for (const host of options.hosts) {
+    if (!host || !doc.contains(host) || seen.has(host)) continue;
+    seen.add(host);
+    const groupsHere = hostGroups.get(host) || [];
+    if (!groupsHere.length) continue;
+    const editGroups = groupsHere.filter(group => !group.blockDeletion);
+    const deletionGroups = groupsHere.filter(group => group.blockDeletion);
+    const isSimple = options.mode === 'simple';
+    let anchor: Element = host;
+    const expandedEdit = editGroups.filter(group => !isSimple || options.expanded.has(group.id));
+    if (isSimple && editGroups.length && expandedEdit.length === 0) {
+      anchor = wrapSimpleHost(doc, host, editGroups[0]!, options, state);
+    } else if (editGroups.length) {
+      const visible = isSimple ? expandedEdit : editGroups;
+      anchor = wrapMarkupHost(doc, host, visible, effective, numbers, isSimple, state, layoutPairs);
+    }
+    for (const group of deletionGroups) {
+      if (isSimple && !options.expanded.has(group.id)) {
+        paintSimpleDeletedBlock(doc, group, anchor, options, state);
+      } else {
+        paintMarkupDeletedBlock(doc, group, anchor, effective, numbers, state, layoutPairs);
+      }
+    }
+  }
+  for (const group of unplaced) {
+    const panel = sourcePanel(doc, group.cards, options);
+    if (panel) insertRelative(null, panel, 'after', state, doc);
+  }
+  for (const { boxes, body } of layoutPairs) {
+    const height = body.scrollHeight;
+    (boxes as HTMLElement).style.maxHeight = `${Math.max(110, height)}px`;
+  }
+  docStates.set(doc, state);
+  return groups;
+}
+
+function paintSideBySide(doc: Document, options: PaintRevisionsOptions): RevisionGroup[] {
+  const displayCards = expandChangeCards(options.cards, options.anchors, options.hosts);
+  const groups = groupChangeCards(displayCards, options.anchors);
+  if (!options.cards.length) return groups;
+  const state: DocRevisionState = { hosts: new Map(), inserted: [], moved: [], lastAfter: new Map() };
   const numbers = new Map<string, number>();
   for (const card of displayCards) if (!numbers.has(card.id)) numbers.set(card.id, numbers.size + 1);
   const byHost = new Map<number, RevisionGroup[]>();
@@ -624,4 +957,8 @@ export function paintRevisions(doc: Document, options: PaintRevisionsOptions): R
   doc.body.classList.add('papilot-compare-active');
   docStates.set(doc, state);
   return groups;
+}
+
+export function paintRevisions(doc: Document, options: PaintRevisionsOptions): RevisionGroup[] {
+  return options.mode === 'side' ? paintSideBySide(doc, options) : paintMarkup(doc, options);
 }
