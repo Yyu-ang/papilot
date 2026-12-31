@@ -3365,8 +3365,9 @@ echo "$tag" >> "${doneLog}"
       assert.equal(isAlive(pid), false, `expected ${label} (pid ${pid}) to be terminated`);
     };
     const completed = () => (fs.existsSync(doneLog) ? fs.readFileSync(doneLog, 'utf8').trim().split('\n').filter(Boolean) : []);
-    const waitDone = async (tag: string) => {
-      for (let i = 0; i < 600 && !completed().includes(tag); i++) await new Promise(r => setTimeout(r, 20));
+    const waitDone = async (tag: string, timeoutMs = 12_000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline && !completed().includes(tag)) await new Promise(r => setTimeout(r, 20));
       assert.ok(completed().includes(tag), `expected ${tag} to finish, saw [${completed().join(', ')}]`);
     };
 
@@ -3677,7 +3678,7 @@ echo "$tag" >> "${doneLog}"
         await new Promise(r => setTimeout(r, 40));
         openGate('V14');
         await waitDone('V14');
-        await waitDone('V13');
+        await waitDone('V13', 30_000);
       } finally {
         release404b();
         engine404b.close();

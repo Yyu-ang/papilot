@@ -169,7 +169,7 @@ mark.papilot-note-active{background:color-mix(in srgb,${accent} 48%,transparent)
 .papilot-rev-ins{background:color-mix(in srgb,#16a34a 20%,transparent);color:inherit;text-decoration:underline;text-decoration-color:#16a34a;text-decoration-thickness:2px;text-underline-offset:2px;border-radius:2px;cursor:pointer}
 .papilot-rev-del{background:color-mix(in srgb,#dc2626 16%,transparent);color:inherit;text-decoration:line-through;text-decoration-color:#dc2626;text-decoration-thickness:2px;border-radius:2px;cursor:pointer}
 .papilot-rev-selected{outline:2px solid #d97706;outline-offset:2px;border-radius:2px}
-.papilot-rev-item{display:flex;align-items:center;gap:2px}
+.papilot-rev-item{display:flex;align-items:center;gap:2px;flex-wrap:wrap;max-width:100%}
 .papilot-rev-marker{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 4px;border:1px solid #d97706;border-radius:999px;background:${page};color:#b45309;font:700 11px/1 system-ui,-apple-system,sans-serif;cursor:pointer}
 .papilot-rev-item.accepted .papilot-rev-marker{border-color:#16a34a;color:#15803d}
 .papilot-rev-marker.papilot-rev-selected{background:#d97706;color:#fff}
@@ -179,6 +179,20 @@ mark.papilot-note-active{background:color-mix(in srgb,${accent} 48%,transparent)
 .papilot-rev-btn:disabled,.papilot-rev-marker:disabled{opacity:.45}
 .papilot-rev-balloon{display:block;width:100%;box-sizing:border-box;padding:4px 6px;border-left:3px solid #dc2626;background:color-mix(in srgb,#dc2626 7%,${page});font-size:.82em;line-height:1.35;color:${text};overflow-wrap:anywhere;cursor:pointer}
 .papilot-rev-balloon-label{display:block;font-size:.82em;font-weight:700;color:#b91c1c;text-transform:uppercase;letter-spacing:.03em;margin-bottom:2px}
+.papilot-rev-row{display:grid;grid-template-columns:78px minmax(0,1fr) minmax(140px,220px);column-gap:10px;align-items:start;width:100%;box-sizing:border-box;margin:.55em 0;padding:2px 0}
+.papilot-rev-row.papilot-rev-changed-row{background:color-mix(in srgb,#d97706 4%,transparent);border-left:2px solid color-mix(in srgb,#d97706 45%,transparent);padding-left:4px}
+.papilot-rev-row .papilot-rev-controls{grid-column:1;min-width:0}
+.papilot-rev-body{grid-column:2;min-width:0;max-width:100%;overflow-wrap:anywhere;color:${text}}
+.papilot-rev-body img{max-width:100%;height:auto}
+.papilot-rev-row .papilot-rev-boxes{grid-column:3;min-width:0;display:flex;flex-direction:column;gap:4px;overflow-y:auto;overscroll-behavior:contain;font-family:system-ui,-apple-system,sans-serif}
+.papilot-rev-row.papilot-simple-row{grid-template-columns:minmax(0,1fr);margin:.35em 0}
+.papilot-rev-simple-line{position:relative;padding-left:14px;min-height:1.6em;cursor:pointer}
+.papilot-rev-indicator{position:absolute;left:0;top:0;bottom:0;width:10px;padding:0;border:0;border-left:3px solid #dc2626;border-radius:2px;background:color-mix(in srgb,#dc2626 8%,transparent);cursor:pointer}
+.papilot-rev-indicator:hover,.papilot-rev-indicator:focus-visible{background:color-mix(in srgb,#dc2626 18%,transparent)}
+.papilot-rev-indicator:disabled{opacity:.45;cursor:default}
+.papilot-rev-deleted-block{margin:.2em 0;padding:.35em .5em;border-left:3px solid #dc2626;background:color-mix(in srgb,#dc2626 6%,${page});line-height:1.65}
+.papilot-rev-deleted-block .papilot-rev-del{background:transparent}
+.papilot-rev-deleted-placeholder{display:inline-flex;align-items:center;min-height:1.6em;padding:.15em .45em;border-left:3px solid #dc2626;background:color-mix(in srgb,#dc2626 6%,${page});color:#b91c1c;font:600 .78rem/1.3 system-ui,-apple-system,sans-serif}
 .papilot-rev-original-block{margin:.4em 0;padding:0;font:inherit;line-height:inherit;color:inherit}
 .papilot-rev-deleted-before{padding:.25em .45em;border-left:3px solid #dc2626;background:color-mix(in srgb,#dc2626 6%,${page});text-decoration:line-through;text-decoration-color:#dc2626;text-decoration-thickness:2px}
 .papilot-rev-hidden{display:none!important}
@@ -207,10 +221,14 @@ mark.papilot-note-active{background:color-mix(in srgb,${accent} 48%,transparent)
 .papilot-source-diff-truncated{margin:.35em 0 0;font-size:.85em;color:#b45309}
 @media (max-width:1080px){
   .papilot-compare-head,.papilot-compare-row{grid-template-columns:54px minmax(0,1fr) minmax(0,1fr) minmax(110px,170px);column-gap:6px}
+  .papilot-rev-row{grid-template-columns:70px minmax(0,1fr) minmax(110px,170px);column-gap:6px}
+  .papilot-rev-row.papilot-simple-row{grid-template-columns:minmax(0,1fr)}
   .papilot-source-diff-toggle{min-height:38px;padding:6px 12px}
 }
 @media (max-width:700px){
   .papilot-compare-head,.papilot-compare-row{grid-template-columns:44px minmax(0,1fr) minmax(0,1fr) minmax(84px,118px);column-gap:4px}
+  .papilot-rev-row{grid-template-columns:62px minmax(0,1fr) minmax(84px,118px);column-gap:4px}
+  .papilot-rev-row.papilot-simple-row{grid-template-columns:minmax(0,1fr)}
   .papilot-rev-marker,.papilot-rev-btn{min-width:18px;width:18px;height:18px;font-size:10px}
   .papilot-rev-balloon{font-size:.74em;padding:3px 4px}
 }
@@ -1467,7 +1485,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     if (compare) {
       paintRevisions(doc, {
         cards: changed, anchors, hosts: stamped.map(item => item.element),
-        selected: selectedRevision, sourcesExpanded: revisionView.sourcesExpanded, disabled: revisionDisabled,
+        mode: revisionView.mode, layout: revisionView.layout,
+        selected: selectedRevision, expanded: new Set(expandedGroups), sourcesExpanded: revisionView.sourcesExpanded, disabled: revisionDisabled,
         labels: {
           stage: t('Stage'), unstage: t('Unstage'), revert: t('Revert'),
           selectRevision: t('Select revision'), showChanges: t('Show changes'), hideChanges: t('Hide changes'),
@@ -2832,10 +2851,24 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       <span>{banner}</span>
     </div>}
     {compare && <div className="html-revision-bar" role="group" aria-label={t('Revision display')}>
-      <div className="html-revision-sideby" aria-label={t('Revision display')}>
+      <div className="html-revision-modes" role="group" aria-label={t('Revision display mode')}>
+        {(['original', 'simple', 'all', 'side'] as const).map(mode => <button key={mode} type="button"
+          className={'html-revision-mode' + (revisionView.mode === mode ? ' active' : '')} aria-pressed={revisionView.mode === mode}
+          onClick={() => setRevisionView(current => ({ ...current, mode }))}>
+          {t(mode === 'all' ? 'All Markup' : mode === 'simple' ? 'Simple Markup' : mode === 'original' ? 'Original' : 'Side-by-side')}
+        </button>)}
+      </div>
+      {revisionView.mode === 'all' && <div className="html-revision-layout" role="group" aria-label={t('Revision layout')}>
+        {(['inline', 'balloons'] as const).map(layout => <button key={layout} type="button"
+          className={'html-revision-layout-button' + (revisionView.layout === layout ? ' active' : '')} aria-pressed={revisionView.layout === layout}
+          onClick={() => setRevisionView(current => ({ ...current, layout }))}>
+          {t(layout === 'inline' ? 'Inline' : 'Balloons')}
+        </button>)}
+      </div>}
+      {revisionView.mode === 'side' && <div className="html-revision-sideby" aria-label={t('Revision display')}>
         <span className="html-revision-side before">{t('Before')}</span>
         <span className="html-revision-side after">{t('After')}</span>
-      </div>
+      </div>}
       <div className="html-revision-nav" role="group" aria-label={t('Revision navigation')}>
         <button type="button" className="button ghost compact" disabled={!cards.length} onClick={() => stepRevision(-1)}>{t('Previous revision')}</button>
         <button type="button" className="button ghost compact" disabled={!cards.length} onClick={() => stepRevision(1)}>{t('Next revision')}</button>
