@@ -10,6 +10,7 @@ import { ReadingWidthHandles } from './reading-width.tsx';
 import { migrateHtmlAnchors, pdfAnchorsKey, readPdfAnchors, savePdfAnchors, type PdfAnchor } from './pdf-anchors.ts';
 import { findInSegments, type FindSegment } from './html-find.ts';
 import { clearWordMarks, elementText, locateSpanMatch, paintWordMarks, selectionSpan, spanFromCaret, type SpanMatchPrecision, type TextSpan, type WordNote } from './html-note-span.ts';
+import { selectQuoteCandidate } from './html-quote-match.ts';
 import { AGENT_NAMES, isTaskReviewNote, type Annotation, type EvidenceMark, type HtmlReadingState, type InFlightMark, type MarkKind, type VersionState } from '../shared.ts';
 import { htmlVersionState } from './preview-mode.tsx';
 import { CitedSentence, VerdictLabel, verdictName, type EvidenceActions } from './evidence-marks.tsx';
@@ -465,55 +466,15 @@ function quoteElement(note: NoteLike, candidates: Candidate[], preferUnstamped: 
   // A bibliography quote leads with its citation key and a sticky point's
   // with the tap marker; neither is in the element's text.
   const quote = normalizeText((note.quote || '').replace(/^\[@[^\]]+\]\s*/, '').replace(/\u2038/g, ' '));
-  const compact = quote.replace(/ /g, '');
-  if (compact.length < 4) return null;
-  const scored: { candidate: Candidate; score: number; gap: number }[] = [];
-  let best: Candidate | null = null, bestScore = 0, bestGap = Infinity;
-  for (const candidate of candidates) {
-    const text = candidate.compact;
-    if (text.length < 4) continue;
-    let matched = 0;
-    if (text.includes(compact)) matched = compact.length;
-    else if (compact.includes(text)) {
-      // The element's whole text (a heading, say) inside a longer quote.
-      // A short common word inside any quote is not a placement.
-      if (text.length < 8 && text.length * 2 < compact.length) continue;
-      matched = text.length;
-    } else if (compact.length >= 16 && text.includes(compact.slice(0, 24))) {
-      // The quote's opening words in the element; extend to the longest
-      // quote prefix the element carries, so a fuller match scores more.
-      let low = 24, high = compact.length;
-      while (low < high) {
-        const mid = Math.ceil((low + high) / 2);
-        if (text.includes(compact.slice(0, mid))) low = mid; else high = mid - 1;
-      }
-      matched = low;
-    } else continue;
-    if (matched < 4) continue;
-    // Longest matched text wins, weighted by how much of the element it
-    // covers: the entry/heading itself beats a container quoting it, and
-    // a contents line carrying the title loses to the title heading.
-    const coverage = matched / text.length;
-    let score = Math.min(matched, 240) * (0.5 + coverage) + (matched / compact.length) * 10;
-    if (preferUnstamped ? !candidate.anchor : candidate.anchor) score *= 1.02;
-    const gap = candidate.anchor && note.source && sameFile(candidate.anchor.file, note.source.file)
-      ? lineGap(candidate.anchor.lines, note.source.lines) : Infinity;
-    scored.push({ candidate, score, gap });
-    if (!best || score > bestScore * 1.01
-      || (score >= bestScore * 0.99 && (gap < bestGap
-        || (gap === bestGap && (candidate.text.length < best.text.length
-          || (candidate.text.length === best.text.length && candidate.order < best.order)))))) {
-      best = candidate; bestScore = Math.max(bestScore, score); bestGap = gap;
-    }
-  }
-  if (!best) return null;
-  // Two equally good passages (same score, source distance and text size)
-  // are an ambiguous quote: keep the first for display, but tell the
-  // reader rather than silently pretending it is the only match.
-  const ambiguous = scored.some(entry => entry.candidate !== best
-    && Math.abs(entry.score - bestScore) <= bestScore * 0.01
-    && entry.gap === bestGap && entry.candidate.text.length === best.text.length);
-  return { element: best.element, ambiguous };
+  const picked = selectQuoteCandidate(quote, candidates.map(candidate => ({
+    text: candidate.text, compact: candidate.compact, anchored: Boolean(candidate.anchor), order: candidate.order,
+    gap: candidate.anchor && note.source && sameFile(candidate.anchor.file, note.source.file)
+      ? lineGap(candidate.anchor.lines, note.source.lines) : Infinity,
+  })), (a, b) => {
+    const first = candidates[a]!.element, second = candidates[b]!.element;
+    return first === second || first.contains(second) || second.contains(first);
+  }, preferUnstamped);
+  return picked ? { element: candidates[picked.best]!.element, ambiguous: picked.ambiguous } : null;
 }
 function elementForNoteDetailed(note: NoteLike, candidates: Candidate[]): NotePlacement | null {
   const borrowed = Boolean(note.anchorPrecision && note.anchorPrecision !== 'exact');
@@ -541,6 +502,36 @@ function elementForNoteDetailed(note: NoteLike, candidates: Candidate[]): NotePl
 }
 function elementForNote(note: NoteLike, candidates: Candidate[]): Element | null {
   return elementForNoteDetailed(note, candidates)?.element ?? null;
+}
+// One explanation for how well a note is located, shared by the note card
+// and the jump notice so the two never tell the reader different things.
+type NoteMatchKind = '' | 'unlocated' | 'ambiguous-passage' | 'ambiguous-words' | 'approximate-words' | 'unplaced-words' | 'approximate-anchor';
+function noteMatchPrecision(note: Pick<Annotation, 'quote' | 'anchorPrecision' | 'textSpan' | 'kind'>, placement: NotePlacement | null): NoteMatchKind {
+  if (!placement) return 'unlocated';
+  if (placement.ambiguous) return 'ambiguous-passage';
+  const normalized = elementText(placement.element).normalized.text;
+  const quoteLength = note.quote.replace(/^\[@[^\]]+\]\s*/, '').replace(/\s+/g, ' ').trim().length;
+  const wholeElement = !note.textSpan && note.kind !== 'point' && quoteLength >= normalized.length * 0.92;
+  const tooLong = !note.textSpan && note.kind !== 'point' && quoteLength > normalized.length;
+  if (!wholeElement && !tooLong) {
+    const match = locateSpanMatch(normalized, note.quote, note.textSpan);
+    if (match.precision === 'ambiguous') return 'ambiguous-words';
+    if (match.precision === 'approximate') return 'approximate-words';
+    if (match.precision === 'unplaced') return 'unplaced-words';
+  }
+  if (note.anchorPrecision && note.anchorPrecision !== 'exact') return 'approximate-anchor';
+  return '';
+}
+function noteMatchText(kind: NoteMatchKind): string {
+  switch (kind) {
+    case 'unlocated': return t('This note is not located in the HTML view; use the PDF to find it.');
+    case 'ambiguous-passage': return t('This quote appears in more than one passage; showing one possible location. Use the PDF to confirm.');
+    case 'ambiguous-words': return t('This quote appears more than once in this passage; its exact words are not highlighted. Use the PDF to distinguish them.');
+    case 'approximate-words': return t('The marked words are an approximate match in the HTML view.');
+    case 'unplaced-words': return t('The marked words were not found in this passage; the whole passage is marked instead.');
+    case 'approximate-anchor': return t('This note is anchored approximately in the HTML view.');
+    default: return '';
+  }
 }
 function nearestElement(note: NoteLike, candidates: Candidate[]): Element | null {
   if (!note.source) return null;
@@ -1372,7 +1363,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       const wordNotes: WordNote[] = [...placed,
         ...extras.map((entry, index) => ({ id: `local-${index}`, quote: entry.quote,
           textSpan: entry.textSpan, kind: entry.kind, group: entry.group }))];
-      const wordPaint = wordNotes.length ? paintWordMarks(element, wordNotes, activeId)
+      const wordPaint = wordNotes.length ? paintWordMarks(element, wordNotes, activeId, t('Approximate match'))
         : { painted: new Set<string>(), match: new Map<string, SpanMatchPrecision>() };
       const painted = wordPaint.painted;
       if (painted.size) wordMarksChanged = true;
@@ -1932,11 +1923,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     if (!doc?.body) return;
     // The same element its badge sits on, however it was matched there.
     const placement = elementForNoteDetailed(note, candidatesFor(doc));
-    if (!placement) {
-      setJumpNotice(t('This note is not located in the HTML view; use the PDF to find it.'));
-      return;
-    }
-    if (placement.ambiguous) setJumpNotice(t('This quote appears in more than one passage; showing one possible location. Use the PDF to confirm.'));
+    setJumpNotice(noteMatchText(noteMatchPrecision(note, placement)));
+    if (!placement) return;
     const element = placement.element;
     goElement(element);
     element.classList.add('papilot-active');
@@ -2610,21 +2598,7 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const noteMatchHint = (note: Annotation) => {
     const doc = frame.current?.contentDocument;
     if (!doc?.body) return '';
-    const placement = elementForNoteDetailed(note, candidatesFor(doc));
-    if (!placement) return t('This note is not located in the HTML view; use the PDF to find it.');
-    if (placement.ambiguous) return t('This quote appears in more than one passage; showing one possible location. Use the PDF to confirm.');
-    const normalized = elementText(placement.element).normalized.text;
-    const quoteLength = note.quote.replace(/^\[@[^\]]+\]\s*/, '').replace(/\s+/g, ' ').trim().length;
-    const wholeElement = !note.textSpan && note.kind !== 'point' && quoteLength >= normalized.length * 0.92;
-    const tooLong = !note.textSpan && note.kind !== 'point' && quoteLength > normalized.length;
-    if (!wholeElement && !tooLong) {
-      const match = locateSpanMatch(normalized, note.quote, note.textSpan);
-      if (match.precision === 'ambiguous') return t('This quote appears more than once in this passage; its exact words are not highlighted. Use the PDF to distinguish them.');
-      if (match.precision === 'approximate') return t('The marked words are an approximate match in the HTML view.');
-      if (match.precision === 'unplaced') return t('The marked words were not found in this passage; the whole passage is marked instead.');
-    }
-    if (note.anchorPrecision && note.anchorPrecision !== 'exact') return t('This note is anchored approximately in the HTML view.');
-    return '';
+    return noteMatchText(noteMatchPrecision(note, elementForNoteDetailed(note, candidatesFor(doc))));
   };
   const noteEditForm = (note: Annotation) => editingNote?.id === note.id && <span className="html-reading-note-edit">
     <textarea rows={2} autoFocus value={editingNote.value} readOnly={sheetLocked || busyNote === note.id}

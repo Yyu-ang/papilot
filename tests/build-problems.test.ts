@@ -245,6 +245,24 @@ test('a bibliography span is searched page by page, not placed on its last page'
   assert.equal(placeSpan(boxes, ['Adam Barth'], () => null), null);
 });
 
+test('a quote printed on several pages is placed only when it names one occurrence', async () => {
+  // One source line prints on two pages (a heading also listed in the
+  // contents). A quote found on both is ambiguous, not the first hit; a
+  // quote found on one page still narrows to that page.
+  const index = { view: () => [[1, 50, 110, 50, 110, 400, 60], [2, 50, 110, 50, 110, 400, 60]] } as never;
+  const open = (hits: Record<number, Record<string, number[][]>>) => (page: number) => ({
+    bounds: [0, 0, 500, 700], width: 500, height: 700,
+    search: (needle: string) => hits[page]?.[needle] ?? [],
+  });
+  const title = 'Segmental lining behaviour';
+  assert.equal(await placeLines(index, 'main.tex', [4], 0,
+    open({ 0: { [title]: [[50, 100, 300, 120]] }, 1: { [title]: [[50, 200, 300, 220]] } }), title), null,
+    'a repeated quote across pages is not silently placed on the first page');
+  assert.deepEqual(await placeLines(index, 'main.tex', [4], 0,
+    open({ 1: { [title]: [[250, 350, 500, 400]] } }), title),
+    { page: 1, rect: [0.5, 0.5, 1, 0.5714] });
+});
+
 test('a word selection narrows the passage box to its printed words', async () => {
   // One printed page, 500x700pt; the passage box SyncTeX names for the
   // source line is x 50..450, y 50..110. Glyphs are 5pt wide, 10pt tall.
@@ -299,6 +317,24 @@ test('a word selection narrows the passage box to its printed words', async () =
     assert.deepEqual(fallback?.rect, [0.1, 0.0714, 0.9, 0.1571]);
     assert.deepEqual(fallback?.rects, [fallback?.rect]);
   }
+
+  // The same selection printed on both pages the passage's lines map to:
+  // stored context picks the right page; without it the first passage box
+  // stands as not narrowed.
+  const twoLines = { view: (_file: string, line: number) => line === 1
+    ? [[1, 50, 110, 50, 110, 400, 60]] : [[2, 50, 110, 50, 110, 400, 60]] } as never;
+  const pageText = (rows: [string, number][]) => {
+    const page = printed(rows);
+    return { bounds: page.bounds, width: 500, height: 700, occurrences: (needle: string) => passageOccurrences(page, needle) };
+  };
+  const acrossPages = (context: { before?: string; after?: string } = {}) => placeLines(twoLines, 'main.tex', [1, 2], 0,
+    page => page === 0 ? pageText([['alpha personal workspace for tunnels', 60]])
+      : pageText([['beta personal workspace for segments', 60]]),
+    undefined, { quote: 'personal workspace for', ...context });
+  assert.equal((await acrossPages())?.narrowed, false, 'a cross-page repeat without context is not narrowed');
+  const acrossChosen = await acrossPages({ before: 'beta ', after: ' segments' });
+  assert.equal(acrossChosen?.narrowed, true);
+  assert.equal(acrossChosen?.page, 1);
 });
 
 const latexmk = (() => {
