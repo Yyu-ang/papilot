@@ -2,6 +2,12 @@
 
 Notable changes to Papilot, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- **Desktop Local MCP port stays stable across restarts and upgrades**: the desktop listener keeps its saved Local MCP port preference. If another process already owns that port, Papilot leaves that process untouched, keeps the saved preference, starts on an OS-assigned port for this launch, and reports the configured-vs-active conflict with a next step in Settings → Connections and the log. The LAN port (`7275`) and ephemeral CLI RPC port remain separate.
+
 ## [0.18.0-beta.yu.16] - 2026-12-22
 
 ### Fixed

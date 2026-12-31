@@ -16,6 +16,7 @@ import { LanAccess } from './lan.ts';
 import { ensureManagedGitOnStartup } from './managed-git.ts';
 import { CliRpcServer } from './cli-rpc.ts';
 import { createCliDispatcher } from './cli-handlers.ts';
+import { bindLocalPort, type LocalPortConflict } from './local-port.ts';
 import type { LibraryAccess, PaperTools } from './paper-tools.ts';
 
 // Acquire exclusive DATA directory ownership BEFORE any side-effecting runtime
@@ -144,7 +145,20 @@ const shared = {
   store, workspace, manuscripts, changes, updates, updateInstance, csrf: randomBytes(32).toString('base64url'), serialGit: gitQueue(),
   dist: fs.existsSync(path.join(ROOT, 'dist/index.html')) ? path.join(ROOT, 'dist') : null, version: VERSION,
 };
-const localListener = { kind: 'local' as const, port: PORT, publicOrigin: PUBLIC_ORIGIN, owner: OWNER };
+// The persisted desktop preference is passed separately so a relaunch that
+// reuses a fallback port still reports configured vs actual.
+const envConfiguredPort = Number(process.env.PAPILOT_DESKTOP_CONFIGURED_PORT || 0);
+const configuredLocalPort = Number.isInteger(envConfiguredPort) && envConfiguredPort >= 1 && envConfiguredPort <= 65535
+  ? envConfiguredPort
+  : PORT >= 1 && Number.isInteger(PORT) && PORT <= 65535 ? PORT : null;
+const localListener = {
+  kind: 'local' as const,
+  port: PORT,
+  publicOrigin: PUBLIC_ORIGIN,
+  owner: OWNER,
+  configuredPort: configuredLocalPort,
+  portConflict: null as LocalPortConflict | null,
+};
 const headless = isHeadlessEnvironment(process.env);
 if (headless && process.env.PAPILOT_HEADLESS !== '1') {
   process.env.PAPILOT_HEADLESS = '1';
@@ -210,12 +224,21 @@ try {
   // (see the connect kickoff), so health and the first page do not wait on
   // SDK evaluation. They still load before agents connect, not in the
   // middle of a task.
-  localUrl = await app.listen({ host: '127.0.0.1', port: PORT }).catch(error => {
-    if (!desktop || error.code !== 'EADDRINUSE') throw error;
-    return app!.listen({ host: '127.0.0.1', port: 0 });
+  const binding = await bindLocalPort({
+    requestedPort: PORT,
+    configuredPort: configuredLocalPort,
+    desktop,
+    listen: port => app!.listen({ host: '127.0.0.1', port }),
   });
-  // Desktop requests an OS-assigned port. Keep Host/Origin checks exact after bind.
+  localUrl = binding.url;
+  // Desktop requests an OS-assigned port on first launch and falls back to one
+  // when its configured port is occupied. Keep Host/Origin checks exact after bind.
   localListener.port = Number(new URL(localUrl).port);
+  localListener.configuredPort = binding.configuredPort;
+  localListener.portConflict = binding.conflict;
+  if (binding.conflict) {
+    console.warn(`Local MCP port ${binding.conflict.configuredPort} is in use; this launch uses port ${binding.conflict.boundPort}. The saved port preference stays ${binding.conflict.configuredPort}.`);
+  }
   writeServerRuntimeFile(localListener.port, connect?.identity.environmentId ?? null);
   if (lan) void lan.startOnBoot().then(() => {
     const status = lan!.status();
