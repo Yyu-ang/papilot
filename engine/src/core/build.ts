@@ -317,9 +317,9 @@ interface Waiter { priority: WantedPriority; pass?: (preview: PassPreview) => vo
 const waiting = new Map<string, Set<Waiter>>();
 const followers = new Map<string, Set<(preview: PassPreview) => void>>();
 const building = new Map<string, Promise<BuildInfo>>();
-// The SOURCE_DATE_EPOCH each running build was resolved with, so a dated
-// comparison build can join the same tree's running undated build.
-const buildingDates = new Map<string, string>(); // SOURCE_DATE_EPOCH and FORCE_SOURCE_DATE
+// The date each compilation under way runs with, so a dated comparison build
+// can join the same tree's running undated compilation.
+const compilingDates = new Map<string, string>();
 // Stops the compilation under way for a key, once nobody waits for it.
 const stops = new Map<string, AbortController>();
 // The newest explicit recompile for a cache key owns its preferred pointer;
@@ -851,21 +851,14 @@ export class Builder {
       forceGuard = options.force ? { key: `${canonicalCache(this.cache)}\0${cacheKey}`, token: ++forcedSequence } : undefined;
     if (forceGuard) forcedLatest.set(forceGuard.key, forceGuard.token);
     // A comparison pins the date into its cache key so both sides share it.
-    // Reuse the same tree's build made with that same date without a pinned
-    // key, and join one still compiling, so opening the comparison does not
-    // compile the working tree a second time.
+    // Join the same tree's undated compilation already under way with that
+    // same date, so opening the comparison does not compile it a second time.
+    // A finished undated preview cache is never reused here: ordinary previews
+    // may keep an older PDF without running TeX, so their request date does
+    // not prove which date their pages show.
     if (dated && options.date && !partial && !options.force && !options.pastErrors && !process.env.SOURCE_DATE_EPOCH && plainKey !== cacheKey) {
-      const epoch = date.SOURCE_DATE_EPOCH,
-        dateKey = `${epoch}\0${date.FORCE_SOURCE_DATE ?? ""}`,
-        plainScope = this.scopeKey(plainKey),
-        recent = date.FORCE_SOURCE_DATE === buildDate().FORCE_SOURCE_DATE
-          ? this.recent(targets).find(entry => entry.key === plainKey && entry.context === context && entry.tree === tree && entry.date === epoch)
-          : undefined;
-      if (recent) {
-        const info = await this.finished(path.join(this.cache, plainKey));
-        if (info && info.tree === tree && JSON.stringify(info.targets) === JSON.stringify(targets) && (!info.mode || info.mode === "standard")) return info;
-      }
-      if (buildingDates.get(plainScope) === dateKey) return this.build(rev, targets, seed, { ...options, date: undefined });
+      const dateKey = `${date.SOURCE_DATE_EPOCH}\0${date.FORCE_SOURCE_DATE ?? ""}`;
+      if (compilingDates.get(this.scopeKey(plainKey)) === dateKey) return this.build(rev, targets, seed, { ...options, date: undefined });
     }
     // Someone now waits for a build of this key that may already be running,
     // and sees its passes from now on, starting with the latest one.
@@ -923,10 +916,7 @@ export class Builder {
         let attempt!: Promise<BuildInfo>;
         const cleanup = () => {
           settled = true;
-          if (attempt && building.get(scopeKey) === attempt) {
-            building.delete(scopeKey);
-            buildingDates.delete(scopeKey);
-          }
+          if (attempt && building.get(scopeKey) === attempt) building.delete(scopeKey);
           if (stops.get(scopeKey) === stop) stops.delete(scopeKey);
         };
         attempt = (async () => {
@@ -962,7 +952,6 @@ export class Builder {
         if (!settled) {
           stops.set(scopeKey, stop);
           building.set(scopeKey, attempt);
-          buildingDates.set(scopeKey, `${date.SOURCE_DATE_EPOCH}\0${date.FORCE_SOURCE_DATE ?? ""}`);
         }
         // Others may still wait for it after this caller cancelled.
         attempt.catch(() => undefined);
@@ -1016,7 +1005,9 @@ export class Builder {
     const extra = followers.get(requestKey);
     if (extra) followers.delete(requestKey);
     const run: Active = { key: requestKey, priority, paused: false, watchers: new Set([...waiters.flatMap((w) => (w.pass ? [w.pass] : [])), ...(extra ?? [])]) };
+    const dateKey = `${date.SOURCE_DATE_EPOCH}\0${date.FORCE_SOURCE_DATE ?? ""}`;
     active.add(run);
+    compilingDates.set(requestKey, dateKey);
     // Keep the latest update even when nobody initially requested progress:
     // another task or PDF view can join this shared compilation later.
     const progress = (value: BuildProgress) => {
@@ -1052,6 +1043,7 @@ export class Builder {
       }
     } finally {
       active.delete(run);
+      if (compilingDates.get(requestKey) === dateKey) compilingDates.delete(requestKey);
       schedule();
     }
     // A forced build that was superseded by a newer force must not write the

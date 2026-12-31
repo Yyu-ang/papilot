@@ -95,7 +95,7 @@ it("sends the outline trace and chapter preamble through a build-local latexmkrc
   }
 });
 
-it("reuses the same day's undated build for a dated comparison", async () => {
+it("does not reuse an undated preview cache for a dated comparison", async () => {
   const f = new Fixture();
   try {
     const builder = new Builder(loadProject(f.root), f.repo);
@@ -106,13 +106,9 @@ it("reuses the same day's undated build for a dated comparison", async () => {
       fs.writeFileSync(path.join(options!.cwd!, "build", "main.pdf"), "%PDF-");
       return Buffer.alloc(0);
     });
-    const plain = await builder.build("HEAD");
+    const plain = await builder.build("HEAD", ["full"], null, {});
     const today = await builder.build("HEAD", ["full"], null, { date: buildDate() });
-    expect(today.key).toBe(plain.key);
-    expect(compiles).toBe(1);
-    // A cached build from another date is not reused for the pinned comparison.
-    const other = await builder.build("HEAD", ["full"], null, { date: { SOURCE_DATE_EPOCH: "1700000000", FORCE_SOURCE_DATE: "1" } });
-    expect(other.key).not.toBe(plain.key);
+    expect(today.key).not.toBe(plain.key);
     expect(compiles).toBe(2);
   } finally {
     await f.close();
@@ -138,9 +134,11 @@ it("joins the same tree's undated build in flight for a dated comparison", async
       fs.writeFileSync(path.join(options!.cwd!, "build", "main.pdf"), "%PDF-");
       return Buffer.alloc(0);
     });
-    const first = builder.build("HEAD");
+    const first = builder.build("HEAD", ["full"], null, {});
     await compileStarted;
     const second = builder.build("HEAD", ["full"], null, { date: buildDate() });
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(compiles).toBe(1);
     release();
     const [a, b] = await Promise.all([first, second]);
     expect(a.key).toBe(b.key);
