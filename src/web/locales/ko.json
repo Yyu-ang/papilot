@@ -2614,7 +2614,6 @@
   "The HTML reading view could not be built.": "HTML 읽기 보기를 만들 수 없습니다.",
   "This paper has no root document to convert to HTML yet.": "이 논문에는 변환할 루트 문서가 아직 없습니다.",
   "This paper is no longer available.": "이 논문을 사용할 수 없습니다.",
-
   "This view stopped working. Reloading may discard unsaved changes.": "이 화면이 작동을 멈췄습니다. 새로고침하면 저장되지 않은 변경 사항이 사라질 수 있습니다.",
   "Try building again": "다시 만들기",
   "Updating Papilot…": "Papilot 업데이트 중…",
@@ -2783,5 +2782,17 @@
   "Rendering the diff": "변경 사항 렌더링 중",
   "Local MCP port {port}": "로컬 MCP 포트 {port}",
   "Local MCP port {configured} is in use, so this launch uses port {bound} instead. The saved port stays {configured}. Quit the app using port {configured} and restart Papilot to use it again.": "로컬 MCP 포트 {configured}이(가) 사용 중이므로 이번 실행에서는 포트 {bound}을(를) 사용합니다. 저장된 포트는 {configured}로 유지됩니다. 포트 {configured}을(를) 사용하는 앱을 종료하고 Papilot을 다시 시작하면 다시 사용할 수 있습니다.",
-  "Approximate match": "대략적인 일치"
+  "Approximate match": "대략적인 일치",
+  "Network download": "네트워크 다운로드",
+  "Rendering": "렌더링",
+  "Loading HTML reading…": "HTML 읽기 로딩 중…",
+  "HTML reading is available for LaTeX documents only.": "HTML 읽기는 LaTeX 문서에서만 사용할 수 있습니다.",
+  "Binary change": "바이너리 변경",
+  "Change too large to preview": "변경 사항이 너무 커서 미리 볼 수 없습니다",
+  "Layout or table change": "레이아웃 또는 표 변경",
+  "Formula change": "수식 변경",
+  "Command-only change": "명령 전용 변경",
+  "Comment change": "주석 변경",
+  "Whitespace-only change": "공백만 변경",
+  "Unplaced source change": "배치되지 않은 소스 변경"
 }

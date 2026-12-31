@@ -3,9 +3,14 @@ import {
   diffSegments,
   isBlockDeletion,
   needsSourceDiff,
+  overlappingAnchorIndexes,
   rawDiffSegments,
+  sourceDiffReason,
+  sourceProseBlocks,
   type ChangeAnchor,
   type HtmlChangeCard,
+  type ProseBlock,
+  type SourceDiffReason,
 } from './html-change-cards.ts';
 import { elementText, normalizeSpanText } from './html-note-span.ts';
 
@@ -74,8 +79,9 @@ export function groupChangeCards(cards: HtmlChangeCard[], anchors: ChangeAnchor[
       order.push(key);
     }
     group.cards.push(card);
-    if (needsSourceDiff(card.before, card.after, card)) group.source.push(card);
-    else group.prose.push(card);
+    if (card.diffReason !== undefined || (!card.proseCard && needsSourceDiff(card.before, card.after, card))) {
+      group.source.push(card);
+    } else group.prose.push(card);
   }
   return order.map(key => groups.get(key)!).sort((a, b) => {
     const ah = a.host ?? Number.MAX_SAFE_INTEGER, bh = b.host ?? Number.MAX_SAFE_INTEGER;
@@ -102,6 +108,7 @@ export interface RevisionLabels {
   hideSourceChanges: string;
   noPreview: string;
   previewTruncated: string;
+  sourceReasons?: Record<SourceDiffReason, string>;
 }
 
 export interface PaintRevisionsOptions {
@@ -140,6 +147,93 @@ export function clearRevisions(doc: Document) {
 
 const normalized = (text: string) => normalizeSpanText(text);
 const plain = (text: string) => text.replace(/\s+/g, ' ').trim();
+const looseText = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+function blockMatchesHost(hostText: string, looseHost: string, blockProse: string): boolean {
+  const block = normalized(blockProse);
+  if (!block) return false;
+  if (hostText === block || hostText.includes(block) || block.includes(hostText)) return true;
+  const looseBlock = looseText(block);
+  return Boolean(looseBlock && looseHost && (looseHost.includes(looseBlock) || looseBlock.includes(looseHost)));
+}
+
+// Source units often span a whole hunk (blank lines, \input commands, a
+// title and paragraph). Expand each visible prose block onto the rendered
+// host it describes, so the page shows Word-style marks per passage; only
+// blocks with no prose or no matching host fall back to the source panel.
+function expandChangeCards(cards: HtmlChangeCard[], anchors: ChangeAnchor[], hosts: Element[]): HtmlChangeCard[] {
+  const expanded: HtmlChangeCard[] = [];
+  for (const card of cards) {
+    if (isBlockDeletion(card)) {
+      expanded.push(card);
+      continue;
+    }
+    if (card.truncated) {
+      expanded.push({ ...card, diffReason: 'truncated' });
+      continue;
+    }
+    if (card.kind && card.kind !== 'text') {
+      expanded.push({ ...card, diffReason: 'binary' });
+      continue;
+    }
+    const overlap = overlappingAnchorIndexes(card, anchors);
+    const beforeBlocks = sourceProseBlocks(card.before);
+    const afterBlocks = sourceProseBlocks(card.after);
+    const oldBlocks = beforeBlocks.filter(block => block.prose && !block.structural);
+    const newBlocks = afterBlocks.filter(block => block.prose && !block.structural);
+    if (!overlap.length) {
+      expanded.push({ ...card, diffReason: sourceDiffReason(card) });
+      continue;
+    }
+    if (!newBlocks.length) {
+      let matched = false;
+      for (const anchorIndex of overlap) {
+        const host = hosts[anchorIndex];
+        if (!host) continue;
+        const hostText = normalized(elementText(host).normalized.text);
+        const looseHost = looseText(hostText);
+        const block = oldBlocks.find(entry => blockMatchesHost(hostText, looseHost, entry.prose));
+        if (!block) continue;
+        const anchor = anchors[anchorIndex]!;
+        expanded.push({
+          ...card, before: block.prose, after: '', lines: anchor.lines, hostIndex: anchorIndex, proseCard: true,
+        });
+        matched = true;
+      }
+      if (!matched) expanded.push({ ...card, diffReason: sourceDiffReason(card) });
+      continue;
+    }
+    const used = new Set<ProseBlock>();
+    let matched = false;
+    for (const anchorIndex of overlap) {
+      const anchor = anchors[anchorIndex]!;
+      const host = hosts[anchorIndex];
+      if (!host) continue;
+      const hostText = normalized(elementText(host).normalized.text);
+      const looseHost = looseText(hostText);
+      const block = newBlocks.find(entry => !used.has(entry) && blockMatchesHost(hostText, looseHost, entry.prose));
+      if (!block) continue;
+      used.add(block);
+      const newIndex = newBlocks.indexOf(block);
+      let oldProse = '';
+      if (oldBlocks.length) {
+        if (oldBlocks.length === newBlocks.length) oldProse = oldBlocks[newIndex]!.prose;
+        else if (oldBlocks.length === 1) oldProse = newIndex === 0 ? oldBlocks[0]!.prose : '';
+        else {
+          const oldIndex = Math.min(oldBlocks.length - 1,
+            Math.round(newIndex * (oldBlocks.length - 1) / Math.max(1, newBlocks.length - 1)));
+          oldProse = oldBlocks[oldIndex]!.prose;
+        }
+      }
+      expanded.push({
+        ...card, before: oldProse, after: block.prose, lines: anchor.lines, hostIndex: anchorIndex, proseCard: true,
+      });
+      matched = true;
+    }
+    if (!matched) expanded.push({ ...card, diffReason: sourceDiffReason(card) });
+  }
+  return expanded;
+}
 
 function button(doc: Document, className: string, text: string, label: string, dataset: Record<string, string>, disabled = false) {
   const element = doc.createElement('button');
@@ -196,7 +290,12 @@ function sourcePanel(doc: Document, cards: HtmlChangeCard[], options: PaintRevis
     const label = doc.createElement('span');
     label.className = 'papilot-source-diff-label';
     const range = card.lines[1] > card.lines[0] ? `${card.lines[0]}-${card.lines[1]}` : String(card.lines[0]);
-    label.textContent = `${card.truncated ? options.labels.sourceChangeTruncated : options.labels.sourceChange} \u00b7 ${card.file}:${range}`;
+    const reason = options.labels.sourceReasons?.[sourceDiffReason(card)];
+    label.textContent = [
+      card.truncated ? options.labels.sourceChangeTruncated : options.labels.sourceChange,
+      reason,
+      `${card.file}:${range}`,
+    ].filter(Boolean).join(' \u00b7 ');
     section.append(label);
     const pre = doc.createElement('pre');
     const segments = rawDiffSegments(card.before, card.after);
@@ -301,9 +400,22 @@ interface PlannedDiff {
 function findSpan(text: string, after: string, used: [number, number][]): [number, number] | null {
   const needle = normalized(after);
   if (!needle) return null;
-  for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
-    const end = at + needle.length;
-    if (!used.some(([start, finish]) => at < finish && start < end)) return [at, end];
+  // Different HTML converters pick different glyphs of equal length for the
+  // same LaTeX math (U+2218 vs U+00B0, U+2212 vs ASCII hyphen).
+  const variants = [needle];
+  if (/[∘°]/.test(needle)) {
+    variants.push(needle.replace(/[∘°]/g, '∘'));
+    variants.push(needle.replace(/[∘°]/g, '°'));
+  }
+  if (/[\-−]/.test(needle)) {
+    variants.push(needle.replace(/[\-−]/g, '−'));
+    variants.push(needle.replace(/[\-−]/g, '-'));
+  }
+  for (const candidate of new Set(variants)) {
+    for (let at = text.indexOf(candidate); at >= 0; at = text.indexOf(candidate, at + 1)) {
+      const end = at + candidate.length;
+      if (!used.some(([start, finish]) => at < finish && start < end)) return [at, end];
+    }
   }
   return null;
 }
@@ -428,7 +540,7 @@ function paintHostGroup(doc: Document, group: RevisionGroup, host: Element, opti
       const after = normalized(card.after);
       if (!after) continue;
       const span = findSpan(text.text, after, used);
-      if (!span) { fallback.push(card); continue; }
+      if (!span) { fallback.push({ ...card, diffReason: 'unlocated' }); continue; }
       used.push(span);
       plans.push({ card, start: span[0], end: span[1] });
     }
@@ -437,7 +549,7 @@ function paintHostGroup(doc: Document, group: RevisionGroup, host: Element, opti
       const fragment = doc.createDocumentFragment();
       const oldText = plain(plan.card.before);
       if (oldText) fragment.append(doc.createTextNode(oldText));
-      if (!replaceRange(doc, host, nodes, text, plan.start, plan.end, fragment)) fallback.push(plan.card);
+      if (!replaceRange(doc, host, nodes, text, plan.start, plan.end, fragment)) fallback.push({ ...plan.card, diffReason: 'unlocated' });
     }
     for (const card of group.prose) {
       if (normalized(card.after)) continue;
@@ -459,14 +571,14 @@ function paintHostGroup(doc: Document, group: RevisionGroup, host: Element, opti
     const after = normalized(card.after);
     if (!after) continue;
     const span = findSpan(text.text, after, used);
-    if (!span) { fallback.push(card); continue; }
+    if (!span) { fallback.push({ ...card, diffReason: 'unlocated' }); continue; }
     used.push(span);
     plans.push({ card, start: span[0], end: span[1] });
   }
   plans.sort((a, b) => b.start - a.start);
   for (const plan of plans) {
     const fragment = diffFragment(doc, plan.card, options, balloons);
-    if (!replaceRange(doc, host, nodes, text, plan.start, plan.end, fragment)) fallback.push(plan.card);
+    if (!replaceRange(doc, host, nodes, text, plan.start, plan.end, fragment)) fallback.push({ ...plan.card, diffReason: 'unlocated' });
   }
   for (const card of group.prose) {
     if (normalized(card.after) || !normalized(card.before)) continue;
@@ -487,10 +599,12 @@ function paintHostGroup(doc: Document, group: RevisionGroup, host: Element, opti
 }
 
 export function paintRevisions(doc: Document, options: PaintRevisionsOptions): RevisionGroup[] {
-  const groups = groupChangeCards(options.cards, options.anchors);
+  const displayCards = expandChangeCards(options.cards, options.anchors, options.hosts);
+  const groups = groupChangeCards(displayCards, options.anchors);
   if (!options.cards.length) return groups;
   const state: DocRevisionState = { hosts: new Map(), inserted: [], lastAfter: new Map() };
-  const numbers = new Map(options.cards.map((card, index) => [card.id, index + 1]));
+  const numbers = new Map<string, number>();
+  for (const card of displayCards) if (!numbers.has(card.id)) numbers.set(card.id, numbers.size + 1);
   for (const group of groups) {
     if (group.host === null) {
       if (options.mode === 'final') continue;

@@ -34,6 +34,7 @@ import { resolvePdfDestination } from './pdf-destination.ts';
 import { isFindShortcut, pdfOwnsFind, trackFindScope } from './find-scope.ts';
 import { scopePdfViewerStyles } from './pdf-viewer-styles.ts';
 import { clientDiagnosticsBuild, clientDiagnosticsOn, reportClientDiagnostic } from './client-diagnostics.ts';
+import { OpeningStatus } from './opening-status.tsx';
 
 pdfjs.GlobalWorkerOptions.workerSrc = worker;
 const CMapData = cMapData(import.meta.glob<string>('../../node_modules/pdfjs-dist/cmaps/*.bcmap', { eager: true, import: 'default', query: '?url&no-inline' }));
@@ -316,6 +317,9 @@ export const PdfView = forwardRef<PdfHandle, {
   /** What a page shows in its margin, such as checked citations, drawn in
    *  the page's layer; with `pdfKey`, only on that build's pages. */
   margin?: (page: number) => ReactNode;
+  /** Compile timing already spent before this PDF view mounted. */
+  openingCompile?: { startedAt?: number; endedAt?: number };
+  openingStartedAt?: number;
 }>(function PdfView(props, ref) {
   const latest = useRef(props); latest.current = props;
   const root = useRef<HTMLDivElement>(null), container = useRef<HTMLDivElement>(null), inner = useRef<HTMLDivElement>(null), findInput = useRef<HTMLInputElement>(null);
@@ -342,6 +346,8 @@ export const PdfView = forwardRef<PdfHandle, {
   // a numeric scale without it is restored state and must not crop a phone.
   const sessionZoom = useRef(false);
   const [loading, setLoading] = useState(true), [error, setError] = useState('');
+  const openingStart = useRef(Date.now());
+  const [opening, setOpening] = useState<{ active?: 'download' | 'render'; downloadStart: number; downloadEnd?: number; renderStart?: number; renderEnd?: number; loaded?: number; total?: number } | null>(null);
   const [findOpen, setFindOpen] = useState(false), [query, setQuery] = useState(''), [matches, setMatches] = useState({ current: 0, total: 0 }), [notFound, setNotFound] = useState(false);
   const queryRef = useRef(query); queryRef.current = query;
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -1132,8 +1138,24 @@ export const PdfView = forwardRef<PdfHandle, {
     const controller = new AbortController();
     let task: PDFDocumentLoadingTask | undefined;
     let cancelled = false, attached = false;
+    const firstOpen = !loaded.current, downloadStart = Date.now();
+    let downloadEnd = downloadStart, renderStart = downloadStart;
     if (loaded.current && box.clientHeight > 0) restore.current = { scale: current.viewer.currentScaleValue, top: box.scrollTop, left: box.scrollLeft };
-    setLoading(!loaded.current); setError('');
+    setLoading(firstOpen); setError('');
+    if (firstOpen) setOpening({ active: 'download', downloadStart }); else setOpening(null);
+    const onRendered = ({ pageNumber }: { pageNumber: number }) => {
+      if (pageNumber !== 1 || !firstOpen) return;
+      current.bus.off('pagerendered', onRendered);
+      const renderEnd = Date.now();
+      setOpening(prev => prev ? { ...prev, active: undefined, renderEnd } : null);
+      const compile = latest.current.openingCompile;
+      const compileMs = compile?.startedAt !== undefined && compile?.endedAt !== undefined ? Math.max(0, compile.endedAt - compile.startedAt) : undefined;
+      const renderMs = Math.max(0, renderEnd - renderStart);
+      const totalMs = Math.max(0, renderEnd - (latest.current.openingStartedAt ?? openingStart.current));
+      window.dispatchEvent(new CustomEvent('papilot:opening-timings', { detail: {
+        downloadMs: Math.max(0, totalMs - renderMs - (compileMs ?? 0)), compileMs, renderMs, totalMs,
+      } }));
+    };
     void (async () => {
       let url = next.url;
       if (props.sourceInfo) {
@@ -1144,8 +1166,16 @@ export const PdfView = forwardRef<PdfHandle, {
       }
       if (cancelled) return;
       task = pdfjs.getDocument({ url, enableXfa: false, BinaryDataFactory: CMapData });
+      if (firstOpen) task.onProgress = (progress: { loaded: number; total: number }) => {
+        setOpening(prev => prev ? { ...prev, loaded: progress.loaded, total: progress.total } : prev);
+      };
       const document = await task.promise;
       if (cancelled) return;
+      downloadEnd = Date.now();
+      if (firstOpen) {
+        renderStart = downloadEnd;
+        setOpening(prev => prev ? { ...prev, active: 'render', downloadEnd, renderStart, total: prev.total || document.numPages } : prev);
+      }
       // PDFViewer's first-page rejection handler can outlive setDocument(null)
       // and reject its replacement state. Keep that request in our cancellable
       // load phase, before the viewer takes ownership of the document.
@@ -1169,6 +1199,7 @@ export const PdfView = forwardRef<PdfHandle, {
       // The displayed PDF stays ready during the download, including when
       // opening Crop pauses the replacement and rebuilds its current pages.
       pagesReady.current = false;
+      if (firstOpen) current.bus.on('pagerendered', onRendered);
       current.viewer.setDocument(document); current.links.setDocument(document, null);
       setPages(document.numPages); setLoading(false);
       closeDocument(previous?.loadingTask);
@@ -1178,9 +1209,10 @@ export const PdfView = forwardRef<PdfHandle, {
       if (cancelled) return;
       if (!attached) { restore.current = null; closeDocument(task); }
       if (!loaded.current) setError(failure instanceof Error ? failure.message : String(failure));
+      setOpening(null);
       setLoading(false);
     });
-    return () => { cancelled = true; controller.abort(); if (!attached) { restore.current = null; closeDocument(task); } };
+    return () => { cancelled = true; controller.abort(); if (firstOpen) current.bus.off('pagerendered', onRendered); if (!attached) { restore.current = null; closeDocument(task); } };
   }, [props.url, props.sourceInfo, props.words, props.pdfKey, editing, cropping, props.parked]);
 
   // Opening a suggestion from the task or navigation reveals its passage.
@@ -1500,7 +1532,12 @@ export const PdfView = forwardRef<PdfHandle, {
       </div>
       {lockedStamp && <div className="stamp-lock" role="status"><Icon name="toolMagic" size={14}/><span>{t('Magic pen: {name}', { name: lockedStamp.label })}</span><button type="button" onClick={() => setLocked(null)} title={t('Unlock (Esc)')} aria-label={t('Unlock quick note')}><Icon name="close" size={12}/></button></div>}
       {markError && <div className="pdf-suggestion-undo" role="alert">{markError}<button type="button" onClick={() => setMarkError('')}>{t('Close')}</button></div>}
-      {(loading || error) && <div className="review-loading"><p role={error ? 'alert' : 'status'}>{error ? t('The PDF could not be opened: {error}', { error }) : t('Opening the PDF…')}</p></div>}
+      {error ? <div className="review-loading"><p role="alert">{t('The PDF could not be opened: {error}', { error })}</p></div>
+        : (loading || opening?.active) ? <div className="review-loading"><OpeningStatus active={opening?.active ?? 'download'} timings={{
+          download: { startedAt: opening?.downloadStart ?? props.openingStartedAt ?? openingStart.current, endedAt: opening?.downloadEnd },
+          compile: props.openingCompile,
+          render: opening?.renderStart ? { startedAt: opening.renderStart, endedAt: opening.renderEnd } : undefined,
+        }} detail={opening?.active === 'download' && opening.total ? `${Math.round((opening.loaded ?? 0) / opening.total * 100)}%` : undefined}/></div> : null}
       {dismissedNote && <div className="pdf-suggestion-undo" role="status">{dismissedNote.aiReview ? t('Suggestion ignored.') : t('Note deleted.')}<button type="button" disabled={noteLocked} onClick={() => void restoreNote()}>{t('Undo')}</button>{noteError && <p role="alert">{noteError}</p>}</div>}
     </div>
     </div>

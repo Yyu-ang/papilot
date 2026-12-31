@@ -2614,7 +2614,6 @@
   "The HTML reading view could not be built.": "HTML閲覧ビューを構築できませんでした。",
   "This paper has no root document to convert to HTML yet.": "この論文には変換できるルート文書がまだありません。",
   "This paper is no longer available.": "この論文は利用できません。",
-
   "This view stopped working. Reloading may discard unsaved changes.": "この表示は動作を停止しました。再読み込みすると保存されていない変更が失われる場合があります。",
   "Try building again": "再度構築する",
   "Updating Papilot…": "Papilot を更新しています…",
@@ -2783,5 +2782,17 @@
   "Rendering the diff": "差分をレンダリング中",
   "Local MCP port {port}": "ローカル MCP ポート {port}",
   "Local MCP port {configured} is in use, so this launch uses port {bound} instead. The saved port stays {configured}. Quit the app using port {configured} and restart Papilot to use it again.": "ローカル MCP ポート {configured} は使用中なので、この起動ではポート {bound} を使用します。保存されたポートは {configured} のままです。ポート {configured} を使用しているアプリを終了し、Papilot を再起動すると再び使用できます。",
-  "Approximate match": "おおよその一致"
+  "Approximate match": "おおよその一致",
+  "Network download": "ネットワークダウンロード",
+  "Rendering": "レンダリング",
+  "Loading HTML reading…": "HTML リーディングを読み込み中…",
+  "HTML reading is available for LaTeX documents only.": "HTML リーディングは LaTeX 文書でのみ利用できます。",
+  "Binary change": "バイナリの変更",
+  "Change too large to preview": "変更が大きすぎてプレビューできません",
+  "Layout or table change": "レイアウトまたは表の変更",
+  "Formula change": "数式の変更",
+  "Command-only change": "コマンドのみの変更",
+  "Comment change": "コメントの変更",
+  "Whitespace-only change": "空白のみの変更",
+  "Unplaced source change": "配置できないソース変更"
 }

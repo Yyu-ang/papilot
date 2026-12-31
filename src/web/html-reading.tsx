@@ -1473,6 +1473,16 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
           showSourceChanges: t('Show source changes'), hideSourceChanges: t('Hide source changes'),
           noPreview: t('No text preview for this change.'),
           previewTruncated: t('Source preview truncated. Review the full change in Changes.'),
+          sourceReasons: {
+            binary: t('Binary change'),
+            truncated: t('Change too large to preview'),
+            structural: t('Layout or table change'),
+            formula: t('Formula change'),
+            command: t('Command-only change'),
+            comment: t('Comment change'),
+            layout: t('Whitespace-only change'),
+            unlocated: t('Unplaced source change'),
+          },
         },
       });
     }

@@ -2614,7 +2614,6 @@
   "The HTML reading view could not be built.": "Die HTML-Ansicht konnte nicht erstellt werden.",
   "This paper has no root document to convert to HTML yet.": "Für diesen Artikel gibt es noch kein konvertierbares Hauptdokument.",
   "This paper is no longer available.": "Dieser Artikel ist nicht mehr verfügbar.",
-
   "This view stopped working. Reloading may discard unsaved changes.": "Diese Ansicht funktioniert nicht mehr. Neu laden kann ungespeicherte Änderungen verwerfen.",
   "Try building again": "Erneut erstellen",
   "Updating Papilot…": "Papilot wird aktualisiert…",
@@ -2783,5 +2782,17 @@
   "Rendering the diff": "Diff wird gerendert",
   "Local MCP port {port}": "Lokaler MCP-Port {port}",
   "Local MCP port {configured} is in use, so this launch uses port {bound} instead. The saved port stays {configured}. Quit the app using port {configured} and restart Papilot to use it again.": "Der lokale MCP-Port {configured} ist belegt, daher verwendet dieser Start Port {bound}. Der gespeicherte Port bleibt {configured}. Beenden Sie die App, die Port {configured} verwendet, und starten Sie Papilot neu, um ihn wieder zu verwenden.",
-  "Approximate match": "Ungefähre Übereinstimmung"
+  "Approximate match": "Ungefähre Übereinstimmung",
+  "Network download": "Netzwerkdownload",
+  "Rendering": "Rendern",
+  "Loading HTML reading…": "HTML-Ansicht wird geladen…",
+  "HTML reading is available for LaTeX documents only.": "HTML-Ansicht ist nur für LaTeX-Dokumente verfügbar.",
+  "Binary change": "Binäre Änderung",
+  "Change too large to preview": "Änderung zu groß für die Vorschau",
+  "Layout or table change": "Layout- oder Tabellenänderung",
+  "Formula change": "Formeländerung",
+  "Command-only change": "Reine Befehlsänderung",
+  "Comment change": "Kommentaränderung",
+  "Whitespace-only change": "Reine Leerzeichenänderung",
+  "Unplaced source change": "Nicht platzierte Quelländerung"
 }

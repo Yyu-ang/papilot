@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cardMarksAnchor, changePlacement, diffSegments, needsSourceDiff, rawDiffSegments } from '../src/web/html-change-cards.ts';
+import { cardMarksAnchor, changePlacement, diffSegments, needsSourceDiff, rawDiffSegments, sourceDiffReason, sourceProseBlocks } from '../src/web/html-change-cards.ts';
 
 test('word diff marks removed and added words in one passage', () => {
   const segments = diffSegments('The performance is good.', 'The error drops by 12 percent.');
@@ -29,7 +29,8 @@ test('changes that readable prose would hide or alter need the exact source diff
   assert.equal(needsSourceDiff('The value is $x^2$.', 'The value is $x^3$.'), true, 'formulas keep their source diff');
   assert.equal(needsSourceDiff('Text % old note', 'Text % new note'), true, 'comment edits are not hidden');
   assert.equal(needsSourceDiff('\\label{fig:pipeline}', '\\label{fig:workflow}'), true, 'labels keep braces and keys');
-  assert.equal(needsSourceDiff('\\caption{Old caption}', '\\caption{New caption}'), true);
+  assert.equal(needsSourceDiff('\\caption{Old caption}', '\\caption{New caption}'), false, 'caption text is prose');
+  assert.equal(needsSourceDiff('\\title{Old title}', '\\title{New title}'), false, 'title text is prose');
   assert.equal(needsSourceDiff('\\begin{tabular}{ll}a & b\\end{tabular}', '\\begin{tabular}{ll}a & c\\end{tabular}'), true);
   assert.equal(needsSourceDiff('\\cite{smith2020}', '\\cite{jones2021}'), true);
   assert.equal(needsSourceDiff('wrapped across\nlines', 'wrapped across lines'), true, 'a reflow-only edit keeps its source diff');
@@ -37,6 +38,18 @@ test('changes that readable prose would hide or alter need the exact source diff
   assert.equal(needsSourceDiff('', '', { kind: 'binary' }), true);
   assert.equal(needsSourceDiff('Same text.', 'Same text.'), false);
   assert.equal(needsSourceDiff('The method is good.', 'The method is fast.'), false);
+  assert.equal(needsSourceDiff('\\caption{Old caption}', '\\caption{New caption} \\label{fig:a}', { wholeFile: true }), true);
+});
+
+test('readable LaTeX prose blocks split wrappers and normalize degree math', () => {
+  const title = sourceProseBlocks('\n\t\\title{New title}\n').filter(block => block.prose && !block.structural);
+  assert.deepEqual(title.map(block => block.prose), ['New title']);
+  const abstract = sourceProseBlocks('\\begin{abstract}\n误差由 $0.11^\\circ$ 降至 $0.21^\\circ$。\n')
+    .filter(block => block.prose && !block.structural);
+  assert.deepEqual(abstract.map(block => block.prose), ['误差由 0.11∘ 降至 0.21∘。']);
+  assert.equal(sourceDiffReason({ before: '$E = mc^2$', after: '$E = mc^3$' }), 'formula');
+  assert.equal(sourceDiffReason({ before: '\\label{fig:a}', after: '\\label{fig:b}' }), 'command');
+  assert.equal(sourceDiffReason({ before: 'Paragraph.', after: 'Revised paragraph.' }), 'unlocated');
 });
 
 test('raw source diff keeps command names, whitespace and line boundaries', () => {

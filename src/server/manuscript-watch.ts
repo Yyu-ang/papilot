@@ -21,6 +21,16 @@ export function ignoredWatchPath(root: string, file: string): boolean {
   return parts.some(part => IGNORED_DIRS.has(part)) || OUTPUT.test(relative);
 }
 
+/** Whether a path under the paper root is compiler output that must not
+ *  change the working-tree snapshot. Keeps figure PDFs; ignores a PDF written
+ *  beside a same-named TeX source. */
+export function ignoredSnapshotPath(root: string, file: string): boolean {
+  if (ignoredWatchPath(root, file)) return true;
+  if (!/\.pdf$/i.test(file)) return false;
+  const stem = file.slice(0, -4);
+  return fs.existsSync(stem + '.tex') || fs.existsSync(stem + '.ltx');
+}
+
 /** Latest-wins debounce: a burst of edits schedules one run, `wait` after
  *  the last edit and no later than `maxWait` after the first. */
 export function debounceLatest(run: () => void, wait = WATCH_DEBOUNCE_MS, maxWait = WATCH_MAX_WAIT_MS) {

@@ -14,7 +14,7 @@ interface Pending {
 interface Active {
   projectId: string;
   stop: AbortController;
-  done: Promise<void>;
+  done: Promise<boolean>;
 }
 
 export interface PrecompilerOptions {
@@ -53,6 +53,7 @@ export class Precompiler {
   private readonly pending = new Map<string, Pending>();
   private readonly modes = new Map<string, PrecompileMode>();
   private readonly trees = new Map<string, string>();
+  private readonly completed = new Map<string, string>();
   private readonly documents = new Map<string, string>();
   private timer?: NodeJS.Timeout;
   private active?: Active;
@@ -79,6 +80,7 @@ export class Precompiler {
     const next = mode as PrecompileMode;
     if (this.modes.get(projectId) === next) return next;
     this.modes.set(projectId, next);
+    this.completed.delete(projectId);
     this.notify(projectId, 'mode');
     return next;
   }
@@ -92,6 +94,7 @@ export class Precompiler {
     if (this.stopped || !this.enabled) return;
     if (!this.projectInfo(projectId)) { this.pending.delete(projectId); this.arm(); return; }
     if (this.active?.projectId === projectId && (reason === 'source' || reason === 'mode' || reason === 'compile')) {
+      this.completed.delete(projectId);
       this.active.stop.abort();
     }
     const due = this.now() + this.idleMs;
@@ -106,15 +109,25 @@ export class Precompiler {
     const previous = this.trees.get(projectId);
     if (tree !== previous) {
       this.trees.set(projectId, tree);
+      this.completed.delete(projectId);
       if (previous !== undefined && this.active?.projectId === projectId) this.active.stop.abort();
       this.notify(projectId, previous === undefined ? 'open' : 'source');
+      return;
     }
+    // A cancelled or failed background run never marked this tree complete;
+    // the next route poll retries it instead of assuming it is still cached.
+    if (this.completed.get(projectId) === tree || this.pending.has(projectId)) return;
+    if (this.active?.projectId === projectId && !this.active.stop.signal.aborted) return;
+    this.notify(projectId, 'retry');
   }
 
   /** A user-triggered action (manual compile, source save) preempts background work. */
   interrupt(projectId: string, clearPending = true): void {
     if (clearPending) this.pending.delete(projectId);
-    if (this.active?.projectId === projectId) this.active.stop.abort();
+    if (this.active?.projectId === projectId) {
+      this.completed.delete(projectId);
+      this.active.stop.abort();
+    }
     this.arm();
   }
 
@@ -177,10 +190,16 @@ export class Precompiler {
     }
     this.pending.delete(entry.projectId);
     const stop = new AbortController();
-    const active: Active = { projectId: entry.projectId, stop, done: Promise.resolve() };
+    const tree = this.trees.get(entry.projectId) ?? '';
+    const active: Active = { projectId: entry.projectId, stop, done: Promise.resolve(false) };
     this.active = active;
     active.done = this.runProject(entry.projectId, stop.signal)
-      .catch(() => undefined)
+      .then(done => {
+        if (done && !stop.signal.aborted) this.completed.set(entry.projectId, tree);
+        else this.completed.delete(entry.projectId);
+        return done;
+      })
+      .catch(() => { this.completed.delete(entry.projectId); return false; })
       .finally(() => {
         if (this.active === active) this.active = undefined;
         this.arm();
@@ -193,9 +212,9 @@ export class Precompiler {
       || this.options.htmlReading.busyForProject(projectId);
   }
 
-  private async runProject(projectId: string, signal: AbortSignal): Promise<void> {
+  private async runProject(projectId: string, signal: AbortSignal): Promise<boolean> {
     const info = this.projectInfo(projectId);
-    if (!info) return;
+    if (!info) return false;
     const root = info.root;
     const mode = this.modeOf(projectId);
     const yieldIfBusy = () => {
@@ -235,23 +254,28 @@ export class Precompiler {
       try { await this.options.changes.sourceState(projectId, root); } catch { /* source-only view reports its own errors */ }
       return !signal.aborted;
     };
+    // Every mode keeps the plain PDF warm for the mobile/LAN open path;
+    // comparison builds use a different cache key and do not produce it.
     if (mode === 'pdf') {
-      if (!await ensurePdf()) return;
-      if (!await ensureComparison()) return;
-      if (!await ensureHtml()) return;
-      await ensureSource();
+      if (!await ensurePdf()) return false;
+      if (!await ensureComparison()) return false;
+      if (!await ensureHtml()) return false;
+      return await ensureSource();
     } else if (mode === 'html') {
-      if (!await ensureHtml()) return;
-      if (!await ensureComparison()) return;
-      await ensureSource();
+      if (!await ensureHtml()) return false;
+      if (!await ensurePdf()) return false;
+      if (!await ensureComparison()) return false;
+      return await ensureSource();
     } else if (mode === 'changes') {
-      if (!await ensureComparison()) return;
-      if (!await ensureHtml()) return;
-      await ensureSource();
+      if (!await ensurePdf()) return false;
+      if (!await ensureComparison()) return false;
+      if (!await ensureHtml()) return false;
+      return await ensureSource();
     } else {
-      if (!await ensureHtml()) return;
-      if (!await ensureSource()) return;
-      await ensureComparison();
+      if (!await ensureHtml()) return false;
+      if (!await ensurePdf()) return false;
+      if (!await ensureSource()) return false;
+      return await ensureComparison();
     }
   }
 }

@@ -211,16 +211,16 @@ const verifyDesktop = async page => {
   const sourceGroups = f.locator('.papilot-source-diff-group');
   await expect(sourceGroups).toHaveCount(3);
   await expect(f.locator('.papilot-source-diff')).toHaveCount(0);
-  await expect(sourceGroups.locator('.papilot-source-diff-summary')).toHaveText(['Source changes (1)', 'Source changes (2)', 'Source changes (1)']);
+  await expect(sourceGroups.locator('.papilot-source-diff-summary')).toHaveText(['Source changes (1)', 'Source changes (1)', 'Source changes (1)']);
   await expect(sourceGroups.locator('.papilot-source-diff-toggle')).toHaveText(['Show source changes', 'Show source changes', 'Show source changes']);
   assert.deepEqual(await sourceGroups.locator('.papilot-source-diff-toggle').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-expanded'))), ['false', 'false', 'false']);
   await screenshot(page, 'desktop-source-collapsed');
   check('desktop: source changes start collapsed with count summary and expand buttons');
   await sourceGroups.first().locator('.papilot-source-diff-toggle').click();
-  await expect(f.locator('.papilot-source-diff')).toHaveCount(4);
+  await expect(f.locator('.papilot-source-diff')).toHaveCount(3);
   await expect(sourceGroups.locator('.papilot-source-diff-toggle')).toHaveText(['Hide source changes', 'Hide source changes', 'Hide source changes']);
   assert.deepEqual(await sourceGroups.locator('.papilot-source-diff-toggle').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-expanded'))), ['true', 'true', 'true']);
-  await expect(sourceGroups.locator('.papilot-source-diff-summary')).toHaveText(['Source changes (1)', 'Source changes (2)', 'Source changes (1)']);
+  await expect(sourceGroups.locator('.papilot-source-diff-summary')).toHaveText(['Source changes (1)', 'Source changes (1)', 'Source changes (1)']);
   await screenshot(page, 'desktop-source-expanded');
   check('desktop: expanding source changes shows every source diff');
   const allMode = revisionBar(page).getByRole('button', { name: 'All Markup', exact: true });
@@ -245,34 +245,33 @@ const verifyDesktop = async page => {
   await expect(f.locator('.papilot-diff-block')).toHaveCount(0);
   check('desktop: one edited paragraph stays one paragraph with inline marks and one gutter');
 
-  // Source-markup changes stay verbatim on separate lines, not word-diffed.
+  // Readable caption prose gets word marks; non-prose markup stays verbatim.
   await expect(f.locator('.papilot-rev-item')).toHaveCount(8);
   const formula = f.locator('.papilot-source-diff[data-change="c2"]');
   await expect(formula.locator('.papilot-source-diff-label')).toContainText('Source change');
   assert.deepEqual((await formula.locator('pre').innerText()).split('\n'), ['$E = mc^2$', '$E = m c^{3}$']);
-  const caption = f.locator('.papilot-source-diff[data-change="c4"]');
+  const figure = f.locator('[data-papilot-kind="figure"]');
+  assert.ok((await figure.locator('.papilot-rev-del').allInnerTexts()).join(' ').includes('proposed pipeline'));
+  assert.ok((await figure.locator('.papilot-rev-ins').allInnerTexts()).join(' ').includes('complete workflow'));
   const label = f.locator('.papilot-source-diff[data-change="c5"]');
-  assert.deepEqual((await caption.locator('pre').innerText()).split('\n'), [
-    '\\caption{Overview of the proposed pipeline}', '\\caption{Overview of the complete workflow}',
-  ]);
   assert.deepEqual((await label.locator('pre').innerText()).split('\n'), ['\\label{fig:pipeline}', '\\label{fig:workflow}']);
-  assert.equal(await caption.evaluate((a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING), await label.elementHandle()), true);
+  assert.equal(await figure.evaluate((a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING), await label.elementHandle()), true);
   const tableLines = (await f.locator('.papilot-source-diff[data-change="c6"] pre').innerText()).split('\n');
   for (const line of ['\\begin{tabular}{ll}', 'Method & Score \\\\', 'Baseline & 0.71 \\\\', 'Baseline & 0.88 \\\\', '\\end{tabular}']) {
     assert.ok(tableLines.includes(line), `table source line missing: ${line} in ${JSON.stringify(tableLines)}`);
   }
   assert.equal(tableLines.filter(line => line.includes('Baseline &')).length, 2, 'old and new table rows never merge');
-  check('desktop: formula, caption, label and table keep exact source with old/new lines');
+  check('desktop: caption gets inline prose marks; formula, label and table keep exact source');
 
   // Collapsing hides the source diffs but keeps the summary and expand buttons.
   await sourceGroups.first().locator('.papilot-source-diff-toggle').click();
   await expect(f.locator('.papilot-source-diff')).toHaveCount(0);
-  await expect(sourceGroups.locator('.papilot-source-diff-summary')).toHaveText(['Source changes (1)', 'Source changes (2)', 'Source changes (1)']);
+  await expect(sourceGroups.locator('.papilot-source-diff-summary')).toHaveText(['Source changes (1)', 'Source changes (1)', 'Source changes (1)']);
   await expect(sourceGroups.locator('.papilot-source-diff-toggle')).toHaveText(['Show source changes', 'Show source changes', 'Show source changes']);
   assert.deepEqual(await sourceGroups.locator('.papilot-source-diff-toggle').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-expanded'))), ['false', 'false', 'false']);
   check('desktop: collapse hides source diffs while keeping the summary and expand buttons');
   await sourceGroups.first().locator('.papilot-source-diff-toggle').click();
-  await expect(f.locator('.papilot-source-diff')).toHaveCount(4);
+  await expect(f.locator('.papilot-source-diff')).toHaveCount(3);
 
   // Block deletion sits between surrounding passages without marking them.
   const deleted = f.locator('.papilot-rev-deleted-block[data-change="c3"]');
@@ -435,7 +434,7 @@ const verifyDesktop = async page => {
   await expect(frame(page).locator('.papilot-rev-block-balloon[data-change="c3"]')).toBeVisible();
   await expect(revisionBar(page).locator('.html-revision-staged')).toHaveText('1 of 8 staged');
   await expect(frame(page).locator('.papilot-source-diff-group .papilot-source-diff-toggle').first()).toHaveAttribute('aria-expanded', 'true');
-  await expect(frame(page).locator('.papilot-source-diff')).toHaveCount(4);
+  await expect(frame(page).locator('.papilot-source-diff')).toHaveCount(3);
   check('desktop: display mode, layout, source visibility and decisions persist across reload');
 
   // Back to inline; stage all / revert all and undo remain shared.
@@ -470,13 +469,13 @@ const verifyPhone = async page => {
   const sourceGroups = f.locator('.papilot-source-diff-group');
   await expect(sourceGroups).toHaveCount(3);
   await expect(f.locator('.papilot-source-diff')).toHaveCount(0);
-  await expect(sourceGroups.locator('.papilot-source-diff-summary')).toHaveText(['Source changes (1)', 'Source changes (2)', 'Source changes (1)']);
+  await expect(sourceGroups.locator('.papilot-source-diff-summary')).toHaveText(['Source changes (1)', 'Source changes (1)', 'Source changes (1)']);
   await expect(sourceGroups.locator('.papilot-source-diff-toggle')).toHaveText(['Show source changes', 'Show source changes', 'Show source changes']);
   assert.deepEqual(await sourceGroups.locator('.papilot-source-diff-toggle').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-expanded'))), ['false', 'false', 'false']);
   await expect(sourceGroups.locator('.papilot-source-diff-toggle').first()).toBeVisible();
   await screenshot(page, 'phone-source-collapsed');
   await sourceGroups.first().locator('.papilot-source-diff-toggle').click();
-  await expect(f.locator('.papilot-source-diff')).toHaveCount(4);
+  await expect(f.locator('.papilot-source-diff')).toHaveCount(3);
   const phoneSourceLayout = await f.locator('body').evaluate(doc => {
     const group = doc.querySelector('.papilot-source-diff-group');
     const toggle = group.querySelector('.papilot-source-diff-toggle');
@@ -522,9 +521,9 @@ const verifyPhone = async page => {
   assert.deepEqual((await f.locator('.papilot-source-diff[data-change="c2"] pre').innerText()).split('\n'), ['$E = mc^2$', '$E = m c^{3}$']);
   await f.locator('.papilot-source-diff-toggle').first().click();
   await expect(f.locator('.papilot-source-diff')).toHaveCount(0);
-  await expect(f.locator('.papilot-source-diff-summary')).toHaveText(['Source changes (1)', 'Source changes (2)', 'Source changes (1)']);
+  await expect(f.locator('.papilot-source-diff-summary')).toHaveText(['Source changes (1)', 'Source changes (1)', 'Source changes (1)']);
   await f.locator('.papilot-source-diff-toggle').first().click();
-  await expect(f.locator('.papilot-source-diff')).toHaveCount(4);
+  await expect(f.locator('.papilot-source-diff')).toHaveCount(3);
   await assertNoOverflow(page, 'phone source expanded');
   await f.locator('[data-papilot-rev-action="accept"][data-change="c2"]').click();
   await expect.poll(() => decideRequests.length).toBe(1);

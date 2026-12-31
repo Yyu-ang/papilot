@@ -2614,7 +2614,6 @@
   "The HTML reading view could not be built.": "La vue de lecture HTML n’a pas pu être générée.",
   "This paper has no root document to convert to HTML yet.": "Cet article n’a pas encore de document racine convertible.",
   "This paper is no longer available.": "Cet article n’est plus disponible.",
-
   "This view stopped working. Reloading may discard unsaved changes.": "Cette vue ne fonctionne plus. L'actualisation peut effacer les modifications non enregistrées.",
   "Try building again": "Générer à nouveau",
   "Updating Papilot…": "Mise à jour de Papilot…",
@@ -2783,5 +2782,17 @@
   "Rendering the diff": "Rendu des différences",
   "Local MCP port {port}": "Port MCP local {port}",
   "Local MCP port {configured} is in use, so this launch uses port {bound} instead. The saved port stays {configured}. Quit the app using port {configured} and restart Papilot to use it again.": "Le port MCP local {configured} est utilisé, ce lancement utilise donc le port {bound}. Le port enregistré reste {configured}. Fermez l’application qui utilise le port {configured} et redémarrez Papilot pour le réutiliser.",
-  "Approximate match": "Correspondance approximative"
+  "Approximate match": "Correspondance approximative",
+  "Network download": "Téléchargement réseau",
+  "Rendering": "Rendu",
+  "Loading HTML reading…": "Chargement de la lecture HTML…",
+  "HTML reading is available for LaTeX documents only.": "La lecture HTML n’est disponible que pour les documents LaTeX.",
+  "Binary change": "Modification binaire",
+  "Change too large to preview": "Modification trop volumineuse pour l’aperçu",
+  "Layout or table change": "Modification de mise en page ou de tableau",
+  "Formula change": "Modification de formule",
+  "Command-only change": "Modification de commande uniquement",
+  "Comment change": "Modification de commentaire",
+  "Whitespace-only change": "Modification d’espaces uniquement",
+  "Unplaced source change": "Modification source non placée"
 }

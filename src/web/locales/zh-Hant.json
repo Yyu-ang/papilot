@@ -2614,7 +2614,6 @@
   "The HTML reading view could not be built.": "HTML 閱讀檢視建置失敗。",
   "This paper has no root document to convert to HTML yet.": "此論文還沒有可轉換為 HTML 的主文件。",
   "This paper is no longer available.": "此論文已不可用。",
-
   "This view stopped working. Reloading may discard unsaved changes.": "這個檢視已停止運作。重新載入可能會遺失尚未儲存的變更。",
   "Try building again": "重新建置",
   "Updating Papilot…": "正在更新 Papilot…",
@@ -2783,5 +2782,17 @@
   "Rendering the diff": "正在算繪差異",
   "Local MCP port {port}": "本機 MCP 連接埠 {port}",
   "Local MCP port {configured} is in use, so this launch uses port {bound} instead. The saved port stays {configured}. Quit the app using port {configured} and restart Papilot to use it again.": "本機 MCP 連接埠 {configured} 已被使用，因此本次啟動改用連接埠 {bound}。儲存的連接埠維持為 {configured}。請關閉使用連接埠 {configured} 的應用程式，然後重新啟動 Papilot 以再次使用。",
-  "Approximate match": "近似比對"
+  "Approximate match": "近似比對",
+  "Network download": "網路下載",
+  "Rendering": "渲染",
+  "Loading HTML reading…": "正在載入 HTML 閱讀…",
+  "HTML reading is available for LaTeX documents only.": "HTML 閱讀僅適用於 LaTeX 文件。",
+  "Binary change": "二進位變更",
+  "Change too large to preview": "變更過大，無法預覽",
+  "Layout or table change": "排版或表格變更",
+  "Formula change": "公式變更",
+  "Command-only change": "僅命令變更",
+  "Comment change": "註解變更",
+  "Whitespace-only change": "僅空白變更",
+  "Unplaced source change": "未定位的原始碼變更"
 }
