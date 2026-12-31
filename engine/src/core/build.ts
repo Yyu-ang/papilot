@@ -317,6 +317,9 @@ interface Waiter { priority: WantedPriority; pass?: (preview: PassPreview) => vo
 const waiting = new Map<string, Set<Waiter>>();
 const followers = new Map<string, Set<(preview: PassPreview) => void>>();
 const building = new Map<string, Promise<BuildInfo>>();
+// The SOURCE_DATE_EPOCH each running build was resolved with, so a dated
+// comparison build can join the same tree's running undated build.
+const buildingDates = new Map<string, string>(); // SOURCE_DATE_EPOCH and FORCE_SOURCE_DATE
 // Stops the compilation under way for a key, once nobody waits for it.
 const stops = new Map<string, AbortController>();
 // The newest explicit recompile for a cache key owns its preferred pointer;
@@ -759,24 +762,24 @@ export class Builder {
         : [],
       envContext = latexEnv.some(Boolean) ? [latexEnv] : [],
       context = hash(JSON.stringify([signature(p), version, ...(fixedDate ? [fixedDate] : []), ...perlContext, ...previewContext, ...envContext])),
-      cacheKey = hash(
-        JSON.stringify([
-          tree,
-          targets,
-          seed?.key ?? null,
-          signature(p),
-          version,
-          dated ? date : null,
-          SELF,
-          ...perlContext,
-          // A fast or adaptive build compiles a draft copy, so it is cached apart from the standard build.
-          ...previewContext,
-          ...envContext,
-          // Existing keys stay valid: only a build past errors adds this.
-          ...(options.pastErrors ? ["past errors"] : []),
-        ]),
-      ).slice(0, 32);
-    return { partial, tree, date, dated, context, cacheKey, perlEnv };
+      keyFields = [
+        tree,
+        targets,
+        seed?.key ?? null,
+        signature(p),
+        version,
+        SELF,
+        ...perlContext,
+        // A fast or adaptive build compiles a draft copy, so it is cached apart from the standard build.
+        ...previewContext,
+        ...envContext,
+        // Existing keys stay valid: only a build past errors adds this.
+        ...(options.pastErrors ? ["past errors"] : []),
+      ],
+      cacheKey = hash(JSON.stringify([...keyFields.slice(0, 5), dated ? date : null, ...keyFields.slice(5)])).slice(0, 32),
+      // The key the same build would use without a pinned comparison date.
+      plainKey = hash(JSON.stringify([...keyFields.slice(0, 5), null, ...keyFields.slice(5)])).slice(0, 32);
+    return { partial, tree, date, dated, context, cacheKey, plainKey, perlEnv };
   }
   /** The completed build of `rev`, if there is one, without compiling. */
   async cached(rev: string, targets = ["full"], seed: BuildInfo | null = null, options: { date?: ReturnType<typeof buildDate>; pastErrors?: boolean; mode?: PreviewMode } = {}) {
@@ -838,7 +841,7 @@ export class Builder {
     }
     const p = this.project,
       priority = options.priority ?? "normal",
-      { partial, tree, date, dated, context, cacheKey, perlEnv } = await this.resolve(rev, targets, seed, options),
+      { partial, tree, date, dated, context, cacheKey, plainKey, perlEnv } = await this.resolve(rev, targets, seed, options),
       compileOptions = { ...options, perlEnv },
       // Manual recompilation gets a fresh output directory. Other previews
       // and review rounds may still be reading the previous cached PDF.
@@ -847,6 +850,23 @@ export class Builder {
       folder = path.join(this.cache, key),
       forceGuard = options.force ? { key: `${canonicalCache(this.cache)}\0${cacheKey}`, token: ++forcedSequence } : undefined;
     if (forceGuard) forcedLatest.set(forceGuard.key, forceGuard.token);
+    // A comparison pins the date into its cache key so both sides share it.
+    // Reuse the same tree's build made with that same date without a pinned
+    // key, and join one still compiling, so opening the comparison does not
+    // compile the working tree a second time.
+    if (dated && options.date && !partial && !options.force && !options.pastErrors && !process.env.SOURCE_DATE_EPOCH && plainKey !== cacheKey) {
+      const epoch = date.SOURCE_DATE_EPOCH,
+        dateKey = `${epoch}\0${date.FORCE_SOURCE_DATE ?? ""}`,
+        plainScope = this.scopeKey(plainKey),
+        recent = date.FORCE_SOURCE_DATE === buildDate().FORCE_SOURCE_DATE
+          ? this.recent(targets).find(entry => entry.key === plainKey && entry.context === context && entry.tree === tree && entry.date === epoch)
+          : undefined;
+      if (recent) {
+        const info = await this.finished(path.join(this.cache, plainKey));
+        if (info && info.tree === tree && JSON.stringify(info.targets) === JSON.stringify(targets) && (!info.mode || info.mode === "standard")) return info;
+      }
+      if (buildingDates.get(plainScope) === dateKey) return this.build(rev, targets, seed, { ...options, date: undefined });
+    }
     // Someone now waits for a build of this key that may already be running,
     // and sees its passes from now on, starting with the latest one.
     const waiter: Waiter = { priority, pass: options.pass, progress: options.progress };
@@ -903,7 +923,10 @@ export class Builder {
         let attempt!: Promise<BuildInfo>;
         const cleanup = () => {
           settled = true;
-          if (attempt && building.get(scopeKey) === attempt) building.delete(scopeKey);
+          if (attempt && building.get(scopeKey) === attempt) {
+            building.delete(scopeKey);
+            buildingDates.delete(scopeKey);
+          }
           if (stops.get(scopeKey) === stop) stops.delete(scopeKey);
         };
         attempt = (async () => {
@@ -939,6 +962,7 @@ export class Builder {
         if (!settled) {
           stops.set(scopeKey, stop);
           building.set(scopeKey, attempt);
+          buildingDates.set(scopeKey, `${date.SOURCE_DATE_EPOCH}\0${date.FORCE_SOURCE_DATE ?? ""}`);
         }
         // Others may still wait for it after this caller cancelled.
         attempt.catch(() => undefined);
