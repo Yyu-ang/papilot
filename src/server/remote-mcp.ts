@@ -46,14 +46,71 @@ const projectOf = (deps: RemoteMcpDeps, session: RemoteSession, value: unknown) 
   if (!session.projectIds.includes(id)) throw new RemoteToolError('This session is limited to the configured workspace roots.');
   try { return deps.store.project(id); } catch { throw new RemoteToolError(`No project has the ID ${id}.`); }
 };
+export interface ToolFailure {
+  at: number;
+  tool: string;
+  step: string;
+  cause: string;
+  next: string;
+  message: string;
+}
+
+export interface ToolHealth {
+  ok: boolean;
+  lastSuccessAt: number | null;
+  lastError: ToolFailure | null;
+  consecutiveFailures: number;
+  totalCalls: number;
+  totalFailures: number;
+}
+
 // The middleware's own messages can name absolute paths or quote raw Git output,
-// so a failure it raises reaches the model as one of these fixed sentences while
-// the cause is written to the audit trail.
-const failureText = (error: unknown) => {
-  const status = (error as { statusCode?: unknown } | null)?.statusCode;
-  if (status === 409) return 'The file changed since it was read. Run source_read again and retry with the new revision.';
-  return 'Papilot could not complete this tool call. Its audit log has the details.';
+// so client-facing reasons keep only safe text while the audit trail has the raw cause.
+const safeCause = (message: string) => {
+  const cleaned = message
+    .replace(/\b[A-Za-z]:\\[^\s"'`<>]+/g, '<path>')
+    .replace(/(^|\s)\/(?:[^\s"'`<>]+\/)*[^\s"'`<>]+/g, '$1<path>')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned ? cleaned.slice(0, 500) : 'Unknown error.';
 };
+const stepFor = (tool: string) => {
+  if (tool === 'project_list') return 'list projects';
+  if (tool === 'source_read') return 'read source file';
+  if (tool === 'source_write' || tool === 'source_replace') return 'save source file';
+  if (tool === 'compile') return 'compile paper';
+  if (tool === 'paper_search' || tool === 'source_locate' || tool === 'source_place') return 'search the paper';
+  if (tool.startsWith('annotation')) return 'update annotations';
+  if (tool.startsWith('git')) return 'read git state';
+  if (tool.startsWith('fs_')) return 'workspace file operation';
+  if (tool.startsWith('exec')) return 'run command';
+  return 'validate tool request';
+};
+export const describeToolFailure = (tool: string, error: unknown): ToolFailure => {
+  const now = Date.now();
+  const status = (error as { statusCode?: unknown } | null)?.statusCode;
+  const raw = error instanceof Error ? error.message : String(error);
+  let step = stepFor(tool), cause: string, next: string;
+  if (status === 409) {
+    step = 'save source file';
+    cause = 'The file changed since it was read.';
+    next = 'Run source_read again and retry with the new revision.';
+  } else if (status === 404 || (error as { code?: unknown } | null)?.code === 'ENOENT') {
+    step = tool === 'source_read' ? 'read source file' : step;
+    const safe = safeCause(raw);
+    cause = safe === 'Unknown error.' ? 'The requested file or project was not found.' : safe;
+    next = 'Call project_list and fs_list to confirm the project ID and file path, then retry.';
+  } else if (error instanceof RemoteToolError) {
+    cause = safeCause(raw);
+    next = tool === 'project_list' ? 'Retry project_list; if it fails again, reopen the remote MCP connection.' : 'Fix the tool arguments and retry; call project_list to list valid project IDs.';
+  } else {
+    cause = safeCause(raw);
+    next = 'Retry the call once. If it still fails, open Settings > Connections > Remote MCP to see this failure and check the Papilot log.';
+  }
+  const message = `Papilot could not complete ${tool || 'this tool call'} at step "${step}": ${cause} Next: ${next}`;
+  return { at: now, tool: tool || 'unknown', step, cause, next, message };
+};
+export const toolFailureMessage = (tool: string, error: unknown) => describeToolFailure(tool, error).message;
 
 interface ToolDef { name: string; description: string; inputSchema: Record<string, unknown> }
 
@@ -83,7 +140,13 @@ export const REMOTE_MCP_TOOLS: ToolDef[] = [...PAPER_TOOLS, ...WORKSPACE_TOOLS];
 /** Executes remote MCP tool calls against the workspace, scoped to a session. */
 export class RemoteMcpService {
   private workspaces = new Map<string, Map<string, RemoteWorkspace>>();
+  private healthState: ToolHealth = { ok: true, lastSuccessAt: null, lastError: null, consecutiveFailures: 0, totalCalls: 0, totalFailures: 0 };
   constructor(private deps: RemoteMcpDeps) {}
+
+  health(): ToolHealth {
+    const last = this.healthState.lastError;
+    return { ...this.healthState, lastError: last ? { ...last } : null };
+  }
 
   tools() {
     return REMOTE_MCP_TOOLS;
@@ -111,6 +174,38 @@ export class RemoteMcpService {
   }
 
   async call(session: RemoteSession, name: string, raw: unknown): Promise<unknown> {
+    this.healthState.totalCalls += 1;
+    try {
+      const result = await this.invoke(session, name, raw);
+      this.healthState.ok = true;
+      this.healthState.lastSuccessAt = Date.now();
+      this.healthState.consecutiveFailures = 0;
+      return result;
+    } catch (error) {
+      this.recordFailure(name, error, session);
+      throw error;
+    }
+  }
+
+  /** Updates tool health and (when a session exists) the failure audit trail. */
+  recordFailure(tool: string, error: unknown, session?: RemoteSession): ToolFailure {
+    const failure = describeToolFailure(tool, error);
+    this.healthState.ok = false;
+    this.healthState.lastError = failure;
+    this.healthState.consecutiveFailures += 1;
+    this.healthState.totalFailures += 1;
+    if (session) {
+      this.audit(session, tool, {
+        failed: true,
+        step: failure.step,
+        reason: error instanceof Error ? error.message : String(error),
+        next: failure.next,
+      });
+    }
+    return failure;
+  }
+
+  private async invoke(session: RemoteSession, name: string, raw: unknown): Promise<unknown> {
     const workspaceTool = WORKSPACE_TOOLS.some(tool => tool.name === name);
     if (this.deps.readOnly && (name === 'source_write' || name === 'source_replace' || name === 'annotation_resolve' || name === 'annotation_unresolve'
       || ['fs_write', 'fs_edit', 'fs_patch', 'fs_delete', 'fs_mkdir', 'fs_move', 'exec', 'exec_start', 'exec_kill', 'git'].includes(name))) {
@@ -120,6 +215,7 @@ export class RemoteMcpService {
     switch (name) {
       case 'project_list': {
         const projects = session.projectIds.flatMap(id => { try { return [this.deps.store.project(id)]; } catch { return []; } });
+        if (session.projectIds.length && !projects.length) throw new Error('None of the configured workspace projects could be loaded.');
         return projects.map(project => ({ id: project.id, name: project.name }));
       }
       case 'compile': {
@@ -291,10 +387,8 @@ export class RemoteMcpService {
         const result = await this.call(session, typeof params.name === 'string' ? params.name : '', params.arguments);
         return reply(id, { content: [{ type: 'text', text: JSON.stringify(result) }], isError: false });
       } catch (error) {
-        if (error instanceof RemoteToolError) return reply(id, { content: [{ type: 'text', text: error.message }], isError: true });
         const name = typeof params.name === 'string' ? params.name : '';
-        this.audit(session, name, { failed: true, reason: error instanceof Error ? error.message : String(error) });
-        return reply(id, { content: [{ type: 'text', text: failureText(error) }], isError: true });
+        return reply(id, { content: [{ type: 'text', text: describeToolFailure(name, error).message }], isError: true });
       }
     }
     return failure(id, -32601, `Method ${method} not found.`);

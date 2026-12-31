@@ -93,6 +93,7 @@ test('switches default local on / remote off, and workspace roots bound the loca
   assert.deepEqual(initial.workspaceRootIds, ['thesis'], 'unsafe HOME paper excluded from the default');
   assert.match(initial.workspaceRootsError, /Excluded/);
   assert.equal(initial.edge.enrolled, false);
+  assert.equal(initial.toolHealth.ok, true, 'no tool failures yet');
   assert.equal(initial.staticBearer.configured, false);
   assert.equal(initial.localEndpoint, 'http://127.0.0.1:7274/mcp');
   assert.equal(initial.desktopPort, 7274);
@@ -103,6 +104,21 @@ test('switches default local on / remote off, and workspace roots bound the loca
   assert.equal((await mcp(null, ping)).statusCode, 403, 'remote off refuses loopback too');
   await post('/api/mcp-settings', { remoteEnabled: true, workspaceRootIds: ['thesis'] });
   assert.equal((await mcp(null, ping)).statusCode, 200);
+
+  const failedRead = await mcp(null, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'source_read', arguments: { projectId: 'thesis', file: 'missing.tex' } } });
+  const failedText = (failedRead.json() as any).result.content[0].text;
+  assert.equal((failedRead.json() as any).result.isError, true);
+  assert.match(failedText, /at step "read source file"/, 'client sees which step failed');
+  assert.match(failedText, /Next:/, 'client sees the next action');
+  assert.ok(!failedText.includes('could not complete this tool call. Its audit log'), 'no generic failure text');
+  const degraded = (await app.inject({ url: '/api/mcp-settings', headers: LOCAL })).json();
+  assert.equal(degraded.toolHealth.ok, false, 'settings reflect the failed tool call');
+  assert.equal(degraded.toolHealth.lastError.tool, 'source_read');
+  assert.match(degraded.toolHealth.lastError.message, /at step "read source file"/);
+  await mcp(null, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'project_list', arguments: {} } });
+  const recovered = (await app.inject({ url: '/api/mcp-settings', headers: LOCAL })).json();
+  assert.equal(recovered.toolHealth.ok, true, 'a later success restores tool health');
+  assert.equal(recovered.toolHealth.consecutiveFailures, 0);
   assert.equal(workspace.localMcpEnabled(), true, 'remote switch does not touch local');
   await post('/api/mcp-settings', { localEnabled: false });
   assert.equal(workspace.localMcpEnabled(), false);

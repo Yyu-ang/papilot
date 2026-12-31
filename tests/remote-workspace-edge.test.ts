@@ -305,6 +305,53 @@ test('the Edge link says hello, answers tool_request and reports status', async 
   assert.equal(link.status().connected, false);
 });
 
+test('the Edge link turns a workspace-root failure into a structured tool_error', async () => {
+  const sent: any[] = [];
+  const listeners = new Map<string, (event: never) => void>();
+  const socket: EdgeLinkSocket = {
+    send: data => sent.push(JSON.parse(data)),
+    close: () => listeners.get('close')?.({ code: 1000 } as never),
+    addEventListener: (type, listener) => { listeners.set(type, listener); },
+  };
+  const identity = {
+    version: 1 as const, edgeOrigin: 'https://edge.example', deviceId: 'dev_2', workstationId: 'dev_2',
+    credentialId: 'cred_2', deviceSecret: 'devsec_test', publicKey: 'x', publicKeyFingerprint: 'y',
+    privateKeyPem: '', publicKeyBound: true, name: 'office', enrolledAt: 1,
+  };
+  const recorded: string[] = [];
+  const link = new EdgeLink({
+    identity: () => identity,
+    workspaceRootIds: () => { throw new Error('database busy at C:\\Users\\owner\\Papilot\\papilot.sqlite'); },
+    service: {
+      call: async () => { throw new Error('should not be reached'); },
+      recordFailure: (tool: string) => { recorded.push(tool); return {} as never; },
+    },
+    version: '9.9.9',
+    socketFactory: () => socket,
+    heartbeatMs: 60_000,
+  });
+  let unhandled: unknown = null;
+  const onUnhandled = (reason: unknown) => { unhandled = reason; };
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    link.start();
+    listeners.get('open')?.({} as never);
+    listeners.get('message')?.({ data: JSON.stringify({ protocol_version: 1, kind: 'tool_request', request_id: 'r9', tool: 'project_list', args: {}, connector_id: 'conn_9' }) } as never);
+    await new Promise(resolve => setTimeout(resolve, 30));
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+    link.stop();
+  }
+  assert.equal(unhandled, null, 'a root lookup failure must not become an unhandled rejection');
+  const errorFrame = sent.find(frame => frame.kind === 'tool_error');
+  assert.ok(errorFrame, 'the Edge gets a tool_error instead of timing out');
+  assert.equal(errorFrame.request_id, 'r9');
+  assert.match(errorFrame.error.message, /at step "list projects": database busy at <path>/);
+  assert.match(errorFrame.error.message, /Next:/);
+  assert.ok(!errorFrame.error.message.includes('C:\\Users'), 'no absolute path reaches the Edge');
+  assert.deepEqual(recorded, ['project_list'], 'health records the pre-call failure');
+});
+
 test('operator CLI argument rules: one request id, code never in argv', () => {
   assert.equal(validateRequestId('req_abc-123'), 'req_abc-123');
   assert.throws(() => validateRequestId(undefined), /exactly one/);

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { EdgeDeviceIdentity } from './edge-device.ts';
-import { REMOTE_MCP_TOOLS, type RemoteMcpService } from './remote-mcp.ts';
+import { REMOTE_MCP_TOOLS, toolFailureMessage, type RemoteMcpService } from './remote-mcp.ts';
 import type { RemoteSession } from './remote-session-store.ts';
 
 // The outbound link to the Cloudflare Edge, following whshang/herdr-mcp: this
@@ -23,7 +23,7 @@ export type EdgeLinkSocketFactory = (url: string, protocols: string[]) => EdgeLi
 export interface EdgeLinkDeps {
   identity: () => EdgeDeviceIdentity | null;
   workspaceRootIds: () => string[];
-  service: Pick<RemoteMcpService, 'call'> & Partial<Pick<RemoteMcpService, 'tools' | 'dropSession' | 'dropAll'>>;
+  service: Pick<RemoteMcpService, 'call'> & Partial<Pick<RemoteMcpService, 'tools' | 'dropSession' | 'dropAll' | 'recordFailure'>>;
   version: string;
   socketFactory?: EdgeLinkSocketFactory;
   heartbeatMs?: number;
@@ -207,23 +207,26 @@ export class EdgeLink {
       : typeof trace.connector_label === 'string' ? trace.connector_label : 'Edge connector';
     // The session is bounded by the configured workspace roots at call time,
     // so unchecking a paper in Settings takes effect on the next call.
-    const session: RemoteSession = {
-      id: connectorId,
-      label,
-      projectIds: this.deps.workspaceRootIds(),
-      createdAt: Date.now(),
-      expiresAt: Date.now() + 3_600_000,
-      lastUsedAt: Date.now(),
-    };
     this.activeRequests += 1;
+    let session: RemoteSession | undefined;
     try {
+      session = {
+        id: connectorId,
+        label,
+        projectIds: this.deps.workspaceRootIds(),
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 3_600_000,
+        lastUsedAt: Date.now(),
+      };
       const result = await this.deps.service.call(session, tool, args);
       this.send(socket, {
         protocol_version: 1, kind: 'tool_result', type: 'tool_result',
         workstation_id: identity.workstationId, request_id: requestId, result,
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      // A failed workspace-root lookup happens before service.call records health.
+      if (!session) this.deps.service.recordFailure?.(tool, error);
+      const message = toolFailureMessage(tool, error);
       this.send(socket, {
         protocol_version: 1, kind: 'tool_error', type: 'tool_error',
         workstation_id: identity.workstationId, request_id: requestId,

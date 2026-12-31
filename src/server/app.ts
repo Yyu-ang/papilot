@@ -559,6 +559,7 @@ export async function buildApp(options: AppOptions) {
         linkConnected: link.connected,
         linkError: link.lastError,
       },
+      toolHealth: remoteMcp.health(),
       staticBearer: staticBearerStatus(staticBearer),
       endpoints: [localEndpoint, ...(origin ? [`${origin}/mcp`] : [])],
     };

@@ -23,6 +23,14 @@ export interface McpSettingsState {
     linkConnected: boolean;
     linkError: string | null;
   };
+  toolHealth?: {
+    ok: boolean;
+    lastSuccessAt: number | null;
+    lastError: { at: number; tool: string; step: string; cause: string; next: string; message: string } | null;
+    consecutiveFailures: number;
+    totalCalls: number;
+    totalFailures: number;
+  };
   staticBearer: { configured: boolean; createdAt: number | null; expiresAt: number | null; source: string | null };
   endpoints: string[];
   staticBearerSecret?: string;

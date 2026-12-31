@@ -148,7 +148,10 @@ export function ConnectionsSettings({
   const connectOnline = Boolean(connect?.state.linked && connect.state.tunnel.state === 'connected');
   const localOnline = Boolean(mcp && mcp.remoteEnabled && mcp.localEnabled);
   const lanOnline = Boolean(lan?.listening);
-  const remoteOnline = Boolean(mcp && mcp.remoteEnabled && mcp.edge.enrolled && mcp.edge.linkConnected);
+  const toolHealth = mcp?.toolHealth;
+  const toolHealthy = toolHealth ? toolHealth.ok : true;
+  const remoteConnected = Boolean(mcp && mcp.remoteEnabled && mcp.edge.enrolled && mcp.edge.linkConnected);
+  const remoteOnline = remoteConnected && toolHealthy;
   const workstationOnline = remoteOnline || connectOnline;
 
   const localReasons: string[] = [];
@@ -172,7 +175,9 @@ export function ConnectionsSettings({
         ? t('This computer is not enrolled with an Edge yet.')
         : !mcp.edge.linkConnected
           ? mcp.edge.linkError || t('Edge link is not connected.')
-          : '';
+          : !toolHealthy
+            ? toolHealth?.lastError?.message || 'Remote MCP tools are failing.'
+            : '';
 
   const offlineParts = [
     ...(mcp && !localOnline ? [`${t('Local MCP')}: ${localReason}`] : []),
