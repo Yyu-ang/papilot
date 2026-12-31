@@ -807,5 +807,6 @@
   "Git arguments must not contain NUL bytes": "Les arguments Git ne doivent pas contenir d’octets NUL",
   "Missing git subcommand": "Sous-commande Git manquante",
   "Unsafe workspace roots: HOME directory is not set; cannot verify HOME ancestry or protected-path safety.": "Racines de l’espace de travail non sécurisées. Le répertoire HOME n’est pas défini. Impossible de vérifier les répertoires parents de HOME ou la sécurité des chemins protégés.",
-  "Workspace roots must be paper project IDs.": "Les racines de l’espace de travail doivent être des identifiants de projets de documents."
+  "Workspace roots must be paper project IDs.": "Les racines de l’espace de travail doivent être des identifiants de projets de documents.",
+  "Too many diagnostic reports.": "Trop de rapports de diagnostic."
 }

@@ -40,7 +40,7 @@ test('only static assets negotiate gzip and identity, including across rebuilds'
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-gzip-'));
   const app = Fastify();
   const text = 'export const example = 1;';
-  const url = '/assets/example.js';
+  const url = '/assets/example-a1b2c3d4.js';
   const headers = { 'accept-encoding': 'gzip, deflate' };
   try {
     fs.mkdirSync(path.join(root, 'assets'));
@@ -63,7 +63,9 @@ test('only static assets negotiate gzip and identity, including across rebuilds'
       assert.equal(plain.body, text);
       assert.match(String(plain.headers.vary), /accept-encoding/i);
     }
-    assert.equal((await app.inject({ url: '/index.html', headers })).body, 'current');
+    const shell = await app.inject({ url: '/index.html', headers });
+    assert.equal(shell.body, 'current');
+    assert.match(shell.headers['cache-control']!, /no-store/);
     const br = brotliCompressSync(text);
     fs.writeFileSync(path.join(root, url + '.br'), br);
     const preferred = await app.inject({ url, headers: { 'accept-encoding': 'gzip, deflate, br' } });
@@ -72,5 +74,32 @@ test('only static assets negotiate gzip and identity, including across rebuilds'
     fs.unlinkSync(path.join(root, url + '.gz'));
     assert.equal((await app.inject({ url, headers })).body, text);
     assert.equal((await app.inject({ url: '/assets/missing.js', headers })).statusCode, 404);
+  } finally { await app.close(); fs.rmSync(root, { recursive: true }); }
+});
+
+test('only hashed asset filenames are immutable and the shell or fixed names are no-store', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-cache-'));
+  const app = Fastify();
+  try {
+    fs.mkdirSync(path.join(root, 'assets'));
+    fs.writeFileSync(path.join(root, 'index.html'), '<html>shell</html>');
+    fs.writeFileSync(path.join(root, 'sw.js'), 'self.addEventListener("fetch", () => {});');
+    fs.writeFileSync(path.join(root, 'manifest.webmanifest'), '{}');
+    fs.writeFileSync(path.join(root, 'favicon.png'), 'png');
+    fs.writeFileSync(path.join(root, 'assets/index-a1b2c3d4.js'), 'hashed');
+    fs.writeFileSync(path.join(root, 'assets/photo-B6-vXL6H.svg'), 'svg');
+    fs.writeFileSync(path.join(root, 'assets/fixed-name.js'), 'fixed');
+    await registerFrontend(app, root);
+    for (const url of ['/assets/index-a1b2c3d4.js', '/assets/photo-B6-vXL6H.svg']) {
+      const reply = await app.inject(url);
+      assert.equal(reply.statusCode, 200, url);
+      assert.match(reply.headers['cache-control']!, /public, max-age=31536000, immutable/, url);
+    }
+    for (const url of ['/', '/index.html', '/workspace', '/sw.js', '/manifest.webmanifest', '/favicon.png', '/assets/fixed-name.js']) {
+      const reply = await app.inject(url);
+      assert.equal(reply.statusCode, 200, url);
+      assert.match(reply.headers['cache-control']!, /no-store/, url);
+      assert.doesNotMatch(reply.headers['cache-control']!, /immutable/, url);
+    }
   } finally { await app.close(); fs.rmSync(root, { recursive: true }); }
 });

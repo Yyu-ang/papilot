@@ -6,6 +6,19 @@ import staticFiles from '@fastify/static';
 import { chromium, expect } from './playwright.mjs';
 import { readyRequirements } from './required-tools-fixture.mjs';
 
+// The error fallback must warn that reloading can lose unsaved edits, never
+// promise that work is already saved on the server.
+const OLD_COPY = 'This view stopped working. Reloading usually fixes it.';
+const NEW_COPY = 'This view stopped working. Reloading may discard unsaved changes.';
+const copyFiles = ['src/web/error-boundary.tsx', 'src/web/zh-CN.ts',
+  ...fs.readdirSync('src/web/locales').filter(name => name.endsWith('.json')).map(name => `src/web/locales/${name}`)];
+for (const file of copyFiles) {
+  const text = fs.readFileSync(file, 'utf8');
+  assert.ok(!text.includes(OLD_COPY), `${file} still has the old error copy`);
+  assert.ok(!/papers and notes are saved on the server/i.test(text), `${file} promises work is saved on the server`);
+  if (!file.endsWith('/zh-CN.json')) assert.ok(text.includes(NEW_COPY), `${file} is missing the updated error copy`);
+}
+
 // A dropped lazy chunk (the PDF viewer downloads while a paper compiles)
 // must not unmount the app into a white screen, and the boot splash must
 // cover the bundle download instead of a blank page.

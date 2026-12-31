@@ -2611,7 +2611,7 @@
   "Smaller text": "Mindre text",
   "Something went wrong": "Något gick fel",
   "The HTML reading view could not be built.": "HTML-läsvyn kunde inte skapas.",
-  "This view stopped working. Reloading usually fixes it.": "Den här vyn slutade fungera. Omladdning brukar lösa det.",
+  "This view stopped working. Reloading may discard unsaved changes.": "Den här vyn slutade fungera. Omladdning kan förlora osparade ändringar.",
   "Try building again": "Skapa igen",
   "Updating Papilot…": "Uppdaterar Papilot…",
   "Updating the HTML reading view…": "Uppdaterar HTML-läsvyn…",

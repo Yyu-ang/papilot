@@ -2611,7 +2611,7 @@
   "Smaller text": "縮小文字",
   "Something went wrong": "出了點問題",
   "The HTML reading view could not be built.": "HTML 閱讀檢視建置失敗。",
-  "This view stopped working. Reloading usually fixes it.": "這個檢視已停止運作。重新載入通常能修復。",
+  "This view stopped working. Reloading may discard unsaved changes.": "這個檢視已停止運作。重新載入可能會遺失尚未儲存的變更。",
   "Try building again": "重新建置",
   "Updating Papilot…": "正在更新 Papilot…",
   "Updating the HTML reading view…": "正在更新 HTML 閱讀檢視…",

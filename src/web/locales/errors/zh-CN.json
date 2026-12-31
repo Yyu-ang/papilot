@@ -807,5 +807,6 @@
   "Git arguments must not contain NUL bytes": "Git 参数不得包含 NUL 字节",
   "Missing git subcommand": "缺少 git 子命令",
   "Unsafe workspace roots: HOME directory is not set; cannot verify HOME ancestry or protected-path safety.": "工作区根目录不安全。未设置 HOME 目录，无法检查 HOME 的上级目录或受保护路径的安全性。",
-  "Workspace roots must be paper project IDs.": "工作区根目录必须用论文项目 ID 指定。"
+  "Workspace roots must be paper project IDs.": "工作区根目录必须用论文项目 ID 指定。",
+  "Too many diagnostic reports.": "诊断报告过多。"
 }
