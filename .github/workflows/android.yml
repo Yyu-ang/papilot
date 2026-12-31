@@ -56,6 +56,11 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      # build-android.mjs imports yauzl from the root package to inspect a built
+      # APK, so the root dependencies have to be there before the script starts.
+      # It installs the shell's own dependencies itself.
+      - name: Install root dependencies
+        run: npm ci
       - name: Install shell dependencies and sync Capacitor
         run: node scripts/build-android.mjs --sync
       - name: Accept Android SDK licenses
