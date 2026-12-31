@@ -262,6 +262,7 @@
   "Invalid task pin state.": "Estado de fijación de la tarea no válido.",
   "Invalid update activation.": "Activación de actualización no válida.",
   "Invalid upload data.": "Datos de subida no válidos.",
+  "LAN access could not start listening.": "El listener de LAN no pudo iniciarse.",
   "Lightweight Git is not installed.": "Git ligero no está instalado.",
   "Linked memory files are not used. Replace the link with a regular file.": "No se usan archivos de memoria enlazados. Reemplaza el enlace por un archivo normal.",
   "Live preview is available for Typst documents only.": "La vista previa en tiempo real solo está disponible para documentos Typst.",
@@ -806,5 +807,6 @@
   "Git arguments must not contain NUL bytes": "Los argumentos de Git no deben contener bytes NUL",
   "Missing git subcommand": "Falta el subcomando de git",
   "Unsafe workspace roots: HOME directory is not set; cannot verify HOME ancestry or protected-path safety.": "Raíces del espacio de trabajo inseguras. No se ha definido el directorio HOME. No se puede comprobar si las rutas son antecesoras de HOME ni si las rutas protegidas están a salvo.",
-  "Workspace roots must be paper project IDs.": "Las raíces del espacio de trabajo deben ser identificadores de proyectos de artículos."
+  "Workspace roots must be paper project IDs.": "Las raíces del espacio de trabajo deben ser identificadores de proyectos de artículos.",
+  "Too many diagnostic reports.": "Demasiados informes de diagnóstico."
 }

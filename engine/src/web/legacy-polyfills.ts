@@ -24,13 +24,17 @@ install(Promise, 'try', function promiseTry(fn: (...args: unknown[]) => unknown,
   return new Promise((resolve) => resolve(fn(...args)));
 });
 
-install(Promise, 'allSettled', (promises: Iterable<unknown>) =>
-  Promise.all([...promises].map((p) => Promise.resolve(p).then(
+install(Promise, 'allSettled', (promises: Iterable<unknown>) => new Promise((resolve, reject) => {
+  let list: unknown[];
+  try { list = [...promises]; } catch (error) { reject(error); return; }
+  Promise.all(list.map((p) => Promise.resolve(p).then(
     (value) => ({ status: 'fulfilled', value }),
     (reason) => ({ status: 'rejected', reason }),
-  ))));
+  ))).then(resolve, reject);
+}));
 
 install(Array, 'fromAsync', async function fromAsync(source: AsyncIterable<unknown> | Iterable<unknown>, mapFn?: (value: unknown, index: number) => unknown, thisArg?: unknown) {
+  if (mapFn !== undefined && typeof mapFn !== 'function') throw new TypeError('mapFn must be a function');
   const result: unknown[] = [];
   let index = 0;
   for await (const value of source as AsyncIterable<unknown>) {
@@ -46,10 +50,12 @@ install(arrayProto, 'at', function at(this: unknown[], index: number) {
   return this[i < 0 ? this.length + i : i];
 });
 install(arrayProto, 'findLast', function findLast(this: unknown[], predicate: (value: unknown, index: number, array: unknown[]) => unknown, thisArg?: unknown) {
+  if (typeof predicate !== 'function') throw new TypeError('predicate must be a function');
   for (let i = this.length - 1; i >= 0; i--) if (predicate.call(thisArg, this[i], i, this)) return this[i];
   return undefined;
 });
 install(arrayProto, 'findLastIndex', function findLastIndex(this: unknown[], predicate: (value: unknown, index: number, array: unknown[]) => unknown, thisArg?: unknown) {
+  if (typeof predicate !== 'function') throw new TypeError('predicate must be a function');
   for (let i = this.length - 1; i >= 0; i--) if (predicate.call(thisArg, this[i], i, this)) return i;
   return -1;
 });
@@ -57,7 +63,8 @@ install(arrayProto, 'toReversed', function toReversed(this: unknown[]) { return 
 install(arrayProto, 'toSorted', function toSorted(this: unknown[], compareFn?: (a: unknown, b: unknown) => number) { return [...this].sort(compareFn); });
 install(arrayProto, 'toSpliced', function toSpliced(this: unknown[], start: number, deleteCount?: number, ...items: unknown[]) {
   const copy = [...this];
-  if (arguments.length <= 1) copy.splice(start);
+  if (arguments.length === 0) return copy;
+  if (arguments.length === 1) copy.splice(start);
   else copy.splice(start, deleteCount as number, ...items);
   return copy;
 });
@@ -72,6 +79,7 @@ install(arrayProto, 'with', function withItem(this: unknown[], index: number, va
 
 install(Object, 'hasOwn', (object: object, property: PropertyKey) => Object.prototype.hasOwnProperty.call(object, property));
 install(Object, 'groupBy', (items: Iterable<unknown>, callback: (value: unknown, index: number) => PropertyKey) => {
+  if (typeof callback !== 'function') throw new TypeError('callback must be a function');
   const groups: Record<PropertyKey, unknown[]> = Object.create(null);
   let index = 0;
   for (const item of items) {
@@ -81,6 +89,7 @@ install(Object, 'groupBy', (items: Iterable<unknown>, callback: (value: unknown,
   return groups;
 });
 install(Map, 'groupBy', (items: Iterable<unknown>, callback: (value: unknown, index: number) => unknown) => {
+  if (typeof callback !== 'function') throw new TypeError('callback must be a function');
   const groups = new Map<unknown, unknown[]>();
   let index = 0;
   for (const item of items) {
@@ -97,45 +106,67 @@ install(mapProto, 'getOrInsert', function getOrInsert(this: Map<unknown, unknown
   return this.get(key);
 });
 install(mapProto, 'getOrInsertComputed', function getOrInsertComputed(this: Map<unknown, unknown>, key: unknown, callback: (key: unknown) => unknown) {
+  if (typeof callback !== 'function') throw new TypeError('callback must be a function');
   if (!this.has(key)) this.set(key, callback(key));
   return this.get(key);
 });
 
 const setProto = Set.prototype as unknown as Record<string, unknown>;
-const toSet = (other: Iterable<unknown> & { has?: unknown; size?: unknown }): Set<unknown> =>
-  other instanceof Set ? other : new Set(other as Iterable<unknown>);
-install(setProto, 'union', function union(this: Set<unknown>, other: Iterable<unknown>) {
-  const result = new Set(this);
-  for (const value of toSet(other)) result.add(value);
+type SetLike = { size: number; has(value: unknown): boolean; keys(): Iterator<unknown> };
+const asSetLike = (other: unknown): SetLike => {
+  if (other instanceof Set) return other;
+  if (!other || typeof other !== 'object') throw new TypeError('Set operation argument must be a set-like object');
+  const candidate = other as Partial<SetLike>;
+  if (typeof candidate.size !== 'number' || typeof candidate.has !== 'function' || typeof candidate.keys !== 'function') throw new TypeError('Set operation argument must be a set-like object');
+  return candidate as SetLike;
+};
+const setValues = (other: SetLike): unknown[] => {
+  if (other instanceof Set) return [...other];
+  const iterator = other.keys();
+  if (!iterator || typeof iterator.next !== 'function') throw new TypeError('Set operation argument keys() must return an iterator');
+  const values: unknown[] = [];
+  for (let step = iterator.next(); !step.done; step = iterator.next()) values.push(step.value);
+  return values;
+};
+install(setProto, 'union', function union(this: Set<unknown>, other: unknown) {
+  const like = asSetLike(other);
+  const result = new Set([...this]);
+  for (const value of setValues(like)) result.add(value);
   return result;
 });
-install(setProto, 'intersection', function intersection(this: Set<unknown>, other: Iterable<unknown>) {
-  const otherSet = toSet(other);
-  return new Set([...this].filter((value) => otherSet.has(value)));
+install(setProto, 'intersection', function intersection(this: Set<unknown>, other: unknown) {
+  const like = asSetLike(other);
+  return new Set([...this].filter((value) => like.has(value)));
 });
-install(setProto, 'difference', function difference(this: Set<unknown>, other: Iterable<unknown>) {
-  const otherSet = toSet(other);
-  return new Set([...this].filter((value) => !otherSet.has(value)));
+install(setProto, 'difference', function difference(this: Set<unknown>, other: unknown) {
+  const like = asSetLike(other);
+  return new Set([...this].filter((value) => !like.has(value)));
 });
-install(setProto, 'symmetricDifference', function symmetricDifference(this: Set<unknown>, other: Iterable<unknown>) {
-  const otherSet = toSet(other);
-  const result = new Set([...this].filter((value) => !otherSet.has(value)));
-  for (const value of otherSet) if (!this.has(value)) result.add(value);
+install(setProto, 'symmetricDifference', function symmetricDifference(this: Set<unknown>, other: unknown) {
+  const like = asSetLike(other);
+  const result = new Set([...this].filter((value) => !like.has(value)));
+  for (const value of setValues(like)) if (!this.has(value)) result.add(value);
   return result;
 });
-install(setProto, 'isSubsetOf', function isSubsetOf(this: Set<unknown>, other: Iterable<unknown>) {
-  const otherSet = toSet(other);
-  return [...this].every((value) => otherSet.has(value));
+install(setProto, 'isSubsetOf', function isSubsetOf(this: Set<unknown>, other: unknown) {
+  const like = asSetLike(other);
+  return [...this].every((value) => like.has(value));
 });
-install(setProto, 'isSupersetOf', function isSupersetOf(this: Set<unknown>, other: Iterable<unknown>) {
-  return [...toSet(other)].every((value) => this.has(value));
+install(setProto, 'isSupersetOf', function isSupersetOf(this: Set<unknown>, other: unknown) {
+  const like = asSetLike(other);
+  return setValues(like).every((value) => this.has(value));
 });
-install(setProto, 'isDisjointFrom', function isDisjointFrom(this: Set<unknown>, other: Iterable<unknown>) {
-  const otherSet = toSet(other);
-  return [...this].every((value) => !otherSet.has(value));
+install(setProto, 'isDisjointFrom', function isDisjointFrom(this: Set<unknown>, other: unknown) {
+  const like = asSetLike(other);
+  return [...this].every((value) => !like.has(value));
 });
 
-install(RegExp, 'escape', (text: string) => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+install(RegExp, 'escape', (text: string) => {
+  if (typeof text !== 'string') throw new TypeError('RegExp.escape requires a string');
+  return text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')
+    .replace(/[\f\n\r\t\v\u2028\u2029]/g, (ch) => ({ '\f': '\\f', '\n': '\\n', '\r': '\\r', '\t': '\\t', '\v': '\\v', '\u2028': '\\u2028', '\u2029': '\\u2029' }[ch]!))
+    .replace(/^ +| +$/g, (spaces) => '\\x20'.repeat(spaces.length));
+});
 
 // Uint8Array base64/hex (Chrome 140). pdf.js uses these for embedded fonts
 // and signature data; btoa/atob cover the same ground on old WebViews.
@@ -149,7 +180,8 @@ const bytesToBinary = (bytes: Uint8Array) => {
 const uint8Proto = Uint8Array.prototype as unknown as Record<string, unknown>;
 install(uint8Proto, 'toBase64', function toBase64(this: Uint8Array) { return btoa(bytesToBinary(this)); });
 install(Uint8Array, 'fromBase64', (text: string) => {
-  const binary = atob(String(text).replace(/\s/g, ''));
+  let binary: string;
+  try { binary = atob(String(text).replace(/[\t\n\f\r ]/g, '')); } catch { throw new SyntaxError('Invalid base64 string'); }
   return Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
 });
 install(uint8Proto, 'toHex', function toHex(this: Uint8Array) {
@@ -178,6 +210,7 @@ if (typeof Blob !== 'undefined') {
 
 if (typeof AbortSignal !== 'undefined') {
   install(AbortSignal, 'timeout', (milliseconds: number) => {
+    if (typeof milliseconds !== 'number' || !Number.isFinite(milliseconds) || milliseconds < 0) throw new TypeError('Timeout must be a non-negative finite number');
     const controller = new AbortController();
     setTimeout(() => controller.abort(new DOMException('The operation timed out.', 'TimeoutError')), milliseconds);
     return controller.signal;
@@ -196,12 +229,18 @@ if (typeof AbortSignal !== 'undefined') {
 // codebase clones; transfer lists are ignored, which only loses the
 // zero-copy optimisation in pdf.js's fake-worker path.
 if (typeof globalThis.structuredClone !== 'function') {
+  const cloneError = () => typeof DOMException !== 'undefined'
+    ? new DOMException('Value could not be cloned.', 'DataCloneError')
+    : Object.assign(new Error('Value could not be cloned.'), { name: 'DataCloneError' });
   const clone = (value: unknown, seen = new WeakMap<object, unknown>()): unknown => {
+    if (typeof value === 'function' || typeof value === 'symbol') throw cloneError();
     if (value === null || typeof value !== 'object') return value;
     if (seen.has(value)) return seen.get(value);
     if (value instanceof Date) return new Date(value.getTime());
+    if (value instanceof RegExp) return new RegExp(value.source, value.flags);
     if (value instanceof ArrayBuffer) return value.slice(0);
     if (ArrayBuffer.isView(value)) {
+      if (value instanceof DataView) return new DataView(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
       const view = value as Uint8Array;
       return new (view.constructor as typeof Uint8Array)(view);
     }
@@ -251,35 +290,46 @@ if (typeof globalThis.structuredClone !== 'function') {
     if (iterator.throw) wrapped.throw = (error?: unknown) => iterator.throw!(error);
     return wrapped;
   };
+  const callable = (fn: unknown): ((...args: unknown[]) => unknown) => {
+    if (typeof fn !== 'function') throw new TypeError('Callback must be a function');
+    return fn as (...args: unknown[]) => unknown;
+  };
+  const limitCount = (value: unknown) => {
+    const count = Math.trunc(Number(value));
+    if (Number.isNaN(count)) return 0;
+    if (count < 0) throw new RangeError('Limit must be non-negative');
+    return count;
+  };
   const helpers: Record<string, AnyFn> = {
     map(this: Iter, fn: (value: unknown, index: number) => unknown) {
-      const source = this; let index = 0;
-      return wrap({ next: () => { const r = source.next(); return r.done ? r : { value: fn(r.value, index++), done: false }; }, return: (v?: unknown) => source.return?.(v) ?? { value: v, done: true } });
+      const callback = callable(fn), source = this; let index = 0;
+      return wrap({ next: () => { const r = source.next(); return r.done ? r : { value: callback(r.value, index++), done: false }; }, return: (v?: unknown) => source.return?.(v) ?? { value: v, done: true } });
     },
     filter(this: Iter, fn: (value: unknown, index: number) => unknown) {
-      const source = this; let index = 0;
-      return wrap({ next: () => { for (;;) { const r = source.next(); if (r.done || fn(r.value, index++)) return r; } }, return: (v?: unknown) => source.return?.(v) ?? { value: v, done: true } });
+      const callback = callable(fn), source = this; let index = 0;
+      return wrap({ next: () => { for (;;) { const r = source.next(); if (r.done || callback(r.value, index++)) return r; } }, return: (v?: unknown) => source.return?.(v) ?? { value: v, done: true } });
     },
     take(this: Iter, limit: number) {
-      const source = this; let remaining = Math.max(0, Math.trunc(limit) || 0);
+      const source = this; let remaining = limitCount(limit);
       return wrap({ next: () => remaining-- > 0 ? source.next() : (source.return?.(), { value: undefined, done: true }), return: (v?: unknown) => source.return?.(v) ?? { value: v, done: true } });
     },
     drop(this: Iter, count: number) {
-      const source = this; let remaining = Math.max(0, Math.trunc(count) || 0);
+      const source = this; let remaining = limitCount(count);
       return wrap({ next: () => { while (remaining-- > 0) { const r = source.next(); if (r.done) return r; } return source.next(); }, return: (v?: unknown) => source.return?.(v) ?? { value: v, done: true } });
     },
     flatMap(this: Iter, fn: (value: unknown, index: number) => Iterable<unknown>) {
-      const source = this; let index = 0; let inner: Iter | null = null;
-      return wrap({ next: () => { for (;;) { if (inner) { const r = inner.next(); if (!r.done) return r; inner = null; } const r = source.next(); if (r.done) return r; inner = fn(r.value, index++)[Symbol.iterator]() as Iter; } }, return: (v?: unknown) => { inner?.return?.(); return source.return?.(v) ?? { value: v, done: true }; } });
+      const callback = callable(fn), source = this; let index = 0; let inner: Iter | null = null;
+      return wrap({ next: () => { for (;;) { if (inner) { const r = inner.next(); if (!r.done) return r; inner = null; } const r = source.next(); if (r.done) return r; const mapped = callback(r.value, index++); const iterator = mapped == null ? undefined : (mapped as Iterable<unknown>)[Symbol.iterator]?.(); if (!iterator || typeof iterator.next !== 'function') throw new TypeError('flatMap callback must return an iterable'); inner = iterator as Iter; } }, return: (v?: unknown) => { inner?.return?.(); return source.return?.(v) ?? { value: v, done: true }; } });
     },
     toArray(this: Iter) { return [...this as unknown as Iterable<unknown>]; },
-    forEach(this: Iter, fn: (value: unknown, index: number) => void) { let i = 0; for (const v of this as unknown as Iterable<unknown>) fn(v, i++); },
-    some(this: Iter, fn: (value: unknown, index: number) => unknown) { let i = 0; for (const v of this as unknown as Iterable<unknown>) if (fn(v, i++)) return true; return false; },
-    every(this: Iter, fn: (value: unknown, index: number) => unknown) { let i = 0; for (const v of this as unknown as Iterable<unknown>) if (!fn(v, i++)) return false; return true; },
-    find(this: Iter, fn: (value: unknown, index: number) => unknown) { let i = 0; for (const v of this as unknown as Iterable<unknown>) if (fn(v, i++)) return v; return undefined; },
+    forEach(this: Iter, fn: (value: unknown, index: number) => void) { const callback = callable(fn); let i = 0; for (const v of this as unknown as Iterable<unknown>) callback(v, i++); },
+    some(this: Iter, fn: (value: unknown, index: number) => unknown) { const callback = callable(fn); let i = 0; for (const v of this as unknown as Iterable<unknown>) if (callback(v, i++)) return true; return false; },
+    every(this: Iter, fn: (value: unknown, index: number) => unknown) { const callback = callable(fn); let i = 0; for (const v of this as unknown as Iterable<unknown>) if (!callback(v, i++)) return false; return true; },
+    find(this: Iter, fn: (value: unknown, index: number) => unknown) { const callback = callable(fn); let i = 0; for (const v of this as unknown as Iterable<unknown>) if (callback(v, i++)) return v; return undefined; },
     reduce(this: Iter, fn: (acc: unknown, value: unknown, index: number) => unknown, initial?: unknown) {
+      const callback = callable(fn);
       let acc = initial; let i = 0;
-      for (const v of this as unknown as Iterable<unknown>) { acc = i === 0 && arguments.length < 2 ? v : fn(acc, v, i); i++; }
+      for (const v of this as unknown as Iterable<unknown>) { acc = i === 0 && arguments.length < 2 ? v : callback(acc, v, i); i++; }
       if (i === 0 && arguments.length < 2) throw new TypeError('Reduce of empty iterator with no initial value');
       return acc;
     },
@@ -293,8 +343,12 @@ if (typeof globalThis.structuredClone !== 'function') {
     } as unknown as Record<string, unknown>;
     Object.defineProperty(IteratorCtor, 'prototype', { value: iteratorPrototype });
     Object.defineProperty(iteratorPrototype, 'constructor', { value: IteratorCtor, writable: true, configurable: true });
-    install(IteratorCtor, 'from', (source: Iterable<unknown> | Iter) => {
-      const iterator = (source as Iterable<unknown>)[Symbol.iterator]?.() ?? source as Iter;
+    install(IteratorCtor, 'from', (source: unknown) => {
+      if (source === null || source === undefined || (typeof source !== 'object' && typeof source !== 'function')) throw new TypeError('Iterator.from requires an iterable or iterator');
+      const iterable = source as Partial<Iterable<unknown>> & Partial<Iter>;
+      const method = iterable[Symbol.iterator];
+      const iterator = typeof method === 'function' ? method.call(source) : iterable;
+      if (!iterator || typeof (iterator as Iter).next !== 'function') throw new TypeError('Iterator.from requires an iterable or iterator');
       return Object.getPrototypeOf(iterator) === iteratorPrototype || iterator instanceof (IteratorCtor as never) ? iterator : wrap(iterator as Iter);
     });
     Object.defineProperty(globalThis, 'Iterator', { value: IteratorCtor, writable: true, configurable: true });
@@ -315,25 +369,51 @@ if (typeof globalThis.structuredClone !== 'function') {
     if (iterator.throw) wrapped.throw = (error?: unknown) => iterator.throw!(error);
     return wrapped;
   };
+  const callable = (fn: unknown): ((...args: unknown[]) => unknown) => {
+    if (typeof fn !== 'function') throw new TypeError('Callback must be a function');
+    return fn as (...args: unknown[]) => unknown;
+  };
+  const limitCount = (value: unknown) => {
+    const count = Math.trunc(Number(value));
+    if (Number.isNaN(count)) return 0;
+    if (count < 0) throw new RangeError('Limit must be non-negative');
+    return count;
+  };
   const helpers: Record<string, AnyFn> = {
     map(this: AIter, fn: (value: unknown, index: number) => unknown) {
-      const source = this; let index = 0;
-      return wrap({ next: async () => { const r = await source.next(); return r.done ? r : { value: await fn(r.value, index++), done: false }; } });
+      const callback = callable(fn), source = this; let index = 0;
+      return wrap({ next: async () => { const r = await source.next(); return r.done ? r : { value: await callback(r.value, index++), done: false }; } });
     },
     filter(this: AIter, fn: (value: unknown, index: number) => unknown) {
-      const source = this; let index = 0;
-      return wrap({ next: async () => { for (;;) { const r = await source.next(); if (r.done || await fn(r.value, index++)) return r; } } });
+      const callback = callable(fn), source = this; let index = 0;
+      return wrap({ next: async () => { for (;;) { const r = await source.next(); if (r.done || await callback(r.value, index++)) return r; } } });
     },
     take(this: AIter, limit: number) {
-      const source = this; let remaining = Math.max(0, Math.trunc(limit) || 0);
+      const source = this; let remaining = limitCount(limit);
       return wrap({ next: async () => remaining-- > 0 ? source.next() : (await source.return?.(), { value: undefined, done: true }) });
     },
     drop(this: AIter, count: number) {
-      const source = this; let remaining = Math.max(0, Math.trunc(count) || 0);
+      const source = this; let remaining = limitCount(count);
       return wrap({ next: async () => { while (remaining-- > 0) { const r = await source.next(); if (r.done) return r; } return source.next(); } });
     },
+    flatMap(this: AIter, fn: (value: unknown, index: number) => unknown) {
+      const callback = callable(fn), source = this; let index = 0; let inner: AIter | null = null;
+      return wrap({ next: async () => { for (;;) { if (inner) { const r = await inner.next(); if (!r.done) return r; inner = null; } const r = await source.next(); if (r.done) return r; const mapped = await callback(r.value, index++); const iterator = mapped == null ? undefined : (mapped as Partial<AsyncIterable<unknown> & Iterable<unknown>>)[Symbol.asyncIterator]?.() ?? (mapped as Iterable<unknown>)[Symbol.iterator]?.(); if (!iterator || typeof (iterator as AIter).next !== 'function') throw new TypeError('flatMap callback must return an async iterable or iterable'); inner = iterator as AIter; } }, return: async (v?: unknown) => { await inner?.return?.(v); return (await source.return?.(v)) ?? { value: v, done: true }; } });
+    },
     toArray(this: AIter) { return (async () => { const out: unknown[] = []; for await (const v of this as unknown as AsyncIterable<unknown>) out.push(v); return out; })(); },
-    forEach(this: AIter, fn: (value: unknown, index: number) => unknown) { return (async () => { let i = 0; for await (const v of this as unknown as AsyncIterable<unknown>) await fn(v, i++); })(); },
+    forEach(this: AIter, fn: (value: unknown, index: number) => unknown) { const callback = callable(fn); return (async () => { let i = 0; for await (const v of this as unknown as AsyncIterable<unknown>) await callback(v, i++); })(); },
+    some(this: AIter, fn: (value: unknown, index: number) => unknown) { const callback = callable(fn); return (async () => { let i = 0; for await (const v of this as unknown as AsyncIterable<unknown>) if (await callback(v, i++)) return true; return false; })(); },
+    every(this: AIter, fn: (value: unknown, index: number) => unknown) { const callback = callable(fn); return (async () => { let i = 0; for await (const v of this as unknown as AsyncIterable<unknown>) if (!await callback(v, i++)) return false; return true; })(); },
+    find(this: AIter, fn: (value: unknown, index: number) => unknown) { const callback = callable(fn); return (async () => { let i = 0; for await (const v of this as unknown as AsyncIterable<unknown>) if (await callback(v, i++)) return v; return undefined; })(); },
+    reduce(this: AIter, fn: (acc: unknown, value: unknown, index: number) => unknown, initial?: unknown) {
+      const callback = callable(fn);
+      return (async () => {
+        let acc = initial; let i = 0; let has = arguments.length >= 2;
+        for await (const v of this as unknown as AsyncIterable<unknown>) { if (!has) { acc = v; has = true; } else acc = await callback(acc, v, i); i++; }
+        if (!has) throw new TypeError('Reduce of empty iterator with no initial value');
+        return acc;
+      })();
+    },
   };
   for (const [name, fn] of Object.entries(helpers)) install(asyncIteratorPrototype, name, fn);
   if (typeof (globalThis as Record<string, unknown>).AsyncIterator !== 'function') {
@@ -342,9 +422,13 @@ if (typeof globalThis.structuredClone !== 'function') {
       if ((new.target as unknown) === AsyncIteratorCtor) throw new TypeError('AsyncIterator is an abstract constructor');
     } as unknown as Record<string, unknown>;
     Object.defineProperty(AsyncIteratorCtor, 'prototype', { value: asyncIteratorPrototype });
-    install(AsyncIteratorCtor, 'from', (source: AsyncIterable<unknown> | AIter) => {
-      const iterator = (source as AsyncIterable<unknown>)[Symbol.asyncIterator]?.() ?? source as AIter;
-      return wrap(iterator as AIter);
+    install(AsyncIteratorCtor, 'from', (source: unknown) => {
+      if (source === null || source === undefined || (typeof source !== 'object' && typeof source !== 'function')) throw new TypeError('AsyncIterator.from requires an async iterable or iterator');
+      const iterable = source as Partial<AsyncIterable<unknown>> & Partial<AIter>;
+      const method = iterable[Symbol.asyncIterator];
+      const iterator = typeof method === 'function' ? method.call(source) : iterable;
+      if (!iterator || typeof (iterator as AIter).next !== 'function') throw new TypeError('AsyncIterator.from requires an async iterable or iterator');
+      return Object.getPrototypeOf(iterator) === asyncIteratorPrototype || iterator instanceof (AsyncIteratorCtor as never) ? iterator : wrap(iterator as AIter);
     });
     Object.defineProperty(globalThis, 'AsyncIterator', { value: AsyncIteratorCtor, writable: true, configurable: true });
   }
@@ -405,7 +489,11 @@ if (typeof Intl !== 'undefined' && typeof (Intl as Record<string, unknown>).Segm
         }
       }
       return {
-        containing: (at: number) => parts.find((part) => at >= part.index && at < part.index + part.segment.length) ?? parts[parts.length - 1],
+        containing: (at: number) => {
+          const index = Math.trunc(Number(at)) || 0;
+          if (index < 0 || index >= text.length) return undefined;
+          return parts.find((part) => index >= part.index && index < part.index + part.segment.length);
+        },
         [Symbol.iterator]: () => parts[Symbol.iterator](),
       };
     }

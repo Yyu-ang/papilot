@@ -262,6 +262,7 @@
   "Invalid task pin state.": "任务置顶参数无效。",
   "Invalid update activation.": "更新激活无效。",
   "Invalid upload data.": "上传数据无效。",
+  "LAN access could not start listening.": "局域网访问无法开始监听。",
   "Lightweight Git is not installed.": "尚未安装轻量 Git。",
   "Linked memory files are not used. Replace the link with a regular file.": "不使用链接的记忆文件。请将链接替换为普通文件。",
   "Live preview is available for Typst documents only.": "实时预览仅支持 Typst 文档。",
@@ -806,5 +807,6 @@
   "Git arguments must not contain NUL bytes": "Git 参数不得包含 NUL 字节",
   "Missing git subcommand": "缺少 git 子命令",
   "Unsafe workspace roots: HOME directory is not set; cannot verify HOME ancestry or protected-path safety.": "工作区根目录不安全。未设置 HOME 目录，无法检查 HOME 的上级目录或受保护路径的安全性。",
-  "Workspace roots must be paper project IDs.": "工作区根目录必须用论文项目 ID 指定。"
+  "Workspace roots must be paper project IDs.": "工作区根目录必须用论文项目 ID 指定。",
+  "Too many diagnostic reports.": "诊断报告过多。"
 }

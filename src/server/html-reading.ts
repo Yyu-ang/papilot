@@ -739,8 +739,11 @@ export class HtmlReading {
   private readonly projectEpochs = new Map<string, number>();
   private readonly prewarmIntervalMs: number;
   private readonly prewarmReadyAt: number;
-  private readonly prewarmQueue: { slot: string; projectId: string; root: string; document: string; canStart?: () => boolean }[] = [];
+  private readonly prewarmQueue: { slot: string; projectId: string; root: string; document: string; canStart?: () => boolean; deferred?: boolean }[] = [];
   private prewarmRunning = false;
+  private prewarmDelay?: NodeJS.Timeout;
+  private prewarmWake?: () => void;
+  private closed = false;
   /** Global task center shared with the server routes; attached by buildApp. */
   taskCenter?: TaskCenter;
 
@@ -806,10 +809,11 @@ export class HtmlReading {
    *  welcome at all (the manuscript route waits until the PDF build is not
    *  running, so prewarm does not start beside it). Prewarming is serialized
    *  server-wide and checked again when its turn comes, so a paper whose PDF
-   *  build started while it waited is skipped rather than converted beside
-   *  the build. A conversion that already started is not cancelled if a PDF
-   *  build starts afterwards; after the startup delay and while a paper is
-   *  queued, further polls add no work. */
+   *  build started while it waited is deferred, not converted beside the
+   *  build and not dropped: it stays queued and the next poll resumes it. A
+   *  conversion that already started is not cancelled if a PDF build starts
+   *  afterwards; after the startup delay and while a paper is queued, further
+   *  polls add no work. */
   prewarm(projectId: string, root: string, document: string | undefined, canStart?: () => boolean): void {
     // Best-effort background work: a surprise here must never break the
     // manuscript response that triggered it.
@@ -817,10 +821,19 @@ export class HtmlReading {
   }
 
   private prewarmChecked(projectId: string, root: string, document: string | undefined, canStart?: () => boolean): void {
-    if (!document || documentFormat(root, document) !== 'latex') return;
-    if (canStart && !canStart()) return;
+    if (this.closed || !document || documentFormat(root, document) !== 'latex') return;
     const slot = JSON.stringify([projectId, document]);
     const now = Date.now();
+    // A queued paper keeps its place and its newest root and condition, and
+    // its poll is answered before the throttle: a deferral must not wait out
+    // an interval before it can be looked at again.
+    const queued = this.prewarmQueue.find(entry => entry.slot === slot);
+    if (queued) {
+      queued.root = root; queued.canStart = canStart;
+      if (!this.prewarmRunning) void this.drainPrewarm();
+      return;
+    }
+    if (canStart && !canStart()) return;
     if (now - (this.prewarmChecks.get(slot)?.at ?? -Infinity) < this.prewarmIntervalMs) return;
     this.prewarmChecks.set(slot, { projectId, at: now });
     if (this.prewarmChecks.size > 64)
@@ -831,10 +844,6 @@ export class HtmlReading {
     if (!this.converterOverride && 'error' in resolveConverter(this.env)) return;
     // One prewarm at a time, server-wide: papers opened together queue
     // instead of each starting a converter (and a fingerprint) at once.
-    // A paper already queued keeps its place with the newest root and
-    // condition, and while it waits no interval has to expire for it.
-    const queued = this.prewarmQueue.find(entry => entry.slot === slot);
-    if (queued) { queued.root = root; queued.canStart = canStart; return; }
     this.prewarmQueue.push({ slot, projectId, root, document, canStart });
     // The startup delay is waited for once by the worker, not by every
     // prewarm call that arrives during it.
@@ -844,15 +853,25 @@ export class HtmlReading {
 
   private async drainPrewarm(): Promise<void> {
     this.prewarmRunning = true;
+    // Entries waiting on canStart are kept for a later turn instead of being
+    // dropped, and are not retried in a loop: the next prewarm poll (or an
+    // entry queued while the worker ran) wakes the worker again.
+    const deferred: typeof this.prewarmQueue = [];
     try {
       const wait = this.prewarmReadyAt - Date.now();
-      if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait).unref());
-      while (this.prewarmQueue.length) {
+      if (wait > 0 && !this.closed) await new Promise<void>(resolve => {
+        this.prewarmWake = resolve;
+        this.prewarmDelay = setTimeout(resolve, wait);
+        this.prewarmDelay.unref();
+      });
+      this.prewarmDelay = undefined; this.prewarmWake = undefined;
+      while (!this.closed && this.prewarmQueue.length) {
         const entry = this.prewarmQueue.shift()!;
         // A paper already being converted (by prewarm or by the reader) is
         // left to that job; the reader path joins or starts its own.
         if (this.jobs.has(entry.slot)) continue;
-        if (entry.canStart && !entry.canStart()) continue;
+        if (entry.canStart && !entry.canStart()) { entry.deferred = true; deferred.push(entry); continue; }
+        entry.deferred = undefined;
         const epoch = this.projectEpoch(entry.projectId);
         try {
           if (this.projectEpoch(entry.projectId) !== epoch) continue;
@@ -864,9 +883,28 @@ export class HtmlReading {
       }
     } finally {
       this.prewarmRunning = false;
-      // An entry queued while the loop was finishing its last turn.
-      if (this.prewarmQueue.length) void this.drainPrewarm();
+      // Put deferred papers back in front, in their original order.
+      if (deferred.length && !this.closed) this.prewarmQueue.unshift(...deferred);
+      // An entry queued while the loop was finishing its last turn; deferred
+      // only entries are left to the next poll, never to a spin here.
+      if (!this.closed && this.prewarmQueue.some(entry => !entry.deferred)) void this.drainPrewarm();
     }
+  }
+
+  /** Stops background work at shutdown: queued prewarms are dropped, the
+   *  startup-delay timer is cleared, and conversions still running have their
+   *  converter child process aborted, so no task outlives the server. */
+  close(): void {
+    this.closed = true;
+    this.prewarmQueue.length = 0;
+    if (this.prewarmDelay) clearTimeout(this.prewarmDelay);
+    this.prewarmDelay = undefined;
+    this.prewarmWake?.();
+    this.prewarmWake = undefined;
+    const jobs = [...this.jobs.values()];
+    this.jobs.clear();
+    for (const job of jobs) job.stop?.abort();
+    for (const job of jobs) for (const wake of job.waiters) wake();
   }
 
   private projectDir(projectId: string) {

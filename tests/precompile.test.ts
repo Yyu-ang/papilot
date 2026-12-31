@@ -110,6 +110,22 @@ test('background precompilation tasks stay in the task center without changing t
   assert.equal(center.snapshot().tasks[0].status, 'succeeded');
 });
 
+test('stopping background work cancels the running step and never starts the rest', async () => {
+  const h = harness({ idleMs: 5 });
+  try {
+    h.setBlocked(true);
+    h.precompiler.observe('p1', 'tree-1', 'ready', 'main.tex');
+    await until(() => h.log.includes('compare'));
+    h.precompiler.setMode('p1', 'html');
+    h.precompiler.stop();
+    await until(() => h.log.includes('compare-aborted'));
+    const seen = [...h.log];
+    await wait(60);
+    assert.deepEqual(h.log, seen, 'nothing runs after stop');
+    assert.ok(!h.log.includes('html'), 'the steps behind the cancelled one never start');
+  } finally { h.precompiler.stop(); }
+});
+
 test('disabled background precompilation does nothing until enabled', async () => {
   const h = harness({ enabled: false, idleMs: 5 });
   try {

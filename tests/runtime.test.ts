@@ -16,6 +16,29 @@ function task(overrides: Partial<Task>): Task {
   } as Task;
 }
 
+test('one project failing to refresh does not abandon startup recovery', async () => {
+  const store = new Store(':memory:');
+  const tasks = [1, 2, 3].flatMap(project => [0, 1].map(() => task({ projectId: `paper-${project}` })));
+  for (const entry of tasks) store.saveTask(entry);
+  const refreshed: string[] = [];
+  // The first task of every project fails its read; the second must still go.
+  const failing = new Set([tasks[0].id, tasks[2].id, tasks[4].id]);
+  const workspace = {
+    prepareTask: async () => undefined,
+    resumeBuild: async () => undefined,
+    refresh: async (taskId: string) => {
+      if (failing.has(taskId)) throw new Error('The review engine refused the connection.');
+      refreshed.push(taskId);
+    },
+  };
+  try {
+    // Background recovery is started with `void`, so it must never reject.
+    await assert.doesNotReject(() => resumeTasks(store, workspace as never));
+    assert.deepEqual(new Set(refreshed), new Set(tasks.filter(entry => !failing.has(entry.id)).map(entry => entry.id)),
+      'every project still refreshed what it could');
+  } finally { store.close(); }
+});
+
 test('startup refresh skips finished and archived tasks and caps review engines', async () => {
   const store = new Store(':memory:');
   const active = [1, 2, 3].flatMap(project => [0, 1].map(() => task({ projectId: `paper-${project}` })));

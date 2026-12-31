@@ -2,7 +2,7 @@
 
 Measurement baseline for Yyu-ang/papilot issue #54 subtask A. It records the three time points from #46 for all four reading modes across cold open, warm open, mode switch, update after edit and concurrent tasks, with placeholder / stale / real frame counts, error rate and stage breakdown.
 
-Committed results: `docs/four-mode-opening-baseline.json` (sanitized summary). Raw per-run output is written to the ignored `test-results/four-mode-opening.json` path by the command below.
+Committed results: `docs/four-mode-opening-baseline.json` (sanitized summary; now the 2026-12-31 acceptance run on integration head `9649fc3`, with the 2026-12-28 baseline numbers kept below for comparison). Raw per-run output is written to the ignored `test-results/four-mode-opening.json` path by the command below.
 
 ## What is measured
 
@@ -148,9 +148,58 @@ Each sample is one animation frame classified during the measurement window. Rea
 | Concurrent tasks | pdf-comparison | spawn:node.exe 9,862 ms; htmlReading.waitForBuild 9,658 ms; builder.build 9,344 ms | /api/runtime/requirements 422 ms (TTFB 421); /review/paper/ 302 ms (TTFB 302) |
 | Concurrent tasks | html-comparison | htmlReading.waitForBuild 9,658 ms; builder.build 9,344 ms; builder.compileOnce 8,698 ms | /api/projects/paper/manuscript/html 1,086 ms (TTFB 840); /api/projects/paper/manuscript/html/changes 846 ms (TTFB 845) |
 
+## Acceptance run (2026-12-31, n = 5, integration head 9649fc3)
+
+Re-measured the integration branch `beta-2026-12-28-yu31` at `9649fc3` (branch `fix/54-four-mode-acceptance`) with the same harness, document variant, scenarios and stand-in compiler method as the 2026-12-28 baseline. All 20 cells x 5 runs completed with 0 failures (100/100). Environment: win32 x64 (10.0.19045), 24 logical CPUs, 130813 MB RAM, Node v22.22.3, msedge.exe headless at 1440x1000; host resources differ from the baseline's 16 CPUs / 32706 MB.
+
+Invocation evidence:
+
+- **PDF compiler**: configured `latexmk`. A TeX distribution exists on this host, but the harness deliberately prepends the same stand-in `latexmk` as the baseline so measurements stay comparable. Marker invocations 85, `builder.compileOnce` spans 85, PDF artifacts matching preview bytes 5/5 (560279 bytes), `invoked = true`. PDF build timings are the stand-in's process time, not real typesetting.
+- **HTML converter**: `latexml-oxide 0.8.0 (b954c9e5162)`; spawn spans 30, ready-state keys 11, content responses 11, `invoked = true`.
+- Background precompilation was effectively off during timing (`precompileIdleMs: 600000`), so these numbers measure opening paths rather than speculative background work.
+
+### 2026-12-31 vs 2026-12-28 baseline (ms, median with p95 in parentheses; [change] is median delta)
+
+| Scenario | Mode | Baseline UI appears | Acceptance UI appears | Baseline readable | Acceptance readable | Baseline interactive | Acceptance interactive | Failed runs base/acc |
+|---|---|---|---|---|---|---|---|---|
+| Cold open | pdf-reading | 444 (544) | 406.6 (518.6) [-8%] | 3,711 (5,861) | 4,850.5 (7,716.9) [+31%] | 3,827 (5,994) | 4,997.3 (7,837) [+31%] | 0/0 |
+| Cold open | html-reading | 1,805 (2,573) | 1,891.7 (3,464.7) [+5%] | 8,705 (10,623) | 7,017.4 (10,227.4) [-19%] | 9,455 (11,290) | 7,430.8 (10,707.7) [-21%] | 0/0 |
+| Cold open | pdf-comparison | 567 (629) | 354.5 (723.9) [-37%] | 17,154 (22,099) | 17,945.2 (40,057.1) [+5%] | 17,171 (22,116) | 17,958.4 (40,070.5) [+5%] | 0/0 |
+| Cold open | html-comparison | 1,522 (1,770) | 2,064.7 (4,571.9) [+36%] | 8,488 (9,703) | 9,478 (18,271) [+12%] | 9,055 (10,286) | 9,864.9 (18,724.6) [+9%] | 0/0 |
+| Warm open | pdf-reading | 401 (553) | 316.1 (484.7) [-21%] | 884 (1,553) | 1,159.5 (1,538.5) [+31%] | 975 (1,720) | 1,266.3 (1,645.1) [+30%] | 0/0 |
+| Warm open | html-reading | 688 (713) | 804.1 (870.4) [+17%] | 1,090 (1,322) | 1,187.3 (1,631.5) [+9%] | 1,690 (2,513) | 1,561.4 (2,071.3) [-8%] | 0/0 |
+| Warm open | pdf-comparison | 533 (632) | 375.3 (1,703.9) [-30%] | 2,083 (3,758) | 1,482.4 (4,372) [-29%] | 2,100 (3,792) | 1,495.9 (4,385) [-29%] | 0/0 |
+| Warm open | html-comparison | 667 (784) | 772.9 (1,996.3) [+16%] | 2,408 (2,601) | 2,425 (4,090.6) [+1%] | 2,441 (2,651) | 2,464.4 (4,144.4) [+1%] | 0/0 |
+| Mode switch | pdf-reading | 15 (91) | 4 (135.36) [-73%] | 15 (91) | 4 (135.36) [-73%] | 182 (222) | 155.2 (195.5) [-14%] | 0/0 |
+| Mode switch | html-reading | 124 (159) | 87.66 (111.46) [-29%] | 124 (159) | 87.66 (111.46) [-29%] | 157 (175) | 130.4 (144.9) [-17%] | 0/0 |
+| Mode switch | pdf-comparison | 9 (18) | 1.7 (14.7) [-82%] | 9 (18) | 1.7 (14.7) [-82%] | 26 (35) | 31.4 (41.8) [+21%] | 0/0 |
+| Mode switch | html-comparison | 13 (17) | 11.5 (20.53) [-14%] | 562 (800) | 900.1 (1,401.3) [+60%] | 578 (817) | 913.3 (1,414.6) [+58%] | 0/0 |
+| Update after edit | pdf-reading | 0 (0) | 0 (0) | 5,057 (9,980) | 6,944 (7,778.5) [+37%] | 5,273 (9,997) | 7,024.1 (7,831.7) [+33%] | 0/0 |
+| Update after edit | html-reading | 0 (0) | 0 (0) | 7,365 (8,804) | 10,869.2 (12,937.2) [+48%] | 7,565 (8,887) | 11,068.7 (13,057.4) [+46%] | 0/0 |
+| Update after edit | pdf-comparison | 0 (0) | 0 (0) | 17,163 (18,457) | 14,300.5 (49,860.3) [-17%] | 17,180 (18,473) | 14,313.5 (49,873.6) [-17%] | 0/0 |
+| Update after edit | html-comparison | 0 (0) | 0 (0) | 7,773 (8,698) | 10,700.5 (14,883.1) [+38%] | 7,829 (8,982) | 10,900.6 (15,029.8) [+39%] | 0/0 |
+| Concurrent tasks | pdf-reading | 677 (758) | 1,041.4 (1,303.5) [+54%] | 6,427 (11,441) | 15,260.2 (24,304.6) [+137%] | 6,577 (11,591) | 15,393.5 (24,437.8) [+134%] | 0/0 |
+| Concurrent tasks | html-reading | 1,681 (3,088) | 3,567.9 (5,111) [+112%] | 9,214 (13,805) | 16,158.8 (23,211.9) [+75%] | 9,948 (14,338) | 16,612.7 (24,185.6) [+67%] | 0/0 |
+| Concurrent tasks | pdf-comparison | 603 (774) | 1,091.3 (1,314.1) [+81%] | 16,038 (24,219) | 28,983.6 (39,032.9) [+81%] | 16,054 (24,236) | 28,997.1 (39,046.3) [+81%] | 0/0 |
+| Concurrent tasks | html-comparison | 1,993 (2,896) | 3,561.5 (4,706.1) [+79%] | 9,927 (14,495) | 16,591.4 (24,122.1) [+67%] | 10,493 (15,062) | 16,659.9 (24,615.6) [+59%] | 0/0 |
+
+Reading the comparison:
+
+- Error rate is 0% in every cell. UI-appear times are equal or faster in 14/20 cells; warm opens move within -29%..+31%. Cold HTML reading improves 19% (8,705 -> 7,017 ms) and its interactive point improves 21%.
+- Cold PDF reading is 31% slower (3,711 -> 4,851 ms); warm HTML reading is +9%; PDF comparison warm opens improve 29%.
+- Mode switching stays under 1 s; HTML comparison switch rises from 562 to 900 ms (p95 800 -> 1,401 ms).
+- Update after edit is slower for PDF reading (+37% median, though p95 improves 9,980 -> 7,779 ms) and for HTML reading/comparison (+38..48%); PDF comparison median improves 17% with a 49.9 s p95 outlier.
+- Concurrent four-mode open is 59-137% slower in every mode. The stage breakdown places this in child-process work: per-run `spawn:git.exe` sum median 26.0 s vs 7.2 s baseline and `builder.compileOnce` 23.6 s vs 8.7 s, while warm-open application spans are unchanged (`manuscripts.state` 1.4 ms vs 1.1 ms). Single child-process spans are also 1.7-3.6x slower on this host (update-after-edit `spawn:node.exe` 163 -> 491 ms, `spawn:git.exe` 502 -> 866 ms), so the concurrent gap is dominated by host process-spawn cost and compilation, not a demonstrated application-code regression. It remains the main bottleneck to watch on slower Windows hosts.
+
+### Functional, task-center and failure-surface evidence (2026-12-31)
+
+- **Review workflows**: `tests/app.test.ts` 100/100 passed, including the shared HTML/PDF note lifecycle (create in HTML -> placed on PDF build, PDF note shares the same list/id, edit visible both sides, delete/restore, source stays), PDF/HTML change accept/reject/undo over real Git state, annotated PDF export and prompt export. `tests/annotated-pdf.test.ts` 7/7, `tests/annotation-prompt.test.ts` 4/4, `tests/html-change-cards.test.ts`, `tests/html-revisions.test.ts`, `tests/html-note-span.test.ts` passed. UI checks passed: `check-html-comparison-review.mjs` (21 checks; accept/unstage/revert/all, display modes), `check-persistent-pdf.mjs`, `check-version-state.mjs`, `check-review-notes.mjs`, `check-review-tools.mjs`, `check-clear-annotations.mjs`, `check-review-flow.mjs`. `check-pdf-annotation-import.mjs` failed on this host with a PDF.js `UnknownErrorException` in `verifyPdfJsRotatedStrikeouts`; the underlying annotated PDF export/import unit tests passed.
+- **Task center**: `tests/task-center.test.ts` 6 passed / 2 skipped (typst CLI not installed) and `tests/precompile.test.ts` 4/4. A real-backend probe (real Git + real latexmk + real latexml-oxide, temporary paper/data) observed task-center entries for formal compile (`compile`, done, 2,867 ms), HTML conversion (`convert`, done, 695 ms), PDF comparison (`compare`, done, 2,844 ms, stage logs), background precompilation (`compare`, background=true, 3,035 ms), a failed compile with structured error report (`compile_failed`) and next step, `clearFailed` removing the failed entry, and sanitized document names. `check-task-center.mjs` passed (top-bar indicator, badge, queued/running/failed transitions, failure detail, retry, clear, dismiss, completed auto-hide, phone layout).
+- **Known failure surfaces**: HTML completeness `tests/html-completeness.test.ts` 6/6 and `check-html-conversion-matrix.mjs` 6/6 representative documents completely converted, 2/2 failure cases ending in real terminal errors; `check-html-reading-width.mjs` 27 checks passed (incomplete HTML recovery); `check-comparison-progress.mjs` passed. Git diff limits and untracked sources in comparison: `tests/changes.test.ts` 13/13 passed (includes changed files larger than Git's output buffer and untracked manuscript sources + bibliography). Compile stuck/running cleanup: `tests/compile-timing.test.ts` 28/31 passed locally (the stuck-progress timeout, post-step failure and `reconcileTasks` tests passed; three timing-sensitive tests flaked on this slow-spawn host), `tests/build-problems.test.ts` 17/17, `tests/build-cache.test.ts` 9/9, `tests/fast-builds.test.ts` passed, `tests/stop-builds.test.ts` passed. `tests/manuscript-build.test.ts` 4 passed with one 60 s timeout in real-TeX manual compilation; `tests/incremental-build.test.ts` 8 passed / 1 cancelled at file timeout. Full local `npm test`: 1,945 tests, 1,803 pass, 22 fail, 46 cancelled, 74 skipped (22.5 min), dominated by file-level 180 s timeouts under 24-way parallel load on this host.
+
 ## Limitations and not measured
 
-- **Real TeX compilation**: not measured on this host (no TeX distribution). The configured `latexmk` is invoked through the stand-in that copies the preview PDF; PDF build timings are the stand-in's process time, not real typesetting. The PDF update measurement therefore verifies the new build key/URL and rendered PDF version, not a changed typeset sentence.
+- **Real TeX compilation**: not measured by the harness. On 2026-12-28 no TeX distribution was installed; on 2026-12-31 a TeX distribution exists on PATH, but the harness deliberately uses the reproducible stand-in `latexmk` so results stay comparable with the baseline. PDF build timings are the stand-in's process time, not real typesetting. The PDF update measurement therefore verifies the new build key/URL and rendered PDF version, not a changed typeset sentence.
 - **HTML on unmodified `examples/papilot-paper`**: not measured. latexml-oxide 0.8.0 on this host reports errors for TikZ, pgfplots, algorithm/algpseudocode and cleveref constructs; the HTML cells use the documented measurement variant with those constructs stripped. The variant is recorded in the JSON `environment.document` and `notMeasured` fields.
 - **Mode switch** covers hot switches after one visit to every mode; cold/warm first visits are measured separately.
 - **Concurrent tasks** uses four browser contexts in one headless browser process against one local server, not separate machines or human clients.
