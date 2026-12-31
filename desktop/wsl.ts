@@ -149,7 +149,7 @@ export async function reachableWsl(url: string, instance: string, signal?: Abort
   return false;
 }
 export async function startWsl(options: {
-  distribution: string; assets: string; fingerprint: string; nodeMajor: string; port: number; log: string;
+  distribution: string; assets: string; fingerprint: string; nodeMajor: string; port: number; configuredPort?: number | null; log: string;
   installerMode?: string; assetKey?: string | null; directAssetKey?: string | null;
   installerResult?: { phase: 'updated' | 'failed'; version?: string | null; error?: string | null };
   spawnChild?: () => Promise<ChildProcess>;
@@ -160,6 +160,7 @@ export async function startWsl(options: {
       fingerprint: options.fingerprint,
       nodeMajor: options.nodeMajor,
       port: options.port,
+      configuredPort: options.configuredPort || undefined,
       probe: Boolean(process.env.PAPILOT_UPDATE_PROBE),
       data: process.env.PAPILOT_WSL_DATA,
       installerMode: options.installerMode,

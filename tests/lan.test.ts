@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -55,12 +56,41 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
   return { app, lan, listener, dataDir, local };
 }
 
-async function enableWithFreePort(f: Awaited<ReturnType<typeof fixture>>) {
-  // Port 0 is not a user choice; pick a free port first, then enable.
+async function freePort() {
   const probe = http.createServer();
   await new Promise<void>(resolve => probe.listen(0, '127.0.0.1', resolve));
   const port = (probe.address() as { port: number }).port;
   await new Promise<void>(resolve => probe.close(() => resolve()));
+  return port;
+}
+
+/** Whether nothing answers on the port, checked without binding it: the
+ *  default port may belong to a Papilot instance outside this test. */
+async function nothingListens(port: number) {
+  return new Promise<boolean>(resolve => {
+    const socket = net.connect({ port, host: '127.0.0.1' });
+    socket.once('connect', () => { socket.destroy(); resolve(false); });
+    socket.once('error', () => resolve(true));
+  });
+}
+
+/** Whether nothing else holds the port. Probes the wildcard bind the LAN
+ *  listener uses, since some platforms let a specific address bind beside an
+ *  existing wildcard one. */
+async function portIsFree(port: number) {
+  const probe = http.createServer();
+  try {
+    await new Promise<void>((resolve, reject) => { probe.once('error', reject); probe.listen(port, '0.0.0.0', resolve); });
+    await new Promise<void>(resolve => probe.close(() => resolve()));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function enableWithFreePort(f: Awaited<ReturnType<typeof fixture>>) {
+  // Port 0 is not a user choice; pick a free port first, then enable.
+  const port = await freePort();
   await f.local('/api/lan', { port });
   const response = await f.local('/api/lan', { enabled: true });
   assert.equal(response.status, 200);
@@ -77,7 +107,9 @@ test('LAN access is off by default and refuses connections until enabled', async
   assert.equal(status.listening, false);
   assert.equal(status.port, 7275);
   assert.ok(status.addresses.every((address: string) => address.startsWith('http://') && address.endsWith(`:${status.port}`)), 'every listed LAN address includes the explicit port');
-  await assert.rejects(fetch(`http://127.0.0.1:${status.port}/api/health`));
+  // Only probe the network when nothing answers on the default port here: a
+  // machine that already runs Papilot with LAN access on would answer on it.
+  if (await nothingListens(status.port)) await assert.rejects(fetch(`http://127.0.0.1:${status.port}/api/health`));
   // The local workspace is unaffected.
   assert.equal((await fetch(`http://127.0.0.1:${f.listener.port}/api/health`)).status, 200);
 });
@@ -169,6 +201,37 @@ function pairFrom(localAddress: string, port: number, code: string): Promise<num
     request.on('error', reject);
     request.end(JSON.stringify({ code }));
   });
+}
+
+function rawGet(port: number, path: string, headers: Record<string, string>): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const request = http.request({ host: '127.0.0.1', port, path, method: 'GET', headers }, response => {
+      response.resume();
+      response.on('end', () => resolve(response.statusCode || 0));
+    });
+    request.on('error', reject);
+    request.end();
+  });
+}
+
+/** A pairing request whose body is sent in two halves, so several attempts are
+ *  inside the read at the same time when the first failures land. */
+function openSplitPair(port: number, code: string) {
+  const body = JSON.stringify({ code });
+  let finish = () => undefined as void;
+  let settle = (_status: number) => undefined as void;
+  const status = new Promise<number>(resolve => { settle = resolve; });
+  const ready = new Promise<void>((resolve, reject) => {
+    const request = http.request(
+      { host: '127.0.0.1', port, path: '/api/lan/pair', method: 'POST', headers: { 'Content-Type': 'application/json' } },
+      response => { response.resume(); response.on('end', () => settle(response.statusCode || 0)); },
+    );
+    request.on('error', reject);
+    request.on('socket', socket => { if (socket.connecting) socket.once('connect', () => resolve()); else resolve(); });
+    request.write(body.slice(0, 4));
+    finish = () => { request.end(body.slice(4)); };
+  });
+  return { ready, finish, status };
 }
 
 test('pairing failures also count toward a global lockout across addresses', async t => {
@@ -367,6 +430,8 @@ test('LAN checks WebSocket origin before forwarding and disconnects revoked devi
   t.after(() => { server.close(); });
   const connect = (origin: string) => new WebSocket(`ws://127.0.0.1:${port}/live`, { origin, headers: { cookie } });
   await assert.rejects(once(connect('https://foreign.invalid'), 'open'), /401/);
+  // Claiming the loopback workspace origin does not pass the check either.
+  await assert.rejects(once(connect(`http://127.0.0.1:${f.listener.port}`), 'open'), /401/);
   const accepted = once(server, 'connection');
   const client = connect(base);
   await once(client, 'open', { signal: AbortSignal.timeout(5000) });
@@ -377,4 +442,140 @@ test('LAN checks WebSocket origin before forwarding and disconnects revoked devi
   f.lan.revokeDevice(f.lan.status().devices[0].id);
   await closed;
   await assert.rejects(once(connect(base), 'open'), /401/);
+});
+
+test('cross-site and misdirected requests are refused before the Origin is rewritten', async t => {
+  const f = await fixture(t);
+  const status = await enableWithFreePort(f);
+  const base = `http://127.0.0.1:${status.port}`;
+  const paired = await fetch(base + '/api/lan/pair', { method: 'POST', body: JSON.stringify({ code: status.pairingCode }) });
+  const cookie = paired.headers.get('set-cookie')!.split(';')[0];
+  // A hostile page holds the paired cookie and the workspace CSRF token: the
+  // proxy must still refuse the request instead of fixing its Origin.
+  const crossSite = await fetch(base + '/api/echo', {
+    method: 'POST',
+    headers: { cookie, 'Content-Type': 'application/json', Origin: 'http://evil.example', 'X-Papilot-Token': 'test-csrf' },
+    body: '{"a":1}',
+  });
+  assert.equal(crossSite.status, 403);
+  // Pretending to be the loopback workspace does not help either.
+  assert.equal((await fetch(base + '/api/state', { headers: { cookie, Origin: `http://127.0.0.1:${f.listener.port}` } })).status, 403);
+  // Browsers mark cross-site requests even without an Origin header.
+  assert.equal((await fetch(base + '/api/state', { headers: { cookie, 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
+  // A name rebound to this address cannot claim a Host that is not this listener.
+  assert.equal(await rawGet(status.port, '/api/state', { cookie, Host: 'papilot.evil.example' }), 403);
+  assert.equal(await rawGet(status.port, '/api/state', { cookie, Host: `127.0.0.1:${f.listener.port}` }), 403);
+  // The pairing page and the code endpoint are cross-site too.
+  assert.equal((await fetch(base + '/', { headers: { Origin: 'http://evil.example' } })).status, 403);
+  assert.equal((await fetch(base + '/api/lan/pair', { method: 'POST', headers: { Origin: 'http://evil.example' }, body: '{"code":"123456"}' })).status, 403);
+  // A real same-origin request still works, and the main server sees the
+  // loopback origin rather than the device's.
+  const state = await (await fetch(base + '/api/state', { headers: { cookie, Origin: base, 'Sec-Fetch-Site': 'same-origin' } })).json() as any;
+  assert.equal(state.host, `127.0.0.1:${f.listener.port}`);
+});
+
+test('overlapping pairing attempts share one budget and cannot clear an engaged lock', async t => {
+  const f = await fixture(t);
+  const status = await enableWithFreePort(f);
+  const wrongCode = status.pairingCode === '000000' ? '111111' : '000000';
+  // Six bodies are held open at once: every attempt is already inside the read
+  // when the first failures land, so the budget has to survive that overlap.
+  const attempts = Array.from({ length: 6 }, () => openSplitPair(status.port, wrongCode));
+  await Promise.all(attempts.map(attempt => attempt.ready));
+  for (const attempt of attempts) attempt.finish();
+  const codes = await Promise.all(attempts.map(attempt => attempt.status));
+  // Five attempts are evaluated: four answer "wrong code" and the one that
+  // spends the last of the budget answers "too many". The overlapping sixth is
+  // refused at the door, so the overlap never buys extra guesses.
+  assert.equal(codes.filter(code => code === 401).length, 4, 'four wrong-code answers before the lock engages');
+  assert.equal(codes.filter(code => code === 429).length, 2, 'the attempt that engages the lock and the overlapping one are refused');
+  // The lock holds, and a late failure that was in flight when it engaged must
+  // not reset the counters and reopen pairing.
+  const budget = f.lan as any;
+  const now = Date.now();
+  assert.ok(budget.pairLockoutMs('127.0.0.1', now) > 0);
+  budget.recordPairFailure('127.0.0.1', now);
+  assert.ok(budget.pairLockoutMs('127.0.0.1', now) > 0, 'a late failure does not clear the lock');
+  const locked = await fetch(`http://127.0.0.1:${status.port}/api/lan/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: status.pairingCode }) });
+  assert.equal(locked.status, 429, 'the correct code stays refused while locked out');
+  assert.equal(f.lan.status().devices.length, 0);
+});
+
+test('a slow-body flood of pairing attempts is refused instead of queued', async t => {
+  const f = await fixture(t);
+  const status = await enableWithFreePort(f);
+  const budget = f.lan as any;
+  const address = '127.0.0.9';
+  // Every slot a flood would take is reserved before any body is read.
+  for (let index = 0; index < 8; index++) assert.equal(budget.reservePairAttempt(address, Date.now()), 'ok');
+  assert.equal(budget.reservePairAttempt(address, Date.now()), 'busy');
+  for (let index = 0; index < 8; index++) budget.releasePairAttempt();
+  assert.equal(budget.reservePairAttempt(address, Date.now()), 'ok');
+  budget.releasePairAttempt();
+  // A locked-out address is refused at the door, before its body is read.
+  budget.failures.set(address, { count: 0, lockedUntilMs: Date.now() + 60_000 });
+  assert.equal(budget.reservePairAttempt(address, Date.now()), 'locked');
+  assert.equal(budget.pairInFlight, 0);
+  assert.equal(f.lan.status().devices.length, 0);
+});
+
+test('a shutdown that lands while the listener is starting still releases the port', async t => {
+  const f = await fixture(t);
+  const port = await freePort();
+  await f.local('/api/lan', { port });
+  const lan = f.lan as any;
+  const starting = lan.listen();
+  const stopping = lan.stopListening();
+  await Promise.all([starting, stopping]);
+  assert.equal(f.lan.status().listening, false);
+  assert.equal(await portIsFree(port), true, 'the port is released even though the start and the stop overlapped');
+  // The instance can still serve afterwards.
+  assert.equal((await f.lan.setEnabled(true)).listening, true);
+  assert.equal((await fetch(`http://127.0.0.1:${port}/api/health`)).status, 200);
+  assert.equal((await f.lan.setEnabled(false)).listening, false);
+});
+
+test('enable, close and enable again settle on exactly one listener', async t => {
+  const f = await fixture(t);
+  const port = await freePort();
+  await f.local('/api/lan', { port });
+  await Promise.all([f.lan.setEnabled(true), f.lan.close(), f.lan.setEnabled(true)]);
+  const status = await (await f.local('/api/lan')).json() as any;
+  assert.equal(status.listening, true);
+  assert.equal(status.enabled, true);
+  assert.equal((await fetch(`http://127.0.0.1:${port}/api/health`)).status, 200);
+  // Exactly one listener owns the port: nothing else can bind it while it runs.
+  assert.equal(await portIsFree(port), false);
+});
+
+test('revoking one device leaves another device’s stream open', async t => {
+  const f = await fixture(t);
+  const { port } = await enableWithFreePort(f);
+  const base = `http://127.0.0.1:${port}`;
+  const pairDevice = async (userAgent: string) => {
+    const code = f.lan.regeneratePairingCode().pairingCode!;
+    const response = await fetch(base + '/api/lan/pair', { method: 'POST', headers: { 'User-Agent': userAgent }, body: JSON.stringify({ code }) });
+    return (response.headers.get('set-cookie') || '').split(';')[0];
+  };
+  const phone = await pairDevice('Mozilla/5.0 (iPhone)');
+  const tablet = await pairDevice('Mozilla/5.0 (iPad)');
+  const streamFor = async (cookie: string) => {
+    const stream = await fetch(base + '/api/live', { headers: { cookie }, signal: AbortSignal.timeout(8000) });
+    const reader = stream.body!.getReader();
+    assert.equal((await reader.read()).done, false);
+    return reader;
+  };
+  const phoneStream = await streamFor(phone);
+  const tabletStream = await streamFor(tablet);
+  f.lan.revokeDevice(f.lan.status().devices.find(device => device.name === 'iPhone')!.id);
+  await assert.rejects(phoneStream.read(), /terminated|socket/i);
+  // The tablet keeps its open stream and its access.
+  const survived = await Promise.race([
+    tabletStream.read().then(result => (result.done ? 'done' : 'open')),
+    new Promise<string>(resolve => setTimeout(() => resolve('open'), 300)),
+  ]);
+  assert.equal(survived, 'open');
+  assert.equal((await fetch(base + '/api/state', { headers: { cookie: tablet } })).status, 200);
+  assert.equal((await fetch(base + '/api/state', { headers: { cookie: phone } })).status, 401);
+  await tabletStream.cancel().catch(() => undefined);
 });

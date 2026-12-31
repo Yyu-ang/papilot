@@ -2633,7 +2633,8 @@
   "Paired {date}": "{date} 配對",
   "Revoke": "撤銷",
   "Revoke all devices": "撤銷全部裝置",
-  "Traffic is plain HTTP, not encrypted. Only turn this on on a network you trust. A paired device has full access to all your workspaces, like this computer.": "流量為明文 HTTP，未加密。只在可信網路中開啟。已配對裝置擁有全部工作區的完整權限，與這台電腦相同。",
+  "Plain HTTP, not encrypted: anyone on this network can read or change this traffic and steal the session cookie, and pairing does not protect it. The listener accepts connections on all IPv4 interfaces, not only the addresses listed here. Never forward this port on your router or expose it to the internet; open only trusted subnets in your firewall. A paired device has full access to all your workspaces, like this computer.": "明文 HTTP，未加密：同一網路中的任何人都能讀取或竄改這些流量並竊取工作階段 cookie，配對不會提供保護。監聽埠接受所有 IPv4 介面的連線，不只是這裡列出的位址。切勿在路由器上轉送此埠或將它暴露到網際網路；防火牆只放行可信網段。已配對裝置擁有全部工作區的完整權限，與這台電腦相同。",
+  "Each paired device keeps access for 90 days, or until you revoke it. Turning access off disconnects devices but keeps them paired; turning it back on restores the ones that are neither revoked nor expired.": "每台已配對裝置可存取 90 天，或直到你撤銷它。關閉存取會中斷裝置但仍保留配對；重新開啟會恢復未撤銷且未過期的裝置。",
   "A relative path is resolved from the repository folder and must stay outside it.": "相對路徑會根據倉庫資料夾解析，且必須位於倉庫之外。",
   "A relative path such as ../papilot-worktrees resolves beside each project repository.": "相對路徑（例如 ../papilot-worktrees）會解析到每個專案倉庫的同級目錄。",
   "Auto-allow file edits; command approvals still apply": "自動允許檔案編輯；命令審核仍然有效",
@@ -2775,5 +2776,7 @@
   "Workstation {id}": "工作站 {id}",
   "Background precompilation": "背景預編譯",
   "After an edit, prepare the current view, PDF comparison and HTML reading in the background while idle. Yields to compiles you start.": "編輯後閒置時，於背景準備目前檢視、PDF 對比與 HTML 閱讀。開始編譯時會自動讓路。",
-  "Rendering the diff": "正在算繪差異"
+  "Rendering the diff": "正在算繪差異",
+  "Local MCP port {port}": "本機 MCP 連接埠 {port}",
+  "Local MCP port {configured} is in use, so this launch uses port {bound} instead. The saved port stays {configured}. Quit the app using port {configured} and restart Papilot to use it again.": "本機 MCP 連接埠 {configured} 已被使用，因此本次啟動改用連接埠 {bound}。儲存的連接埠維持為 {configured}。請關閉使用連接埠 {configured} 的應用程式，然後重新啟動 Papilot 以再次使用。"
 }

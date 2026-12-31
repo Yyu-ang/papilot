@@ -1,14 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-// desktop-port.json remembers the port the desktop backend held so Electron can
-// ask for the same localhost origin on the next launch (PAPILOT_PORT). Drafts
-// and preferences are keyed by origin, so the saved port stays authoritative.
+// desktop-port.json remembers the local HTTP listener port the desktop backend
+// held, which is also the Local MCP endpoint port (`http://127.0.0.1:<port>/mcp`).
+// Electron asks for the same localhost origin on the next launch (PAPILOT_PORT).
+// Drafts and preferences are keyed by origin, so the saved port stays authoritative.
 //
 // It is a bare JSON number: packaging scripts read it with `cat` and paste the
-// value into a URL. It is not service discovery: the CLI talks to the running
-// server through the temporary signed `cli.json` descriptor, the MCP bridge
-// uses the server's live listener.port, and `server.json` holds runtime state.
+// value into a URL. It is not service discovery and is unrelated to the LAN
+// proxy port (`lan.json`, default 7275) or the ephemeral loopback CLI RPC port:
+// the CLI talks to the running server through the temporary signed `cli.json`
+// descriptor, the MCP bridge uses the server's live listener.port, and
+// `server.json` holds runtime state.
 
 const MIN_PORT = 1;
 const MAX_PORT = 65535;

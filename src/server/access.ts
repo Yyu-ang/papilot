@@ -4,6 +4,7 @@ import type { ConnectService } from './connect/service.ts';
 import type { ConnectSessionRecord } from './connect/store.ts';
 import { deriveRemoteCsrf, parseRemoteEnvCookie, shouldProxyToRemote, validateRemoteProxyRequestUrl } from './connect/remote-proxy.ts';
 import { authorize, isConnectTunnelRequest } from './security.ts';
+import type { LocalPortConflict } from './local-port.ts';
 
 const tunnelSessions = new WeakMap<FastifyRequest, ConnectSessionRecord>();
 
@@ -11,7 +12,16 @@ export function getTunnelSession(request: FastifyRequest): ConnectSessionRecord 
   return tunnelSessions.get(request) ?? null;
 }
 
-export interface Listener { kind: 'local'; port: number; publicOrigin: string; owner: string }
+export interface Listener {
+  kind: 'local';
+  port: number;
+  publicOrigin: string;
+  owner: string;
+  /** Local HTTP/MCP port configured for this launch; absent when the launch asked for an OS-assigned port. */
+  configuredPort?: number | null;
+  /** Reported when the configured local MCP port was occupied and this launch bound another port. */
+  portConflict?: LocalPortConflict | null;
+}
 
 declare module 'fastify' {
   // Resource metadata holds the paper's request lock while a route runs.

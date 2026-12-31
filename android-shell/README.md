@@ -133,3 +133,35 @@ always rebuild from source.
 in `android-shell/node_modules` rather than a root `node_modules`.
 
 Icons and splash screens are generated from `public/favicon.png`.
+
+## Never ship an APK without its launcher pages
+
+The start page reaches the APK only through `cap sync`, into
+`android/app/src/main/assets/public` (generated, ignored by git). An APK built
+without it has nothing for Capacitor's local server to serve at
+`https://localhost/`, and the phone shows "the page at https://localhost/ could
+not be loaded (net::ERR_CONNECTION_REFUSED)" - which is what 0.3.0 did.
+
+`scripts/build-android.mjs` is the supported way to build, and it cannot produce
+that APK: it runs `cap sync` itself, refuses to continue when the synced
+`index.html`/`icon.png` are missing or empty, and after the build reads the APK
+back to confirm both entries are inside (deleting the APK when they are not).
+The Android workflow runs the same checks.
+
+```sh
+node scripts/build-android.mjs                 # install, sync, test, signed-or-unsigned release APK
+node scripts/build-android.mjs --debug         # same, with assembleDebug
+node scripts/build-android.mjs --check-apk <apk>
+```
+
+## If a page cannot be loaded
+
+A failure of the whole page (the main frame only - a missing image or script
+never counts) no longer shows the WebView's raw error page. `MainActivity` puts
+its own screen in front of it: the address that failed, a plain-language reason
+(refused / timed out / name not found / server error), and three actions -
+Retry (load that address again), Change server (back to the launcher page with
+the saved list, history cleared) and Exit. A 4xx response stays the server's own
+page, because that is a real answer (the LAN pairing page, a permission notice).
+If the failure is the app's own start page, the screen says the installation is
+incomplete and to reinstall.

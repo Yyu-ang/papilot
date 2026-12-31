@@ -262,6 +262,7 @@
   "Invalid task pin state.": "任務置頂參數無效。",
   "Invalid update activation.": "無效的更新啟用。",
   "Invalid upload data.": "上傳資料無效。",
+  "LAN access could not start listening.": "區域網路存取無法開始監聽。",
   "Lightweight Git is not installed.": "尚未安裝輕量 Git。",
   "Linked memory files are not used. Replace the link with a regular file.": "系統不會使用已連結的記憶檔案。請將連結替換為一般檔案。",
   "Live preview is available for Typst documents only.": "即時預覽僅適用於 Typst 文件。",

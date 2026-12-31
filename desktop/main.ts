@@ -560,6 +560,7 @@ else {
     const backendEnv = (server: string) => {
       const env: NodeJS.ProcessEnv = backendEnvironment(node, server, data, inheritedEnv);
       if (port) env.PAPILOT_PORT = String(port);
+      if (saved.state === 'saved') env.PAPILOT_DESKTOP_CONFIGURED_PORT = String(saved.port);
       if (packageUpdates) env.PAPILOT_DESKTOP_PACKAGE_UPDATES = '1';
       if (proxy) env.HTTPS_PROXY = env.HTTP_PROXY = proxy;
       env.NO_PROXY = [env.NO_PROXY || env.no_proxy, 'localhost', '127.0.0.1', '::1'].filter(Boolean).join(',');
@@ -634,7 +635,7 @@ else {
       port = bound;
       if (recorded.written) saved = { state: 'saved', port: bound };
       const line = recorded.conflict
-        ? `Port ${recorded.saved} is in use, so this launch uses ${bound}; the next launch will try ${recorded.saved} again.`
+        ? `Local MCP port ${recorded.saved} is in use, so this launch uses port ${bound}; the next launch will try ${recorded.saved} again.`
         : recorded.error ? `Could not keep the saved port file when binding ${bound} (${recorded.error}).` : '';
       if (!line || line === portNotice) return;
       portNotice = line;
@@ -653,6 +654,7 @@ else {
           fingerprint: bundle.fingerprint,
           nodeMajor: read(path.join(wslAssets, 'manifest.json'))?.nodeMajor || '',
           port,
+          configuredPort: saved.state === 'saved' ? saved.port : null,
           log,
           installerMode,
           assetKey: installerAssetKey,

@@ -16,7 +16,9 @@ name: Android
 #                                with a different or missing signature.
 #
 # The workflow never publishes a release. It also runs the shell's unit tests
-# (the origin and navigation policy) instead of only assembling an APK.
+# (the origin and navigation policy) instead of only assembling an APK, and it
+# checks that the debug APK really carries the launcher pages: a build without
+# them opens on a WebView error page instead of the app.
 #
 # There is no emulator job: booting one on a hosted runner is slow and
 # unreliable, and the checks that need a device (health probe against a real
@@ -55,9 +57,7 @@ jobs:
           distribution: temurin
           java-version: 21
       - name: Install shell dependencies and sync Capacitor
-        run: |
-          npm --prefix android-shell ci
-          npm --prefix android-shell run sync
+        run: node scripts/build-android.mjs --sync
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - name: Unit tests and debug APK
@@ -68,6 +68,8 @@ jobs:
           apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort | tail -1)
           "$apksigner" verify --print-certs android/app/build/outputs/apk/debug/app-debug.apk \
             | grep -q "CN=Android Debug"
+      - name: Verify the APK carries the launcher pages
+        run: node scripts/build-android.mjs --check-apk android/app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: papilot-android-apk-debug
