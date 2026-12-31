@@ -345,7 +345,7 @@ export function elementText(element: Element): ElementText {
   const nodes: Text[] = [];
   while (walker.nextNode()) {
     const node = walker.currentNode as Text;
-    if (node.parentElement?.closest('script,style,noscript,textarea,annotation,.katex-html,.papilot-evidence-tag,.papilot-inflight-tag,.papilot-rev-gutter,.papilot-rev-balloon,.papilot-source-diff,.papilot-rev-deleted-block,.papilot-rev-original-block,.papilot-rev-standalone'))
+    if (node.parentElement?.closest('script,style,noscript,textarea,annotation,.katex-html,.papilot-evidence-tag,.papilot-inflight-tag,.papilot-rev-controls,.papilot-rev-boxes,.papilot-compare-before,.papilot-compare-head,.papilot-rev-gutter,.papilot-rev-balloon,.papilot-source-diff,.papilot-rev-deleted-block,.papilot-rev-original-block,.papilot-rev-standalone'))
       continue;
     nodes.push(node);
   }

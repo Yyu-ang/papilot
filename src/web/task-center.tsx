@@ -115,9 +115,9 @@ export function TaskCenterIndicator({ api, projects, onOpen }: {
 
   const running = useMemo(() => snapshot.tasks.filter(isActive), [snapshot.tasks]);
   const failed = useMemo(() => snapshot.tasks.filter(task => task.status === 'failed'), [snapshot.tasks]);
-  const backgroundDone = useMemo(() => snapshot.tasks.filter(task => task.background && task.status === 'succeeded').slice(0, 5), [snapshot.tasks]);
-  const visible = useMemo(() => [...running, ...failed, ...backgroundDone], [running, failed, backgroundDone]);
-  // Background successes stay in the dropdown without adding a badge.
+  // Completed tasks, including background precompiles, auto-hide: only
+  // running and failed entries belong in the dropdown.
+  const visible = useMemo(() => [...running, ...failed], [running, failed]);
   const count = running.length + failed.length;
   const projectNames = useMemo(() => new Map(projects.map(project => [project.id, project.name])), [projects]);
 
@@ -337,9 +337,6 @@ export function TaskCenterIndicator({ api, projects, onOpen }: {
                         <button type="button" className="icon-button task-center-dismiss" disabled={pending === task.id} aria-label={t('Dismiss')} title={t('Dismiss')} onClick={() => void dismissTask(task)}>{pending === task.id ? <span className="spinner"/> : <Icon name="close" size={14}/>}</button>
                       </div>
                     </>}
-                    {!active && !isFailed && <div className="task-center-entry-actions">
-                      <button type="button" className="icon-button task-center-dismiss" disabled={pending === task.id} aria-label={t('Dismiss')} title={t('Dismiss')} onClick={() => void dismissTask(task)}>{pending === task.id ? <span className="spinner"/> : <Icon name="close" size={14}/>}</button>
-                    </div>}
                   </article>;
                 })}
               </div>}

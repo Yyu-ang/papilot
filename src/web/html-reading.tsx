@@ -166,31 +166,32 @@ mark.papilot-note-active{background:color-mix(in srgb,${accent} 48%,transparent)
 .papilot-note-math.papilot-note-approx{outline:1px dashed #d97706;outline-offset:1px}
 [data-papilot-notes]::after{content:attr(data-papilot-notes);display:inline-block;margin-left:.5em;padding:.05em .45em;
   border-radius:999px;background:${accent};color:#fff;font-size:.72em;font-weight:600;vertical-align:super;white-space:nowrap}
-.papilot-rev-host{position:relative}
 .papilot-rev-ins{background:color-mix(in srgb,#16a34a 20%,transparent);color:inherit;text-decoration:underline;text-decoration-color:#16a34a;text-decoration-thickness:2px;text-underline-offset:2px;border-radius:2px;cursor:pointer}
 .papilot-rev-del{background:color-mix(in srgb,#dc2626 16%,transparent);color:inherit;text-decoration:line-through;text-decoration-color:#dc2626;text-decoration-thickness:2px;border-radius:2px;cursor:pointer}
 .papilot-rev-selected{outline:2px solid #d97706;outline-offset:2px;border-radius:2px}
-.papilot-rev-gutter{position:absolute;left:calc(100% + 12px);top:0;display:flex;flex-direction:column;align-items:flex-start;gap:4px;z-index:4;width:max-content;max-width:11rem;font-family:system-ui,-apple-system,sans-serif;line-height:1.3;text-align:left;color:${text};font-size:.78rem}
 .papilot-rev-item{display:flex;align-items:center;gap:2px}
 .papilot-rev-marker{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 4px;border:1px solid #d97706;border-radius:999px;background:${page};color:#b45309;font:700 11px/1 system-ui,-apple-system,sans-serif;cursor:pointer}
 .papilot-rev-item.accepted .papilot-rev-marker{border-color:#16a34a;color:#15803d}
 .papilot-rev-marker.papilot-rev-selected{background:#d97706;color:#fff}
-.papilot-rev-simple-marker{width:auto;padding:0 8px}
 .papilot-rev-btn{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:1px solid ${line};border-radius:6px;background:${page};color:${text};font:700 12px/1 system-ui,-apple-system,sans-serif;cursor:pointer}
 .papilot-rev-btn.accept{color:#15803d;border-color:#16a34a}
 .papilot-rev-btn.reject{color:#b91c1c;border-color:#dc2626}
 .papilot-rev-btn:disabled,.papilot-rev-marker:disabled{opacity:.45}
-.papilot-rev-balloons{display:flex;flex-direction:column;gap:4px;width:100%}
-.papilot-rev-balloon{display:block;width:100%;box-sizing:border-box;padding:4px 6px;border-left:3px solid #dc2626;background:color-mix(in srgb,#dc2626 7%,${page});font-size:.88em;line-height:1.35;color:${text};overflow-wrap:anywhere;max-height:9em;overflow:auto;cursor:pointer}
+.papilot-rev-balloon{display:block;width:100%;box-sizing:border-box;padding:4px 6px;border-left:3px solid #dc2626;background:color-mix(in srgb,#dc2626 7%,${page});font-size:.82em;line-height:1.35;color:${text};overflow-wrap:anywhere;cursor:pointer}
 .papilot-rev-balloon-label{display:block;font-size:.82em;font-weight:700;color:#b91c1c;text-transform:uppercase;letter-spacing:.03em;margin-bottom:2px}
-.papilot-rev-block-balloon{position:relative;margin:.6em 0;padding:.45em .65em;border-left:3px solid #dc2626;background:color-mix(in srgb,#dc2626 7%,${page});font-size:.92em;line-height:1.5;overflow-wrap:anywhere}
-.papilot-rev-deleted-block{position:relative;margin:.6em 0;padding:.35em .5em;border-left:3px solid #dc2626;background:color-mix(in srgb,#dc2626 6%,${page});line-height:1.65}
-.papilot-rev-deleted-block .papilot-rev-del{background:transparent}
-.papilot-rev-deleted-block>.papilot-rev-gutter,.papilot-rev-block-balloon>.papilot-rev-gutter{position:absolute;left:calc(100% + 12px);top:0}
-.papilot-rev-original-block{margin:1em 0;padding:0;font:inherit;line-height:inherit;color:inherit}
+.papilot-rev-original-block{margin:.4em 0;padding:0;font:inherit;line-height:inherit;color:inherit}
+.papilot-rev-deleted-before{padding:.25em .45em;border-left:3px solid #dc2626;background:color-mix(in srgb,#dc2626 6%,${page});text-decoration:line-through;text-decoration-color:#dc2626;text-decoration-thickness:2px}
 .papilot-rev-hidden{display:none!important}
-.papilot-rev-standalone{position:relative;display:inline-flex;align-items:center;margin:.25em 0}
-.papilot-rev-standalone .papilot-rev-gutter{position:static;max-width:none}
+.papilot-compare-active .ltx_abstract{max-width:none!important;width:auto!important;margin-left:0!important;margin-right:0!important;padding-left:0!important;padding-right:0!important}
+.papilot-compare-head{display:grid;grid-template-columns:64px minmax(0,1fr) minmax(0,1fr) minmax(140px,220px);column-gap:10px;align-items:end;margin:.4em 0 .6em;padding:0 0 .35em;border-bottom:1px solid ${line};font:700 .78rem/1.3 system-ui,-apple-system,sans-serif;color:${text}}
+.papilot-compare-row{display:grid;grid-template-columns:64px minmax(0,1fr) minmax(0,1fr) minmax(140px,220px);column-gap:10px;align-items:start;width:100%;box-sizing:border-box;margin:.55em 0;padding:2px 0}
+.papilot-compare-row.papilot-changed-row{background:color-mix(in srgb,#d97706 4%,transparent);border-left:2px solid color-mix(in srgb,#d97706 45%,transparent);padding-left:4px}
+.papilot-rev-controls{grid-column:1;display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;font-family:system-ui,-apple-system,sans-serif;line-height:1.3}
+.papilot-compare-before{grid-column:2;min-width:0;overflow-wrap:anywhere;color:${text}}
+.papilot-compare-after{grid-column:3;min-width:0;overflow-wrap:anywhere;color:${text}}
+.papilot-rev-boxes{grid-column:4;min-width:0;display:flex;flex-direction:column;gap:4px;overflow-y:auto;overscroll-behavior:contain;font-family:system-ui,-apple-system,sans-serif}
+.papilot-compare-before>.papilot-rev-empty{display:block;min-height:1em;opacity:.35}
+.papilot-compare-before img,.papilot-compare-after img{max-width:100%;height:auto}
 .papilot-source-diff-group{display:grid;gap:6px;margin:.55em 0 .9em}
 .papilot-source-diff-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;padding:.4em .6em;border:1px solid #d97706;border-left:3px solid #d97706;border-radius:6px;background:color-mix(in srgb,#d97706 4%,${page})}
 .papilot-source-diff-summary{font-size:.82em;font-weight:700;color:#b45309;overflow-wrap:anywhere}
@@ -205,10 +206,13 @@ mark.papilot-note-active{background:color-mix(in srgb,${accent} 48%,transparent)
 .papilot-source-diff del{background:color-mix(in srgb,#dc2626 16%,transparent);text-decoration:line-through;border-radius:2px}
 .papilot-source-diff-truncated{margin:.35em 0 0;font-size:.85em;color:#b45309}
 @media (max-width:1080px){
-  .papilot-rev-gutter,.papilot-rev-deleted-block>.papilot-rev-gutter,.papilot-rev-block-balloon>.papilot-rev-gutter{position:static;left:auto;display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px;width:auto;max-width:none;margin:.35em 0 0}
-  .papilot-rev-gutter .papilot-rev-balloons{flex-basis:100%;width:auto}
-  .papilot-rev-standalone .papilot-rev-gutter{margin:0}
+  .papilot-compare-head,.papilot-compare-row{grid-template-columns:54px minmax(0,1fr) minmax(0,1fr) minmax(110px,170px);column-gap:6px}
   .papilot-source-diff-toggle{min-height:38px;padding:6px 12px}
+}
+@media (max-width:700px){
+  .papilot-compare-head,.papilot-compare-row{grid-template-columns:44px minmax(0,1fr) minmax(0,1fr) minmax(84px,118px);column-gap:4px}
+  .papilot-rev-marker,.papilot-rev-btn{min-width:18px;width:18px;height:18px;font-size:10px}
+  .papilot-rev-balloon{font-size:.74em;padding:3px 4px}
 }
 .papilot-active{background:color-mix(in srgb,${accent} 22%,transparent)!important;outline:2px solid ${accent};outline-offset:2px}
 mark.papilot-find{background:color-mix(in srgb,#eab308 45%,transparent);color:inherit;padding:0;border-radius:2px}
@@ -1462,12 +1466,13 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     const anchors = stamped.map(item => item.anchor);
     if (compare) {
       paintRevisions(doc, {
-        cards: changed, anchors, hosts: stamped.map(item => item.element), mode: revisionView.mode, layout: revisionView.layout,
-        selected: selectedRevision, expanded: new Set(expandedGroups), sourcesExpanded: revisionView.sourcesExpanded, disabled: revisionDisabled,
+        cards: changed, anchors, hosts: stamped.map(item => item.element),
+        selected: selectedRevision, sourcesExpanded: revisionView.sourcesExpanded, disabled: revisionDisabled,
         labels: {
           stage: t('Stage'), unstage: t('Unstage'), revert: t('Revert'),
           selectRevision: t('Select revision'), showChanges: t('Show changes'), hideChanges: t('Hide changes'),
           revisionControls: t('Revision controls'), deletedText: t('Deleted text'),
+          before: t('Before'), after: t('After'),
           sourceChange: t('Source change'), sourceChangeTruncated: t('Source change (truncated)'),
           sourceChangesSummary: count => t('Source changes ({count})', { count }),
           showSourceChanges: t('Show source changes'), hideSourceChanges: t('Hide source changes'),
@@ -2827,20 +2832,10 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
       <span>{banner}</span>
     </div>}
     {compare && <div className="html-revision-bar" role="group" aria-label={t('Revision display')}>
-      <div className="html-revision-modes" role="group" aria-label={t('Revision display mode')}>
-        {(['all', 'simple', 'final', 'original'] as const).map(mode => <button key={mode} type="button"
-          className={'html-revision-mode' + (revisionView.mode === mode ? ' active' : '')} aria-pressed={revisionView.mode === mode}
-          onClick={() => setRevisionView(current => ({ ...current, mode }))}>
-          {t(mode === 'all' ? 'All Markup' : mode === 'simple' ? 'Simple Markup' : mode === 'final' ? 'No Markup' : 'Original')}
-        </button>)}
+      <div className="html-revision-sideby" aria-label={t('Revision display')}>
+        <span className="html-revision-side before">{t('Before')}</span>
+        <span className="html-revision-side after">{t('After')}</span>
       </div>
-      {(revisionView.mode === 'all' || revisionView.mode === 'simple') && <div className="html-revision-layout" role="group" aria-label={t('Revision layout')}>
-        {(['inline', 'balloons'] as const).map(layout => <button key={layout} type="button"
-          className={'html-revision-layout-button' + (revisionView.layout === layout ? ' active' : '')} aria-pressed={revisionView.layout === layout}
-          onClick={() => setRevisionView(current => ({ ...current, layout }))}>
-          {t(layout === 'inline' ? 'Inline' : 'Balloons')}
-        </button>)}
-      </div>}
       <div className="html-revision-nav" role="group" aria-label={t('Revision navigation')}>
         <button type="button" className="button ghost compact" disabled={!cards.length} onClick={() => stepRevision(-1)}>{t('Previous revision')}</button>
         <button type="button" className="button ghost compact" disabled={!cards.length} onClick={() => stepRevision(1)}>{t('Next revision')}</button>

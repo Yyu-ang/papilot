@@ -10,14 +10,14 @@ const card = (id: string, before: string, after: string, lines: [number, number]
 });
 
 test('revision view parses stored Word display preferences with safe defaults', () => {
-  assert.deepEqual(parseRevisionView(null), { mode: 'all', layout: 'inline', sourcesExpanded: false });
-  assert.deepEqual(parseRevisionView('{bad json'), { mode: 'all', layout: 'inline', sourcesExpanded: false });
-  assert.deepEqual(parseRevisionView('{"mode":"simple","layout":"balloons"}'), { mode: 'simple', layout: 'balloons', sourcesExpanded: false });
-  assert.deepEqual(parseRevisionView('{"mode":"final"}'), { mode: 'final', layout: 'inline', sourcesExpanded: false });
-  assert.deepEqual(parseRevisionView('{"mode":"original","layout":"inline"}'), { mode: 'original', layout: 'inline', sourcesExpanded: false });
-  assert.deepEqual(parseRevisionView('{"mode":"nonsense","layout":"margin"}'), { mode: 'all', layout: 'inline', sourcesExpanded: false });
-  assert.deepEqual(parseRevisionView('{"sourcesExpanded":true}'), { mode: 'all', layout: 'inline', sourcesExpanded: true });
-  assert.deepEqual(parseRevisionView('{"sourcesExpanded":"yes"}'), { mode: 'all', layout: 'inline', sourcesExpanded: false });
+  assert.deepEqual(parseRevisionView(null), { sourcesExpanded: false });
+  assert.deepEqual(parseRevisionView('{bad json'), { sourcesExpanded: false });
+  assert.deepEqual(parseRevisionView('{"mode":"simple","layout":"balloons"}'), { sourcesExpanded: false });
+  assert.deepEqual(parseRevisionView('{"mode":"final"}'), { sourcesExpanded: false });
+  assert.deepEqual(parseRevisionView('{"mode":"original","layout":"inline"}'), { sourcesExpanded: false });
+  assert.deepEqual(parseRevisionView('{"mode":"nonsense","layout":"margin"}'), { sourcesExpanded: false });
+  assert.deepEqual(parseRevisionView('{"sourcesExpanded":true}'), { sourcesExpanded: true });
+  assert.deepEqual(parseRevisionView('{"sourcesExpanded":"yes"}'), { sourcesExpanded: false });
 });
 
 test('one edited paragraph with several source edits becomes one revision group', () => {
