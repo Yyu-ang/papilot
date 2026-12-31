@@ -2778,5 +2778,6 @@
   "After an edit, prepare the current view, PDF comparison and HTML reading in the background while idle. Yields to compiles you start.": "Tras una edición, prepara en segundo plano la vista actual, la comparación de PDF y la lectura HTML mientras está inactivo. Cede ante las compilaciones que inicies.",
   "Rendering the diff": "Renderizando las diferencias",
   "Local MCP port {port}": "Puerto MCP local {port}",
-  "Local MCP port {configured} is in use, so this launch uses port {bound} instead. The saved port stays {configured}. Quit the app using port {configured} and restart Papilot to use it again.": "El puerto MCP local {configured} está en uso, así que este inicio usa el puerto {bound}. El puerto guardado sigue siendo {configured}. Cierra la aplicación que usa el puerto {configured} y reinicia Papilot para usarlo de nuevo."
+  "Local MCP port {configured} is in use, so this launch uses port {bound} instead. The saved port stays {configured}. Quit the app using port {configured} and restart Papilot to use it again.": "El puerto MCP local {configured} está en uso, así que este inicio usa el puerto {bound}. El puerto guardado sigue siendo {configured}. Cierra la aplicación que usa el puerto {configured} y reinicia Papilot para usarlo de nuevo.",
+  "Approximate match": "Coincidencia aproximada"
 }

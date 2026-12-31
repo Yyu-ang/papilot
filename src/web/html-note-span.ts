@@ -379,7 +379,7 @@ export interface WordPaintResult {
  *  or unlocatable quote) stay element-level. Formula and SVG text cannot
  *  hold a mark without breaking its rendering, so the formula element
  *  itself is highlighted. */
-export function paintWordMarks(element: Element, notes: WordNote[], activeId: string): WordPaintResult {
+export function paintWordMarks(element: Element, notes: WordNote[], activeId: string, approximateTitle = ''): WordPaintResult {
   const result: WordPaintResult = { painted: new Set(), match: new Map() };
   const doc = element.ownerDocument;
   for (const note of notes) {
@@ -410,7 +410,10 @@ export function paintWordMarks(element: Element, notes: WordNote[], activeId: st
       if (formula) {
         formula.classList.add('papilot-note-math');
         if (note.kind === 'delete') formula.classList.add('papilot-note-delete');
-        if (located.precision === 'approximate') formula.classList.add('papilot-note-approx');
+        if (located.precision === 'approximate') {
+          formula.classList.add('papilot-note-approx');
+          if (approximateTitle) formula.setAttribute('title', approximateTitle);
+        }
         const ids = (formula.getAttribute('data-papilot-note-mark') || '').split(' ').filter(Boolean);
         if (!ids.includes(note.id)) formula.setAttribute('data-papilot-note-mark', [...ids, note.id].join(' '));
         wrapped = true;
@@ -425,7 +428,7 @@ export function paintWordMarks(element: Element, notes: WordNote[], activeId: st
         + (located.precision === 'approximate' ? ' papilot-note-approx' : '')
         + (note.id === activeId ? ' papilot-note-active' : '');
       mark.dataset.papilotNoteId = note.id;
-      if (located.precision === 'approximate') mark.title = 'Approximate match';
+      if (located.precision === 'approximate' && approximateTitle) mark.title = approximateTitle;
       target.replaceWith(mark);
       mark.append(target);
       wrapped = true;
@@ -443,6 +446,7 @@ export function clearWordMarks(doc: Document): boolean {
     cleared = true;
   }
   for (const formula of doc.querySelectorAll('.papilot-note-math')) {
+    if (formula.classList.contains('papilot-note-approx')) formula.removeAttribute('title');
     formula.classList.remove('papilot-note-math', 'papilot-note-delete', 'papilot-note-approx');
     formula.removeAttribute('data-papilot-note-mark');
     cleared = true;

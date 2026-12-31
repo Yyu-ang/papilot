@@ -2778,5 +2778,6 @@
   "After an edit, prepare the current view, PDF comparison and HTML reading in the background while idle. Yields to compiles you start.": "編集後、アイドル時に現在のビュー、PDF 比較、HTML 閲覧をバックグラウンドで準備します。手動で開始したコンパイルを優先します。",
   "Rendering the diff": "差分をレンダリング中",
   "Local MCP port {port}": "ローカル MCP ポート {port}",
-  "Local MCP port {configured} is in use, so this launch uses port {bound} instead. The saved port stays {configured}. Quit the app using port {configured} and restart Papilot to use it again.": "ローカル MCP ポート {configured} は使用中なので、この起動ではポート {bound} を使用します。保存されたポートは {configured} のままです。ポート {configured} を使用しているアプリを終了し、Papilot を再起動すると再び使用できます。"
+  "Local MCP port {configured} is in use, so this launch uses port {bound} instead. The saved port stays {configured}. Quit the app using port {configured} and restart Papilot to use it again.": "ローカル MCP ポート {configured} は使用中なので、この起動ではポート {bound} を使用します。保存されたポートは {configured} のままです。ポート {configured} を使用しているアプリを終了し、Papilot を再起動すると再び使用できます。",
+  "Approximate match": "おおよその一致"
 }

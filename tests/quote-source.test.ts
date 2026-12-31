@@ -128,3 +128,14 @@ test('a quote repeated across paragraphs is not silently anchored to the first c
   // A unique sentence in the same paper still anchors normally.
   assert.deepEqual((await findQuoteSource(root, 'A paragraph between the two copies.'))?.lines, [3, 3]);
 });
+
+test('two identical bibliography entries without a citation key stay unanchored', async t => {
+  const { root, write } = paper(t);
+  write('refs.bib',
+    '@article{dup1,\n  author = {Barth, Adam},\n  title = {Longitudinal stiffness of segmental tunnel rings},\n  year = {2019},\n}\n' +
+    '@article{dup2,\n  author = {Barth, Adam},\n  title = {Longitudinal stiffness of segmental tunnel rings},\n  year = {2019},\n}\n');
+  assert.equal(await findBibEntrySource(root, '[1] Adam Barth. Longitudinal stiffness of segmental tunnel rings. 2019.'), null,
+    'two entries with the same author and title cannot be told apart without the citation key');
+  assert.deepEqual((await findBibEntrySource(root, '[@dup2] [1] Adam Barth. Longitudinal stiffness of segmental tunnel rings. 2019.'))?.lines, [6, 10],
+    'a citation key in the quote still names its entry');
+});

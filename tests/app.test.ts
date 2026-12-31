@@ -31,8 +31,8 @@ const LOCAL = { host: '127.0.0.1:7274' };
 class FakeAgent extends EventEmitter { ready = false; async request() { return {}; } respond() {} reject() {} close() {} }
 const task = (id: string, projectId: string): Task => ({ id, projectId, name: 'p-' + id, title: id, instructions: 'Edit.', worktree: '/unused', threadId: null, turnId: null, model: null, status: 'reviewing', createdAt: 1, updatedAt: 1, feedbackCursor: 0, error: null, review: null });
 
-async function fixture(latexInstallation: AppOptions['latexInstallation'] = async () => ({ distribution: 'MacTeX', version: '2025', path: '/usr/local/texlive/2025' }), overrides: ConstructorParameters<typeof Workspace>[3] = {}, appOverrides: Partial<AppOptions> = {}) {
-  const store = new Store(':memory:'), dist = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-app-'));
+async function fixture(latexInstallation: AppOptions['latexInstallation'] = async () => ({ distribution: 'MacTeX', version: '2025', path: '/usr/local/texlive/2025' }), overrides: ConstructorParameters<typeof Workspace>[3] = {}, appOverrides: Partial<AppOptions> = {}, stateDir = '') {
+  const store = new Store(stateDir ? path.join(stateDir, 'papilot.sqlite') : ':memory:'), dist = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-app-'));
   fs.writeFileSync(path.join(dist, 'index.html'), '<html>app</html>');
   fs.writeFileSync(path.join(dist, '.env'), 'SECRET=1');
   const review: ReviewClient = { url: 'http://127.0.0.1:9', token: 'review-token', get: async () => ({}) as any, post: async () => ({}) as any };
@@ -1673,6 +1673,19 @@ test('a PDF note SyncTeX cannot name a source for is anchored by its quote', asy
     assert.equal(kept.source, null, 'an unfindable quote leaves the source empty');
     assert.equal(kept.anchorPrecision, 'quote');
     assert.equal(kept.comment, 'Tighten this.', 'the note itself is never dropped');
+
+    // The same sentence twice in the paper names no source at all: it is
+    // not anchored to the first paragraph by the background quote lookup.
+    fs.writeFileSync(path.join(paper, 'main.tex'),
+      '\\section{Introduction}\nThe segment joints govern the longitudinal stiffness of the ring.\n' +
+      'A paragraph between the two copies.\nThe segment joints govern the longitudinal stiffness of the ring.\n');
+    const repeated = await post('The segment joints govern the longitudinal stiffness of the ring.');
+    assert.equal(repeated.statusCode, 200, repeated.body);
+    assert.equal(repeated.json().anchorPrecision, 'quote');
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const unanchored = f.store.annotation('thesis', repeated.json().id);
+    assert.equal(unanchored.source, null, 'a repeated quote is not anchored to the first copy');
+    assert.equal(unanchored.anchorPrecision, 'quote');
   } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
 });
 
@@ -4195,5 +4208,141 @@ test('HTML and PDF notes keep one shared lifecycle across modes', async () => {
     const kept = (await manuscript()).json().annotations.find((note: Annotation) => note.id === fallback.json().id);
     assert.equal(kept.comment, 'Still saved.');
     assert.equal(kept.source?.file, 'main.tex');
+  } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
+});
+
+test('HTML and PDF note placements survive reopening the app', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-notes-reopen-data-'));
+  const paper = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-notes-reopen-paper-'));
+  const first = await fixture(undefined, {}, {}, data);
+  let firstClosed = false, second: Awaited<ReturnType<typeof fixture>> | null = null;
+  const wire = (app: Awaited<ReturnType<typeof fixture>>) => {
+    app.store.saveProject({ id: 'thesis', name: 'Thesis', path: paper, createdAt: 1 });
+    app.manuscripts.state = async () => ({ git: { branch: 'main', upstream: null, ahead: 0, behind: 0, files: [], head: null }, build: { key: 'pdf-key', status: 'ready', current: true } });
+    app.manuscripts.reanchor = async (_id, _root, notes) => notes;
+    app.manuscripts.noteSections = async () => ({ sections: [], contexts: {}, unplaced: 0 });
+    app.manuscripts.paperBuild = () => ({ pdf: path.join(paper, 'main.pdf'), root: paper, cwd: undefined, sourceDir: '', builtAt: 1, pages: 9, key: 'pdf-key' });
+    app.manuscripts.placePassage = async () => ({ page: 2, rect: [0.1, 0.2, 0.9, 0.3], rects: [[0.1, 0.2, 0.9, 0.3]], narrowed: true });
+    app.manuscripts.locate = async (_id, _key, _page, _rect, _rects, selected = '') => ({ quote: selected, source: { file: 'main.tex', lines: [2, 2] } });
+  };
+  try {
+    fs.writeFileSync(path.join(paper, 'main.tex'),
+      '\\section{Introduction}\nRepeated passage about tunnels and segments.\n');
+    wire(first);
+    const post = (app: Awaited<ReturnType<typeof fixture>>, url: string, payload: Record<string, unknown>) =>
+      app.local.inject({ method: 'POST', url, headers: app.as, payload });
+    const html = await post(first, '/api/projects/thesis/annotations', {
+      key: 'html-key', source: { file: 'main.tex', lines: [2, 2] },
+      quote: 'Repeated passage about tunnels and segments.', comment: 'From HTML.',
+      textSpan: { start: 0, end: 42 },
+    });
+    assert.equal(html.statusCode, 200, html.body);
+    const htmlId = html.json().id;
+    await until(() => first.store.annotation('thesis', htmlId).key === 'pdf-key');
+    const pdf = await post(first, '/api/projects/thesis/annotations', {
+      key: 'pdf-key', page: 1, rect: [0.1, 0.1, 0.4, 0.2],
+      quote: 'Repeated passage about tunnels and segments.', comment: 'From PDF.',
+    });
+    assert.equal(pdf.statusCode, 200, pdf.body);
+    const pdfId = pdf.json().id;
+    await until(() => first.store.annotation('thesis', pdfId).source !== null);
+    // Delete one note before closing so reopening proves both active and
+    // deleted records persist.
+    assert.equal((await post(first, `/api/projects/thesis/annotations/${pdfId}/delete`, {})).statusCode, 200);
+    await first.close();
+    firstClosed = true;
+
+    second = await fixture(undefined, {}, {}, data);
+    wire(second);
+    const listed = await second.local.inject({ url: '/api/projects/thesis/manuscript', headers: LOCAL });
+    assert.equal(listed.statusCode, 200, listed.body);
+    const reopened = listed.json().annotations as Annotation[];
+    const htmlAfter = reopened.find(note => note.id === htmlId);
+    assert.ok(htmlAfter, 'the active HTML note is still listed after reopening');
+    assert.equal(htmlAfter.comment, 'From HTML.');
+    assert.equal(htmlAfter.page, 2);
+    assert.equal(htmlAfter.key, 'pdf-key');
+    assert.equal(htmlAfter.anchorPrecision, 'exact');
+    assert.deepEqual(htmlAfter.textSpan, { start: 0, end: 42 });
+    assert.equal(htmlAfter.source?.file, 'main.tex');
+    assert.deepEqual(htmlAfter.source?.lines, [2, 2]);
+    assert.ok(!reopened.some(note => note.id === pdfId), 'the deleted PDF note stays deleted after reopening');
+
+    // Restoring after reopening brings back the same id, placement and source.
+    const restored = await post(second, `/api/projects/thesis/annotations/${pdfId}/restore`, {});
+    assert.equal(restored.statusCode, 200, restored.body);
+    assert.ok((restored.json().annotations as Annotation[]).some(note => note.id === pdfId));
+    const pdfAfter = second.store.annotation('thesis', pdfId);
+    assert.equal(pdfAfter.deletedAt, undefined);
+    assert.equal(pdfAfter.comment, 'From PDF.');
+    assert.equal(pdfAfter.page, 1);
+    assert.equal(pdfAfter.source?.file, 'main.tex');
+    assert.deepEqual(pdfAfter.source?.lines, [2, 2]);
+  } finally {
+    if (second) await second.close();
+    else if (!firstClosed) await first.close();
+    fs.rmSync(paper, { recursive: true, force: true });
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+test('a note keeps one record and its edits while placement finishes in the background', async () => {
+  const f = await fixture();
+  const paper = fs.mkdtempSync(path.join(os.tmpdir(), 'papilot-note-overwrite-'));
+  try {
+    fs.writeFileSync(path.join(paper, 'main.tex'),
+      '\\section{Introduction}\nRepeated passage about tunnels and segments.\n');
+    f.store.saveProject({ id: 'thesis', name: 'Thesis', path: paper, createdAt: 1 });
+    f.manuscripts.state = async () => ({ git: { branch: 'main', upstream: null, ahead: 0, behind: 0, files: [], head: null }, build: { key: 'pdf-key', status: 'ready', current: true } });
+    f.manuscripts.reanchor = async (_id, _root, notes) => notes;
+    f.manuscripts.noteSections = async () => ({ sections: [], contexts: {}, unplaced: 0 });
+    f.manuscripts.paperBuild = () => ({ pdf: path.join(paper, 'main.pdf'), root: paper, cwd: undefined, sourceDir: '', builtAt: 1, pages: 9, key: 'pdf-key' });
+    type Place = { page: number; rect: [number, number, number, number]; rects: [number, number, number, number][]; narrowed: boolean };
+    const pending: ((place: Place) => void)[] = [];
+    f.manuscripts.placePassage = () => new Promise<Place>(resolve => { pending.push(resolve); });
+    const post = (url: string, payload: Record<string, unknown>) =>
+      f.local.inject({ method: 'POST', url, headers: f.as, payload });
+    const created = await post('/api/projects/thesis/annotations', {
+      key: 'html-key', source: { file: 'main.tex', lines: [2, 2] },
+      quote: 'Repeated passage about tunnels and segments.', comment: 'First.',
+      textSpan: { start: 0, end: 42 },
+    });
+    assert.equal(created.statusCode, 200, created.body);
+    const id = created.json().id;
+    await until(() => pending.length === 1);
+    // Edit while the PDF placement is still running: same id, edit kept.
+    const edited = await post(`/api/projects/thesis/annotations/${id}`, { comment: 'Edited while placing.' });
+    assert.equal(edited.statusCode, 200, edited.body);
+    assert.equal(edited.json().id, id);
+    pending.shift()!({ page: 4, rect: [0.1, 0.2, 0.9, 0.3], rects: [[0.1, 0.2, 0.9, 0.3]], narrowed: true });
+    await until(() => f.store.annotation('thesis', id).key === 'pdf-key');
+    const placed = f.store.annotation('thesis', id);
+    assert.equal(placed.comment, 'Edited while placing.', 'the late placement keeps the edit made meanwhile');
+    assert.equal(placed.page, 4);
+    assert.equal(placed.anchorPrecision, 'exact');
+    assert.deepEqual(placed.textSpan, { start: 0, end: 42 });
+    assert.equal(f.store.annotations('thesis').filter(note => note.id === id).length, 1, 'one record per note id');
+    // Editing the same id again overwrites that record, keeping its placement.
+    const again = await post(`/api/projects/thesis/annotations/${id}`, { comment: 'Edited after placing.' });
+    assert.equal(again.statusCode, 200, again.body);
+    assert.equal(f.store.annotations('thesis').filter(note => note.id === id).length, 1);
+    assert.equal(f.store.annotation('thesis', id).comment, 'Edited after placing.');
+    assert.equal(f.store.annotation('thesis', id).page, 4);
+
+    // A note deleted while its placement runs is not resurrected by it.
+    const doomed = await post('/api/projects/thesis/annotations', {
+      key: 'html-key', source: { file: 'main.tex', lines: [2, 2] },
+      quote: 'Repeated passage about tunnels and segments.', comment: 'Doomed.',
+    });
+    assert.equal(doomed.statusCode, 200, doomed.body);
+    const doomedId = doomed.json().id;
+    await until(() => pending.length === 1);
+    assert.equal((await post(`/api/projects/thesis/annotations/${doomedId}/delete`, {})).statusCode, 200);
+    pending.shift()!({ page: 5, rect: [0.2, 0.2, 0.8, 0.4], rects: [[0.2, 0.2, 0.8, 0.4]], narrowed: true });
+    await new Promise(resolve => setImmediate(resolve));
+    const deleted = f.store.annotation('thesis', doomedId);
+    assert.notEqual(deleted.deletedAt, undefined);
+    assert.equal(deleted.page, 0, 'the late placement does not write onto the deleted note');
+    assert.ok(!f.store.annotations('thesis').some(note => note.id === doomedId));
   } finally { await f.close(); fs.rmSync(paper, { recursive: true, force: true }); }
 });
