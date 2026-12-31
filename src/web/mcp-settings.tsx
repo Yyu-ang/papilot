@@ -14,7 +14,9 @@ export interface McpSettingsState {
   workspaceAllPapers: boolean;
   workspaceRootsError: string | null;
   localEndpoint?: string;
-  desktopPort?: number;
+  localMcpPort?: number;
+  configuredLocalMcpPort?: number | null;
+  localMcpPortConflict?: { configuredPort: number; boundPort: number; reason: 'in-use' } | null;
   edge: {
     origin: string;
     deviceId: string | null;

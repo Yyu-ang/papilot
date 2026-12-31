@@ -215,9 +215,15 @@ export function ConnectionsSettings({
           </div>
         : <p className="connections-muted">{mcpUnavailable ? t('MCP settings are only available on this computer.') : t('Checking local endpoint…')}</p>}
       {mcp && <div className="connections-meta">
-        <span>{t('Port {port}', { port: String(mcp.desktopPort ?? '—') })}</span>
+        <span>{t('Local MCP port {port}', { port: String(mcp.localMcpPort ?? '—') })}</span>
         {!localOnline && <span className="connections-reason">{localReason}</span>}
       </div>}
+      {mcp?.localMcpPortConflict && <p className="settings-warning" role="alert">
+        {t('Local MCP port {configured} is in use, so this launch uses port {bound} instead. The saved port stays {configured}. Quit the app using port {configured} and restart Papilot to use it again.', {
+          configured: String(mcp.localMcpPortConflict.configuredPort),
+          bound: String(mcp.localMcpPortConflict.boundPort),
+        })}
+      </p>}
       {!localOnline && mcp && <div className="connections-actions">
         {!mcp.localEnabled && <button type="button" className="button secondary compact" disabled={Boolean(busy)}
           onClick={() => void updateMcp({ localEnabled: true })}>{t('Turn on local MCP tools')}</button>}

@@ -1098,7 +1098,7 @@ try {
     const remoteCard = page.locator('.connections-card[aria-label="Remote MCP"]');
     await expect(localCard).toContainText('For AI tools running on this computer.');
     await expect(localCard).toContainText('http://127.0.0.1:7274/mcp');
-    await expect(localCard).toContainText('Port 7274');
+    await expect(localCard).toContainText('Local MCP port 7274');
     await expect(localCard).toContainText('Online');
     await expect(lanCard).toContainText('For the phone app and other computers on the same LAN or overlay network.');
     await expect(lanCard).toContainText('http://192.0.2.20:7275');
@@ -1282,6 +1282,59 @@ try {
     await expect(lanCard.getByRole('alert')).toContainText('Could not listen on port 7399');
     await expect(lanCard).toContainText('Port 7275');
     assert.deepEqual(errors, [], `Page errors on MCP link and LAN port conflict: ${errors.join('; ')}`);
+    await context.close();
+  }
+
+  // 5e. An occupied Local MCP port reports configured vs actual and keeps copying
+  // the active endpoint without conflating the LAN port.
+  {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+    await context.addInitScript(() => {
+      localStorage.setItem('papilot:language', 'en');
+      localStorage.setItem('papilot:setup-seen', '1');
+      localStorage.setItem('papilot:theme', 'light');
+    });
+    const conflictMcp = {
+      ...demoMcpSettings,
+      localEndpoint: 'http://127.0.0.1:54321/mcp',
+      localMcpPort: 54321,
+      configuredLocalMcpPort: 61939,
+      localMcpPortConflict: { configuredPort: 61939, boundPort: 54321, reason: 'in-use' },
+      endpoints: ['http://127.0.0.1:54321/mcp', 'https://edge.example.com/mcp'],
+    };
+    await context.route('**/api/**', route => {
+      const pathname = new URL(route.request().url()).pathname;
+      if (pathname === '/api/lan') return route.fulfill({ json: demoLan });
+      if (pathname === '/api/mcp-settings') return route.fulfill({ json: conflictMcp });
+      if (pathname === '/api/mcp-settings/connectors') return route.fulfill({ json: { enrolled: true, pending: [], connectors: [] } });
+      if (pathname === '/api/task-center') return route.fulfill({ json: { tasks: [], active: 0 } });
+      if (pathname === '/api/state') return route.fulfill({ json: { version: '0.18.0', csrf: 'fixture', projects: [], tasks: [], requests: [], runtime } });
+      if (pathname === '/api/events') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
+      return route.fulfill({ json: {} });
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', err => errors.push(err.message));
+    await page.goto(origin);
+    await page.locator('.settings-link').click();
+    await page.locator('.settings-dialog').waitFor();
+    await page.locator('.settings-connect-entry[data-settings-page="connect"]').click();
+    const localCard = page.locator('.connections-card[aria-label="Local MCP"]');
+    await expect(localCard).toContainText('http://127.0.0.1:54321/mcp');
+    await expect(localCard).toContainText('Local MCP port 54321');
+    const warning = localCard.getByRole('alert');
+    await expect(warning).toContainText('Local MCP port 61939 is in use');
+    await expect(warning).toContainText('this launch uses port 54321');
+    await expect(warning).toContainText('saved port stays 61939');
+    await expect(page.locator('.connections-card[aria-label="LAN access"]')).toContainText('Port 7275');
+    const row = localCard.locator('.connections-address-row', { hasText: 'http://127.0.0.1:54321/mcp' });
+    await row.locator('button').click();
+    await expect(row.locator('button')).toHaveText('Copied');
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'http://127.0.0.1:54321/mcp');
+    await verifyLayout(page, 'connections-port-conflict');
+    await page.screenshot({ path: path.join(screenshotsDir, 'connections-port-conflict.png'), animations: 'disabled' });
+    assert.deepEqual(errors, [], `Page errors on Local MCP port conflict: ${errors.join('; ')}`);
     await context.close();
   }
 

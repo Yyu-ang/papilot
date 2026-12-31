@@ -557,10 +557,13 @@ export async function buildApp(options: AppOptions) {
     const roots = workspaceRoots();
     const origin = edgeOrigin();
     const link = edgeLink.status();
-    const localEndpoint = `http://127.0.0.1:${listener.port}/mcp`;
+    const localMcpPort = listener.port;
+    const localEndpoint = `http://127.0.0.1:${localMcpPort}/mcp`;
     return {
       localEndpoint,
-      desktopPort: listener.port,
+      localMcpPort,
+      configuredLocalMcpPort: listener.configuredPort ?? null,
+      localMcpPortConflict: listener.portConflict ?? null,
       localEnabled: localMcpEnabled(),
       remoteEnabled: remoteMcpEnabled(),
       projects: store.projects().map(project => ({ id: project.id, name: project.name })),

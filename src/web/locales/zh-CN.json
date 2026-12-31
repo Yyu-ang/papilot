@@ -1299,5 +1299,7 @@
   "Original": "原始",
   "Background precompilation": "后台预编译",
   "After an edit, prepare the current view, PDF comparison and HTML reading in the background while idle. Yields to compiles you start.": "编辑后空闲时，后台准备当前视图、PDF 对比和 HTML 阅读。开始编译时会自动让路。",
-  "Rendering the diff": "正在渲染差异"
+  "Rendering the diff": "正在渲染差异",
+  "Local MCP port {port}": "本机 MCP 端口 {port}",
+  "Local MCP port {configured} is in use, so this launch uses port {bound} instead. The saved port stays {configured}. Quit the app using port {configured} and restart Papilot to use it again.": "本机 MCP 端口 {configured} 已被占用，因此本次启动改用端口 {bound}。保存的端口仍为 {configured}。请关闭占用端口 {configured} 的应用，然后重启 Papilot 以再次使用。"
 }
