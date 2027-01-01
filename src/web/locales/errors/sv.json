@@ -808,5 +808,19 @@
   "Missing git subcommand": "Git-underkommando saknas",
   "Unsafe workspace roots: HOME directory is not set; cannot verify HOME ancestry or protected-path safety.": "Osäkra rotmappar för arbetsytan. HOME-katalogen är inte angiven. Det går inte att kontrollera överordnade kataloger till HOME eller säkerheten för skyddade sökvägar.",
   "Workspace roots must be paper project IDs.": "Arbetsytans rotmappar måste anges med projekt-ID:n för dokument.",
-  "Too many diagnostic reports.": "För många diagnostikrapporter."
+  "Too many diagnostic reports.": "För många diagnostikrapporter.",
+  "Could not read this PNG: the header is missing or invalid.": "Det gick inte att läsa den här PNG-filen: filhuvudet saknas eller är ogiltigt.",
+  "Could not read this PNG: its size is invalid.": "Det gick inte att läsa den här PNG-filen: storleken är ogiltig.",
+  "Could not read this JPEG: the header is missing or invalid.": "Det gick inte att läsa den här JPEG-filen: filhuvudet saknas eller är ogiltigt.",
+  "Could not read this JPEG: its dimensions were not found.": "Det gick inte att läsa den här JPEG-filen: dimensionerna hittades inte.",
+  "Could not read this SVG: no <svg> element was found.": "Det gick inte att läsa den här SVG-filen: inget <svg>-element hittades.",
+  "page, dpi and crop apply only to PDF files.": "page, dpi och crop gäller bara för PDF-filer.",
+  "file must be a relative path string inside the project.": "file måste vara en relativ sökväg i form av en sträng inom projektet.",
+  "file must not be empty.": "file får inte vara tom.",
+  "Pass either file or document, not both.": "Ange antingen file eller document, inte båda.",
+  "page must be a positive integer starting at 1.": "page måste vara ett positivt heltal som börjar på 1.",
+  "crop must be [left, top, right, bottom] with numbers from 0 to 1.": "crop måste vara [left, top, right, bottom] med tal från 0 till 1.",
+  "crop must satisfy left < right and top < bottom.": "crop måste uppfylla left < right och top < bottom.",
+  "The paper has no compiled PDF yet.": "Den här artikeln har inget kompilerat PDF ännu.",
+  "The compiled document is Markdown, not a PDF.": "Det kompilerade dokumentet är Markdown, inte PDF."
 }

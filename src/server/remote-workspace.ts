@@ -479,6 +479,20 @@ export class RemoteWorkspace {
     return rel.split(path.sep).some((segment) => segment.toLowerCase() === '.git');
   }
 
+  /** Resolves one existing regular file inside the project root, rejecting escapes and symlinks. */
+  async resolveFile(input: string): Promise<{ abs: string; rel: string }> {
+    const { abs, rel } = await this.resolvePath(input);
+    let stat;
+    try {
+      stat = await fs.stat(abs);
+    } catch (err) {
+      throw this.fsError(err, rel);
+    }
+    if (stat.isDirectory()) throw new WorkspaceToolError(`Is a directory: ${rel}`);
+    if (!stat.isFile()) throw new WorkspaceToolError(`Not a regular file: ${rel}`);
+    return { abs, rel };
+  }
+
   /**
    * Resolve a tool path argument to an absolute path inside the root.
    * Rejects absolute paths, ".." escapes, .git paths and symlink escapes.

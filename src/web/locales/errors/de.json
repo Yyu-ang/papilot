@@ -808,5 +808,19 @@
   "Missing git subcommand": "Git-Unterbefehl fehlt",
   "Unsafe workspace roots: HOME directory is not set; cannot verify HOME ancestry or protected-path safety.": "Unsichere Arbeitsbereichsstammverzeichnisse. Das HOME-Verzeichnis ist nicht festgelegt. Die übergeordneten Verzeichnisse von HOME und die Sicherheit geschützter Pfade können nicht überprüft werden.",
   "Workspace roots must be paper project IDs.": "Die Stammverzeichnisse des Arbeitsbereichs müssen als Dokumentprojekt-IDs angegeben werden.",
-  "Too many diagnostic reports.": "Zu viele Diagnoseberichte."
+  "Too many diagnostic reports.": "Zu viele Diagnoseberichte.",
+  "Could not read this PNG: the header is missing or invalid.": "Diese PNG-Datei konnte nicht gelesen werden: Der Dateikopf fehlt oder ist ungültig.",
+  "Could not read this PNG: its size is invalid.": "Diese PNG-Datei konnte nicht gelesen werden: Ihre Größe ist ungültig.",
+  "Could not read this JPEG: the header is missing or invalid.": "Diese JPEG-Datei konnte nicht gelesen werden: Der Dateikopf fehlt oder ist ungültig.",
+  "Could not read this JPEG: its dimensions were not found.": "Diese JPEG-Datei konnte nicht gelesen werden: Ihre Abmessungen wurden nicht gefunden.",
+  "Could not read this SVG: no <svg> element was found.": "Diese SVG-Datei konnte nicht gelesen werden: Es wurde kein <svg>-Element gefunden.",
+  "page, dpi and crop apply only to PDF files.": "page, dpi und crop gelten nur für PDF-Dateien.",
+  "file must be a relative path string inside the project.": "file muss eine Zeichenkette mit einem relativen Pfad innerhalb des Projekts sein.",
+  "file must not be empty.": "file darf nicht leer sein.",
+  "Pass either file or document, not both.": "Geben Sie entweder file oder document an, nicht beides.",
+  "page must be a positive integer starting at 1.": "page muss eine positive ganze Zahl ab 1 sein.",
+  "crop must be [left, top, right, bottom] with numbers from 0 to 1.": "crop muss [left, top, right, bottom] mit Zahlen von 0 bis 1 sein.",
+  "crop must satisfy left < right and top < bottom.": "crop muss left < right und top < bottom erfüllen.",
+  "The paper has no compiled PDF yet.": "Dieser Artikel hat noch kein kompiliertes PDF.",
+  "The compiled document is Markdown, not a PDF.": "Das kompilierte Dokument ist Markdown, kein PDF."
 }

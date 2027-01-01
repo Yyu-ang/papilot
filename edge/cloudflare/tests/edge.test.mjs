@@ -541,6 +541,53 @@ test("mcp tools/list + tools/call through fake link socket; offline error", asyn
   });
 });
 
+test("mcp tools/call passes through image content and structuredContent unchanged", async () => {
+  const links = new MemoryLinkDirectory();
+  const edge = makeEdge({ links });
+  const { device } = await pairDevice(edge);
+  const image = { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" };
+  const metadata = { source: "file", file: "figures/plot.png", mimeType: "image/png", width: 4, height: 3 };
+  const result = { content: [{ type: "text", text: JSON.stringify(metadata) }, image], structuredContent: metadata, isError: false };
+  let feed;
+  const socket = {
+    send(data) {
+      const frame = JSON.parse(data);
+      if (frame.type === "tool_request") {
+        queueMicrotask(() =>
+          feed(
+            JSON.stringify({
+              type: "tool_result",
+              protocol_version: 1,
+              workstation_id: device.workstation_id,
+              request_id: frame.request_id,
+              result,
+            }),
+          ),
+        );
+      }
+    },
+    close() {},
+  };
+  feed = links.attach(device.workstation_id, socket);
+  feed(JSON.stringify({
+    type: "hello",
+    protocol_version: 1,
+    workstation_id: device.workstation_id,
+    tools: [{ name: "figure_preview", description: "preview", inputSchema: { type: "object" } }],
+  }));
+  const call = await edge.json(
+    "/mcp",
+    { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "figure_preview", arguments: { projectId: "p1", file: "figures/plot.png" } } },
+    operator,
+  );
+  const body = await call.json();
+  assert.deepEqual(body.result, result);
+  assert.equal(body.result.content[1].type, "image");
+  assert.equal(body.result.content[1].mimeType, "image/png");
+  assert.equal(body.result.structuredContent.source, "file");
+  links.detach(device.workstation_id);
+});
+
 for (const failure of ["timeout", "disconnect", "send error"]) {
   test(`tools/call: ${failure} never authorizes replay after dispatch`, async () => {
     const links = new MemoryLinkDirectory();
