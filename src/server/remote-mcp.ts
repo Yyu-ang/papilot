@@ -9,6 +9,7 @@ import type { ReviewSnapshot } from './ai-review.ts';
 import { isTaskReviewNote, type Annotation, type GitDiffScope } from '../shared.ts';
 import type { RemoteSession } from './remote-session-store.ts';
 import { RemoteWorkspace, WORKSPACE_TOOLS, WorkspaceToolError } from './remote-workspace.ts';
+import { FIGURE_DEFAULT_DPI, FIGURE_MAX_DPI, FIGURE_MIN_DPI, FigurePreviewError, previewFigure, type FigureCrop, type FigurePreview } from './figure-preview.ts';
 
 // The remote MCP endpoint lets a cloud model work on one paper the way a local
 // agent does: read the compiled PDF and its LaTeX source, write the source with
@@ -30,7 +31,11 @@ export interface RemoteMcpDeps {
   auditLog?: string;
 }
 
-export class RemoteToolError extends Error {}
+export class RemoteToolError extends Error {
+  constructor(message: string, readonly next?: string) {
+    super(message);
+  }
+}
 
 const BUDGET = 200_000;
 const BATCH_LIMIT = 20;
@@ -79,6 +84,7 @@ const stepFor = (tool: string) => {
   if (tool === 'source_read') return 'read source file';
   if (tool === 'source_write' || tool === 'source_replace') return 'save source file';
   if (tool === 'compile') return 'compile paper';
+  if (tool === 'figure_preview') return 'preview figure';
   if (tool === 'paper_search' || tool === 'source_locate' || tool === 'source_place') return 'search the paper';
   if (tool.startsWith('annotation')) return 'update annotations';
   if (tool.startsWith('git')) return 'read git state';
@@ -102,7 +108,7 @@ export const describeToolFailure = (tool: string, error: unknown): ToolFailure =
     next = 'Call project_list and fs_list to confirm the project ID and file path, then retry.';
   } else if (error instanceof RemoteToolError) {
     cause = safeCause(raw);
-    next = tool === 'project_list' ? 'Retry project_list; if it fails again, reopen the remote MCP connection.' : 'Fix the tool arguments and retry; call project_list to list valid project IDs.';
+    next = error.next ?? (tool === 'project_list' ? 'Retry project_list; if it fails again, reopen the remote MCP connection.' : 'Fix the tool arguments and retry; call project_list to list valid project IDs.');
   } else {
     cause = safeCause(raw);
     next = 'Retry the call once. If it still fails, open Settings > Connections > Remote MCP to see this failure and check the Papilot log.';
@@ -133,6 +139,18 @@ const PAPER_TOOLS: ToolDef[] = [
   { name: 'annotation_unresolve', description: 'Bring a resolved manuscript note back onto the unresolved list, undoing annotation_resolve. Supply the note ID and its current revision from annotations_list with includeResolved: true.', inputSchema: object({ projectId: string, id: string, revision: string }, ['projectId', 'id', 'revision']) },
   { name: 'git_status', description: 'Show the paper repository\'s branch, ahead/behind counts and uncommitted files.', inputSchema: object({ projectId: string }, ['projectId']) },
   { name: 'git_diff', description: 'Show a file\'s uncommitted diff against its last commit, staged or unstaged.', inputSchema: object({ projectId: string, file: string, scope: { type: 'string', enum: ['all', 'staged', 'unstaged'] } }, ['projectId', 'file']) },
+  {
+    name: 'figure_preview',
+    description: 'Preview a figure from the project or a compiled manuscript page as an MCP image. Pass file (relative to the project root) for a PDF, PNG, JPEG or SVG; omit file to preview the compiled manuscript PDF, optionally selecting document (run compile first). page is 1-based and PDF-only (default 1). dpi is the PDF render resolution from 36 to 300 (default 144). crop is [left, top, right, bottom] as normalized 0-1 fractions of the page with the origin at the top left, PDF-only. PDF pages are automatically downsampled to at most 2048 pixels on the longest side and 3.5 MB; PNG and JPEG over either limit are rejected. SVG is returned as image/svg+xml (not rasterized) and capped at 3.5 MB. Returns an image content block (mimeType and base64 data) plus text and structured metadata.',
+    inputSchema: object({
+      projectId: string,
+      file: { type: 'string', description: 'Figure path relative to the project root inside the project (PDF, PNG, JPEG or SVG). Omit to preview the compiled manuscript PDF.' },
+      document: { type: 'string', description: 'Manuscript document to use when file is omitted (optional; defaults to the current document).' },
+      page: { type: 'integer', minimum: 1, description: '1-based PDF page number (default 1). PDF only.' },
+      dpi: { type: 'number', minimum: FIGURE_MIN_DPI, maximum: FIGURE_MAX_DPI, description: 'PDF render resolution in dots per inch, 36 to 300 (default 144).' },
+      crop: { type: 'array', items: { type: 'number', minimum: 0, maximum: 1 }, minItems: 4, maxItems: 4, description: '[left, top, right, bottom] normalized 0-1 page fractions with the origin at the top left; left < right and top < bottom. PDF only.' },
+    }, ['projectId']),
+  },
 ];
 
 export const REMOTE_MCP_TOOLS: ToolDef[] = [...PAPER_TOOLS, ...WORKSPACE_TOOLS];
@@ -330,6 +348,87 @@ export class RemoteMcpService {
         const scope = args.scope === 'staged' || args.scope === 'unstaged' ? args.scope : 'all';
         return await gitDiff(project.path, file, scope as GitDiffScope);
       }
+      case 'figure_preview': {
+        const project = projectOf(this.deps, session, args.projectId);
+        if (args.file !== undefined && typeof args.file !== 'string') throw new RemoteToolError('file must be a relative path string inside the project.', 'Pass file as a path relative to the project root, or omit it to preview the compiled manuscript.');
+        const file = typeof args.file === 'string' ? args.file : undefined;
+        if (file !== undefined && !file.trim()) throw new RemoteToolError('file must not be empty.', 'Pass a project-relative file path, or omit file to preview the compiled manuscript.');
+        const document = optionalString(args.document);
+        if (file !== undefined && document !== undefined) throw new RemoteToolError('Pass either file or document, not both.', 'Use file for a figure file or omit file and pass document for the compiled manuscript.');
+        let page = 1;
+        if (args.page !== undefined) {
+          if (!Number.isInteger(args.page) || (args.page as number) < 1) throw new RemoteToolError('page must be a positive integer starting at 1.', 'Pass page as 1 for the first page.');
+          page = args.page as number;
+        }
+        let dpi = FIGURE_DEFAULT_DPI;
+        if (args.dpi !== undefined) {
+          if (typeof args.dpi !== 'number' || !Number.isFinite(args.dpi) || args.dpi < FIGURE_MIN_DPI || args.dpi > FIGURE_MAX_DPI) {
+            throw new RemoteToolError(`dpi must be a number from ${FIGURE_MIN_DPI} to ${FIGURE_MAX_DPI}.`, `Pass dpi between ${FIGURE_MIN_DPI} and ${FIGURE_MAX_DPI} (default ${FIGURE_DEFAULT_DPI}).`);
+          }
+          dpi = args.dpi;
+        }
+        let crop: FigureCrop | undefined;
+        if (args.crop !== undefined) {
+          const raw = args.crop;
+          if (!Array.isArray(raw) || raw.length !== 4 || raw.some(value => typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1)) {
+            throw new RemoteToolError('crop must be [left, top, right, bottom] with numbers from 0 to 1.', 'Pass normalized fractions such as [0.1, 0.1, 0.9, 0.9].');
+          }
+          const [left, top, right, bottom] = raw as FigureCrop;
+          if (!(left < right && top < bottom)) throw new RemoteToolError('crop must satisfy left < right and top < bottom.', 'Check the normalized [left, top, right, bottom] values.');
+          crop = [left, top, right, bottom];
+        }
+        const pdfOptionsGiven = args.page !== undefined || args.dpi !== undefined || args.crop !== undefined;
+        let target: string, source: 'file' | 'compiled', rel: string | undefined, buildKey: string | undefined;
+        if (file !== undefined) {
+          try {
+            const resolved = await new RemoteWorkspace(project.path).resolveFile(file);
+            target = resolved.abs; rel = resolved.rel; source = 'file';
+          } catch (error) {
+            if (!(error instanceof WorkspaceToolError)) throw error;
+            const message = error.message;
+            const next = /escapes the project root|Absolute paths|NUL|\.git/i.test(message) ? 'Pass a path relative to the project root that stays inside the project.'
+              : /Is a directory/i.test(message) ? 'Pass a file path, not a folder.' : 'Check the path with fs_list, then retry.';
+            throw new RemoteToolError(message, next);
+          }
+        } else {
+          const built = await this.deps.manuscripts.state(this.deps.manuscripts.session(project.id, document), project.path, false);
+          if (!built.build.key) throw new RemoteToolError('The paper has no compiled PDF yet.', 'Run compile first, then call figure_preview again.');
+          target = this.deps.manuscripts.pdf(project.id, built.build.key);
+          buildKey = built.build.key; source = 'compiled';
+          if (/\.(?:md|markdown)$/i.test(target)) throw new RemoteToolError('The compiled document is Markdown, not a PDF.', 'Pass file with a PDF, PNG, JPEG or SVG figure instead.');
+        }
+        let preview: FigurePreview;
+        try {
+          preview = await previewFigure(target, { page, dpi, crop, pdfOptionsGiven });
+        } catch (error) {
+          if (error instanceof FigurePreviewError) throw new RemoteToolError(error.message, error.next);
+          throw error;
+        }
+        const metadata = {
+          source,
+          ...(rel !== undefined ? { file: rel } : {}),
+          ...(buildKey !== undefined ? { buildKey } : {}),
+          ...(source === 'compiled' && document !== undefined ? { document } : {}),
+          ...(preview.page !== undefined ? { page: preview.page } : {}),
+          mimeType: preview.mimeType,
+          bytes: preview.bytes,
+          ...(preview.width !== undefined ? { width: preview.width } : {}),
+          ...(preview.height !== undefined ? { height: preview.height } : {}),
+          ...(preview.dpi !== undefined ? { dpi: preview.dpi } : {}),
+          ...(preview.requestedDpi !== undefined ? { requestedDpi: preview.requestedDpi } : {}),
+          ...(preview.crop ? { crop: preview.crop } : {}),
+          ...(preview.downsampled ? { downsampled: true } : {}),
+          ...(preview.note ? { note: preview.note } : {}),
+        };
+        return {
+          content: [
+            { type: 'text', text: JSON.stringify(metadata) },
+            { type: 'image', data: preview.base64, mimeType: preview.mimeType },
+          ],
+          structuredContent: metadata,
+          isError: false,
+        };
+      }
       default: {
         if (!workspaceTool) throw new RemoteToolError(`Unknown tool ${name}.`);
         // herdr-mcp style workspace tools: the paper folder is the
@@ -385,6 +484,7 @@ export class RemoteMcpService {
       const params = (request.params && typeof request.params === 'object' ? request.params : {}) as Record<string, unknown>;
       try {
         const result = await this.call(session, typeof params.name === 'string' ? params.name : '', params.arguments);
+        if (result && typeof result === 'object' && Array.isArray((result as { content?: unknown }).content)) return reply(id, result);
         return reply(id, { content: [{ type: 'text', text: JSON.stringify(result) }], isError: false });
       } catch (error) {
         const name = typeof params.name === 'string' ? params.name : '';

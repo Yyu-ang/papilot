@@ -4,6 +4,10 @@ Notable changes to Papilot, newest first. The format follows [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- **Figure preview over MCP**: the remote and local MCP endpoint now offers `figure_preview`, returning PDF pages (with 1-based page selection, dpi, automatic downsampling and normalized crop) and project PNG, JPEG and SVG figures as MCP image content, or a page of the compiled manuscript PDF without naming build files. Paths stay inside the project, and errors name the failing step, cause and next action.
+
 ### Fixed
 
 - **Desktop Local MCP port stays stable across restarts and upgrades**: the desktop listener keeps its saved Local MCP port preference. If another process already owns that port, Papilot leaves that process untouched, keeps the saved preference, starts on an OS-assigned port for this launch, and reports the configured-vs-active conflict with a next step in Settings → Connections and the log. The LAN port (`7275`) and ephemeral CLI RPC port remain separate.
