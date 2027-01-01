@@ -808,5 +808,19 @@
   "Missing git subcommand": "缺少 git 子命令",
   "Unsafe workspace roots: HOME directory is not set; cannot verify HOME ancestry or protected-path safety.": "工作區根目錄不安全。未設定 HOME 目錄，無法檢查 HOME 的上層目錄或受保護路徑的安全性。",
   "Workspace roots must be paper project IDs.": "工作區根目錄必須以論文專案 ID 指定。",
-  "Too many diagnostic reports.": "診斷報告過多。"
+  "Too many diagnostic reports.": "診斷報告過多。",
+  "Could not read this PNG: the header is missing or invalid.": "無法讀取此 PNG：檔案標頭缺失或無效。",
+  "Could not read this PNG: its size is invalid.": "無法讀取此 PNG：尺寸無效。",
+  "Could not read this JPEG: the header is missing or invalid.": "無法讀取此 JPEG：檔案標頭缺失或無效。",
+  "Could not read this JPEG: its dimensions were not found.": "無法讀取此 JPEG：找不到尺寸資訊。",
+  "Could not read this SVG: no <svg> element was found.": "無法讀取此 SVG：找不到 <svg> 元素。",
+  "page, dpi and crop apply only to PDF files.": "page、dpi 與 crop 僅適用於 PDF 檔案。",
+  "file must be a relative path string inside the project.": "file 必須是專案內的相對路徑字串。",
+  "file must not be empty.": "file 不能為空。",
+  "Pass either file or document, not both.": "請只傳入 file 或 document 其中之一，不要同時傳入兩者。",
+  "page must be a positive integer starting at 1.": "page 必須是從 1 開始的正整數。",
+  "crop must be [left, top, right, bottom] with numbers from 0 to 1.": "crop 必須是 [left, top, right, bottom]，數字範圍為 0 到 1。",
+  "crop must satisfy left < right and top < bottom.": "crop 必須滿足 left < right 且 top < bottom。",
+  "The paper has no compiled PDF yet.": "論文還沒有編譯後的 PDF。",
+  "The compiled document is Markdown, not a PDF.": "編譯後的文件是 Markdown，不是 PDF。"
 }

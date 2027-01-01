@@ -808,5 +808,19 @@
   "Missing git subcommand": "git 하위 명령이 없습니다",
   "Unsafe workspace roots: HOME directory is not set; cannot verify HOME ancestry or protected-path safety.": "작업 공간 루트가 안전하지 않습니다. HOME 디렉터리가 설정되지 않아 HOME의 상위 디렉터리나 보호된 경로의 안전성을 확인할 수 없습니다.",
   "Workspace roots must be paper project IDs.": "작업 공간 루트는 논문 프로젝트 ID로 지정해야 합니다.",
-  "Too many diagnostic reports.": "진단 보고서가 너무 많습니다."
+  "Too many diagnostic reports.": "진단 보고서가 너무 많습니다.",
+  "Could not read this PNG: the header is missing or invalid.": "이 PNG를 읽을 수 없습니다: 헤더가 없거나 잘못되었습니다.",
+  "Could not read this PNG: its size is invalid.": "이 PNG를 읽을 수 없습니다: 크기가 잘못되었습니다.",
+  "Could not read this JPEG: the header is missing or invalid.": "이 JPEG를 읽을 수 없습니다: 헤더가 없거나 잘못되었습니다.",
+  "Could not read this JPEG: its dimensions were not found.": "이 JPEG를 읽을 수 없습니다: 가로세로 크기를 찾을 수 없습니다.",
+  "Could not read this SVG: no <svg> element was found.": "이 SVG를 읽을 수 없습니다: <svg> 요소를 찾을 수 없습니다.",
+  "page, dpi and crop apply only to PDF files.": "page, dpi, crop은 PDF 파일에만 적용됩니다.",
+  "file must be a relative path string inside the project.": "file은 프로젝트 내부의 상대 경로 문자열이어야 합니다.",
+  "file must not be empty.": "file은 비워 둘 수 없습니다.",
+  "Pass either file or document, not both.": "file과 document 중 하나만 전달하세요.",
+  "page must be a positive integer starting at 1.": "page는 1부터 시작하는 양의 정수여야 합니다.",
+  "crop must be [left, top, right, bottom] with numbers from 0 to 1.": "crop은 0에서 1 사이의 숫자로 된 [left, top, right, bottom]이어야 합니다.",
+  "crop must satisfy left < right and top < bottom.": "crop은 left < right 및 top < bottom을 충족해야 합니다.",
+  "The paper has no compiled PDF yet.": "이 논문에는 아직 컴파일된 PDF가 없습니다.",
+  "The compiled document is Markdown, not a PDF.": "컴파일된 문서는 PDF가 아니라 Markdown입니다."
 }

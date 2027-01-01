@@ -808,5 +808,19 @@
   "Missing git subcommand": "git のサブコマンドがありません",
   "Unsafe workspace roots: HOME directory is not set; cannot verify HOME ancestry or protected-path safety.": "ワークスペースのルートの安全性を確認できません。HOME ディレクトリが未設定のため、HOME の上位ディレクトリや保護対象パスの安全性を検証できません。",
   "Workspace roots must be paper project IDs.": "ワークスペースのルートは論文プロジェクト ID で指定してください。",
-  "Too many diagnostic reports.": "診断レポートが多すぎます。"
+  "Too many diagnostic reports.": "診断レポートが多すぎます。",
+  "Could not read this PNG: the header is missing or invalid.": "この PNG を読み取れませんでした: ヘッダーが欠落しているか無効です。",
+  "Could not read this PNG: its size is invalid.": "この PNG を読み取れませんでした: サイズが無効です。",
+  "Could not read this JPEG: the header is missing or invalid.": "この JPEG を読み取れませんでした: ヘッダーが欠落しているか無効です。",
+  "Could not read this JPEG: its dimensions were not found.": "この JPEG を読み取れませんでした: 縦横のサイズが見つかりませんでした。",
+  "Could not read this SVG: no <svg> element was found.": "この SVG を読み取れませんでした: <svg> 要素が見つかりませんでした。",
+  "page, dpi and crop apply only to PDF files.": "page、dpi、crop は PDF ファイルにのみ適用されます。",
+  "file must be a relative path string inside the project.": "file はプロジェクト内の相対パス文字列である必要があります。",
+  "file must not be empty.": "file は空にできません。",
+  "Pass either file or document, not both.": "file と document のどちらか一方のみを指定してください。",
+  "page must be a positive integer starting at 1.": "page は 1 以上の正の整数である必要があります。",
+  "crop must be [left, top, right, bottom] with numbers from 0 to 1.": "crop は 0 から 1 の数値を使った [left, top, right, bottom] である必要があります。",
+  "crop must satisfy left < right and top < bottom.": "crop は left < right かつ top < bottom を満たす必要があります。",
+  "The paper has no compiled PDF yet.": "この論文にはまだコンパイル済みの PDF がありません。",
+  "The compiled document is Markdown, not a PDF.": "コンパイル済みのドキュメントは PDF ではなく Markdown です。"
 }

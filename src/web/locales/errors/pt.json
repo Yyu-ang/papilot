@@ -808,5 +808,19 @@
   "Missing git subcommand": "Falta o subcomando do git",
   "Unsafe workspace roots: HOME directory is not set; cannot verify HOME ancestry or protected-path safety.": "Raízes inseguras no espaço de trabalho. O diretório HOME não foi definido. Não é possível verificar se os caminhos são ancestrais de HOME nem se os caminhos protegidos estão seguros.",
   "Workspace roots must be paper project IDs.": "As raízes do espaço de trabalho devem ser IDs de projetos de artigos.",
-  "Too many diagnostic reports.": "Demasiados relatórios de diagnóstico."
+  "Too many diagnostic reports.": "Demasiados relatórios de diagnóstico.",
+  "Could not read this PNG: the header is missing or invalid.": "Não foi possível ler este PNG: o cabeçalho está ausente ou é inválido.",
+  "Could not read this PNG: its size is invalid.": "Não foi possível ler este PNG: o tamanho é inválido.",
+  "Could not read this JPEG: the header is missing or invalid.": "Não foi possível ler este JPEG: o cabeçalho está ausente ou é inválido.",
+  "Could not read this JPEG: its dimensions were not found.": "Não foi possível ler este JPEG: as dimensões não foram encontradas.",
+  "Could not read this SVG: no <svg> element was found.": "Não foi possível ler este SVG: nenhum elemento <svg> foi encontrado.",
+  "page, dpi and crop apply only to PDF files.": "page, dpi e crop se aplicam apenas a arquivos PDF.",
+  "file must be a relative path string inside the project.": "file deve ser um caminho relativo em forma de string dentro do projeto.",
+  "file must not be empty.": "file não pode estar vazio.",
+  "Pass either file or document, not both.": "Informe file ou document, não ambos.",
+  "page must be a positive integer starting at 1.": "page deve ser um número inteiro positivo começando em 1.",
+  "crop must be [left, top, right, bottom] with numbers from 0 to 1.": "crop deve ser [left, top, right, bottom] com números de 0 a 1.",
+  "crop must satisfy left < right and top < bottom.": "crop deve satisfazer left < right e top < bottom.",
+  "The paper has no compiled PDF yet.": "Este artigo ainda não tem um PDF compilado.",
+  "The compiled document is Markdown, not a PDF.": "O documento compilado é Markdown, não um PDF."
 }
