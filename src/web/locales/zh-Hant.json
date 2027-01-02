@@ -2794,5 +2794,7 @@
   "Command-only change": "僅命令變更",
   "Comment change": "註解變更",
   "Whitespace-only change": "僅空白變更",
-  "Unplaced source change": "未定位的原始碼變更"
+  "Unplaced source change": "未定位的原始碼變更",
+  "Revision options": "修訂選項",
+  "Hide revision options": "收起修訂選項"
 }

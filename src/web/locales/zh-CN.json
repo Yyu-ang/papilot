@@ -1315,5 +1315,7 @@
   "Command-only change": "仅命令改动",
   "Comment change": "注释改动",
   "Whitespace-only change": "仅空白改动",
-  "Unplaced source change": "未定位的源码改动"
+  "Unplaced source change": "未定位的源码改动",
+  "Revision options": "修订选项",
+  "Hide revision options": "收起修订选项"
 }

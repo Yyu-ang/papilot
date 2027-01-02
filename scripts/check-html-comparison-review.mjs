@@ -176,13 +176,33 @@ const waitForCompare = async page => {
   await expect(page.locator('.html-reading-frame')).toBeVisible();
   await expect(frame(page).locator('[data-papilot-file="main.tex"][data-papilot-lines="4-4"]')).toBeVisible();
   await expect(revisionBar(page)).toBeVisible();
-  await expect(revisionBar(page).locator('.html-revision-count')).toContainText('10 revisions');
+  const phoneWidth = page.viewportSize().width <= 700;
+  if (phoneWidth) {
+    await expect(revisionBar(page)).toHaveAttribute('data-compact', 'true');
+    await expect(revisionBar(page).locator('.html-revision-summary')).toBeVisible();
+    await expect(revisionBar(page).locator('.html-revision-mode')).toHaveCount(0);
+  } else {
+    await expect(revisionBar(page).locator('.html-revision-count')).toContainText('10 revisions');
+    await expect(revisionBar(page).locator('.html-revision-summary')).toHaveCount(0);
+  }
   await expect.poll(async () => frame(page).locator('.papilot-rev-item').count()).toBe(10);
   await page.waitForTimeout(400);
 };
+const openRevisionOptions = async page => {
+  if (await revisionBar(page).getAttribute('data-compact') !== 'true') return;
+  await revisionBar(page).getByRole('button', { name: 'Revision options', exact: true }).click();
+  await expect(revisionBar(page).locator('.html-revision-mode')).toHaveCount(4);
+};
+const closeRevisionOptions = async page => {
+  if (await revisionBar(page).getAttribute('data-compact') !== 'true') return;
+  const toggle = revisionBar(page).getByRole('button', { name: 'Hide revision options', exact: true });
+  if (!(await toggle.count())) return;
+  await toggle.click();
+  await expect(revisionBar(page).locator('.html-revision-summary')).toBeVisible();
+};
 const openRevisions = async page => {
   const sheet = page.locator('.html-reading-revisions');
-  if (!(await sheet.count())) await revisionBar(page).locator('.html-revision-actions button[aria-expanded]').click();
+  if (!(await sheet.count())) { await openRevisionOptions(page); await revisionBar(page).locator('.html-revision-actions button[aria-expanded]').click(); }
   await expect(sheet).toBeVisible();
 };
 const closeRevisions = async page => {
@@ -192,6 +212,7 @@ const closeRevisions = async page => {
 const cardLocator = (page, id) => page.locator(`.html-reading-card[data-change="${id}"]`);
 const cardLines = async (page, id) => cardLocator(page, id).locator(':scope > .html-reading-card-source').innerText();
 const switchModeBar = async (page, name) => {
+  await openRevisionOptions(page);
   const button = revisionBar(page).getByRole('button', { name, exact: true });
   await button.click();
   await expect(button).toHaveAttribute('aria-pressed', 'true');
@@ -515,38 +536,107 @@ const verifyDesktop = async page => {
 const verifyPhone = async page => {
   await waitForCompare(page);
   const f = frame(page);
+  const bar = revisionBar(page);
+  // The comparison controls start folded into one summary line on phones so
+  // the prose reaches the first screen.
+  const compact = await bar.evaluate(el => { const r = el.getBoundingClientRect(); return { height: r.height, summary: Boolean(el.querySelector('.html-revision-summary')), modes: el.querySelectorAll('.html-revision-mode').length }; });
+  assert.equal(compact.summary, true);
+  assert.equal(compact.modes, 0);
+  assert.ok(compact.height <= 56, 'phone revision bar stays compact: ' + JSON.stringify(compact));
+  await expect(bar.locator('.html-revision-summary-mode')).toHaveText('All Markup \u00b7 Inline');
+  await expect(bar.locator('.html-revision-staged')).toHaveText('0 of 10 staged');
+  const frameBox = await page.locator('.html-reading-frame').boundingBox();
+  const contentTop = await f.locator('p[data-papilot-lines="4-4"]').evaluate(el => el.getBoundingClientRect().top);
+  assert.ok(frameBox.y <= 200 && frameBox.y + contentTop < 380, 'prose starts within the first screen: frame ' + frameBox.y + ' + prose ' + contentTop);
+  await screenshot(page, 'phone-all-markup-inline');
+  check('phone: revision bar folds to one summary line and prose moves up the first screen', 'bar ' + Math.round(compact.height) + 'px, prose top ' + Math.round(frameBox.y + contentTop) + 'px');
+
   const sourceGroups = f.locator('.papilot-source-diff-group');
   await expect(sourceGroups).toHaveCount(3);
   await sourceGroups.first().locator('.papilot-source-diff-toggle').click();
   await expect(f.locator('.papilot-source-diff')).toHaveCount(3);
   await screenshot(page, 'phone-source-expanded');
   check('phone: source changes expand from touch-sized buttons');
-  await expect(revisionBar(page).locator('.html-revision-mode')).toHaveCount(4);
-  for (const name of ['Original', 'Simple Markup', 'All Markup', 'Side-by-side']) {
-    await expect(revisionBar(page).getByRole('button', { name, exact: true })).toBeVisible();
-  }
+
   const phoneMarkupRow = (scope, selector) => scope.locator(selector).locator('xpath=ancestor::div[contains(concat(" ",normalize-space(@class)," ")," papilot-rev-row ")]');
-  let phoneP4Row = phoneMarkupRow(f, 'p[data-papilot-lines="4-4"]');
-  await expect(phoneP4Row.locator('.papilot-rev-ins')).not.toHaveCount(0);
-  const phoneInlineGeometry = await f.locator('body').evaluate(doc => {
-    const row = doc.querySelector('p[data-papilot-lines="4-4"]').closest('.papilot-rev-row');
+  const stackedGeometry = async selector => f.locator('body').evaluate((doc, sel) => {
+    const row = doc.querySelector(sel).closest('.papilot-rev-row');
     const controls = row.querySelector('.papilot-rev-controls').getBoundingClientRect();
     const body = row.querySelector('.papilot-rev-body').getBoundingClientRect();
-    const boxes = row.querySelector('.papilot-rev-boxes').getBoundingClientRect();
-    return { ordered: controls.right <= body.left + 1 && body.right <= boxes.left + 1,
-      overflow: doc.ownerDocument.documentElement.scrollWidth - doc.ownerDocument.documentElement.clientWidth };
-  });
-  assert.equal(phoneInlineGeometry.ordered, true);
-  assert.equal(phoneInlineGeometry.overflow, 0);
+    const boxes = row.querySelector('.papilot-rev-boxes');
+    const boxRect = boxes.getBoundingClientRect();
+    const marker = row.querySelector('.papilot-rev-marker').getBoundingClientRect();
+    const accept = row.querySelector('.papilot-rev-btn').getBoundingClientRect();
+    const balloon = row.querySelector('.papilot-rev-balloon');
+    const balloonRect = balloon ? balloon.getBoundingClientRect() : null;
+    return {
+      controlsBottom: controls.bottom, bodyTop: body.top, bodyBottom: body.bottom, bodyWidth: body.width,
+      boxesTop: boxRect.top, boxesWidth: boxRect.width, boxesHeight: boxRect.height,
+      markerWidth: marker.width, markerHeight: marker.height, acceptWidth: accept.width, acceptHeight: accept.height,
+      balloonWidth: balloonRect ? balloonRect.width : 0, balloonHeight: balloonRect ? balloonRect.height : 0,
+      overflowY: getComputedStyle(boxes).overflowY, maxHeight: getComputedStyle(boxes).maxHeight,
+      balloons: row.querySelectorAll('.papilot-rev-boxes .papilot-rev-balloon').length,
+      viewport: window.innerWidth, scrollWidth: doc.ownerDocument.documentElement.scrollWidth,
+      rowWidth: row.getBoundingClientRect().width,
+    };
+  }, selector);
+  const phoneP4Row = phoneMarkupRow(f, 'p[data-papilot-lines="4-4"]');
+  await expect(phoneP4Row.locator('.papilot-rev-ins')).not.toHaveCount(0);
+  let stacked = await stackedGeometry('p[data-papilot-lines="19-19"]');
+  assert.ok(stacked.controlsBottom <= stacked.bodyTop + 1, 'inline: controls sit above prose: ' + JSON.stringify(stacked));
+  assert.ok(stacked.bodyBottom <= stacked.boxesTop + 1, 'inline: boxes sit below prose: ' + JSON.stringify(stacked));
+  assert.ok(stacked.bodyWidth >= stacked.rowWidth - 8, 'inline: prose keeps the full row width: ' + JSON.stringify(stacked));
+  assert.ok(stacked.boxesWidth >= stacked.rowWidth - 8, 'inline: boxes keep the full row width: ' + JSON.stringify(stacked));
+  assert.ok(stacked.markerWidth >= 32 && stacked.markerHeight >= 32, 'inline: revision marker is touch-sized: ' + JSON.stringify(stacked));
+  assert.ok(stacked.acceptWidth >= 32 && stacked.acceptHeight >= 32, 'inline: decision buttons are touch-sized: ' + JSON.stringify(stacked));
+  assert.equal(stacked.overflowY, 'visible');
+  assert.equal(stacked.maxHeight, 'none');
+  assert.ok(stacked.balloons >= 1, 'inline: long deletions still surface in the boxes below');
   await assertNoOverflow(page, 'phone all markup inline');
-  await screenshot(page, 'phone-all-markup-inline');
-  check('phone: All Markup inline shows numbered controls left and boxes right without overflow');
+  check('phone: All Markup inline stacks controls above full-width prose and boxes below without squeeze', 'prose ' + Math.round(stacked.bodyWidth) + 'px of ' + Math.round(stacked.rowWidth) + 'px row');
+
+  await phoneMarkupRow(f, 'p[data-papilot-lines="19-19"]').locator('.papilot-rev-balloon[data-change="c8"]').click();
+  await expect(f.locator('.papilot-rev-selected[data-change="c8"]').first()).toBeVisible();
+  await openRevisionOptions(page);
+  await expect(bar.locator('.html-revision-count')).toHaveText('Revision 9 of 10');
+  await expect(bar.locator('.html-revision-mode')).toHaveCount(4);
+  for (const name of ['Original', 'Simple Markup', 'All Markup', 'Side-by-side']) {
+    await expect(bar.getByRole('button', { name, exact: true })).toBeVisible();
+  }
+  await screenshot(page, 'phone-revision-options-expanded');
+  await closeRevisionOptions(page);
+  check('phone: tapping an annotation selects its revision and revision options unfold with every mode reachable');
+
+  await switchModeBar(page, 'Balloons');
+  await expect(bar.getByRole('button', { name: 'Balloons', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await closeRevisionOptions(page);
+  const phoneP19Row = phoneMarkupRow(f, 'p[data-papilot-lines="19-19"]');
+  await expect(phoneP19Row.locator('.papilot-rev-boxes .papilot-rev-balloon')).toHaveCount(2);
+  stacked = await stackedGeometry('p[data-papilot-lines="19-19"]');
+  assert.ok(stacked.controlsBottom <= stacked.bodyTop + 1, 'balloons: controls sit above prose: ' + JSON.stringify(stacked));
+  assert.ok(stacked.bodyBottom <= stacked.boxesTop + 1, 'balloons: boxes sit below prose: ' + JSON.stringify(stacked));
+  assert.ok(stacked.bodyWidth >= stacked.rowWidth - 8, 'balloons: prose keeps the full row width: ' + JSON.stringify(stacked));
+  assert.ok(stacked.boxesWidth >= stacked.rowWidth - 8, 'balloons: boxes keep the full row width: ' + JSON.stringify(stacked));
+  assert.ok(stacked.balloonWidth >= 300 && stacked.balloonHeight >= 36, 'balloons: annotation is readable and tappable: ' + JSON.stringify(stacked));
+  assert.ok(stacked.boxesHeight > 0, 'balloons: boxes are visible below prose: ' + JSON.stringify(stacked));
+  assert.equal(stacked.overflowY, 'visible');
+  assert.equal(stacked.maxHeight, 'none');
+  await assertNoOverflow(page, 'phone all markup balloons');
+  await screenshot(page, 'phone-all-markup-balloons');
+  check('phone: All Markup balloons stack below full-width prose and show every annotation without clipping');
+
+  await phoneMarkupRow(f, 'p[data-papilot-lines="6-6"]').locator('[data-papilot-rev-action="accept"][data-change="c2"]').click();
+  await expect.poll(() => decideRequests.length).toBe(1);
+  assert.deepEqual(decideRequests.at(-1), { action: 'accept', changes: ['c2:sig-c2'] });
+  await expect(bar.locator('.html-revision-staged')).toHaveText('1 of 10 staged');
+  await expect(f.locator('.papilot-rev-item[data-change="c2"]')).toHaveClass(/accepted/);
+  check('phone: accept from the stacked controls stages the revision and updates the folded summary');
+
   await switchModeBar(page, 'Simple Markup');
-  await expect(revisionBar(page).locator('.html-revision-layout')).toHaveCount(0);
+  await expect(bar.locator('.html-revision-layout')).toHaveCount(0);
   await expect(f.locator('.papilot-rev-ins')).toHaveCount(0);
   await expect(f.locator('.papilot-rev-indicator')).toHaveCount(7);
   await screenshot(page, 'phone-simple-markup');
-  phoneP4Row = phoneMarkupRow(f, 'p[data-papilot-lines="4-4"]');
   await phoneP4Row.locator('.papilot-rev-indicator').click();
   await expect(phoneP4Row.locator('.papilot-rev-ins')).not.toHaveCount(0);
   await expect(phoneP4Row.locator('.papilot-rev-item')).toHaveCount(2);
@@ -559,30 +649,10 @@ const verifyPhone = async page => {
   assert.equal(await cellText(f.locator('p[data-papilot-lines="4-4"]')), 'The method is reliable and fast.');
   await screenshot(page, 'phone-original');
   await switchModeBar(page, 'All Markup');
-  await switchModeBar(page, 'Balloons');
-  const phoneP19Row = phoneMarkupRow(f, 'p[data-papilot-lines="19-19"]');
-  await expect(phoneP19Row.locator('.papilot-rev-boxes .papilot-rev-balloon')).toHaveCount(2);
-  const phoneBalloonGeometry = await f.locator('body').evaluate(doc => {
-    const row = doc.querySelector('p[data-papilot-lines="19-19"]').closest('.papilot-rev-row');
-    const controls = row.querySelector('.papilot-rev-controls').getBoundingClientRect();
-    const body = row.querySelector('.papilot-rev-body').getBoundingClientRect();
-    const boxes = row.querySelector('.papilot-rev-boxes');
-    const boxRect = boxes.getBoundingClientRect();
-    return { ordered: controls.right <= body.left + 1 && body.right <= boxRect.left + 1,
-      overflow: doc.ownerDocument.documentElement.scrollWidth - doc.ownerDocument.documentElement.clientWidth,
-      capped: boxRect.height <= parseFloat(boxes.style.maxHeight) + 1, overflowY: getComputedStyle(boxes).overflowY };
-  });
-  assert.equal(phoneBalloonGeometry.ordered, true);
-  assert.equal(phoneBalloonGeometry.overflow, 0);
-  assert.equal(phoneBalloonGeometry.capped, true);
-  assert.equal(phoneBalloonGeometry.overflowY, 'auto');
-  await assertNoOverflow(page, 'phone all markup balloons');
-  await screenshot(page, 'phone-all-markup-balloons');
-  check('phone: All Markup balloons shift deletions to right boxes with capped internal scroll');
   await switchModeBar(page, 'Inline');
   await switchModeBar(page, 'Side-by-side');
-  await expect(revisionBar(page).locator('.html-revision-sideby')).toContainText('Before');
-  await expect(revisionBar(page).locator('.html-revision-sideby')).toContainText('After');
+  await expect(bar.locator('.html-revision-sideby')).toContainText('Before');
+  await expect(bar.locator('.html-revision-sideby')).toContainText('After');
   await expect(f.locator('.papilot-rev-item')).toHaveCount(10);
   const paragraphRow = rowOf(f, 'p[data-papilot-lines="4-4"]');
   assert.equal(await cellText(paragraphRow.locator('.papilot-compare-before')), 'The method is reliable and fast.');
@@ -610,15 +680,16 @@ const verifyPhone = async page => {
   await screenshot(page, 'phone-side-by-side');
   check('phone: side-by-side columns, deletion placement, controls and boxes fit without overflow');
 
-  await rowOf(f, 'p[data-papilot-lines="6-6"]').locator('[data-papilot-rev-action="accept"][data-change="c2"]').click();
-  await expect.poll(() => decideRequests.length).toBe(1);
-  await expect(revisionBar(page).locator('.html-revision-staged')).toHaveText('1 of 10 staged');
-  check('phone: inline controls stage a revision without overflow');
-
   await openRevisions(page);
   await expect(page.locator('.html-reading-card')).toHaveCount(10);
   await screenshot(page, 'phone-revisions-sheet');
   await closeRevisions(page);
+
+  await rowOf(f, 'p[data-papilot-lines="19-19"]').locator('[data-papilot-rev-action="reject"][data-change="c8"]').click();
+  await expect.poll(() => decideRequests.length).toBe(2);
+  assert.deepEqual(decideRequests.at(-1), { action: 'reject', changes: ['c8:sig-c8'] });
+  await expect(bar.locator('.html-revision-staged')).toHaveText('1 of 9 staged');
+  check('phone: reject from the annotation row reverts the change and updates counts');
 };
 
 try {

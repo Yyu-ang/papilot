@@ -2794,5 +2794,7 @@
   "Command-only change": "コマンドのみの変更",
   "Comment change": "コメントの変更",
   "Whitespace-only change": "空白のみの変更",
-  "Unplaced source change": "配置できないソース変更"
+  "Unplaced source change": "配置できないソース変更",
+  "Revision options": "変更履歴のオプション",
+  "Hide revision options": "変更履歴のオプションを隠す"
 }

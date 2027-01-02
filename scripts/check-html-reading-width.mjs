@@ -999,6 +999,8 @@ async function mobileFlow() {
     await assertHtmlLayout(page, 'mobile comparison');
     await assertNoPageOverflow(page, 'mobile comparison');
     await expect.poll(async () => (await frameMetrics(page)).revCount).toBe(2);
+    const revisionOptions = bar.getByRole('button', { name: 'Revision options', exact: true });
+    if (await revisionOptions.count()) await revisionOptions.click();
     await bar.locator('.html-revision-actions button[aria-expanded]').click();
     await expect(cards).toBeVisible();
     await screenshot(page, 'mobile-html-compare-light');

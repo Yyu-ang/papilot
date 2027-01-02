@@ -329,9 +329,13 @@ try {
     const overflow = await phonePage.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     assert.ok(overflow <= 1, `${label}: phone horizontal overflow ${overflow}`);
   };
-  await expect(pbar.locator('.html-revision-mode')).toHaveCount(4);
+  await expect(pbar).toHaveAttribute('data-compact', 'true');
+  await expect(pbar.locator('.html-revision-summary')).toBeVisible();
+  await expect(pbar.locator('.html-revision-mode')).toHaveCount(0);
   await screenshot(phonePage, 'phone-all-markup-inline');
   await assertPhoneNoOverflow('phone all markup inline');
+  await pbar.getByRole('button', { name: 'Revision options', exact: true }).click();
+  await expect(pbar.locator('.html-revision-mode')).toHaveCount(4);
   const pTitle = pf.locator('h1[data-papilot-file="manuscript/zh/Manuscript_ZH.tex"][data-papilot-lines="29-29"]');
   await pbar.getByRole('button', { name: 'Balloons', exact: true }).click();
   await expect(pbar.getByRole('button', { name: 'Balloons', exact: true })).toHaveAttribute('aria-pressed', 'true');
