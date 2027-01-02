@@ -227,10 +227,18 @@ mark.papilot-note-active{background:color-mix(in srgb,${accent} 48%,transparent)
 }
 @media (max-width:700px){
   .papilot-compare-head,.papilot-compare-row{grid-template-columns:44px minmax(0,1fr) minmax(0,1fr) minmax(84px,118px);column-gap:4px}
-  .papilot-rev-row{grid-template-columns:62px minmax(0,1fr) minmax(84px,118px);column-gap:4px}
+  /* All Markup stacks on phones: numbered controls above the full-width prose,
+     annotation boxes below it, so neither side eats the reading column. */
+  .papilot-rev-row{grid-template-columns:minmax(0,1fr);column-gap:0;row-gap:6px}
   .papilot-rev-row.papilot-simple-row{grid-template-columns:minmax(0,1fr)}
-  .papilot-rev-marker,.papilot-rev-btn{min-width:18px;width:18px;height:18px;font-size:10px}
-  .papilot-rev-balloon{font-size:.74em;padding:3px 4px}
+  .papilot-rev-row .papilot-rev-controls{grid-column:1;grid-row:1;flex-direction:row;flex-wrap:wrap;align-items:center;gap:6px}
+  .papilot-rev-body{grid-column:1;grid-row:2}
+  .papilot-rev-row.papilot-simple-row .papilot-rev-body{grid-row:auto}
+  .papilot-rev-row .papilot-rev-boxes{grid-column:1;grid-row:3;overflow-y:visible;max-height:none!important}
+  .papilot-rev-item{gap:4px}
+  .papilot-rev-marker,.papilot-rev-btn{min-width:34px;width:auto;height:34px;padding:0 8px;font-size:13px;border-radius:8px}
+  .papilot-rev-balloon{font-size:.86em;line-height:1.45;padding:8px 10px}
+  .papilot-rev-balloon-label{font-size:.78em}
 }
 .papilot-active{background:color-mix(in srgb,${accent} 22%,transparent)!important;outline:2px solid ${accent};outline-offset:2px}
 mark.papilot-find{background:color-mix(in srgb,#eab308 45%,transparent);color:inherit;padding:0;border-radius:2px}
@@ -1036,6 +1044,17 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const [selectedRevision, setSelectedRevision] = useState('');
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
   const [revisionView, setRevisionView] = useState<RevisionView>(() => parseRevisionView(browserStorage.getItem(REVISION_VIEW_STORAGE_KEY)));
+  // On phones the comparison controls fold into one summary line so the
+  // revision bar does not push the prose below the first screen.
+  const [compactRevisionBar, setCompactRevisionBar] = useState(() => window.matchMedia('(max-width:700px)').matches);
+  const [revisionBarOpen, setRevisionBarOpen] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia('(max-width:700px)');
+    const update = () => { setCompactRevisionBar(query.matches); if (!query.matches) setRevisionBarOpen(false); };
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
   const revisionActionRef = useRef<(action: 'accept' | 'unstage' | 'reject', change: string) => void>(() => {});
   const compareRef = useRef(compare); compareRef.current = compare;
   const loadChangesRef = useRef(loadChanges); loadChangesRef.current = loadChanges;
@@ -2806,6 +2825,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
   const evidenceShown = evidenceOpen ? evidence.filter(mark => evidenceOpen.includes(mark.id)) : [];
   const stagedCount = cards.filter(card => card.decision === 'accepted').length;
   const selectedIndex = cards.findIndex(card => card.id === selectedRevision);
+  const revisionModeLabel = revisionView.mode === 'all' ? t('All Markup') : revisionView.mode === 'simple' ? t('Simple Markup') : revisionView.mode === 'original' ? t('Original') : t('Side-by-side');
+  const revisionLayoutLabel = revisionView.layout === 'inline' ? t('Inline') : t('Balloons');
 
   return <div ref={rootRef} className="html-reading"
     onMouseDown={event => { if (event.button === 3 || event.button === 4) event.preventDefault(); }}
@@ -2850,7 +2871,12 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
     {banner && <div className="manuscript-note html-reading-banner" role="status" data-version-state={htmlVersion}>
       <span>{banner}</span>
     </div>}
-    {compare && <div className="html-revision-bar" role="group" aria-label={t('Revision display')}>
+    {compare && <div className="html-revision-bar" data-compact={compactRevisionBar && !revisionBarOpen ? 'true' : undefined} role="group" aria-label={t('Revision display')}>
+      {compactRevisionBar && !revisionBarOpen ? <div className="html-revision-summary">
+        <span className="html-revision-summary-mode">{revisionModeLabel}{revisionView.mode === 'all' ? ` \u00b7 ${revisionLayoutLabel}` : ''}</span>
+        <span className="html-revision-staged" aria-live="polite">{t('{staged} of {total} staged', { staged: stagedCount, total: cards.length })}</span>
+        <button type="button" className="html-revision-toggle" aria-expanded={false} onClick={() => setRevisionBarOpen(true)}>{t('Revision options')}</button>
+      </div> : <>
       <div className="html-revision-modes" role="group" aria-label={t('Revision display mode')}>
         {(['original', 'simple', 'all', 'side'] as const).map(mode => <button key={mode} type="button"
           className={'html-revision-mode' + (revisionView.mode === mode ? ' active' : '')} aria-pressed={revisionView.mode === mode}
@@ -2886,6 +2912,8 @@ export const HtmlReading = forwardRef<HtmlReadingHandle, {
           {t('Revisions')}{cards.length > 0 && <span className="notes-count" aria-hidden="true">{cards.length}</span>}
         </button>
       </div>
+      {compactRevisionBar && <button type="button" className="html-revision-toggle" aria-expanded={true} onClick={() => setRevisionBarOpen(false)}>{t('Hide revision options')}</button>}
+      </>}
     </div>}
     {shownKey && !blocked ? <div className="pdf-body html-reading-body">
         {!parked && onAnnotate && <PdfToolRail controller={railRef} tool={spaceHand ? 'hand' : tool} onTool={pickToolKey} group={group} onGroup={onGroupChange}

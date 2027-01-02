@@ -2794,5 +2794,7 @@
   "Command-only change": "명령 전용 변경",
   "Comment change": "주석 변경",
   "Whitespace-only change": "공백만 변경",
-  "Unplaced source change": "배치되지 않은 소스 변경"
+  "Unplaced source change": "배치되지 않은 소스 변경",
+  "Revision options": "변경 내용 옵션",
+  "Hide revision options": "변경 내용 옵션 숨기기"
 }

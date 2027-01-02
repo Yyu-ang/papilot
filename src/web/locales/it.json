@@ -2794,5 +2794,7 @@
   "Command-only change": "Modifica solo di comando",
   "Comment change": "Modifica di commento",
   "Whitespace-only change": "Modifica solo di spazi",
-  "Unplaced source change": "Modifica sorgente non posizionata"
+  "Unplaced source change": "Modifica sorgente non posizionata",
+  "Revision options": "Opzioni di revisione",
+  "Hide revision options": "Nascondi opzioni di revisione"
 }

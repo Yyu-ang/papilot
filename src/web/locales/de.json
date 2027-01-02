@@ -2794,5 +2794,7 @@
   "Command-only change": "Reine Befehlsänderung",
   "Comment change": "Kommentaränderung",
   "Whitespace-only change": "Reine Leerzeichenänderung",
-  "Unplaced source change": "Nicht platzierte Quelländerung"
+  "Unplaced source change": "Nicht platzierte Quelländerung",
+  "Revision options": "Revisionsoptionen",
+  "Hide revision options": "Revisionsoptionen ausblenden"
 }

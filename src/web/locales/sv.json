@@ -2794,5 +2794,7 @@
   "Command-only change": "Endast kommandoändring",
   "Comment change": "Kommentarändring",
   "Whitespace-only change": "Endast blankstegsändring",
-  "Unplaced source change": "Källändring utan placering"
+  "Unplaced source change": "Källändring utan placering",
+  "Revision options": "Revisionalternativ",
+  "Hide revision options": "Dölj revisionalternativ"
 }
